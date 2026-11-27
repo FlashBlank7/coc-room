@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 
+import pytest
+
+from coc_module_parser import source_refs
 from coc_module_parser.models import ParseIssueV1, SourceRefV1
 from coc_module_parser.source_refs import (
     audit_cocmod_source_refs,
+    find_excerpt_matches,
     reference_matches_span,
     repair_cocmod_source_refs,
 )
@@ -206,3 +211,95 @@ def test_cocmod_audit_reports_valid_relocatable_ambiguous_and_missing() -> None:
         "missingExcerpt": 0,
         "malformed": 0,
     }
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [(0, 3, True), (0, 4, False), (1, 3, False), (-1, 2, False), (0, 5, False)],
+)
+def test_literal_span_requires_exact_bounds(start: int, end: int, expected: bool) -> None:
+    assert reference_matches_span("aaaa", start, end, "aaa") is expected
+
+
+def test_literal_search_keeps_overlaps_and_respects_region_edges() -> None:
+    assert find_excerpt_matches("🙂aaaa🙂", "aaa") == [(1, 4), (2, 5)]
+    assert find_excerpt_matches("🙂aaaa🙂", "aaa", region_start=2, region_end=5) == [
+        (2, 5)
+    ]
+    assert find_excerpt_matches("🙂aaaa🙂", "aaa", region_start=2, region_end=4) == []
+    assert find_excerpt_matches("aaaa", "aaa", region_start=1, region_end=1) == []
+
+
+@pytest.mark.parametrize("excerpt", ["a b", "a\u2003b", "a\tb"])
+def test_whitespace_search_preserves_equivalent_runs(excerpt: str) -> None:
+    source = "a \n\tb|a\u2003b"
+    assert find_excerpt_matches(source, excerpt) == [(0, 5), (6, 9)]
+    assert reference_matches_span(source, 0, 5, excerpt)
+    assert reference_matches_span(source, 6, 9, excerpt)
+    assert not reference_matches_span(source, 0, 6, excerpt)
+
+
+@pytest.mark.parametrize("ellipsis", ["...", "…", "⋯", "...."])
+def test_literal_ellipsis_wins_before_wildcard_even_with_short_anchors(
+    ellipsis: str,
+) -> None:
+    excerpt = f"ab{ellipsis}cd"
+    source = f"abXcd|{excerpt}|abYcd"
+    start = len("abXcd|")
+    assert find_excerpt_matches(source, excerpt) == [(start, start + len(excerpt))]
+    assert reference_matches_span(source, start, start + len(excerpt), excerpt)
+    assert find_excerpt_matches(source, excerpt, region_end=5) == [(0, 5)]
+    assert find_excerpt_matches(f"a{ellipsis}b", f"a{ellipsis}b") == [
+        (0, len(ellipsis) + 2)
+    ]
+    assert find_excerpt_matches("aXb", f"a{ellipsis}b") == []
+
+
+def test_whitespace_ellipsis_literal_preference_and_boundary_trimming() -> None:
+    source = "ab X cd|ab\t…\ncd"
+    assert find_excerpt_matches(source, "ab … cd") == [(8, len(source))]
+    assert find_excerpt_matches("x唯一锚点y", "… 唯一锚点 …") == [(1, 5)]
+    assert reference_matches_span("x唯一锚点y", 1, 5, "… 唯一锚点 …")
+    assert not reference_matches_span("x唯一锚点y", 0, 6, "… 唯一锚点 …")
+
+
+def test_excerpt_nfc_normalization_does_not_normalize_source_offsets() -> None:
+    assert find_excerpt_matches("🙂é", " e\u0301 ") == [(1, 2)]
+    assert reference_matches_span("🙂é", 1, 2, " e\u0301 ")
+    assert find_excerpt_matches("🙂e\u0301", "é") == []
+
+
+def test_ellipsis_wildcard_keeps_the_gap_limit() -> None:
+    within_limit = "ab" + "x" * 20_000 + "cd"
+    beyond_limit = "ab" + "x" * 20_001 + "cd"
+    assert find_excerpt_matches(within_limit, "ab…cd") == [(0, len(within_limit))]
+    assert reference_matches_span(within_limit, 0, len(within_limit), "ab…cd")
+    assert find_excerpt_matches(beyond_limit, "ab…cd") == []
+    assert not reference_matches_span(beyond_limit, 0, len(beyond_limit), "ab…cd")
+
+
+@pytest.mark.parametrize("excerpt", ["a", "a a", "aa…bb"])
+def test_reported_matches_stop_at_1001_in_order(excerpt: str) -> None:
+    source = ("aaXbb|" if excerpt == "aa…bb" else f"{excerpt}|") * 1_100
+    matches = find_excerpt_matches(source, excerpt)
+    assert len(matches) == 1_001
+    assert matches == sorted(matches)
+    assert matches[0][0] == 0
+
+
+@pytest.mark.parametrize("excerpt", ["a", "a a", "aa…bb"])
+def test_enumeration_stops_without_consuming_match_1002(
+    monkeypatch: pytest.MonkeyPatch,
+    excerpt: str,
+) -> None:
+    def limited_matches(
+        *args: object, **kwargs: object,
+    ) -> Iterator[tuple[int, int]]:
+        for start in range(1_001):
+            yield start, start + 1
+        raise AssertionError("consumed matches beyond the reporting limit")
+
+    iterator_name = "_iter_literal_matches" if excerpt == "a" else "_iter_pattern_matches"
+    monkeypatch.setattr(source_refs, iterator_name, limited_matches)
+    source = "aaXbb" if excerpt == "aa…bb" else excerpt
+    assert len(find_excerpt_matches(source, excerpt)) == 1_001

@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "updated": "2026-11-27",
+  "entries": [
+    {
+      "id": "module-library-return-20261127",
+      "path": "../../qa/module-library-return-20261127/README.md",
+      "kind": "same-origin-persistent-browser-restart",
+      "status": "local-browser-tested",
+      "scope": "Two real workspace packages retained after refresh, new tab and Edge restart. The previously opened package was restored with no extra package fetch or AI parse request."
+    },
+    {
+      "id": "table-play-paradigms-20261127",
+      "path": "../design/room-layout-sketches-20261127/table-play.md",
+      "relatedPath": "../../qa/table-room-journey-20261127/README.md",
+      "kind": "product-contract-and-local-browser-runs",
+      "status": "local-browser-tested",
+      "scope": "Shared canvas, scene entry and investigation on three local browser contexts. Separate dice, sage and story evidence is linked from the sketch index. No cross-device, public-deployment or human-play timing claim."
+    },
+    {
+      "id": "web-trial-20261115",
+      "path": "2026-11-15-web-trial-plan.md",
+      "kind": "code-and-public-http-observation-plus-proposal",
+      "status": "planned-not-deployed-or-runtime-verified",
+      "scope": "Existing website and Worker, HTML/assets and routing checks; candidate build, sample trial and cross-network WSS acceptance pending"
+    },
+    {
+      "id": "product-two-modes",
+      "path": "../module-generation-pipeline.md",
+      "kind": "user-requirement-and-design",
+      "status": "current-requirement",
+      "scope": "Two user modes; enhanced mode is a superset; semantic review is opt-in diagnostic only"
+    },
+    {
+      "id": "human-use",
+      "path": "../human-use-model.md",
+      "kind": "product-contract",
+      "status": "partially-verified",
+      "scope": "Seating, characters, session loop and privacy; mode defaults defer to product-two-modes"
+    },
+    {
+      "id": "handover-20261031",
+      "path": "../developer-handover.md",
+      "kind": "historical-snapshot",
+      "status": "historical",
+      "scope": "Implementation and listed checks only, not current service health or browser acceptance"
+    },
+    {
+      "id": "readiness-20261107",
+      "path": "2026-11-07-product-readiness.md",
+      "kind": "observations-and-user-reports",
+      "status": "in-progress",
+      "scope": "F-drive runtime, startup timeout, direct-message defect, actual role calls and UI blocker"
+    },
+    {
+      "id": "acceptance",
+      "path": "../workflow/acceptance.md",
+      "kind": "acceptance-matrix",
+      "status": "incomplete",
+      "scope": "Full product goal; current evidence does not prove completion"
+    }
+  ]
+}

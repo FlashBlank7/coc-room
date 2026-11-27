@@ -8,7 +8,7 @@ import {
 } from "./network-diagnostic";
 
 export type NetworkProcessRole = "host" | "player";
-export type NetworkSmokeMode = NetworkDiagnosticMode | "session-direct" | "session-relay";
+export type NetworkSmokeMode = NetworkDiagnosticMode | "session-direct" | "session-relay" | "session-v2-direct";
 
 export interface NetworkSmokeRendezvous {
   protocolVersion: 1;

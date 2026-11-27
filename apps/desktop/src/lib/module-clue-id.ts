@@ -1,0 +1,9 @@
+import type { ModulePackageV1 } from "@coc-room/protocol";
+
+/** The same parsed clue gets the same room card on every publishing path.
+ * The public identifier carries no spoiler-bearing source text. */
+export async function moduleClueArtifactId(module: Pick<ModulePackageV1, "moduleId" | "revision">, id: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([module.moduleId, module.revision, id]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return "module-clue-" + Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+}

@@ -8,7 +8,7 @@ import {
 import type { RoomRecord } from "../data/repository";
 import { decodeInvitation } from "../lib/invitation";
 import { saveLocalSeatSecret } from "../lib/seat-credentials";
-import { useAppStore } from "../store/app-store";
+import { isBrowserTrial, useAppStore } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Textarea } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -49,6 +49,7 @@ function ErrorNotice({ error }: { error?: LobbyError }) {
 export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
   const relayUrl = useAppStore((state) => state.relayUrl);
   const rooms = useAppStore((state) => state.rooms);
+  const moduleCount = useAppStore((state) => state.modules.length);
   const currentRoom = useAppStore((state) => state.currentRoom);
   const connectionPhase = useAppStore((state) => state.connectionPhase);
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
@@ -71,6 +72,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
     : rooms;
 
   const hasPreviousInvestigation = Boolean(currentRoom || rooms.length > 0);
+  const showLibrary = intent === "choose" && !currentRoom && moduleCount > 0;
   const rememberNickname = () => localStorage.setItem("coc-room.nickname", nickname.trim());
   const clearError = () => setError(undefined);
 
@@ -241,11 +243,32 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       <div className="mx-auto grid w-full max-w-5xl gap-8 px-5 py-8 sm:px-8 lg:py-12">
         <header className="max-w-3xl">
           <p className="text-xs font-semibold uppercase tracking-[.26em] text-brass">CoC Room</p>
-          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "今晚，继续调查。" : "今晚，开始一次调查。"}</h1>
+          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "今晚，继续调查。" : showLibrary ? "继续上次的备团" : "今晚，开始一次调查。"}</h1>
           <p className="mt-3 text-base leading-7 text-zinc-400">{hasPreviousInvestigation
             ? "从上次的现场继续，或选择今天要主持还是加入朋友。房间连接和本机记录会自动处理。"
-            : "你可以直接主持一个新团，或凭朋友发来的邀请加入。模组和地图都可以稍后准备。"}</p>
+            : showLibrary ? "打开模组库继续准备，或在下方创建房间。" : "你可以直接主持一个新团，或凭朋友发来的邀请加入。模组和地图都可以稍后准备。"}</p>
         </header>
+
+        {showLibrary && (
+          <section aria-label="我的模组库" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brass/40 bg-brass/5 p-5">
+            <div>
+              <h2 className="font-serif text-xl">我的模组库</h2>
+              <p className="mt-1 text-sm text-zinc-400">已保存 {moduleCount} 个模组包，可以直接继续备团。</p>
+            </div>
+            <Button onClick={() => setActiveView("modules")}><BookOpen className="mr-2 h-4 w-4" />继续备团</Button>
+          </section>
+        )}
+        {isBrowserTrial && intent === "choose" && !currentRoom && moduleCount === 0 && (
+          <section className="rounded-xl border border-brass/40 bg-brass/5 p-5 sm:flex sm:items-center sm:justify-between sm:gap-5">
+            <div>
+              <h2 className="font-serif text-xl text-ink">第一次试玩？</h2>
+              <p className="mt-1 text-sm leading-6 text-zinc-400">用一幕原创调查和两张预设角色卡开团。无需账号或 API Key。</p>
+            </div>
+            <Button className="mt-3 shrink-0 sm:mt-0" onClick={() => setActiveView("modules")}>
+              <BookOpen className="mr-2 h-4 w-4" />打开试玩模组
+            </Button>
+          </section>
+        )}
 
         {connectionPhase === "connecting" && (
           <section role="status" aria-live="polite" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
@@ -333,9 +356,9 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
               <span className="mt-5 block text-sm font-semibold text-sky-300">粘贴邀请 →</span>
             </button>
           </div>
-          <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
+          {!showLibrary && <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
             <BookOpen className="h-4 w-4" /><span>还不开团，先为 KP 准备模组</span>
-          </button>
+          </button>}
         </section>}
 
         {intent === "host" && <Panel className="mx-auto w-full max-w-2xl p-0">

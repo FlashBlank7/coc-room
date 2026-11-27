@@ -407,50 +407,10 @@ class SqliteRepository implements LocalRepository {
 
   async saveAuthorityEventV2(candidate: RoomEventV2): Promise<boolean> {
     const event = roomEventV2Schema.parse(candidate);
-    const serialized = JSON.stringify(event);
-    const existing = await this.db.select<Array<{ event_id: string; seq: number; event_json: string }>>(
-      `SELECT event_id, seq, event_json FROM room_authority_events_v2
-       WHERE room_id=? AND (event_id=? OR seq=?)`,
-      [event.roomId, event.eventId, event.sequence],
-    );
-    if (existing.length > 0) {
-      if (
-        existing.length === 1 &&
-        existing[0]?.event_id === event.eventId &&
-        Number(existing[0].seq) === event.sequence &&
-        JSON.stringify(roomEventV2Schema.parse(JSON.parse(existing[0].event_json))) === serialized
-      ) return false;
-      throw new Error(`房间 ${event.roomId} 的 V2 权威事件 ID 或序号冲突`);
-    }
-
-    const view = roomEventViewV2Schema.parse({ view: "full", event });
-    try {
-      await this.db.execute("BEGIN IMMEDIATE");
-      await this.db.execute(
-        `INSERT INTO room_authority_events_v2 (room_id, event_id, seq, occurred_at, event_json)
-         VALUES (?, ?, ?, ?, ?)`,
-        [event.roomId, event.eventId, event.sequence, event.occurredAt, serialized],
-      );
-      await this.db.execute(
-        `INSERT INTO room_event_views_v2
-         (room_id, event_id, seq, visibility, occurred_at, view_json)
-         VALUES (?, ?, ?, 'full', ?, ?)
-         ON CONFLICT(room_id, event_id) DO UPDATE SET
-           visibility='full', occurred_at=excluded.occurred_at, view_json=excluded.view_json
-         WHERE room_event_views_v2.seq=excluded.seq
-           AND room_event_views_v2.visibility='redacted'`,
-        [event.roomId, event.eventId, event.sequence, event.occurredAt, JSON.stringify(view)],
-      );
-      await this.db.execute(
-        "UPDATE rooms SET last_seq=MAX(last_seq, ?), updated_at=? WHERE id=? AND protocol_version=2",
-        [event.sequence, new Date().toISOString(), event.roomId],
-      );
-      await this.db.execute("COMMIT");
-      return true;
-    } catch (error) {
-      await this.db.execute("ROLLBACK").catch(() => undefined);
-      throw error;
-    }
+    // Every plugin execute() independently borrows a pool connection. A JS-side
+    // BEGIN/COMMIT cannot pin the inserts to that connection and can leave it
+    // holding the write lock. Native persistence owns the complete transaction.
+    return invoke<boolean>("save_authority_event_v2", { databaseUrl: this.db.path, event });
   }
 
   async listAuthorityEventsV2(roomId: string, afterSequence = 0): Promise<RoomEventV2[]> {
@@ -1047,11 +1007,21 @@ export class MemoryRepository implements LocalRepository {
 let repositoryPromise: Promise<LocalRepository> | undefined;
 
 export function getRepository(): Promise<LocalRepository> {
-  repositoryPromise ??= isTauriRuntime()
-    ? SqliteRepository.open()
-    : typeof indexedDB !== "undefined"
-      ? import("./indexeddb-repository").then(({ IndexedDbRepository }) => IndexedDbRepository.open())
-      : Promise.resolve(new MemoryRepository());
+  if (!repositoryPromise) {
+    const attempt = isTauriRuntime()
+      ? SqliteRepository.open()
+      : typeof indexedDB !== "undefined"
+        ? import("./indexeddb-repository").then(({ IndexedDbRepository }) => IndexedDbRepository.open())
+        : import.meta.env.MODE === "test"
+          ? Promise.resolve(new MemoryRepository())
+          : Promise.reject(new Error("浏览器的 IndexedDB 不可用，无法持久保存本地资料。请允许此网站存储数据后重试。"));
+    repositoryPromise = attempt;
+    void attempt.catch(() => {
+      // A blocked or temporarily unavailable database must be opened again on
+      // retry, rather than retaining the first rejected initialization forever.
+      if (repositoryPromise === attempt) repositoryPromise = undefined;
+    });
+  }
   return repositoryPromise;
 }
 

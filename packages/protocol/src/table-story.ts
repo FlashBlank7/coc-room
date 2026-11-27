@@ -1,0 +1,87 @@
+import { z } from "zod";
+
+import type { RoomWorldStateV2 } from "./room-world-v2.js";
+import type { RoomArtifactV2, RoomEventV2 } from "./schemas/room-v2.js";
+import { entityIdSchema } from "./schemas/common.js";
+
+export const storyActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("story.clue.publish"), artifactId: entityIdSchema, title: z.string().trim().min(1).max(240), body: z.string().max(50000), characterIds: z.array(entityIdSchema).max(32) }).strict(),
+  z.object({ kind: z.literal("story.clue.give"), artifactId: entityIdSchema, characterIds: z.array(entityIdSchema).min(1).max(32), fromCharacterId: entityIdSchema.optional() }).strict(),
+  z.object({ kind: z.literal("story.incident"), text: z.string().trim().min(1).max(4000) }).strict(),
+  z.object({ kind: z.literal("story.ending"), causeEventId: z.string().uuid(), title: z.string().trim().min(1).max(240), text: z.string().trim().min(1).max(8000) }).strict(),
+  z.object({ kind: z.literal("story.npc.place"), npcId: entityIdSchema, locationId: entityIdSchema.nullable() }).strict(),
+]);
+export type StoryAction = z.infer<typeof storyActionSchema>;
+export interface StoryState {
+  readonly holders: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly facts: ReadonlyMap<string, string>;
+  readonly endings: ReadonlyMap<string, string>;
+  readonly npcLocations: ReadonlyMap<string, string>;
+}
+export function createStoryState(): StoryState {
+  return { holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map() };
+}
+
+export function applyStoryAction(state: StoryState, action: StoryAction, context: {
+  seatId: string; role: "host" | "player"; world: RoomWorldStateV2;
+}): StoryState {
+  if (action.kind !== "story.clue.give" && context.role !== "host") throw new Error("只有 KP 能裁定剧情");
+  switch (action.kind) {
+    case "story.clue.publish": {
+      if (context.world.artifacts.has(action.artifactId)) throw new Error("这张线索卡已经存在，请用原卡分享");
+      if (action.characterIds.some(id => !context.world.latestCharacters.has(id))) throw new Error("获发线索的调查员不在本团");
+      return { ...state, holders: new Map(state.holders).set(action.artifactId, new Set(action.characterIds)) };
+    }
+    case "story.clue.give": {
+      const clue = context.world.artifacts.get(action.artifactId);
+      if (!clue || clue.kind !== "clue" || clue.archived || clue.audience.kind !== "room") throw new Error("请先公开这条线索");
+      const holders = new Set(state.holders.get(action.artifactId));
+      if (context.role !== "host" || action.fromCharacterId !== undefined) {
+        const from = action.fromCharacterId && context.world.latestCharacters.get(action.fromCharacterId);
+        if (!from || !holders.has(from.id) || from.ownerPeerId !== context.seatId) throw new Error("只能分享自己角色已经获得的线索");
+      }
+      for (const id of action.characterIds) {
+        if (!context.world.latestCharacters.has(id)) throw new Error("持有线索的角色不在本团");
+        holders.add(id);
+      }
+      return { ...state, holders: new Map(state.holders).set(action.artifactId, holders) };
+    }
+    case "story.ending":
+      if (!state.facts.has(action.causeEventId)) throw new Error("请选择已实际发生的剧情事件");
+      if (state.endings.has(action.causeEventId)) throw new Error("该事件的结局已经公布");
+      return { ...state, endings: new Map(state.endings).set(action.causeEventId, action.title) };
+    case "story.npc.place": {
+      const npc = context.world.entities.get(action.npcId);
+      if (!npc || npc.kind !== "npc" || npc.audience.kind !== "room") throw new Error("请选择已登场的人物");
+      if (action.locationId && !context.world.tableActivities.locations[action.locationId]) throw new Error("请选择已揭示地点");
+      const npcLocations = new Map(state.npcLocations);
+      if (action.locationId) npcLocations.set(npc.entityId, action.locationId);
+      else npcLocations.delete(npc.entityId);
+      return { ...state, npcLocations };
+    }
+    case "story.incident": return state;
+  }
+}
+
+export function publishedTableClue(action: Extract<StoryAction, { kind: "story.clue.publish" }>): RoomArtifactV2 {
+  return { schemaVersion: 2, artifactId: action.artifactId, revision: 1, kind: "clue", title: action.title, description: "", body: action.body, attachments: [], audience: { kind: "room" }, locked: true, archived: false, extensions: {} };
+}
+
+/** Only public play outcomes may anchor a published ending, so every seat can replay it. */
+export function recordStoryFact(state: StoryState, event: RoomEventV2, world: RoomWorldStateV2): StoryState {
+  if (event.audience.kind !== "room") return state;
+  let description: string | undefined;
+  if (event.type === "scene.focused") description = world.entities.get(event.payload.sceneEntityId)?.name;
+  if (event.type === "artifact.upserted" && event.sender.role === "host" && !event.payload.artifact.archived && event.payload.artifact.kind === "clue") {
+    description = event.payload.artifact.title;
+  }
+  if (event.type === "check.outcome.described") description = event.payload.text;
+  if (event.type === "dice.result" && event.payload.result.kind === "percentile" && event.payload.result.check) description = event.payload.reason;
+  if (event.type === "table.action") {
+    const action = event.payload.action;
+    if (action.kind === "story.incident" || action.kind === "activity.investigation.reveal") description = action.text;
+    if (action.kind === "story.clue.publish") description = action.title;
+    if (action.kind === "activity.location.publish") description = action.name;
+  }
+  return description ? { ...state, facts: new Map(state.facts).set(event.eventId, description) } : state;
+}

@@ -12,6 +12,7 @@ import {
   type AssetDescriptorV1,
   type ParticipantV1,
   type RandomIntSource,
+  type RelayIngress,
   type RoomCommandV2,
   type RoomEventProposalV2,
   type RoomEventV2,
@@ -45,9 +46,10 @@ const MAX_SYNC_PAGE_RETRIES = 3;
 
 interface RoomTransportV2Like {
   onWireMessage?: (fromPeerId: string, message: RoomWireMessage) => void;
+  /** Peers reachable over either relay or a surviving direct channel. */
   onPresence?: (participants: ParticipantV1[]) => void;
   onPathChange?: (peerId: string, path: ConnectionPath) => void;
-  onRelayStateChange?: (connected: boolean) => void;
+  onRelayStateChange?: (connected: boolean, ingress?: RelayIngress) => void;
   onError?: (message: string) => void;
   start(): Promise<void>;
   stop(): void;
@@ -134,6 +136,7 @@ export class RoomSessionV2 {
   private readonly repository: LocalRepository;
   private readonly transport: RoomTransportV2Like;
   private readonly clock: () => Date;
+  private checkPhaseTimer?: ReturnType<typeof globalThis.setTimeout>;
   private readonly rng?: RandomIntSource;
   private readonly syncPageTimeoutMs: number;
   private readonly replica: EventViewReplicaV2;
@@ -168,7 +171,7 @@ export class RoomSessionV2 {
   onPresence?: (seats: SeatV2[]) => void;
   onAuthenticationState?: (state: V2AuthenticationState) => void;
   onPathChange?: (peerId: string, path: ConnectionPath) => void;
-  onRelayStateChange?: (connected: boolean) => void;
+  onRelayStateChange?: (connected: boolean, ingress?: RelayIngress) => void;
   onPreview?: (fromSeat: SeatV2, preview: Extract<RoomWireMessage, { kind: "board.preview" }>) => void;
   onCommandRejected?: (commandId: string, message: string) => void;
   onUnhandledWireMessage?: (fromSeat: SeatV2, message: RoomWireMessage) => void;
@@ -250,7 +253,7 @@ export class RoomSessionV2 {
     };
     this.transport.onPresence = (participants) => this.handlePresence(participants);
     this.transport.onPathChange = (peerId, path) => this.onPathChange?.(peerId, path);
-    this.transport.onRelayStateChange = (connected) => this.handleRelayConnectionState(connected);
+    this.transport.onRelayStateChange = (connected, ingress) => this.handleRelayConnectionState(connected, ingress);
     this.transport.onError = (message) => this.onError?.(message);
     this.emitProjection();
     this.setAuthenticationState(this.authenticationState);
@@ -259,6 +262,8 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    if (this.checkPhaseTimer !== undefined) globalThis.clearTimeout(this.checkPhaseTimer);
+    this.checkPhaseTimer = undefined;
     if (this.repairTimer !== undefined) globalThis.clearTimeout(this.repairTimer);
     this.repairTimer = undefined;
     if (this.activeSyncRequest?.timer) globalThis.clearTimeout(this.activeSyncRequest.timer);
@@ -424,10 +429,6 @@ export class RoomSessionV2 {
       await this.submit(proposal, commandId);
       return commandId;
     }
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) {
-      throw new RangeError("命令确认超时必须在 1 到 120 秒之间");
-    }
-    if (this.pendingCommandConfirmations.has(commandId)) throw new Error("命令 ID 正在等待确认");
     const command = createRoomCommandV2(
       this.room.id,
       this.localSeat,
@@ -435,7 +436,25 @@ export class RoomSessionV2 {
       commandId,
       this.clock().toISOString(),
     );
-    this.createUploadLease(command);
+    return this.awaitCommandAck(command, timeoutMs);
+  }
+
+  async rollDiceConfirmed(
+    payload: Extract<RoomCommandV2, { type: "dice.roll" }>["payload"],
+    audience: AudienceV2 = { kind: "room" },
+    commandId = globalThis.crypto.randomUUID(), timeoutMs = 30_000,
+  ): Promise<string> {
+    if (this.isHost) return this.rollDice(payload, audience, commandId);
+    if (!this.isAuthenticated) await this.waitForAuthentication();
+    const command = roomCommandV2Schema.parse({ protocolVersion: 2, roomId: this.room.id, commandId, sender: this.localSeat, sentAt: this.clock().toISOString(), type: "dice.roll", audience, payload });
+    return this.awaitCommandAck(command, timeoutMs);
+  }
+
+  private awaitCommandAck(command: RoomCommandV2, timeoutMs: number): Promise<string> {
+    const { commandId } = command;
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) throw new RangeError("命令确认超时必须在 1 到 120 秒之间");
+    if (this.pendingCommandConfirmations.has(commandId)) throw new Error("命令 ID 正在等待确认");
+    if (command.type === "event.submit") this.createUploadLease(command);
     return new Promise<string>((resolve, reject) => {
       const timer = globalThis.setTimeout(() => {
         this.pendingCommandConfirmations.delete(commandId);
@@ -458,7 +477,7 @@ export class RoomSessionV2 {
 
   async rollDice(
     payload: Extract<RoomCommandV2, { type: "dice.roll" }>["payload"],
-    audience = { kind: "room" } as const,
+    audience: AudienceV2 = { kind: "room" },
     commandId = globalThis.crypto.randomUUID(),
   ): Promise<string> {
     if (!this.isAuthenticated) throw new Error("席位认证完成前不能掷骰");
@@ -634,19 +653,12 @@ export class RoomSessionV2 {
     this.emitPresence();
   }
 
-  private handleRelayConnectionState(connected: boolean): void {
-    if (!connected && !this.stopped) {
-      if (this.isHost) {
-        for (const peerId of [...this.authenticatedByPeer.keys()]) {
-          if (peerId !== this.room.localPeerId) this.forgetAuthenticatedPeer(peerId);
-        }
-        this.challenges.clear();
-        this.syncByPeer.clear();
-      } else {
-        this.resetPlayerAuthentication();
-      }
-    }
-    this.onRelayStateChange?.(connected);
+  private handleRelayConnectionState(connected: boolean, ingress?: RelayIngress): void {
+    // Losing the relay is not losing the peer: RoomTransport emits a reachable
+    // presence snapshot after checking surviving DataChannels. handlePresence
+    // invalidates only peers absent from that snapshot, keeping authenticated
+    // direct play and pending command confirmations alive through relay loss.
+    this.onRelayStateChange?.(connected, connected ? ingress : undefined);
   }
 
   private resetPlayerAuthentication(state: "waiting" | "failed" = "waiting"): void {
@@ -1243,7 +1255,25 @@ export class RoomSessionV2 {
     }
   }
 
+  /** The host owns phase deadlines even when its room drawer is closed or the page reloads. */
+  private scheduleCheckPhase(): void {
+    if (this.checkPhaseTimer !== undefined) globalThis.clearTimeout(this.checkPhaseTimer);
+    this.checkPhaseTimer = undefined;
+    if (!this.isHost || this.stopped || !this.sequencer) return;
+    const current = [...this.sequencer.world.tableChecks.checks.values()].find(check => check.phase === "ready" || check.phase === "choosing");
+    if (!current?.deadline) return;
+    const finished = current.phase === "ready" ? current.readySeatIds.length === current.participants.length : Object.keys(current.choices).length === current.participants.length;
+    const delay = finished ? 0 : Math.max(0, Date.parse(current.deadline) - this.clock().getTime());
+    this.checkPhaseTimer = globalThis.setTimeout(() => {
+      this.checkPhaseTimer = undefined;
+      const active = this.sequencer?.world.tableChecks.checks.get(current.id);
+      if (this.stopped || active?.phase !== current.phase || active.deadline !== current.deadline) return;
+      void this.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.advance", id: current.id, lottery: current.participants.map(p=>p.seatId) } } }).catch(error=>this.reportError(error));
+    }, delay);
+  }
+
   private emitProjection(): void {
+    this.scheduleCheckPhase();
     const views = this.replica.orderedViews();
     this.onViews?.(views);
     this.onWorld?.(this.replica.deriveWorld());

@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { RELAY_INGRESS_REQUEST_PREFIX } from "../../../packages/protocol/src/relay-ingress";
 import {
   AUTHENTICATION_GRACE_PERIOD_MS,
   HOST_TOKEN_PATTERN,
@@ -92,6 +93,7 @@ export class RelayRoom extends DurableObject<Env> {
       authenticated: false,
       roomId,
       authenticationDeadlineAt: Date.now() + AUTHENTICATION_GRACE_PERIOD_MS,
+      ...(isChinaGatewayUpgrade(request) ? { ingress: "china-gateway" } : {}),
     };
 
     server.serializeAttachment(attachment);
@@ -363,6 +365,7 @@ export class RelayRoom extends DurableObject<Env> {
     await this.scheduleNextAlarm();
 
     const existingPeers = peers.map(({ attachment }) => publicPeer(attachment));
+    const ingress = pending.ingress === "china-gateway" ? "china-gateway" : "unmarked";
     this.send(socket, {
       kind: "ready",
       protocolVersion: PROTOCOL_VERSION,
@@ -373,6 +376,9 @@ export class RelayRoom extends DurableObject<Env> {
       ...(message.requestId === undefined
         ? {}
         : { requestId: message.requestId }),
+      ...(message.requestId?.startsWith(RELAY_INGRESS_REQUEST_PREFIX)
+        ? { ingress }
+        : {}),
     });
 
     this.broadcast(
@@ -610,6 +616,17 @@ function roomIdFromRequest(request: Request): string | undefined {
   return roomId !== undefined && ROOM_ID_PATTERN.test(roomId)
     ? roomId
     : undefined;
+}
+
+function isChinaGatewayUpgrade(request: Request): boolean {
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  // Treat the proxy's self-reported ingress as diagnostic metadata.
+  return (
+    request.headers.get("x-coc-room-gateway") === "china-gateway" &&
+    forwardedHost !== null &&
+    /^[a-z0-9.-]+(:\d+)?$/i.test(forwardedHost) &&
+    forwardedHost.toLowerCase() !== new URL(request.url).host
+  );
 }
 
 function readAttachment(socket: WebSocket): SocketAttachment {

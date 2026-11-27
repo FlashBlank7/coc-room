@@ -5,6 +5,7 @@ import {
   runInDurableObject,
 } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
+import { RELAY_INGRESS_REQUEST_PREFIX } from "../../../packages/protocol/src/relay-ingress";
 import {
   AUTHENTICATION_GRACE_PERIOD_MS,
   MAX_CREATE_ROOM_BODY_BYTES,
@@ -19,6 +20,10 @@ import {
 import type { CreateRoomResponse, ServerMessage } from "../src/types";
 
 const sockets: WebSocket[] = [];
+const gatewayUpgradeHeaders = {
+  "x-coc-room-gateway": "china-gateway",
+  "x-forwarded-host": "gateway.example.test",
+};
 
 afterEach(() => {
   for (const socket of sockets.splice(0)) {
@@ -31,6 +36,87 @@ afterEach(() => {
 });
 
 describe("relay Worker", () => {
+  it("keeps the legacy ready message shape through a marked gateway", async () => {
+    const room = await createRoom();
+    const host = await connect(room.websocketUrl, gatewayUpgradeHeaders);
+    const ready = await joinSocket(
+      host, room.websocketUrl, room.hostToken, room.hostPeerId, "host", "legacy-request",
+    );
+    expect(ready).toStrictEqual({
+      kind: "ready",
+      protocolVersion: 1,
+      ok: true,
+      roomId: room.roomId,
+      self: {
+        peerId: room.hostPeerId,
+        displayName: room.hostPeerId,
+        role: "host",
+        status: "online",
+      },
+      peers: [],
+      requestId: "legacy-request",
+    });
+  });
+
+  it("reports ingress only to the authenticated socket that requested it", async () => {
+    const room = await createRoom();
+    const host = await join(room.websocketUrl, room.hostToken, room.hostPeerId, "host");
+    const viaGateway = await connect(room.websocketUrl, gatewayUpgradeHeaders);
+    const direct = await connect(room.websocketUrl);
+    await evictDurableObject(env.ROOMS.get(env.ROOMS.idFromName(room.roomId)));
+
+    const gatewayPeer = {
+      peerId: "player-gateway",
+      displayName: "player-gateway",
+      role: "player",
+      status: "online",
+    };
+    const viaGatewayJoin = nextMessage(host);
+    const gatewayRequestId = `${RELAY_INGRESS_REQUEST_PREFIX}${crypto.randomUUID()}`;
+    const gatewayReady = await joinSocket(
+      viaGateway, room.websocketUrl, room.joinToken, gatewayPeer.peerId, "player", gatewayRequestId,
+    );
+    expect(gatewayReady).toMatchObject({
+      kind: "ready",
+      ingress: "china-gateway",
+      requestId: gatewayRequestId,
+    });
+    await expect(viaGatewayJoin).resolves.toStrictEqual({
+      kind: "presence",
+      protocolVersion: 1,
+      action: "joined",
+      peer: gatewayPeer,
+    });
+
+    const directRequestId = `${RELAY_INGRESS_REQUEST_PREFIX}${crypto.randomUUID()}`;
+    const directReady = await joinSocket(
+      direct, room.websocketUrl, room.joinToken, "player-direct", "player", directRequestId,
+    );
+    expect(directReady).toMatchObject({
+      kind: "ready",
+      ingress: "unmarked",
+      requestId: directRequestId,
+      peers: expect.arrayContaining([gatewayPeer]),
+    });
+  });
+
+  it.each([
+    { "x-coc-room-gateway": "china-gateway" },
+    { ...gatewayUpgradeHeaders, "x-forwarded-host": "relay.test" },
+    { ...gatewayUpgradeHeaders, "x-forwarded-host": "gateway.example.test, another.example.test" },
+    { ...gatewayUpgradeHeaders, "x-coc-room-gateway": "other-proxy" },
+  ])("reports unmarked for incomplete or unrecognized gateway headers: %j", async (headers) => {
+    const room = await createRoom();
+    const socket = await connect(room.websocketUrl, headers);
+    const requestId = `${RELAY_INGRESS_REQUEST_PREFIX}${crypto.randomUUID()}`;
+    const ready = await joinSocket(socket, room.websocketUrl, room.hostToken, room.hostPeerId, "host", requestId);
+    expect(ready).toMatchObject({
+      kind: "ready",
+      ingress: "unmarked",
+      requestId,
+    });
+  });
+
   it("creates self-authenticating credentials without application storage", async () => {
     const room = await createRoom();
     expect(room.roomId).toMatch(/^[A-Za-z0-9_-]{43}$/u);
@@ -482,23 +568,17 @@ describe("relay Worker", () => {
       "host",
     );
 
-    const invalid = await connect(room.websocketUrl);
-    const invalidError = nextMessage(invalid);
-    invalid.send(
-      JSON.stringify({
-        kind: "join",
-        protocolVersion: 1,
-        roomId: room.roomId,
-        token: "invalid-token-value-0000",
-        peerId: "bad-peer-1",
-        displayName: "Bad token",
-        role: "player",
-      }),
+    const invalid = await connect(room.websocketUrl, gatewayUpgradeHeaders);
+    const invalidRequestId = `${RELAY_INGRESS_REQUEST_PREFIX}${crypto.randomUUID()}`;
+    const invalidError = await joinSocket(
+      invalid, room.websocketUrl, "invalid-token-value-0000", "bad-peer-1", "player", invalidRequestId,
     );
-    expect(await invalidError).toMatchObject({
+    expect(invalidError).toMatchObject({
       kind: "error",
       code: "INVALID_TOKEN",
+      requestId: invalidRequestId,
     });
+    expect(invalidError).not.toHaveProperty("ingress");
 
     const otherHost = await connect(room.websocketUrl);
     const hostError = nextMessage(otherHost);
@@ -706,9 +786,11 @@ async function createRoom(hostPeerId = "host-peer"): Promise<CreateRoomResponse>
   return response.json<CreateRoomResponse>();
 }
 
-async function connect(url: string): Promise<WebSocket> {
+async function connect(url: string, headers: HeadersInit = {}): Promise<WebSocket> {
+  const upgradeHeaders = new Headers(headers);
+  upgradeHeaders.set("Upgrade", "websocket");
   const response = await exports.default.fetch(websocketRequestUrl(url), {
-    headers: { Upgrade: "websocket" },
+    headers: upgradeHeaders,
   });
   expect(response.status).toBe(101);
   const socket = response.webSocket;
@@ -733,6 +815,19 @@ async function join(
   role: "host" | "player",
 ): Promise<WebSocket> {
   const socket = await connect(url);
+  const ack = await joinSocket(socket, url, token, peerId, role);
+  expect(ack).toMatchObject({ kind: "ready", ok: true });
+  return socket;
+}
+
+function joinSocket(
+  socket: WebSocket,
+  url: string,
+  token: string,
+  peerId: string,
+  role: "host" | "player",
+  requestId?: string,
+): Promise<ServerMessage> {
   const ack = nextMessage(socket);
   socket.send(
     JSON.stringify({
@@ -743,10 +838,10 @@ async function join(
       peerId,
       displayName: peerId,
       role,
+      requestId,
     }),
   );
-  expect(await ack).toMatchObject({ kind: "ready", ok: true });
-  return socket;
+  return ack;
 }
 
 function roomIdFromUrl(url: string): string {

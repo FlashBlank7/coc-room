@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterator
+from itertools import islice
 from typing import Any
 
 
@@ -76,6 +77,20 @@ def _iter_pattern_matches(
             yield region_start + start, region_start + end
 
 
+def _iter_literal_matches(
+    source_text: str,
+    excerpt: str,
+    *,
+    region_start: int,
+    region_end: int,
+) -> Iterator[tuple[int, int]]:
+    cursor = region_start
+    while (start := source_text.find(excerpt, cursor, region_end)) != -1:
+        yield start, start + len(excerpt)
+        # Advance by one code point to retain overlapping candidates.
+        cursor = start + 1
+
+
 def reference_matches_span(
     source_text: str, start: int, end: int, excerpt: str
 ) -> bool:
@@ -84,10 +99,15 @@ def reference_matches_span(
     excerpt = _normalized_excerpt(excerpt)
     if not excerpt or start < 0 or end <= start or end > len(source_text):
         return False
-    candidate = source_text[start:end]
-    exact_pattern = _excerpt_pattern(excerpt, ellipsis_wildcard=False)
-    if re.fullmatch(exact_pattern, candidate) is not None:
+    if end - start == len(excerpt) and source_text.startswith(excerpt, start, end):
         return True
+    candidate = source_text[start:end]
+    if any(character.isspace() for character in excerpt):
+        exact_pattern = _excerpt_pattern(excerpt, ellipsis_wildcard=False)
+        if re.fullmatch(exact_pattern, candidate) is not None:
+            return True
+    if _ELLIPSIS_RE.search(excerpt) is None:
+        return False
     anchored_excerpt = _trim_boundary_ellipses(excerpt)
     if not anchored_excerpt or _literal_anchor_length(anchored_excerpt) < 4:
         return False
@@ -119,15 +139,21 @@ def find_excerpt_matches(
     ):
         return []
 
-    exact_pattern = _excerpt_pattern(excerpt, ellipsis_wildcard=False)
-    matches = list(
-        _iter_pattern_matches(
+    if any(character.isspace() for character in excerpt):
+        exact_matches = _iter_pattern_matches(
             source_text,
-            exact_pattern,
+            _excerpt_pattern(excerpt, ellipsis_wildcard=False),
             region_start=region_start,
             region_end=region_end,
         )
-    )[:_MAX_REPORTED_MATCHES]
+    else:
+        exact_matches = _iter_literal_matches(
+            source_text,
+            excerpt,
+            region_start=region_start,
+            region_end=region_end,
+        )
+    matches = list(islice(exact_matches, _MAX_REPORTED_MATCHES))
     if matches or _ELLIPSIS_RE.search(excerpt) is None:
         return matches
     anchored_excerpt = _trim_boundary_ellipses(excerpt)
@@ -135,13 +161,16 @@ def find_excerpt_matches(
         return []
     wildcard_pattern = _excerpt_pattern(anchored_excerpt, ellipsis_wildcard=True)
     return list(
-        _iter_pattern_matches(
-            source_text,
-            wildcard_pattern,
-            region_start=region_start,
-            region_end=region_end,
+        islice(
+            _iter_pattern_matches(
+                source_text,
+                wildcard_pattern,
+                region_start=region_start,
+                region_end=region_end,
+            ),
+            _MAX_REPORTED_MATCHES,
         )
-    )[:_MAX_REPORTED_MATCHES]
+    )
 
 
 def _walk_source_refs(value: Any, path: str = "$") -> Iterator[tuple[str, Any]]:

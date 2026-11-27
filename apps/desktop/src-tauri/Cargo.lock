@@ -433,6 +433,7 @@ dependencies = [
 name = "coc-room"
 version = "0.1.0"
 dependencies = [
+ "dirs",
  "hmac",
  "image",
  "keyring",

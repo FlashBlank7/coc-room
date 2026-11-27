@@ -1,0 +1,28 @@
+{
+  "base": "http://127.0.0.1:19803/",
+  "browser": "157.0.4341.46",
+  "sources": [
+    "观止-见世之蝶.cocmod",
+    "寒月-通往天国的终幕曲.cocmod"
+  ],
+  "reopened": "见世之蝶",
+  "library": [
+    {
+      "label": "已保存模组：通往天国的终幕曲",
+      "history": "历史版本、导出与删除"
+    },
+    {
+      "label": "已保存模组：见世之蝶",
+      "history": "历史版本、导出与删除"
+    }
+  ],
+  "reload": true,
+  "newTab": true,
+  "browserRestart": true,
+  "requests": {
+    "parse": 0,
+    "workspaceRead": 2,
+    "workspaceList": 1
+  },
+  "errors": []
+}

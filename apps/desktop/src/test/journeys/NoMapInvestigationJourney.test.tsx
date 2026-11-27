@@ -42,6 +42,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
         session={mockSession(world, miniHostSeat, sceneSubmit)}
       />,
     );
+    await waitFor(() => expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: miniInvestigation.publicOpening },
     });
@@ -153,7 +154,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     );
     const currentSituation = screen.getByLabelText("当前情境");
     const currentAction = screen.getByLabelText("当前行动");
-    const liveStory = screen.getByRole("heading", { name: "正在发生" }).closest("section") as HTMLElement;
+    const liveStory = screen.getByRole("heading", { name: "房间聊天" }).closest("section") as HTMLElement;
     expect(screen.getByRole("heading", { name: "需要你裁定的行动 · 1" })).toBeTruthy();
     expect(Boolean(currentSituation.compareDocumentPosition(currentAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(currentAction.compareDocumentPosition(liveStory) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
@@ -214,7 +215,9 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
         session={mockSession(world, miniHostSeat, clueSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "公开到调查案卷" }));
+    const publish = screen.getByRole<HTMLButtonElement>("button", {name: "公开到调查案卷"});
+    await waitFor(() => expect(publish.disabled).toBe(false));
+    fireEvent.click(publish);
 
     await waitFor(() => expect(clueSubmit).toHaveBeenCalledTimes(1));
     const clueProposal = proposalAt(clueSubmit, 0, "artifact.upserted");

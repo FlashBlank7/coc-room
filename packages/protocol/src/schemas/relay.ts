@@ -9,6 +9,8 @@ import {
 } from "./room-v2.js";
 import { syncChunkSchema } from "../sync.js";
 
+export { RELAY_INGRESS_REQUEST_PREFIX, type RelayIngress } from "../relay-ingress.js";
+
 const requestIdSchema = z.string().min(1).max(128).optional();
 const presenceStatusSchema = z.enum(["online", "away"]);
 export const MAX_RELAY_FRAME_BYTES = 64 * 1024;
@@ -347,6 +349,7 @@ export const relayServerEnvelopeSchema = z.union([
       self: publicPeerSchema,
       peers: z.array(publicPeerSchema).max(8),
       requestId: requestIdSchema,
+      ingress: z.enum(["china-gateway", "unmarked"]).optional(),
     })
     .strict(),
   z

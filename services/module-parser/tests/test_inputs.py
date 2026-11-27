@@ -7,10 +7,21 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 from docx import Document
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
 from PIL import Image, PngImagePlugin
 
 from coc_module_parser import inputs
 from coc_module_parser.inputs import InputError, docx_to_markdown, load_source_path
+
+
+def test_long_markdown_extension_for_a_file_or_its_preview_text(tmp_path: Path) -> None:
+    source = tmp_path / "intro.MARKDOWN"
+    source.write_text("# 调查开始", encoding="utf-8")
+    loaded = load_source_path(source)
+    preview = inputs.load_source_text(loaded.text, source.name)
+    assert loaded.text == preview.text == "# 调查开始"
+    assert loaded.input_media_type == preview.input_media_type == "text/markdown"
 
 
 def make_docx() -> bytes:
@@ -68,6 +79,18 @@ def test_docx_to_markdown_preserves_heading_paragraph_and_table() -> None:
     assert "调查员在雨夜抵达。" in markdown
     assert "| 姓名 | 身份 |" in markdown
     assert "| 林 | 站长 |" in markdown
+
+
+def test_docx_to_markdown_retains_hyperlink_text_between_ordinary_runs() -> None:
+    document = Document()
+    paragraph = document.add_paragraph("钥匙在")
+    paragraph._p.append(parse_xml(
+        f'<w:hyperlink {nsdecls("w")} w:anchor="platform"><w:r><w:t>二号站台</w:t></w:r></w:hyperlink>'
+    ))
+    paragraph.add_run("的长椅下。")
+    stream = BytesIO()
+    document.save(stream)
+    assert "钥匙在二号站台的长椅下。" in docx_to_markdown(stream.getvalue())
 
 
 def test_zip_allows_one_document_and_ignores_macos_metadata(tmp_path: Path) -> None:

@@ -8,6 +8,7 @@
     "dev:web": "vite --mode web --open",
     "tauri": "tauri",
     "build": "tsc -b && vite build",
+    "build:trial": "tsc -b && vite build --mode trial",
     "check": "tsc -b --pretty false",
     "test": "vitest run",
     "smoke:web": "vitest run src/components/runtime-shell.test.tsx --reporter=verbose",

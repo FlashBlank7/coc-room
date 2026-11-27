@@ -11,12 +11,17 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, readTextFile, writeFile } from "@tauri-apps/plugin-fs";
+import { useNativeModuleSourceDrop } from "../lib/use-native-module-source-drop";
 import { getRepository, type StoredModule, type StoredModuleDraft } from "../data/repository";
 import { describeParserFailure, describeParserProgress, getModuleParserProvenance, parseModule, renderPdfPages, selectModuleSource, type ParserError, type ParserProgress, type ParserResult, type PdfVisualPage } from "../lib/module-parser";
 import type { RoomSession } from "../network/RoomSession";
 import { RoomSessionV2 } from "../network/RoomSessionV2";
 import { useAppStore } from "../store/app-store";
-import { KeeperGuidePanelV2 } from "../components/modules/KeeperGuidePanelV2";
+import { KeeperPreparationReader } from "../components/modules/KeeperPreparationReader";
+import { WorkspaceModulePackages } from "../components/modules/WorkspaceModulePackages";
+import { prepareKeeperGuide } from "../ai/keeper-preparation";
+import { hasCompleteScenePublications } from "../lib/scene-publications";
+import { guideNotes } from "../ai/keeper-guide-context";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Textarea } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -38,6 +43,7 @@ import {
   readManagedAssetChunk,
 } from "../lib/asset-store";
 import { canExecuteLocalAi, getLocalAiRuntime } from "../lib/runtime-capabilities";
+import { isWebTrialSample, loadWebTrialSample, removeWebTrialSample, WEB_TRIAL_SAMPLE_MODULE_ID, WEB_TRIAL_SAMPLE_TITLE } from "../lib/web-trial-sample";
 import { SOURCE_ATTACHMENTS_NAMESPACE, moduleSourceImages } from "../lib/module-source-assets";
 import {
   buildPublishedModuleArtifactV2,
@@ -45,13 +51,24 @@ import {
   findPublishedModuleEntityV2,
 } from "../lib/module-room-publishing-v2";
 
+function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
+  return Boolean(dataTransfer && (
+    Array.from(dataTransfer.types ?? []).includes("Files")
+    || dataTransfer.files?.length
+    || Array.from(dataTransfer.items ?? []).some((item) => item.kind === "file")
+  ));
+}
+
 type ModuleRoomSession = RoomSession | RoomSessionV2;
 type PreparationStage = "source" | "parse" | "review" | "saved" | "room";
+type PreparationMode = "play-aid" | "keeper-reference";
 type WorkflowError = { step: Exclude<PreparationStage, "saved">; message: string };
-type ActiveParseTask = { id: number; controller: AbortController; stopped: boolean };
+type ActiveParseTask = { id: number; controller: AbortController; stopped: boolean; hasParsedResult?: boolean };
 type SwitchModuleOptions = { returnToRoom?: boolean };
 const ACTIVE_MODULE_DRAFT_ID = "active-module-editor";
+const LAST_OPENED_MODULE_SETTING = "modules.last-opened";
 type RetainedParserPreparation = {
+  preparationMode: PreparationMode;
   sourceName: string;
   sourceText: string;
   sourcePath?: string;
@@ -68,8 +85,9 @@ type RetainedParserPreparation = {
 let retainedParserPreparation: RetainedParserPreparation | undefined;
 
 export function ModulesView({ session }: { session?: ModuleRoomSession }) {
+  const isWebTrial = import.meta.env.MODE === "trial";
   const localAiRuntime = getLocalAiRuntime();
-  const localAiAvailable = canExecuteLocalAi(localAiRuntime);
+  const localAiAvailable = !isWebTrial && canExecuteLocalAi(localAiRuntime);
   const restoredPreparationRef = useRef(retainedParserPreparation);
   const restoredPreparation = restoredPreparationRef.current;
   const modules = useAppStore((state) => state.modules);
@@ -85,13 +103,20 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const setPendingRoomModule = useAppStore((state) => state.setPendingRoomModule);
   const setActiveView = useAppStore((state) => state.setActiveView);
   const [sourceName, setSourceName] = useState(() => restoredPreparation?.sourceName ?? "新模组.md");
+  const [preparationMode, setPreparationMode] = useState<PreparationMode>(() => restoredPreparation?.preparationMode ?? "play-aid");
   const [sourceText, setSourceText] = useState(() => restoredPreparation?.sourceText ?? "");
   const [sourcePath, setSourcePath] = useState<string | undefined>(() => restoredPreparation?.sourcePath);
   const [sourceFile, setSourceFile] = useState<File | undefined>(() => restoredPreparation?.sourceFile);
   const [sourcePending, setSourcePending] = useState(() => restoredPreparation?.sourcePending ?? false);
+  const [sourcePreparationOpen, setSourcePreparationOpen] = useState(false);
   const [pdfPageSelection, setPdfPageSelection] = useState(() => restoredPreparation?.pdfPageSelection ?? "1");
   const [pdfVisualPages, setPdfVisualPages] = useState<PdfVisualPage[]>(() => restoredPreparation?.pdfVisualPages ?? []);
   const [draft, setDraft] = useState("");
+  const draftValueRef = useRef(draft);
+  draftValueRef.current = draft;
+  const guideTaskRef = useRef<AbortController>();
+  const [guideBusy, setGuideBusy] = useState(false);
+  const [guideError, setGuideError] = useState<string>();
   const [draftSourceText, setDraftSourceText] = useState("");
   const [draftDirty, setDraftDirty] = useState(false);
   const [draftOrigin, setDraftOrigin] = useState<"parsed" | "mock" | "stored">("stored");
@@ -105,18 +130,27 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const [progress, setProgress] = useState<ParserProgress[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [sampleAction, setSampleAction] = useState<"load" | "remove">();
+  const sampleActionInFlight = useRef(false);
   const [parsing, setParsing] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [error, setError] = useState<string>();
   const [workflowError, setWorkflowError] = useState<WorkflowError | undefined>(() => restoredPreparation?.workflowError);
   const [parserNotice, setParserNotice] = useState<string>();
   const [parseStopping, setParseStopping] = useState(false);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceDragOver, setSourceDragOver] = useState(false);
+  const [sourceNotice, setSourceNotice] = useState<string>();
+  const sourceLoadingRef = useRef(false);
+  const sourceDropRef = useRef<HTMLDivElement>(null);
+  const sourceDragDepthRef = useRef(0);
   const browserSourceRef = useRef<HTMLInputElement>(null);
   const browserImportRef = useRef<HTMLInputElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const parseTaskIdRef = useRef(0);
   const activeParseTaskRef = useRef<ActiveParseTask>();
   const draftRecoveryGenerationRef = useRef(0);
+  const draftRecoveryWriteRef = useRef<Promise<void>>(Promise.resolve());
   const sessionV2 = session instanceof RoomSessionV2 ? session : undefined;
   const sessionV1 = session && !(session instanceof RoomSessionV2) ? session : undefined;
   const canManageRoomModule = currentRoom?.localRole === "host" && session?.isHost === true;
@@ -127,7 +161,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const hasSource = Boolean(sourceText.trim() || sourcePath || sourceFile);
   const alternateParserProvider = parserProvider === "codex" ? "deepseek" : "codex";
   const canSwitchParserProvider = alternateParserProvider === "codex" || !hasPdfSource;
-  const hasUnsavedWork = draftDirty || parsing || (sourcePending && hasSource);
+  const hasUnsavedWork = draftDirty || parsing || guideBusy || (sourcePending && hasSource);
   const unsavedWorkRef = useRef(hasUnsavedWork);
   const unsavedWorkMessageRef = useRef("");
   const parsedDraft = useMemo(() => {
@@ -136,6 +170,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const isMockDraft = draftOrigin === "mock" || Boolean(
     parsedDraft?.success && getModuleParserProvenance(parsedDraft.data)?.provider === "mock",
   );
+  const isTrialSampleDraft = isWebTrial && parsedDraft?.success && isWebTrialSample(parsedDraft.data);
   const pendingModulePackage = parsedDraft?.success
     && parsedDraft.data.moduleId === pendingRoomModule?.moduleId
     && parsedDraft.data.revision === pendingRoomModule.revision
@@ -207,12 +242,33 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     !draftDirty || window.confirm(`你还有尚未保存的模组修改。${nextAction}会丢失这些修改，确认继续吗？`)
   ), [draftDirty]);
 
+  const persistDraftRecovery = useCallback((value: StoredModuleDraft) => {
+    const generation = draftRecoveryGenerationRef.current;
+    const write = draftRecoveryWriteRef.current.then(async () => {
+      if (generation !== draftRecoveryGenerationRef.current) return;
+      const repository = await getRepository();
+      if (generation !== draftRecoveryGenerationRef.current) return;
+      await repository.saveModuleDraft(value);
+    });
+    // Keep later saves usable after a failed write, but let the caller report it.
+    draftRecoveryWriteRef.current = write.catch(() => undefined);
+    return write;
+  }, []);
+
   const invalidateDraftRecovery = useCallback(async () => {
-    draftRecoveryGenerationRef.current += 1;
-    const repository = await getRepository();
-    await repository.deleteModuleDraft(ACTIVE_MODULE_DRAFT_ID);
-    setRecoveryDraft(undefined);
-    setDraftRecoveryNotice(undefined);
+    const generation = ++draftRecoveryGenerationRef.current;
+    // A save already in progress must settle before deletion. Queued snapshots
+    // from the previous generation are skipped, so they cannot revive a draft.
+    const remove = draftRecoveryWriteRef.current.then(async () => {
+      const repository = await getRepository();
+      await repository.deleteModuleDraft(ACTIVE_MODULE_DRAFT_ID);
+    });
+    draftRecoveryWriteRef.current = remove.catch(() => undefined);
+    await remove;
+    if (generation === draftRecoveryGenerationRef.current) {
+      setRecoveryDraft(undefined);
+      setDraftRecoveryNotice(undefined);
+    }
   }, []);
 
   const refreshLibrary = useCallback(async () => {
@@ -240,7 +296,26 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     setWarnings(moduleSourceWarnings(stored.package));
     setError(undefined);
     setWorkflowError(undefined);
+    setGuideError(undefined);
   }, []);
+
+  useEffect(() => {
+    if (!selectedModuleId || !selectedRevision || draftDirty) return;
+    void getRepository().then((repository) => repository.setSetting(
+      LAST_OPENED_MODULE_SETTING,
+      JSON.stringify({ moduleId: selectedModuleId, revision: selectedRevision }),
+    )).catch(() => undefined);
+  }, [draftDirty, selectedModuleId, selectedRevision]);
+
+  const clearSelectedModule = () => {
+    setSelectedModuleId(undefined);
+    setSelectedRevision(undefined);
+    setDraft("");
+    setDraftSourceText("");
+    setDraftDirty(false);
+    setDraftOrigin("stored");
+    setWorkspaceMode("browse");
+  };
 
   const openModule = useCallback(async (modulePackage: ModulePackageV1) => {
     if (!confirmReplaceDraft("打开其他备团资料")) return;
@@ -283,10 +358,12 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       ? draftRecoveryNotice?.startsWith("草稿恢复点已保存")
         ? "这份草稿已在本机留下恢复点，但还没有进入正式模组库。现在离开后可回来恢复，确定暂时离开吗？"
         : "AI 整理结果或模组修改还没有正式保存，本机恢复点也可能尚未写完。现在离开可能丢失最近修改，确定继续吗？"
+      : guideBusy
+        ? "主持引导仍在整理中。现在离开会中断引导，已有资料保留，确定继续吗？"
       : parsing
         ? "模组仍在整理中。现在离开会中断本次整理，确定继续吗？"
         : "已经放入的模组原文还没有整理或保存。离开会丢失本次准备，确定继续吗？";
-  }, [draftDirty, draftRecoveryNotice, hasUnsavedWork, parsing]);
+  }, [draftDirty, draftRecoveryNotice, hasUnsavedWork, parsing, guideBusy]);
 
   useEffect(() => {
     const unsubscribe = useAppStore.subscribe((state, previous) => {
@@ -312,6 +389,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   }, []);
 
   useEffect(() => () => {
+    guideTaskRef.current?.abort();
     const task = activeParseTaskRef.current;
     if (!task) return;
     activeParseTaskRef.current = undefined;
@@ -323,17 +401,33 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   }, []);
 
   useEffect(() => {
-    if (!recoveryChecked || recoveryDraft || selectedModuleId || draft.trim() || modules.length === 0) return;
-    if (!pendingRoomModule) {
-      void openModule(modules[0]!);
-      return;
-    }
+    if (!recoveryChecked || recoveryDraft || selectedModuleId || draft.trim() || hasSource || sourcePreparationOpen || modules.length === 0) return;
+    let cancelled = false;
     void getRepository().then(async (repository) => {
-      const stored = await repository.getModule(pendingRoomModule.moduleId, pendingRoomModule.revision);
-      if (stored) showStoredModule(stored);
-      else await openModule(modules[0]!);
-    }).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
-  }, [draft, modules, openModule, pendingRoomModule, recoveryChecked, recoveryDraft, selectedModuleId, showStoredModule]);
+      let reference = pendingRoomModule;
+      if (!reference) {
+        try {
+          const remembered = JSON.parse(await repository.getSetting(LAST_OPENED_MODULE_SETTING) ?? "null");
+          if (remembered && typeof remembered.moduleId === "string") {
+            const latest = modules.find((item) => item.moduleId === remembered.moduleId);
+            if (latest) reference = { ...latest.metadata, moduleId: latest.moduleId,
+              revision: Number.isInteger(remembered.revision) && remembered.revision > 0 ? remembered.revision : latest.revision };
+          }
+        } catch { /* An old or invalid preference must not block the library. */ }
+      }
+      const stored = reference
+        ? await repository.getModule(reference.moduleId, reference.revision)
+          ?? await repository.getModule(reference.moduleId)
+        : undefined;
+      const fallback = modules[0]!;
+      const next = stored ?? await repository.getModule(fallback.moduleId, fallback.revision)
+        ?? { package: fallback, sourceText: "" };
+      if (!cancelled) showStoredModule(next);
+    }).catch((cause) => {
+      if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { cancelled = true; };
+  }, [draft, hasSource, modules, pendingRoomModule, recoveryChecked, recoveryDraft, selectedModuleId, showStoredModule, sourcePreparationOpen]);
 
   useEffect(() => {
     if (!recoveryChecked || !draftDirty || !parsedDraft?.success) return;
@@ -348,15 +442,14 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     const recoveryGeneration = draftRecoveryGenerationRef.current;
     const timer = globalThis.setTimeout(() => {
       if (recoveryGeneration !== draftRecoveryGenerationRef.current) return;
-      void getRepository()
-        .then((repository) => repository.saveModuleDraft({
+      void persistDraftRecovery({
           draftId: ACTIVE_MODULE_DRAFT_ID,
           package: modulePackage,
           sourceText: draftSourceText,
           sourceName,
           warnings,
           updatedAt: new Date().toISOString(),
-        }))
+        })
         .then(() => {
           if (recoveryGeneration === draftRecoveryGenerationRef.current) {
             setDraftRecoveryNotice("草稿恢复点已保存到本机");
@@ -369,7 +462,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         });
     }, 500);
     return () => globalThis.clearTimeout(timer);
-  }, [draftDirty, draftSourceText, isMockDraft, parsedDraft, recoveryChecked, recoveryDraft, sourceName, warnings]);
+  }, [draftDirty, draftSourceText, isMockDraft, parsedDraft, persistDraftRecovery, recoveryChecked, recoveryDraft, sourceName, warnings]);
 
   const restoreRecoveryDraft = () => {
     if (!recoveryDraft) return;
@@ -408,60 +501,91 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     return () => window.cancelAnimationFrame(frame);
   }, [pendingRoomModule, selectedModuleId, selectedRevision]);
 
+  // The picker and both browser/native drops share validation and only commit
+  // after reading succeeds, so a rejected file never destroys existing input.
+  const receiveSources = async (sources: readonly (File | string)[]) => {
+    setSourceDragOver(false);
+    sourceDragDepthRef.current = 0;
+    if (!sources.length) return;
+    if (busy || parsing || guideBusy || savingDraft || sourceLoadingRef.current) {
+      setWorkflowError({ step: "source", message: "正在处理模组，请等当前操作完成后再放入原文。" });
+      return;
+    }
+    if (sources.length !== 1) {
+      setWorkflowError({ step: "source", message: "一次只能放入一个模组原文文件，请重新选择或拖入单个文件。" });
+      return;
+    }
+    sourceLoadingRef.current = true;
+    setSourceLoading(true);
+    try {
+      const source = sources[0]!;
+      const name = typeof source === "string" ? source.split(/[\\/]/).at(-1) ?? "module" : source.name;
+      if (!/\.(txt|md|markdown|docx|pdf|zip)$/i.test(name)) {
+        throw new Error("仅支持 TXT、Markdown、DOCX、PDF 或安全 ZIP");
+      }
+      const info = typeof source === "string"
+        ? await invoke<{ path: string; size: number; text?: string }>("inspect_selected_module_source", { path: source })
+        : source;
+      const maximum = /\.pdf$/i.test(name) ? 200 * 1024 * 1024 : 100 * 1024 * 1024;
+      if (typeof source !== "string" && (info.size < 1 || info.size > maximum)) throw new Error(`文件为空或超过 ${maximum / 1024 / 1024} MiB 上限`);
+      if (!confirmReplaceDraft("放入新的原文")) return;
+      const text = /\.(txt|md|markdown)$/i.test(name)
+        ? "path" in info ? info.text ?? "" : await info.text()
+        : "";
+      setPdfVisualPages([]);
+      setSourceName(name);
+      setSourceText(text);
+      setSourceFile(!/\.(txt|md|markdown)$/i.test(name) && typeof source !== "string" ? source : undefined);
+      setSourcePath(!/\.(txt|md|markdown)$/i.test(name) && "path" in info ? info.path : undefined);
+      setSourcePending(true);
+      setSourceNotice(`已选择：${name}（只在本次整理中使用）`);
+      setWorkflowError(undefined);
+    } catch (cause) {
+      setWorkflowError({ step: "source", message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      sourceLoadingRef.current = false;
+      setSourceLoading(false);
+    }
+  };
+
   const chooseSource = async () => {
     if (!window.__TAURI_INTERNALS__) {
       browserSourceRef.current?.click();
       return;
     }
-    if (!confirmReplaceDraft("选择新的原文")) return;
     try {
       const path = await selectModuleSource();
-      if (path) {
-        setPdfVisualPages([]);
-        setSourceFile(undefined);
-        setSourceName(path.split(/[\\/]/).at(-1) ?? "module");
-        if (/\.(txt|md)$/i.test(path)) {
-          setSourceText(await readTextFile(path));
-          setSourcePath(undefined);
-        } else {
-          setSourceText("");
-          setSourcePath(path);
-        }
-        setSourcePending(true);
-      }
-      setWorkflowError(undefined);
+      if (path) await receiveSources([path]);
     } catch (cause) {
       setWorkflowError({ step: "source", message: cause instanceof Error ? cause.message : String(cause) });
     }
   };
 
-  const chooseBrowserSource = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const chooseBrowserSource = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) return;
-    if (!confirmReplaceDraft("选择新的原文")) return;
-    try {
-      if (!/\.(txt|md|markdown|docx|pdf|zip)$/i.test(file.name)) {
-        throw new Error("仅支持 TXT、Markdown、DOCX、PDF 或安全 ZIP");
-      }
-      const maximum = /\.pdf$/i.test(file.name) ? 200 * 1024 * 1024 : 100 * 1024 * 1024;
-      if (file.size < 1 || file.size > maximum) throw new Error(`文件为空或超过 ${maximum / 1024 / 1024} MiB 上限`);
-      setPdfVisualPages([]);
-      setSourceName(file.name);
-      if (/\.(txt|md|markdown)$/i.test(file.name)) {
-        setSourceText(await file.text());
-        setSourceFile(undefined);
-      } else {
-        setSourceText("");
-        setSourceFile(file);
-      }
-      setSourcePath(undefined);
-      setSourcePending(true);
-      setWorkflowError(undefined);
-    } catch (cause) {
-      setWorkflowError({ step: "source", message: cause instanceof Error ? cause.message : String(cause) });
-    }
+    void receiveSources(files);
   };
+
+  useNativeModuleSourceDrop(sourceDropRef, (paths) => void receiveSources(paths), setSourceDragOver, (message) => setWorkflowError({ step: "source", message }));
+
+  useEffect(() => {
+    // Dropping a file outside the input must not navigate away from the KP's work.
+    const preventFileNavigation = (event: DragEvent) => {
+      if (!hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      if (event.type === "drop") {
+        setSourceDragOver(false);
+        sourceDragDepthRef.current = 0;
+      }
+    };
+    window.addEventListener("dragover", preventFileNavigation);
+    window.addEventListener("drop", preventFileNavigation);
+    return () => {
+      window.removeEventListener("dragover", preventFileNavigation);
+      window.removeEventListener("drop", preventFileNavigation);
+    };
+  }, []);
 
   const inspectPdfPages = async () => {
     if (!localAiAvailable) {
@@ -482,6 +606,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
   const openParserSettings = () => {
     retainedParserPreparation = {
+      preparationMode,
       sourceName,
       sourceText,
       sourcePath,
@@ -514,7 +639,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   };
 
   const runParser = async (mock = false) => {
-    if (activeParseTaskRef.current) return;
+    if (activeParseTaskRef.current || guideTaskRef.current || sourceLoadingRef.current) return;
     if (!mock && !localAiAvailable) {
       return setWorkflowError({ step: "parse", message: "当前网页没有本地 AI 安全桥，不能执行真实模组整理。你仍可导入已整理的 .cocmod，或使用下面的模拟结果检查界面。" });
     }
@@ -531,7 +656,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       stopped: false,
     };
     activeParseTaskRef.current = task;
-    setBusy(true); setParsing(true); setParseStopping(false); setParserNotice(undefined); setWorkflowError(undefined); setProgress([]); setWarnings([]);
+    setBusy(true); setParsing(true); setParseStopping(false); setParserNotice(undefined); setWorkflowError(undefined); setProgress([]); setWarnings([]); setGuideError(undefined);
     try {
       const messages = await parseModule(
         {
@@ -597,22 +722,84 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       setSelectedModuleId(result.module.moduleId);
       setSelectedRevision(result.module.revision);
       setWorkspaceMode("browse");
+      task.hasParsedResult = true;
+      if (!mock && preparationMode === "keeper-reference" && (!moduleWithVisualSelection.keeperGuide?.preparation || moduleWithVisualSelection.keeperGuide.preparation.scenes.length < moduleWithVisualSelection.scenes.length || moduleWithVisualSelection.keeperGuide.preparation.cast.length < moduleWithVisualSelection.npcs.length || moduleWithVisualSelection.scenes.some((scene) => !hasCompleteScenePublications(moduleWithVisualSelection, scene.id, moduleWithVisualSelection.keeperGuide?.preparation?.scenes.find((entry) => entry.sceneId === scene.id)?.publicEntities)))) {
+        const normalizedText = result.normalizedText ?? sourceText;
+        // Keep the successful extraction recoverable before the second AI task starts.
+        await persistDraftRecovery({
+          draftId: ACTIVE_MODULE_DRAFT_ID, package: moduleWithVisualSelection,
+          sourceText: normalizedText, sourceName, warnings: result.warnings ?? [], updatedAt: new Date().toISOString(),
+        });
+        if (task.stopped || activeParseTaskRef.current !== task) return;
+        setGuideBusy(true);
+        try {
+          let expectedDraft = JSON.stringify(moduleWithVisualSelection, null, 2);
+          await prepareKeeperGuide({ modulePackage: moduleWithVisualSelection, sourceText: normalizedText, provider: parserProvider, model, signal: task.controller.signal,
+            onPartial: async (guide) => {
+              if (task.stopped || activeParseTaskRef.current !== task) throw new Error("主持引导已停止");
+              if (draftValueRef.current !== expectedDraft) throw new Error("资料在生成期间已改变，请基于当前内容继续整理；你的修改没有被覆盖。");
+              const prepared = { ...moduleWithVisualSelection, keeperGuide: guide };
+              expectedDraft = JSON.stringify(prepared, null, 2);
+              draftValueRef.current = expectedDraft;
+              setDraft(expectedDraft);
+              await persistDraftRecovery({ draftId: ACTIVE_MODULE_DRAFT_ID, package: prepared, sourceText: normalizedText, sourceName, warnings: result.warnings ?? [], updatedAt: new Date().toISOString() });
+            },
+          });
+        } catch (cause) {
+          if (activeParseTaskRef.current === task) setGuideError(task.stopped
+            ? "主持引导已停止；提取完成的资料与原文已保留，可以稍后补全。"
+            : `资料已保留，主持引导未完成：${cause instanceof Error ? cause.message : String(cause)}`);
+        } finally { if (activeParseTaskRef.current === task) setGuideBusy(false); }
+      }
     } catch (cause) {
       if (activeParseTaskRef.current !== task) return;
       if (task.stopped || task.controller.signal.aborted) {
         setProgress([]);
         setWorkflowError(undefined);
-        setParserNotice("已停止本次整理；没有生成或保存新草稿，已选择的原文仍保留在这里。");
+        setParserNotice(task.hasParsedResult
+          ? "已停止主持引导；提取完成的资料和原文仍保留在这里。"
+          : "已停止本次整理；没有生成或保存新草稿，已选择的原文仍保留在这里。");
       } else {
         setWorkflowError({ step: "parse", message: cause instanceof Error ? cause.message : String(cause) });
       }
     } finally {
       if (activeParseTaskRef.current === task) {
+        if (task.stopped && task.hasParsedResult) setParserNotice("已停止主持引导；提取完成的资料和原文仍保留在这里。");
         activeParseTaskRef.current = undefined;
         setBusy(false);
         setParsing(false);
         setParseStopping(false);
       }
+    }
+  };
+
+  const prepareCurrentModule = async () => {
+    if (!parsedDraft?.success || busy || guideTaskRef.current) return;
+    setPreparationMode("keeper-reference");
+    const originalDraft = draft;
+    const modulePackage = parsedDraft.data;
+    const controller = new AbortController();
+    guideTaskRef.current = controller;
+    setGuideBusy(true);
+    setGuideError(undefined);
+    try {
+      let expectedDraft = originalDraft;
+      await prepareKeeperGuide({ modulePackage, sourceText: draftSourceText, provider: parserProvider, model, signal: controller.signal,
+        onPartial: async (keeperGuide) => {
+          if (controller.signal.aborted) throw new Error("主持引导已停止");
+          if (draftValueRef.current !== expectedDraft) throw new Error("资料在生成期间已改变，请基于当前内容继续整理；你的修改没有被覆盖。");
+          const prepared = { ...modulePackage, keeperGuide };
+          expectedDraft = JSON.stringify(prepared, null, 2);
+          draftValueRef.current = expectedDraft;
+          setDraft(expectedDraft);
+          setDraftDirty(true);
+          if (!recoveryDraft) await persistDraftRecovery({ draftId: ACTIVE_MODULE_DRAFT_ID, package: prepared, sourceText: draftSourceText, sourceName, warnings, updatedAt: new Date().toISOString() });
+        },
+      });
+    } catch (cause) {
+      if (!controller.signal.aborted) setGuideError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (guideTaskRef.current === controller) { guideTaskRef.current = undefined; setGuideBusy(false); }
     }
   };
 
@@ -681,15 +868,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       if (selectedModuleId === moduleId) {
         const next = storedRemaining[0];
         if (next) showStoredModule(next);
-        else {
-          setSelectedModuleId(undefined);
-          setSelectedRevision(undefined);
-          setDraft("");
-          setDraftSourceText("");
-          setDraftDirty(false);
-          setDraftOrigin("stored");
-          setWorkspaceMode("browse");
-        }
+        else clearSelectedModule();
       }
       setError(undefined);
     } catch (cause) {
@@ -708,19 +887,38 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       if (selectedModuleId === modulePackage.moduleId && selectedRevision === modulePackage.revision) {
         const next = await repository.getModule(modulePackage.moduleId) ?? storedRemaining[0];
         if (next) showStoredModule(next);
-        else {
-          setSelectedModuleId(undefined);
-          setSelectedRevision(undefined);
-          setDraft("");
-          setDraftSourceText("");
-          setDraftDirty(false);
-          setDraftOrigin("stored");
-          setWorkspaceMode("browse");
-        }
+        else clearSelectedModule();
       }
       setError(undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const manageTrialSample = async (action: "load" | "remove") => {
+    if (hasUnsavedWork || sampleActionInFlight.current) return;
+    if (action === "remove" && (currentRoom || !window.confirm(`移除本机的《${WEB_TRIAL_SAMPLE_TITLE}》备团资料和两张预置卡？这也会移除你保存过的样例修改。`))) return;
+    sampleActionInFlight.current = true;
+    setSampleAction(action);
+    setError(undefined);
+    try {
+      const repository = await getRepository();
+      if (action === "load") {
+        const stored = await loadWebTrialSample(repository);
+        await refreshLibrary();
+        if (!unsavedWorkRef.current) showStoredModule(stored);
+      } else {
+        await removeWebTrialSample(repository);
+        const pending = useAppStore.getState().pendingRoomModule;
+        if (pending?.moduleId === WEB_TRIAL_SAMPLE_MODULE_ID) setPendingRoomModule(undefined);
+        await refreshLibrary();
+        if (isTrialSampleDraft && !unsavedWorkRef.current) clearSelectedModule();
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      sampleActionInFlight.current = false;
+      setSampleAction(undefined);
     }
   };
 
@@ -798,10 +996,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
 
-  const importBrowserPackage = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const importPackageFile = async (file: File) => {
     if (!confirmReplaceDraft("导入另一份备团资料")) return;
     const binaryPackage = /\.cocmod$/i.test(file.name);
     const maximumBytes = binaryPackage ? 512 * 1024 * 1024 : 16 * 1024 * 1024;
@@ -815,6 +1010,12 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
+  };
+
+  const importBrowserPackage = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) await importPackageFile(file);
   };
 
   const exportPackage = async (modulePackage: ModulePackageV1) => {
@@ -968,8 +1169,19 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         <header>
           <p className="text-xs uppercase tracking-[.3em] text-brass">开团前准备</p>
           <h1 className="mt-2 font-serif text-3xl text-ink">把模组变成随手可查的备团资料</h1>
-          <p className="mt-2 text-sm text-zinc-400">选中原文后，AI 会帮你整理场景、地点、人物和线索。你检查并保存，再把它用于本次跑团；完整模组始终只留在 KP 本机。</p>
+          {isWebTrial ? <p className="mt-2 text-sm text-zinc-400">载入试玩样例，或导入手头已整理的模组包。完整备团资料留在 KP 的浏览器里。</p> : modules.length > 0 ? <p className="mt-2 text-sm text-zinc-400">从“我的备团资料”继续查看已保存的模组，也可以整理新原文或导入其他模组包。完整模组始终只留在 KP 本机。</p> : <p className="mt-2 text-sm text-zinc-400">选中原文后，AI 会帮你整理场景、地点、人物和线索。你检查并保存，再把它用于本次跑团；完整模组始终只留在 KP 本机。</p>}
         </header>
+        {isWebTrial && <Panel aria-label="浏览器试玩样例" className="flex flex-wrap items-center justify-between gap-4 border-brass/40 bg-brass/5">
+          <div>
+            <h2 className="font-serif text-xl text-ink">{WEB_TRIAL_SAMPLE_TITLE}</h2>
+            <p className="mt-2 text-sm text-zinc-300">一幕调查、一条线索和两张预置角色卡。资料已事先编写，载入无需 AI 或密钥。</p>
+            {hasUnsavedWork && <p className="mt-2 text-xs text-amber-200">请先处理手头的备团草稿，再载入样例。</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={Boolean(sampleAction) || hasUnsavedWork} onClick={() => void manageTrialSample("load")}><BookOpen className="mr-2 h-4 w-4" />{sampleAction === "load" ? "正在载入…" : "载入试玩样例"}</Button>
+            {!currentRoom && <Button variant="ghost" disabled={Boolean(sampleAction) || hasUnsavedWork} onClick={() => void manageTrialSample("remove")}>{sampleAction === "remove" ? "正在移除…" : "移除本机样例"}</Button>}
+          </div>
+        </Panel>}
         {pendingRoomModule && (
           <section aria-label="新房间模组交接" className="rounded-xl border border-brass/50 bg-brass/5 p-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1023,26 +1235,160 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         <PreparationSteps stage={preparationStage} />
         <div className="grid gap-5 xl:grid-cols-[390px_minmax(0,1fr)]">
           <div className="grid content-start gap-5">
-            <Panel aria-label="模组解析步骤" className="grid gap-4">
+            <Panel role="region" aria-label="我的备团资料" className="grid gap-3">
+              <input
+                ref={browserImportRef}
+                type="file"
+                aria-label="导入模组包文件"
+                accept=".cocmod,.json,.cocmod.json,application/json,application/zip"
+                className="hidden"
+                onChange={(event) => void importBrowserPackage(event)}
+              />
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-semibold">我的备团资料</h2>
+                <Button variant="secondary" className="h-8 px-2 text-xs" onClick={() => void importPackage()}>
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />导入已整理的模组包
+                </Button>
+              </div>
+              {!isWebTrial && localAiRuntime === "web-bridge" && <WorkspaceModulePackages onImport={importPackageFile} disabled={busy || parsing || guideBusy || savingDraft || sourceLoading} />}
+              {modules.length > 0 && <p className="text-xs leading-5 text-zinc-400">已保存的资料可直接打开，无需再次整理或导入。</p>}
+              {modules.length === 0 && <p className="text-sm leading-6 text-zinc-500">{isWebTrial ? "载入的试玩样例和导入的模组包都会出现在这里。" : "这里还没有备团资料。请从下方选择原文，让 AI 先帮你整理；如果同伴发来了模组包，也可以直接导入。"}</p>}
+              {modules.map((modulePackage) => {
+                const history = moduleHistories[modulePackage.moduleId]
+                  ?? [{ package: modulePackage, sourceText: "" }];
+                const activeLatest = isActiveRoomModule(modulePackage);
+                return (
+                  <div
+                    key={modulePackage.moduleId}
+                    aria-label={`已保存模组：${modulePackage.metadata.title}`}
+                    aria-current={selectedModuleId === modulePackage.moduleId ? "true" : undefined}
+                    className={`rounded-lg border bg-zinc-900 p-3 ${selectedModuleId === modulePackage.moduleId ? "border-brass/60" : "border-zinc-800"}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-medium text-ink">{modulePackage.metadata.title}</div>
+                      <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                        {activeLatest && <span className="rounded bg-emerald-950 px-1.5 py-0.5 text-[10px] text-emerald-300">房间使用中</span>}
+                      </div>
+                    </div>
+                    <div className="mt-1 text-xs text-zinc-500">{modulePackage.scenes.length} 场景 · {modulePackage.locations.length} 地点 · {modulePackage.npcs.length} NPC</div>
+                    <ModuleLibraryEntityDirectory modulePackage={modulePackage} />
+                    <div className="mt-3 flex flex-wrap gap-1">
+                      <Button variant="secondary" className="h-8 px-2" onClick={() => void openModule(modulePackage)}>
+                        <BookOpen className="mr-1.5 h-3.5 w-3.5" />查看资料
+                      </Button>
+                      {!currentRoom && !hasUnsavedWork && <Button aria-label={`用这份模组开新团：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => startNewRoomWithModule(modulePackage)}><Play className="mr-1 h-3.5 w-3.5" />用它开新团</Button>}
+                      {canManageRoomModule && !activeLatest && (canManageV2RoomModule ? <>
+                        <Button aria-label={`用于本次跑团并回到现场：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage, { returnToRoom: true })}><Play className="mr-1 h-3.5 w-3.5" />用于本次跑团并回到现场</Button>
+                        <Button aria-label={`用于本次跑团，继续备团：${modulePackage.metadata.title}`} variant="ghost" className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage)}><Save className="mr-1 h-3.5 w-3.5" />用于本次跑团，继续备团</Button>
+                      </> : <Button aria-label={`用于本次跑团：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage)}><Play className="mr-1 h-3.5 w-3.5" />用于本次跑团</Button>)}
+                    </div>
+                    <details aria-label={`${modulePackage.metadata.title}历史与管理`} className="mt-3 border-t border-zinc-800 pt-2">
+                      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300">
+                        <History className="h-3.5 w-3.5" />历史版本、导出与删除
+                      </summary>
+                      <div className="mt-2 grid gap-1.5">
+                        {history.map((stored) => {
+                          const revision = stored.package.revision;
+                          const selected = selectedModuleId === modulePackage.moduleId && selectedRevision === revision;
+                          const active = isActiveRoomModule(stored.package);
+                          return (
+                            <div key={revision} className={`flex items-center gap-1 rounded border px-2 py-1.5 ${selected ? "border-brass/40 bg-brass/5" : "border-zinc-800 bg-zinc-950"}`}>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs text-zinc-300">第 {revision} 版{revision === modulePackage.revision ? " · 最新" : ""}{active ? " · 房间使用中" : ""}</div>
+                                <div className="truncate text-[10px] text-zinc-600">{new Date(stored.package.metadata.updatedAt).toLocaleString("zh-CN", { hour12: false })}</div>
+                              </div>
+                              <Button aria-label={`打开${stored.package.metadata.title} v${revision}`} title="打开这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void openModule(stored.package)}><BookOpen className="h-3.5 w-3.5" /></Button>
+                              {canManageRoomModule && !active && <Button aria-label={`切换房间模组版本：${stored.package.metadata.title} v${revision}`} title="用于本次跑团" variant="ghost" className="h-7 px-1.5" onClick={() => void switchModule(stored.package)}><Play className="h-3.5 w-3.5" /></Button>}
+                              <Button aria-label={`导出${stored.package.metadata.title} v${revision}`} title="导出这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void exportPackage(stored.package)}><Download className="h-3.5 w-3.5" /></Button>
+                              <Button aria-label={`删除${stored.package.metadata.title} v${revision}`} title="删除这一版" variant="ghost" className="h-7 px-1.5 text-red-400" onClick={() => void removeRevision(stored.package)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                            </div>
+                          );
+                        })}
+                        <Button aria-label={`删除整个模组：${modulePackage.metadata.title}`} variant="ghost" className="mt-1 justify-start text-xs text-red-400" onClick={() => void removeModule(modulePackage.moduleId)}><Trash2 className="mr-1.5 h-3.5 w-3.5" />删除这份模组及全部历史版本</Button>
+                      </div>
+                    </details>
+                  </div>
+                );
+              })}
+            </Panel>
+            {!isWebTrial && <details
+              open={modules.length === 0 || sourcePreparationOpen || hasSource || parsing || draftDirty}
+              onToggle={(event) => setSourcePreparationOpen(event.currentTarget.open)}
+              className="rounded-xl border border-zinc-800"
+            >
+              <summary className="cursor-pointer p-4 text-sm font-semibold text-zinc-300">整理新模组原文</summary>
+              <Panel aria-label="模组解析步骤" className="grid gap-4 border-0">
+              <fieldset aria-label="整理模式" disabled={busy || guideBusy} className="grid gap-2">
+                <legend className="mb-2 text-sm font-semibold">整理模式</legend>
+                <label className={`cursor-pointer rounded-lg border p-3 ${preparationMode === "play-aid" ? "border-brass bg-brass/5" : "border-zinc-800"}`}>
+                  <span className="flex items-center gap-2 text-sm font-medium"><input type="radio" name="preparation-mode" aria-label="跑团辅助" checked={preparationMode === "play-aid"} onChange={() => setPreparationMode("play-aid")} />跑团辅助</span>
+                  <p className="mt-1 text-xs leading-5 text-zinc-400">整理委托与调查目标、场景、人物、线索和地图资料，供熟悉模组的 KP 查阅和使用。</p>
+                </label>
+                <label className={`cursor-pointer rounded-lg border p-3 ${preparationMode === "keeper-reference" ? "border-brass bg-brass/5" : "border-zinc-800"}`}>
+                  <span className="flex items-center gap-2 text-sm font-medium"><input type="radio" name="preparation-mode" aria-label="主持参考" checked={preparationMode === "keeper-reference"} onChange={() => setPreparationMode("keeper-reference")} />主持参考</span>
+                  <p className="mt-1 text-xs leading-5 text-zinc-400">包含跑团辅助的全部资料，再补真相、开场、人物扮演和逐幕建议，帮助不熟悉模组的 KP 备团。</p>
+                </label>
+              </fieldset>
+              <div
+                ref={sourceDropRef}
+                role="region"
+                aria-label="模组原文拖入区"
+                aria-busy={sourceLoading}
+                className={`grid gap-4 rounded-lg border-2 border-dashed p-3 transition-colors ${sourceDragOver ? "border-brass bg-brass/10" : "border-zinc-700 bg-zinc-950/20"}`}
+                onDragEnter={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  event.preventDefault();
+                  sourceDragDepthRef.current += 1;
+                  setSourceDragOver(true);
+                }}
+                onDragOver={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = busy || parsing || guideBusy || savingDraft || sourceLoading ? "none" : "copy";
+                }}
+                onDragLeave={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  sourceDragDepthRef.current = Math.max(0, sourceDragDepthRef.current - 1);
+                  if (!sourceDragDepthRef.current) setSourceDragOver(false);
+                }}
+                onDrop={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const items = Array.from(event.dataTransfer.items ?? []);
+                  if (items.some((item) => item.webkitGetAsEntry?.()?.isDirectory)) {
+                    setSourceDragOver(false);
+                    sourceDragDepthRef.current = 0;
+                    setWorkflowError({ step: "source", message: "请放入单个文件，不能放入文件夹。ZIP 资料请先打包后放入。" });
+                    return;
+                  }
+                  void receiveSources(Array.from(event.dataTransfer.files));
+                }}
+              >
               <input
                 ref={browserSourceRef}
                 type="file"
                 aria-label="选择原始模组文本"
                 accept=".txt,.md,.markdown,.docx,.pdf,.zip,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,application/zip"
                 className="hidden"
+                disabled={busy || parsing || guideBusy || savingDraft || sourceLoading}
                 onChange={(event) => void chooseBrowserSource(event)}
               />
               <div>
-                <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-full bg-brass text-sm font-bold text-zinc-950">1</span><div><h2 className="font-semibold">放入模组原文</h2><p className="text-xs text-zinc-500">选择文件，或直接粘贴正文。</p></div></div>
+                <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-full bg-brass text-sm font-bold text-zinc-950">1</span><div><h2 className="font-semibold">放入模组原文</h2><p className="text-xs text-zinc-400">将一个文件拖到这里，或选择文件、粘贴正文。</p></div></div>
+                <p className="mt-2 text-xs leading-5 text-zinc-500">TXT、Markdown、DOCX、PDF、ZIP。{window.__TAURI_INTERNALS__ ? "" : "PDF 最大 200 MiB，其他文件最大 100 MiB。"}</p>
               </div>
-              <Button variant="secondary" onClick={() => void chooseSource()}>
+              {sourceDragOver && <p className="text-sm text-brass">{busy || parsing || guideBusy || savingDraft || sourceLoading ? "正在处理模组，请稍后再放入" : "松开即可放入模组原文"}</p>}
+              <Button variant="secondary" disabled={busy || parsing || guideBusy || savingDraft || sourceLoading} onClick={() => void chooseSource()}>
                 <Upload className="mr-2 h-4 w-4" />导入模组原文
               </Button>
               <Field label="或直接粘贴文字 / Markdown">
                 <Textarea
                   aria-label="粘贴原始模组文本"
                   value={sourceText}
+                  disabled={busy || parsing || guideBusy || savingDraft || sourceLoading}
                   onChange={(event) => {
+                    setSourceNotice(undefined);
                     setSourceText(event.target.value);
                     setSourcePath(undefined);
                     setSourceFile(undefined);
@@ -1054,12 +1400,15 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                   placeholder="把模组正文粘贴到这里……"
                 />
               </Field>
-              {sourcePath && <p className="break-all text-xs text-zinc-500">已选择：{sourceName}</p>}
-              {sourceFile && <p className="break-all text-xs text-zinc-500">已选择：{sourceFile.name}（只在本次整理中使用）</p>}
-              {sourceText.trim() && !sourcePath && !sourceFile && (
+              {!sourceNotice && sourcePath && <p className="break-all text-xs text-zinc-500">已选择：{sourceName}</p>}
+              {!sourceNotice && sourceFile && <p className="break-all text-xs text-zinc-500">已选择：{sourceFile.name}（只在本次整理中使用）</p>}
+              {sourceText.trim() && !sourcePath && !sourceFile && !sourceNotice && (
                 <p className="rounded-md border border-emerald-900/40 bg-emerald-950/15 px-3 py-2 text-xs text-emerald-200">已准备 {sourceText.trim().length.toLocaleString()} 个字符，可以开始解析。</p>
               )}
-              {workflowError?.step === "source" && <WorkflowErrorNotice message={workflowError.message} />}
+              {workflowError?.step === "source" && <WorkflowErrorNotice message={workflowError.message} step="source" />}
+              {sourceLoading && <p role="status" className="text-xs text-zinc-400">正在读取模组原文……</p>}
+              {!sourceLoading && sourceNotice && <p role="status" aria-label="原文已放入" className="break-all text-xs text-emerald-200">{sourceNotice}</p>}
+              </div>
 
               <div className="mt-1 grid gap-3 border-t border-zinc-800 pt-4">
                 <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-full bg-zinc-800 text-sm font-bold text-zinc-300">2</span><div><h2 className="font-semibold">让 AI 整理备团资料</h2><p className="text-xs text-zinc-500">结果只进入待检查草稿；原文较长时会分段调用，可以随时停止。</p></div></div>
@@ -1069,7 +1418,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 {localAiAvailable && <div role="note" aria-label="本次模组整理使用的 AI" className="rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs leading-5 text-zinc-400">
                   点击后将使用 <span className="font-medium text-zinc-200">{parserProvider === "codex" ? "本机登录的 Codex" : "本机保存凭据的 DeepSeek"}</span>。只有点击按钮才会开始远端模型调用；解析完成后仍需由 KP 检查并明确保存。
                 </div>}
-                <Button onClick={() => void runParser(false)} disabled={busy || !hasSource || !localAiAvailable}>
+                <Button onClick={() => void runParser(false)} disabled={busy || sourceLoading || !hasSource || !localAiAvailable}>
                   {parsing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
                   {parsing ? "正在整理，请稍候" : localAiAvailable ? "开始整理模组" : "当前页面不能运行真实整理"}
                 </Button>
@@ -1113,7 +1462,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 <summary className="cursor-pointer font-medium text-zinc-400 hover:text-zinc-200">高级设置与测试工具</summary>
                 <div className="mt-3 grid gap-3">
                   <Field label="来源名称"><Input value={sourceName} onChange={(event) => setSourceName(event.target.value)} /></Field>
-                  {hasPdfSource && <div className="grid gap-2 rounded-md border border-zinc-800 p-3"><Field label="视觉解析页（最多 4 页）"><Input aria-label="视觉检查页" value={pdfPageSelection} onChange={(event) => setPdfPageSelection(event.target.value)} placeholder="例如 1, 3, 8" /></Field><Button variant="secondary" disabled={busy || !localAiAvailable} onClick={() => void inspectPdfPages()}><Eye className="mr-2 h-4 w-4" />预览并选中</Button>{pdfVisualPages.length > 0 && <><div className="grid grid-cols-2 gap-2">{pdfVisualPages.map((page) => <figure key={page.pageNumber} className="rounded border border-zinc-800 bg-zinc-950 p-1"><img src={`data:${page.mediaType};base64,${page.dataBase64}`} alt={`PDF 第 ${page.pageNumber} 页`} className="aspect-[3/4] w-full object-contain" /><figcaption className="text-center text-[11px] text-zinc-400">第 {page.pageNumber} 页</figcaption></figure>)}</div><p className="text-xs text-amber-300">所选页会在下一次 Codex 解析中作为受限视觉输入；页面只写入临时目录，完成后即销毁。</p></>}</div>}
+                  {hasPdfSource && <div className="grid gap-2 rounded-md border border-zinc-800 p-3"><Field label="手选视觉页（最多 4 页）"><Input aria-label="视觉检查页" value={pdfPageSelection} onChange={(event) => setPdfPageSelection(event.target.value)} placeholder="例如 1, 3, 8" /></Field><Button variant="secondary" disabled={busy || !localAiAvailable} onClick={() => void inspectPdfPages()}><Eye className="mr-2 h-4 w-4" />预览并选中</Button>{pdfVisualPages.length > 0 && <><div className="grid grid-cols-2 gap-2">{pdfVisualPages.map((page) => <figure key={page.pageNumber} className="rounded border border-zinc-800 bg-zinc-950 p-1"><img src={`data:${page.mediaType};base64,${page.dataBase64}`} alt={`PDF 第 ${page.pageNumber} 页`} className="aspect-[3/4] w-full object-contain" /><figcaption className="text-center text-[11px] text-zinc-400">第 {page.pageNumber} 页</figcaption></figure>)}</div><p className="text-xs text-amber-300">所选页图将在下一次 Codex 解析中用于视觉识别。</p></>}</div>}
                   <div className="rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400">
                     当前解析服务：<span className="text-brass">{parserProvider === "codex" ? "Codex CLI" : "DeepSeek API"}</span>
                     <span className="mt-1 block text-zinc-600">
@@ -1123,90 +1472,22 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                           ? "网页只把任务交给同源本地安全桥，凭据不会进入页面、模组或日志。"
                           : "当前页面没有本地 AI 执行通道；真实整理按钮已停用。"}
                     </span>
-                    {parserProvider === "codex" && <span className="mt-1 block text-zinc-600">复用本机 Codex 登录；模型在 OpenAI 云端运行，并非离线推理。</span>}
-                    {hasPdfSource && <span className="mt-1 block text-amber-300">PDF 将受限提取文字；若未手选，自动视觉解析前 4 个低文本页。单次最多 4 页、长边 1600px。</span>}
+                    {parserProvider === "codex" && <span className="mt-1 block text-zinc-600">复用本机 Codex 登录。本机负责转交任务，整理所需的正文和页图会送到 OpenAI 云端。</span>}
+                    {hasPdfSource && <span className="mt-1 block text-amber-300">{localAiRuntime === "web-bridge"
+                      ? `PDF 会逐页提取文字；${pdfVisualPages.length > 0 ? "已手选页面，视觉识别只处理所选页。" : "未手选时，所有低文本页都会自动尝试视觉识别。"}网页解析 PDF 需要 Codex。`
+                      : localAiRuntime === "native"
+                        ? "PDF 会提取文字并补充视觉识别，自动识别范围以当前桌面版本为准；手选页用于 Codex 视觉解析。"
+                        : "当前页面不能解析 PDF，请使用 KP 开发页或桌面端。"}</span>}
                   </div>
-                  <Button variant="ghost" onClick={() => void runParser(true)} disabled={busy || !hasSource}><FlaskConical className="mr-2 h-4 w-4" />使用模拟结果测试流程</Button>
+                  <Button variant="ghost" onClick={() => void runParser(true)} disabled={busy || sourceLoading || !hasSource}><FlaskConical className="mr-2 h-4 w-4" />使用模拟结果测试流程</Button>
                 </div>
               </details>
-            </Panel>
-            <Panel className="grid gap-3">
-              <input
-                ref={browserImportRef}
-                type="file"
-                aria-label="导入模组包文件"
-                accept=".cocmod,.json,.cocmod.json,application/json,application/zip"
-                className="hidden"
-                onChange={(event) => void importBrowserPackage(event)}
-              />
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="font-semibold">我的备团资料</h2>
-                <Button variant="secondary" className="h-8 px-2 text-xs" onClick={() => void importPackage()}>
-                  <Upload className="mr-1.5 h-3.5 w-3.5" />导入已整理的模组包
-                </Button>
-              </div>
-              {modules.length === 0 && <p className="text-sm leading-6 text-zinc-500">这里还没有备团资料。请从上方选择原文，让 AI 先帮你整理；如果同伴发来了模组包，也可以直接导入。</p>}
-              {modules.map((modulePackage) => {
-                const history = moduleHistories[modulePackage.moduleId]
-                  ?? [{ package: modulePackage, sourceText: "" }];
-                const activeLatest = isActiveRoomModule(modulePackage);
-                return (
-                  <div
-                    key={modulePackage.moduleId}
-                    aria-label={`已保存模组：${modulePackage.metadata.title}`}
-                    aria-current={selectedModuleId === modulePackage.moduleId ? "true" : undefined}
-                    className={`rounded-lg border bg-zinc-900 p-3 ${selectedModuleId === modulePackage.moduleId ? "border-brass/60" : "border-zinc-800"}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-medium text-ink">{modulePackage.metadata.title}</div>
-                      <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                        {activeLatest && <span className="rounded bg-emerald-950 px-1.5 py-0.5 text-[10px] text-emerald-300">房间使用中</span>}
-                      </div>
-                    </div>
-                    <div className="mt-1 text-xs text-zinc-500">{modulePackage.scenes.length} 场景 · {modulePackage.locations.length} 地点 · {modulePackage.npcs.length} NPC</div>
-                    <ModuleLibraryEntityDirectory modulePackage={modulePackage} />
-                    <KeeperGuidePanelV2 modulePackage={modulePackage} onSaved={refreshLibrary} />
-                    <div className="mt-3 flex flex-wrap gap-1">
-                      <Button variant="secondary" className="h-8 px-2" onClick={() => void openModule(modulePackage)}>
-                        <BookOpen className="mr-1.5 h-3.5 w-3.5" />查看资料
-                      </Button>
-                      {!currentRoom && !hasUnsavedWork && <Button aria-label={`用这份模组开新团：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => startNewRoomWithModule(modulePackage)}><Play className="mr-1 h-3.5 w-3.5" />用它开新团</Button>}
-                      {canManageRoomModule && !activeLatest && (canManageV2RoomModule ? <>
-                        <Button aria-label={`用于本次跑团并回到现场：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage, { returnToRoom: true })}><Play className="mr-1 h-3.5 w-3.5" />用于本次跑团并回到现场</Button>
-                        <Button aria-label={`用于本次跑团，继续备团：${modulePackage.metadata.title}`} variant="ghost" className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage)}><Save className="mr-1 h-3.5 w-3.5" />用于本次跑团，继续备团</Button>
-                      </> : <Button aria-label={`用于本次跑团：${modulePackage.metadata.title}`} className="h-8 px-2 text-xs" onClick={() => void switchModule(modulePackage)}><Play className="mr-1 h-3.5 w-3.5" />用于本次跑团</Button>)}
-                    </div>
-                    <details aria-label={`${modulePackage.metadata.title}历史与管理`} className="mt-3 border-t border-zinc-800 pt-2">
-                      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300">
-                        <History className="h-3.5 w-3.5" />历史版本、导出与删除
-                      </summary>
-                      <div className="mt-2 grid gap-1.5">
-                        {history.map((stored) => {
-                          const revision = stored.package.revision;
-                          const selected = selectedModuleId === modulePackage.moduleId && selectedRevision === revision;
-                          const active = isActiveRoomModule(stored.package);
-                          return (
-                            <div key={revision} className={`flex items-center gap-1 rounded border px-2 py-1.5 ${selected ? "border-brass/40 bg-brass/5" : "border-zinc-800 bg-zinc-950"}`}>
-                              <div className="min-w-0 flex-1">
-                                <div className="text-xs text-zinc-300">第 {revision} 版{revision === modulePackage.revision ? " · 最新" : ""}{active ? " · 房间使用中" : ""}</div>
-                                <div className="truncate text-[10px] text-zinc-600">{new Date(stored.package.metadata.updatedAt).toLocaleString("zh-CN", { hour12: false })}</div>
-                              </div>
-                              <Button aria-label={`打开${stored.package.metadata.title} v${revision}`} title="打开这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void openModule(stored.package)}><BookOpen className="h-3.5 w-3.5" /></Button>
-                              {canManageRoomModule && !active && <Button aria-label={`切换房间模组版本：${stored.package.metadata.title} v${revision}`} title="用于本次跑团" variant="ghost" className="h-7 px-1.5" onClick={() => void switchModule(stored.package)}><Play className="h-3.5 w-3.5" /></Button>}
-                              <Button aria-label={`导出${stored.package.metadata.title} v${revision}`} title="导出这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void exportPackage(stored.package)}><Download className="h-3.5 w-3.5" /></Button>
-                              <Button aria-label={`删除${stored.package.metadata.title} v${revision}`} title="删除这一版" variant="ghost" className="h-7 px-1.5 text-red-400" onClick={() => void removeRevision(stored.package)}><Trash2 className="h-3.5 w-3.5" /></Button>
-                            </div>
-                          );
-                        })}
-                        <Button aria-label={`删除整个模组：${modulePackage.metadata.title}`} variant="ghost" className="mt-1 justify-start text-xs text-red-400" onClick={() => void removeModule(modulePackage.moduleId)}><Trash2 className="mr-1.5 h-3.5 w-3.5" />删除这份模组及全部历史版本</Button>
-                      </div>
-                    </details>
-                  </div>
-                );
-              })}
-            </Panel>
+              </Panel>
+            </details>}
+
           </div>
           <Panel ref={workspaceRef} tabIndex={-1} className="flex min-h-[700px] flex-col gap-4 xl:h-[calc(100vh-10rem)]">
+            {isTrialSampleDraft && <p className="rounded-lg border border-brass/30 bg-brass/5 px-3 py-2 text-sm text-zinc-300">预写样例。开团后，在「调查员座位」添加座位，再从本机角色库选择预置卡。</p>}
             {draftDirty && (
               <section
                 aria-label={isMockDraft ? "模拟解析草稿" : draftOrigin === "parsed" ? "未保存的解析草稿" : "未保存的模组修改"}
@@ -1217,14 +1498,14 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     <div className="flex items-center gap-2">
                       <span className="grid h-7 w-7 place-items-center rounded-full bg-amber-300 text-sm font-bold text-zinc-950">3</span>
                       <h2 className="font-semibold text-amber-100">
-                        {isMockDraft ? "模拟结果 · 未调用 Codex 或 DeepSeek" : draftOrigin === "parsed" ? "AI 已整理完成 · 等你确认" : "修改尚未保存"}
+                        {isMockDraft ? "模拟结果 · 未调用 Codex 或 DeepSeek" : guideBusy ? "资料提取完成 · 正在整理主持引导" : guideError ? "资料已保留 · 主持参考尚未完成" : parsedDraft?.success && parsedDraft.data.keeperGuide?.workflow?.stage === "needs-review" ? "主持参考已生成 · 有待核对项" : draftOrigin === "parsed" ? "AI 已整理完成 · 等你确认" : "修改尚未保存"}
                       </h2>
                     </div>
                     <p className="mt-2 text-sm text-zinc-300">
                       {isMockDraft
                         ? "这是离线模拟结果（未调用 Codex 或 DeepSeek）。可以直接保存使用，也可以返回左侧做真实整理。"
                         : draftOrigin === "parsed"
-                          ? "先看下方的“开团前检查”，确认开场、关键人物和线索没有明显遗漏；有问题就点“检查并修正”。"
+                          ? "先读下方的“第一次带这个模组”，理解故事和第一幕怎么开；再按“开团前检查”核对关键资料，有问题可直接修正。"
                           : "确认这次修改没有误删内容，再保存。旧内容会自动保留，可以随时找回。"}
                     </p>
                     {parsedDraft?.success && (
@@ -1234,7 +1515,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     )}
                     {!isMockDraft && draftRecoveryNotice && <p role="status" className="mt-2 text-xs text-emerald-300">{draftRecoveryNotice}</p>}
                   </div>
-                  <Button onClick={() => void saveDraft()} disabled={!parsedDraft?.success || savingDraft}>
+                  <Button onClick={() => void saveDraft()} disabled={!parsedDraft?.success || savingDraft || guideBusy}>
                     {savingDraft ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                     {savingDraft ? "正在保存" : draftOrigin === "parsed" ? "确认并保存备团资料" : "保存修改"}
                   </Button>
@@ -1350,6 +1631,41 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
             {draft && workspaceMode === "browse" && parsedDraft?.success && (
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                {parsedDraft.data.keeperGuide || preparationMode === "keeper-reference" || guideBusy ? <KeeperPreparationReader
+                  key={parsedDraft.data.moduleId}
+                  modulePackage={parsedDraft.data} sourceText={draftSourceText} busy={guideBusy} error={guideError}
+                  onGenerate={isWebTrial ? undefined : () => void prepareCurrentModule()}
+                  onStop={() => {
+                    if (guideTaskRef.current) {
+                      guideTaskRef.current.abort();
+                      setGuideError("主持引导已停止；已完成的参考仍保留，可稍后继续整理。");
+                    } else stopParser();
+                  }}
+                  onChangeNote={(original, next) => {
+                    const currentGuide = parsedDraft.data.keeperGuide;
+                    if (!currentGuide) return;
+                    const index = guideNotes(currentGuide).indexOf(original);
+                    const updated = JSON.parse(JSON.stringify(parsedDraft.data)) as ModulePackageV1;
+                    const target = guideNotes(updated.keeperGuide!)[index];
+                    if (!target) return;
+                    Object.assign(target, next);
+                    if (original === currentGuide.preparation?.truth) updated.keeperGuide!.truth = next.text;
+                    if (original === currentGuide.preparation?.hook) updated.keeperGuide!.hook = next.text;
+                    setDraft(JSON.stringify(updated, null, 2));
+                    setDraftDirty(true);
+                  }}
+                  onApplyOpening={(sceneId, text) => {
+                    setDraft(JSON.stringify({ ...parsedDraft.data, scenes: parsedDraft.data.scenes.map((scene) => scene.id === sceneId ? { ...scene, playerDescription: text } : scene) }, null, 2));
+                    setDraftDirty(true);
+                  }}
+                  onApplyClue={(clueId, text) => {
+                    setDraft(JSON.stringify({ ...parsedDraft.data, clues: parsedDraft.data.clues.map((clue) => clue.id === clueId ? { ...clue, revealText: text } : clue) }, null, 2));
+                    setDraftDirty(true);
+                  }}
+                /> : <section aria-label="补充主持参考" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 p-4">
+                  <p className="text-sm text-zinc-400">跑团资料已就绪。需要真相梳理和逐幕建议时，可直接在这些资料上补充。</p>
+                  <Button variant="secondary" disabled={busy || guideBusy || isMockDraft || !localAiAvailable} onClick={() => void prepareCurrentModule()}>补充主持参考</Button>
+                </section>}
                 <ModuleSourceAssetsPanel
                   modulePackage={parsedDraft.data}
                   sourceFile={sourceFile}
@@ -1467,22 +1783,24 @@ function PreparationSteps({ stage }: { stage: PreparationStage }) {
 
 function WorkflowErrorNotice({
   message,
+  step,
   onRetry,
   onOpenSettings,
   onSwitchProvider,
   switchProviderLabel,
 }: {
   message: string;
+  step?: WorkflowError["step"];
   onRetry?: () => void;
   onOpenSettings?: () => void;
   onSwitchProvider?: () => void;
   switchProviderLabel?: string;
 }) {
-  const readable = humanModuleWorkflowError(message);
+  const readable = step === "source" ? message : humanModuleWorkflowError(message);
   return (
     <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 p-3 text-sm text-red-300">
-      <p className="font-medium">这一步没有完成</p>
-      <p className="mt-1 text-xs leading-5">{readable}</p>
+      <p className="break-words font-medium">{step === "source" ? readable : "这一步没有完成"}</p>
+      {step !== "source" && <p className="mt-1 text-xs leading-5">{readable}</p>}
       {(onRetry || onOpenSettings || onSwitchProvider) && <div className="mt-3 flex flex-wrap gap-2">
         {onRetry && <Button className="h-8 text-xs" variant="secondary" onClick={onRetry}>重试整理</Button>}
         {onSwitchProvider && switchProviderLabel && <Button className="h-8 text-xs" variant="secondary" onClick={onSwitchProvider}>{switchProviderLabel}</Button>}

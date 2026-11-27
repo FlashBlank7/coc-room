@@ -7,6 +7,7 @@ import {
   type ParticipantV1,
   type AssetDescriptorV1,
   type RoomCommandV1,
+  type RelayIngress,
   type RoomEventV1,
   type RoomEventViewV2,
   type RoomWorldStateV2,
@@ -106,6 +107,7 @@ export function App() {
   const [viewsV2, setViewsV2] = useState<RoomEventViewV2[]>([]);
   const [worldV2, setWorldV2] = useState<RoomWorldStateV2>(() => createRoomWorldStateV2());
   const [seatsV2, setSeatsV2] = useState<SeatV2[]>([]);
+  const [relayIngress, setRelayIngress] = useState<RelayIngress>();
   const [authenticationV2, setAuthenticationV2] = useState<V2AuthenticationState>("waiting");
   const [isViewingLocalRecord, setIsViewingLocalRecord] = useState(false);
   const sessionRef = useRef<RoomSession>();
@@ -256,6 +258,7 @@ export function App() {
     setViewsV2([]);
     setWorldV2(createRoomWorldStateV2(roomId));
     setSeatsV2([]);
+    setRelayIngress(undefined);
   };
 
   const connect = async (room: RoomRecord, nickname: string) => {
@@ -369,6 +372,7 @@ export function App() {
         let latestSeats: SeatV2[] = [];
         let latestAuthentication: V2AuthenticationState = room.localRole === "host" ? "authenticated" : "waiting";
         let latestRelayConnected = false;
+        let latestRelayIngress: RelayIngress | undefined;
         const latestPaths: Record<string, ConnectionPath> = {};
         next.onViews = (views) => {
           latestViews = views;
@@ -399,11 +403,13 @@ export function App() {
           latestPaths[peerId] = path;
           if (active && sessionV2Ref.current === next) useAppStore.getState().setPath(peerId, path);
         };
-        next.onRelayStateChange = (connected) => {
+        next.onRelayStateChange = (connected, ingress) => {
           latestRelayConnected = connected;
+          latestRelayIngress = connected ? ingress : undefined;
           if (active && sessionV2Ref.current === next) {
             const state = useAppStore.getState();
             state.setRelayConnected(connected);
+            setRelayIngress(latestRelayIngress);
             if (connected) state.setConnectionError(undefined);
           }
         };
@@ -453,6 +459,7 @@ export function App() {
         useAppStore.getState().setRooms(refreshedRooms);
         enterRoom(room);
         useAppStore.getState().setRelayConnected(latestRelayConnected);
+        setRelayIngress(latestRelayIngress);
         for (const [peerId, path] of Object.entries(latestPaths)) useAppStore.getState().setPath(peerId, path);
         return;
       }
@@ -637,12 +644,16 @@ export function App() {
           {activeView === "lobby" && <LobbyView onConnect={connect} onOpenLocalRecord={openLocalRecord} />}
           {activeView === "room" && currentRoom && (currentRoom.protocolVersion ?? 1) === 2
             ? <RoomViewV2
+                requestCharacterDraft={requestCharacterDraft}
+                aiDraftStage={aiDraftStage}
                 room={currentRoom}
                 session={sessionV2}
                 views={viewsV2}
                 world={worldV2}
                 seats={seatsV2}
                 paths={paths}
+                relayConnected={relayConnected}
+                relayIngress={relayIngress}
                 authenticationState={authenticationV2}
                 readOnly={isViewingLocalRecord}
                 connectionError={connectionError}
@@ -654,6 +665,15 @@ export function App() {
                 onAudioVolumeChange={setAudioVolume}
                 onAudioMutedChange={setAudioMuted}
                 onLeave={leave}
+                hostCharacterRequests={hostCharacterRequests}
+                onApproveHostCharacterRequest={(jobId) => {
+                  aiCoordinatorRef.current?.approveRequest(jobId);
+                  setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
+                }}
+                onRejectHostCharacterRequest={(jobId) => {
+                  aiCoordinatorRef.current?.rejectRequest(jobId);
+                  setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
+                }}
               />
             : activeView === "room" && <RoomView session={session} readOnly={isViewingLocalRecord} onLeave={leave} />}
           {activeView === "characters" && <CharactersView
@@ -704,8 +724,8 @@ function AppStartupScreen({ hydration, onRetry }: { hydration: Exclude<AppHydrat
         <h1 className="mt-3 font-serif text-2xl">{failed ? "暂时打不开本机调查资料" : "正在打开你的调查资料"}</h1>
         <p className="mt-3 text-sm leading-6 text-zinc-400">
           {failed
-            ? "房间和设置还没有读取完成。你可以重新读取；在此之前不会连接房间或使用默认网络设置。"
-            : "正在读取本机保存的房间与设置。完成前不会连接网络，请稍候。"}
+            ? "本机保存的房间、模组库与设置暂时无法读取。请重试。"
+            : "正在读取本机保存的房间、模组库与设置。"}
         </p>
         {failed && (
           <>

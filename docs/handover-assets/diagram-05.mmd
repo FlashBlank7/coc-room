@@ -1,0 +1,32 @@
+flowchart TB
+  subgraph KP["KP 设备 / 房主权威"]
+    UI["React + Zustand 界面"]
+    S["会话与共享协议<br/>鉴权、排序、重放与投影"]
+    T["RoomTransport"]
+    DB["本地存储<br/>SQLite / IndexedDB 与资源库"]
+    N["原生执行边界<br/>Tauri Rust / 开发专用安全桥"]
+    PY["Python Sidecar<br/>LangGraph / 固定任务"]
+    IMG["独立图片执行器"]
+    UI --> S
+    S <--> DB
+    S <--> T
+    UI --> N
+    N --> PY
+    N --> IMG
+  end
+  subgraph PLAYER["玩家设备 / 仅授权视图"]
+    PT["RoomTransport"]
+    PS["RoomSessionV2 / 连续事件投影"]
+    PU["React 界面"]
+    PD["本地视图库与资源缓存"]
+    PT <--> PS
+    PS --> PU
+    PS <--> PD
+  end
+  R["Cloudflare Worker<br/>Durable Object<br/>在线状态、信令、临时中继"]
+  M["远端模型服务<br/>Codex / 明确选择的 DeepSeek"]
+  T <-->|"优先 WebRTC；条件允许时直连"| PT
+  T <-->|"信令 / 中继"| R
+  R <-->|"信令 / 中继"| PT
+  PY --> M
+  IMG --> M

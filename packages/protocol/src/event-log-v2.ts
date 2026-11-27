@@ -1,4 +1,5 @@
-import { rollDice, type RandomIntSource } from "./dice.js";
+import { validateTableCheckRoll } from "./table-checks.js";
+import { rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
 import {
   audienceV2Schema,
   isAudienceMemberV2,
@@ -101,7 +102,7 @@ export class HostEventSequencerV2 {
       eventId: command.commandId,
       sequence: this.nextSequence,
       sender,
-      occurredAt: command.sentAt,
+      occurredAt: this.clock().toISOString(),
       causedByCommandId: command.commandId,
       ...proposal,
     });
@@ -129,9 +130,11 @@ export class HostEventSequencerV2 {
     const proposal = command.type === "dice.roll"
       ? {
           type: "dice.result" as const,
-          audience: sender.role === "host" ? command.audience : { kind: "room" as const },
+          audience: (command.payload.checkRequestId ? this.state.checkRequests.get(command.payload.checkRequestId)?.audience : undefined)
+            ?? (sender.role === "host" ? command.audience : { kind: "room" as const }),
           payload: {
             reason: command.payload.reason,
+            ...(command.payload.tableCheckId ? { tableCheckId: command.payload.tableCheckId } : {}),
             ...(command.payload.checkRequestId === undefined
               ? {}
               : { checkRequestId: command.payload.checkRequestId }),
@@ -144,7 +147,7 @@ export class HostEventSequencerV2 {
             }),
           },
         }
-      : normalizeProposal(command.proposal as RoomEventProposalV2, sender, this.state);
+      : normalizeProposal(command.proposal as RoomEventProposalV2, sender, this.state, this.rng ?? secureRandomInt);
 
     const event = roomEventV2Schema.parse({
       protocolVersion: 2,
@@ -277,7 +280,22 @@ function normalizeProposal(
   proposal: RoomEventProposalV2,
   sender: SeatV2,
   state: RoomWorldStateV2,
+  rng?: RandomIntSource,
 ): RoomEventProposalV2 {
+  if (proposal.type === "dice.result") throw new Error("骰子结果必须由房主通过掷骰命令生成");
+  if (proposal.type === "table.action" && proposal.payload?.action?.kind === "checkTable.advance" && sender.role === "host") {
+    const { action } = proposal.payload;
+    const check = state.tableChecks.checks.get(action.id);
+    if (!check) throw new Error("检定不存在");
+    const lottery = check.participants.map((participant) => participant.seatId);
+    if (rng) {
+      for (let i = lottery.length - 1; i > 0; i--) {
+        const j = rng(i + 1);
+        [lottery[i], lottery[j]] = [lottery[j]!, lottery[i]!];
+      }
+    }
+    return { ...proposal, payload: { action: { ...action, lottery } } };
+  }
   if (sender.role === "host") return proposal;
   const defaultAudience: AudienceV2 = state.defaultVisibility === "public"
     ? { kind: "room" }
@@ -286,6 +304,9 @@ function normalizeProposal(
     case "chat.message":
     case "character.updated":
     case "check.requested":
+    case "table.seat.claimed":
+    case "table.seat.released":
+    case "table.seat.character.assigned":
       return { ...proposal, audience: { kind: "room" } };
     case "check.closed": {
       const request = state.checkRequests.get(proposal.payload.requestId);
@@ -348,10 +369,19 @@ function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
     throw new Error("A player cannot submit content they cannot see");
   }
   switch (event.type) {
+    case "table.action":
+      // The domain reducer checks the authenticated seat and phase before persistence.
+      return;
     case "chat.message":
     case "dice.result":
       return;
     case "check.requested":
+      return;
+    case "table.seat.claimed":
+    case "table.seat.released":
+    case "table.seat.character.assigned":
+      // The reducer checks vacancy, occupant identity and card ownership
+      // against the same authoritative state used to sequence the command.
       return;
     case "check.closed": {
       const request = state.checkRequests.get(event.payload.requestId);
@@ -513,6 +543,10 @@ function validateDiceAuthorization(
   sender: SeatV2,
   state: RoomWorldStateV2,
 ): void {
+  if (command.payload.tableCheckId) {
+    if (command.audience.kind !== "room" || command.payload.checkRequestId) throw new Error("桌上检定需要公开且独立的掷骰");
+    validateTableCheckRoll(state.tableChecks, command.payload.tableCheckId, sender.seatId, command.payload);
+  }
   const requestId = command.payload.checkRequestId;
   if (requestId === undefined) return;
   if (state.checkClosures.has(requestId)) throw new Error(`check ${requestId} was closed`);

@@ -162,7 +162,7 @@ describe("App startup hydration", () => {
 
     render(<App />);
 
-    expect(screen.getByRole("status").textContent).toContain("正在读取本机保存的房间与设置");
+    expect(screen.getByRole("status").textContent).toContain("正在读取本机保存的房间、模组库与设置");
     expect(screen.queryByRole("button", { name: /我是 KP，开一个新团/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /我是玩家，加入朋友/ })).toBeNull();
 

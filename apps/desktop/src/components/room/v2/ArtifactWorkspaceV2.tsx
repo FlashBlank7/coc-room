@@ -204,7 +204,7 @@ export function ArtifactWorkspaceV2({
     };
     try {
       if (!ours.title) throw new Error("资料标题不能为空");
-      if (!hasArtifactContent(ours.body, ours.attachments, editing.base.asset)) {
+      if (editing.base.kind !== "clue" && !hasArtifactContent(ours.body, ours.attachments, editing.base.asset)) {
         throw new Error("资料需要正文或至少一个附件");
       }
       await session.submitConfirmed({
@@ -266,7 +266,7 @@ export function ArtifactWorkspaceV2({
       const current = session.world.artifacts.get(merge.theirs.artifactId);
       if (!current) throw new Error("资料已经不存在");
       if (!merge.title.trim()) throw new Error("资料标题不能为空");
-      if (!hasArtifactContent(merge.body, merge.attachments, current.asset)) {
+      if (current.kind !== "clue" && !hasArtifactContent(merge.body, merge.attachments, current.asset)) {
         throw new Error("资料需要正文或至少一个附件");
       }
       await session.submitConfirmed({
@@ -332,7 +332,7 @@ export function ArtifactWorkspaceV2({
     if (!session || busy) return;
     const title = newTitle.trim();
     const body = newBody.trim();
-    if (!title || !hasArtifactContent(body, newAttachments)) {
+    if (!title || (newKind !== "clue" && !hasArtifactContent(body, newAttachments))) {
       return onError?.("新资料需要标题，以及正文或至少一个附件");
     }
     const audience = draftAudience(newSecret, session.localSeat);
@@ -465,7 +465,7 @@ export function ArtifactWorkspaceV2({
           onAdd={(kind) => void importAttachment("new", kind)}
           onRemove={(assetId) => setNewAttachments((current) => current.filter((asset) => asset.assetId !== assetId))}
         />
-        <Button disabled={!canSubmit || busy || !newTitle.trim() || !hasArtifactContent(newBody, newAttachments)} onClick={() => void createArtifact()}>
+        <Button disabled={!canSubmit || busy || !newTitle.trim() || (newKind !== "clue" && !hasArtifactContent(newBody, newAttachments))} onClick={() => void createArtifact()}>
           {createActionLabel(newKind, newSecret)}
         </Button>
         {listMode === "supporting-materials" && newKind === "clue" && <p className="text-xs leading-5 text-zinc-500 md:col-span-2">
@@ -536,7 +536,7 @@ export function ArtifactWorkspaceV2({
           onAdd={(kind) => void importAttachment("editing", kind)}
           onRemove={(assetId) => setEditing({ ...editing, attachments: editing.attachments.filter((asset) => asset.assetId !== assetId) })}
         />
-        <div className="flex gap-2"><Button disabled={busy || !editing.title.trim() || !hasArtifactContent(editing.body, editing.attachments, editing.base.asset)} onClick={() => void saveEdit()}>保存修改</Button><Button variant="secondary" onClick={closeEditor}>取消</Button></div>
+        <div className="flex gap-2"><Button disabled={busy || !editing.title.trim() || (editing.base.kind !== "clue" && !hasArtifactContent(editing.body, editing.attachments, editing.base.asset))} onClick={() => void saveEdit()}>保存修改</Button><Button variant="secondary" onClick={closeEditor}>取消</Button></div>
       </section>}
 
       {merge && <section aria-labelledby={mergeHeadingId} aria-describedby={mergeDescriptionId} onKeyDown={handleEditorKeyDown} className="grid gap-3 rounded-lg border border-amber-700/60 bg-amber-950/10 p-4">
@@ -556,7 +556,7 @@ export function ArtifactWorkspaceV2({
           onRemove={(assetId) => setMerge({ ...merge, attachments: merge.attachments.filter((asset) => asset.assetId !== assetId) })}
         />
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy || !merge.title.trim() || !hasArtifactContent(merge.body, merge.attachments, merge.theirs.asset)} onClick={() => void saveMerge()}>保存整理后的内容</Button>
+          <Button disabled={busy || !merge.title.trim() || (merge.theirs.kind !== "clue" && !hasArtifactContent(merge.body, merge.attachments, merge.theirs.asset))} onClick={() => void saveMerge()}>保存整理后的内容</Button>
           <Button variant="secondary" onClick={() => setMerge({ ...merge, title: merge.ours.title, description: merge.ours.description, body: merge.ours.body, attachments: [...merge.ours.attachments] })}>先用我的草稿</Button>
           <Button variant="secondary" onClick={() => setMerge({ ...merge, title: merge.theirs.title, description: merge.theirs.description, body: merge.theirs.body, attachments: [...merge.theirs.attachments] })}>先用对方刚保存的内容</Button>
           <Button variant="ghost" onClick={closeEditor}>取消</Button>

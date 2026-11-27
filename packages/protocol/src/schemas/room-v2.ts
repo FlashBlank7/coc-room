@@ -1,7 +1,11 @@
 import { z } from "zod";
+import { activityActionSchema } from "../table-activities.js";
+import { checkTableActionSchema } from "../table-checks.js";
+import { storyActionSchema } from "../table-story.js";
 
 import { diceRollResultSchema } from "../dice.js";
 import { coc7CharacterSchema } from "./character.js";
+import { characterBriefingSchema } from "./character-briefing.js";
 import {
   entityIdSchema,
   extensionsSchema,
@@ -148,7 +152,7 @@ export const roomArtifactV2Schema = z
         message: "artifact asset IDs must be unique",
       });
     }
-    if (!artifact.body && descriptors.length === 0 && ["clue", "handout", "note", "image", "file"].includes(artifact.kind)) {
+    if (!artifact.body && descriptors.length === 0 && ["handout", "note", "image", "file"].includes(artifact.kind)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["body"],
@@ -465,6 +469,7 @@ export const diceResultEventV2Schema = roomEventV2BaseSchema
       result: diceRollResultSchema,
       reason: z.string().max(500),
       checkRequestId: entityIdSchema.optional(),
+      tableCheckId: entityIdSchema.optional(),
     }).strict(),
   })
   .strict();
@@ -475,6 +480,33 @@ export const characterUpdatedEventV2Schema = roomEventV2BaseSchema
     payload: z.object({ character: coc7CharacterSchema }).strict(),
   })
   .strict();
+
+/** Table positions are separate from authenticated participant identities. */
+export const tableSeatV2Schema = z.object({
+  tableSeatId: entityIdSchema,
+  name: z.string().trim().min(1).max(80),
+  keeperSeatId: entityIdSchema,
+  occupantSeatId: entityIdSchema.optional(),
+  characterId: entityIdSchema.optional(),
+}).strict();
+export type TableSeatV2 = z.infer<typeof tableSeatV2Schema>;
+
+export const tableSeatUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.updated"),
+  payload: z.object({ tableSeatId: entityIdSchema, name: z.string().trim().min(1).max(80) }).strict(),
+}).strict();
+export const tableSeatClaimedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.claimed"),
+  payload: z.object({ tableSeatId: entityIdSchema }).strict(),
+}).strict();
+export const tableSeatReleasedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.released"),
+  payload: z.object({ tableSeatId: entityIdSchema }).strict(),
+}).strict();
+export const tableSeatCharacterAssignedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.character.assigned"),
+  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable() }).strict(),
+}).strict();
 
 export const checkRequestedEventV2Schema = roomEventV2BaseSchema
   .extend({
@@ -488,6 +520,7 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
        * the Keeper ultimately authorizes. */
       skillName: z.string().min(1).max(160),
       proposedTarget: z.number().int().min(1).max(100).optional(),
+      suggestedDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       goal: z.string().min(1).max(1_000).optional(),
       approach: z.string().min(1).max(1_000).optional(),
       suggestedSkillName: z.string().min(1).max(160).optional(),
@@ -589,6 +622,7 @@ export const roomSettingsUpdatedEventV2Schema = roomEventV2BaseSchema
     type: z.literal("room.settings.updated"),
     payload: z.object({
       defaultVisibility: z.enum(["public", "secret"]),
+      characterBriefing: characterBriefingSchema.optional(),
     }).strict(),
   })
   .strict();
@@ -779,11 +813,21 @@ export const audioStoppedEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+export const tableActionEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.action"),
+  payload: z.object({ action: z.union([activityActionSchema, checkTableActionSchema, storyActionSchema]) }).strict(),
+}).strict();
+
 export const roomEventV2Schema = z.discriminatedUnion("type", [
+  tableActionEventV2Schema,
   chatMessageEventV2Schema,
   systemNoticeEventV2Schema,
   diceResultEventV2Schema,
   characterUpdatedEventV2Schema,
+  tableSeatUpdatedEventV2Schema,
+  tableSeatClaimedEventV2Schema,
+  tableSeatReleasedEventV2Schema,
+  tableSeatCharacterAssignedEventV2Schema,
   checkRequestedEventV2Schema,
   checkAuthorizedEventV2Schema,
   checkClosedEventV2Schema,
@@ -811,10 +855,15 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
 ]);
 
 export const roomEventTypeV2Schema = z.enum([
+  "table.action",
   "chat.message",
   "system.notice",
   "dice.result",
   "character.updated",
+  "table.seat.updated",
+  "table.seat.claimed",
+  "table.seat.released",
+  "table.seat.character.assigned",
   "check.requested",
   "check.authorized",
   "check.closed",
@@ -879,6 +928,7 @@ export const rollDiceCommandV2Schema = z
       target: z.number().int().min(1).max(100).optional(),
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       checkRequestId: entityIdSchema.optional(),
+      tableCheckId: entityIdSchema.optional(),
     }).strict().superRefine((payload, context) => {
       if (payload.bonusDice > 0 && payload.penaltyDice > 0) {
         context.addIssue({

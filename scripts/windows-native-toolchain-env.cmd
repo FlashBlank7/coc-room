@@ -1,0 +1,10 @@
+@echo off
+if not defined COC_ROOM_NATIVE_TOOLING set "COC_ROOM_NATIVE_TOOLING=F:\code\.coc-room-tooling"
+set "PATH=%COC_ROOM_NATIVE_TOOLING%\clang+llvm-23.1.0-x86_64-pc-windows-msvc\bin;%PATH%"
+set "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link"
+set "LIB=%COC_ROOM_NATIVE_TOOLING%\xwin-cache\windows-msvc-sysroot\windows-msvc-sysroot\lib\x86_64-unknown-windows-msvc"
+set "INCLUDE=%COC_ROOM_NATIVE_TOOLING%\xwin-cache\windows-msvc-sysroot\windows-msvc-sysroot\include;%COC_ROOM_NATIVE_TOOLING%\xwin-cache\windows-msvc-sysroot\windows-msvc-sysroot\include\c++\msstl"
+set "CC=clang-cl"
+set "CXX=clang-cl"
+set "AR=llvm-lib"
+set "RC=%COC_ROOM_NATIVE_TOOLING%\llvm-rc-utf8.cmd"

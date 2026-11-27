@@ -6,6 +6,7 @@ import type { RoomRecord } from "../data/repository";
 export type AppView = "lobby" | "room" | "characters" | "modules" | "settings";
 export type ConnectionPhase = "idle" | "connecting" | "live";
 export type ModuleParserProvider = "codex" | "deepseek";
+export const isBrowserTrial = import.meta.env.MODE === "trial";
 export interface PendingRoomModule {
   moduleId: string;
   revision: number;
@@ -21,6 +22,7 @@ interface AppState {
   rooms: RoomRecord[];
   modules: ModulePackageV1[];
   pendingRoomModule?: PendingRoomModule;
+  characterTableTarget?: { roomId: string; tableSeatId: string };
   currentRoom?: RoomRecord;
   events: RoomEventV1[];
   participants: ParticipantV1[];
@@ -29,6 +31,7 @@ interface AppState {
   connectionPhase: ConnectionPhase;
   connectionError?: string;
   setActiveView(view: AppView): void;
+  openTableCharacter(roomId: string, tableSeatId: string): void;
   setRelayUrl(value: string): void;
   setParserProvider(value: ModuleParserProvider): void;
   setCodexModel(value: string): void;
@@ -48,7 +51,9 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   activeView: "lobby",
-  relayUrl: import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787",
+  relayUrl: isBrowserTrial
+    ? window.location.origin
+    : import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787",
   parserProvider: "codex",
   codexModel: "",
   deepseekModel: "deepseek-v4-flash",
@@ -60,9 +65,10 @@ export const useAppStore = create<AppState>((set) => ({
   paths: {},
   relayConnected: false,
   connectionPhase: "idle",
-  setActiveView: (activeView) => set({ activeView }),
-  setRelayUrl: (relayUrl) => set({ relayUrl }),
-  setParserProvider: (parserProvider) => set({ parserProvider }),
+  setActiveView: (activeView) => set({ activeView, ...(activeView === "characters" ? { characterTableTarget: undefined } : {}) }),
+  openTableCharacter: (roomId, tableSeatId) => set({ activeView: "characters", characterTableTarget: { roomId, tableSeatId } }),
+  setRelayUrl: (relayUrl) => { if (!isBrowserTrial) set({ relayUrl }); },
+  setParserProvider: (parserProvider) => { if (!isBrowserTrial) set({ parserProvider }); },
   setCodexModel: (codexModel) => set({ codexModel }),
   setDeepseekModel: (deepseekModel) => set({ deepseekModel }),
   setRooms: (rooms) => set({ rooms }),

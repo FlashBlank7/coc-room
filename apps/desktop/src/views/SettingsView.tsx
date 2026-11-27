@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Bot, KeyRound, RadioTower, RefreshCw, Save, Trash2 } from "lucide-react";
 import { deleteDeepseekKey, getCodexStatus, hasDeepseekKey, saveDeepseekKey } from "../lib/module-parser";
 import { clearWebDevelopmentData, getRepository } from "../data/repository";
-import { useAppStore, type ModuleParserProvider } from "../store/app-store";
+import { isBrowserTrial, useAppStore, type ModuleParserProvider } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -212,9 +212,12 @@ export function SettingsView() {
         <header className="mb-6">
           <p className="text-xs uppercase tracking-[.3em] text-brass">偏好与故障排查</p>
           <h1 className="mt-2 font-serif text-3xl">设置</h1>
-          <p className="mt-2 text-sm leading-6 text-zinc-400">通常不需要来这里。更换 AI 文字服务或联机遇到问题时再调整。</p>
+          <p className="mt-2 text-sm leading-6 text-zinc-400">{isBrowserTrial ? "试玩使用当前站点的联机服务，可以在这里检查连接。" : "通常不需要来这里。更换 AI 文字服务或联机遇到问题时再调整。"}</p>
         </header>
         <Panel className="grid gap-5">
+          {isBrowserTrial ? (
+            <p className="text-sm leading-6 text-zinc-400">试玩内置已准备好的模组与角色卡，实时 AI 暂未开放。</p>
+          ) : <div className="grid gap-5">
           {!localAiAvailable && (
             <div role="status" aria-label="本地 AI 在当前网页不可用" className="rounded-lg border border-sky-900/70 bg-sky-950/20 p-4 text-sm leading-6 text-sky-100">
               <p className="font-medium">当前页面可以联机和调试界面，但不能直接运行本机 AI。</p>
@@ -306,6 +309,7 @@ export function SettingsView() {
               </Field>
             </div>
           </details>
+          </div>}
           <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">联机遇到问题？运行连接检查</summary>
             <div className="mt-4">

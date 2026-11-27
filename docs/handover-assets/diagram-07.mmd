@@ -1,0 +1,23 @@
+stateDiagram-v2
+  [*] --> Inspect
+  state "校验输入与已有内容哈希" as Inspect
+  state "extract：抽取事实台账" as Extract
+  state "plan：规划场景与事实覆盖" as Plan
+  state "draft：分批生成并合并" as Draft
+  state "complete：满足当前完成条件" as Complete
+  state "needs-review：需要人工核对" as NeedsReview
+  state "调用暂停或失败；保留已保存检查点" as Paused
+  Inspect --> Extract: 新任务或不能直接恢复
+  Inspect --> Plan: 可恢复且已有事实
+  Inspect --> Draft: 可恢复且已有事实与计划
+  Extract --> Plan: Schema 与引用检查通过
+  Plan --> Draft: 场景和事实引用检查通过
+  Draft --> Draft: 下一批；合并后回调保存
+  Draft --> NeedsReview: 存在不确定事实、缺原文或多来源
+  Draft --> Complete: 未触发上述待核对条件
+  Extract --> Paused: 取消或错误
+  Plan --> Paused: 取消或错误
+  Draft --> Paused: 取消或错误
+  Paused --> Inspect: 用户再次发起
+  NeedsReview --> Inspect: 用户再次整理或修改后重试
+  Complete --> [*]

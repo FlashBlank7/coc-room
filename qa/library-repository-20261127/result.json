@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "origin": "http://127.0.0.1:19803",
+  "browser": "157.0.4341.46",
+  "syntheticProfile": true,
+  "multiTabDistinctWritesRetained": [
+    "repo-concurrent-one",
+    "repo-concurrent-two"
+  ],
+  "sameRevisionWrites": [
+    "fulfilled",
+    "rejected"
+  ],
+  "latestRevision": 2,
+  "missingIndexedDbRejected": true,
+  "restoredIndexedDbRetryRecovered": true,
+  "failedStartup": "COC ROOM\n\n暂时打不开本机调查资料\n\n本机保存的房间、模组库与设置暂时无法读取。请重试。\n\n重新读取重新加载应用\n查看技术信息\n\n浏览器的 IndexedDB 不可用，无法持久保存本地资料。请允许此网站存储数据后重试。\n\n网页开发模式\n\n热更新已启用。网页数据保存在 IndexedDB；Codex、DeepSeek、DOCX 与 PDF 可经同源本地安全桥运行，无需重编译桌面端。"
+}
