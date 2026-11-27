@@ -13,7 +13,7 @@ import {
   miniPlayerSeat,
   miniRoomRecord,
 } from "../test/scenarios/mini-investigation";
-import { buildSoloKeeperTurnRequest, planSoloKeeperActions, soloKeeperAllowedChecks, soloKeeperSkillTarget, SoloKeeperEngine } from "./solo-keeper-engine";
+import { buildSoloKeeperTurnRequest, planSoloKeeperActions, soloKeeperAllowedChecks, soloKeeperSkillTarget, validateSoloKeeperOpening, SoloKeeperEngine } from "./solo-keeper-engine";
 import type { SoloKeeperTurnOutput } from "./solo-keeper-contract";
 
 vi.mock("./solo-keeper-provider", () => ({ draftSoloKeeperTurn: vi.fn() }));
@@ -37,7 +37,7 @@ async function fixture() {
   const host = new RoomSessionV2({ room: miniRoomRecord("host"), repository, displayName: "AI KP", transport: { start: async () => undefined, stop: () => undefined, sendToHost: () => false, sendToPeer: () => false } });
   await host.start();
   cleanups.push(() => host.stop());
-  const options = { host, repository, module: miniModule, provider: "codex" as const, model: "" };
+  const options = { host, repository, module: { ...miniModule, scenes: [], locations: [] }, provider: "codex" as const, model: "" };
   return { host, repository, options };
 }
 async function waitCompleted(engine: SoloKeeperEngine, count = 1) {
@@ -100,7 +100,7 @@ describe("solo keeper operations", () => {
     const world = { ...worldWithCharacter(), lastSequence: 3 };
     const request = buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "turn", { id: publicEvent.eventId, kind: "event", eventId: publicEvent.eventId }, world, [privateEvent, publicEvent]);
     expect(request.context.module).toEqual(miniModule);
-    expect(request.context.world.investigators).toMatchObject([miniInvestigator]);
+    expect(request.context.world.investigators).toMatchObject([{ id: miniInvestigator.id, name: miniInvestigator.name, characteristics: miniInvestigator.characteristics, derived: miniInvestigator.derived }]);
     expect(request.context.recentPublicEvents).toEqual([publicEvent]);
     expect(JSON.stringify(request.context)).toContain(miniInvestigation.secrets.sceneSynopsis);
     expect(JSON.stringify(request.context)).not.toContain("别处的私聊");
@@ -150,6 +150,23 @@ describe("solo keeper operations", () => {
     expect(withText.context.originalSourceText).toBe("已保存的同版本原文。");
     expect(withText.context.sourceCoverage).toBe("full-original");
   });
+  it("keeps conflicting previous-campaign hooks out of the selected scenario context and rejects a mismatched active module before provider work", () => {
+    const character = { ...miniInvestigator, notes: "previous room: TIDE_HALL_SECRET", background: { ...miniInvestigator.background, personalDescription: "负责修理港口的潮汐仪和雾钟。今早来过潮汐馆。" }, extensions: { oldAdventure: "TIDE_HALL_EXTENSION" } };
+    const world = { ...worldWithCharacter(), latestCharacters: new Map([[character.id, character]]), activeModule: { moduleId: miniModule.moduleId, revision: miniModule.revision, title: miniModule.metadata.title } };
+    const historicalCharacter = { ...event(2, ""), type: "character.updated", payload: { character } } as RoomEventV2;
+    const request = buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "turn", { id: "start", kind: "start" }, world, [historicalCharacter]);
+    const context = JSON.stringify(request.context);
+    for (const oldHook of ["潮汐馆", "潮汐仪", "TIDE_HALL_SECRET", "TIDE_HALL_EXTENSION"]) expect(context).not.toContain(oldHook);
+    expect(request.context.module.moduleId).toBe(miniModule.moduleId);
+    expect(request.context.world.investigators[0]).toMatchObject({ name: character.name, occupation: character.occupation, derived: character.derived, allowedChecks: expect.arrayContaining([{ skill: "SAN", target: character.derived.sanity }]) });
+    expect(() => buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "turn", { id: "start", kind: "start" }, { ...world, activeModule: { moduleId: "wrong", revision: 1, title: "Wrong" } }, [])).toThrow("准确模组版本");
+  });
+  it("anchors an opening to the selected module's real scene and gracefully handles packages without scenes", () => {
+    expect(() => validateSoloKeeperOpening(output("你来到另一个冒险的潮汐馆。"), miniModule, { id: "start", kind: "start" })).toThrow("开场必须");
+    expect(() => validateSoloKeeperOpening({ narration: "", operations: [{ kind: "showScene", sceneId: "invented", text: "外部场景" }] }, miniModule, { id: "start", kind: "start" })).toThrow("真实 ID");
+    expect(() => validateSoloKeeperOpening({ narration: miniInvestigation.publicOpening, operations: [{ kind: "showScene", sceneId: miniModule.scenes[0]!.id, title: "唱片室", text: miniInvestigation.publicOpening }] }, miniModule, { id: "start", kind: "start" })).not.toThrow();
+    expect(() => validateSoloKeeperOpening(output("根据模组概述展开的开场。"), { ...miniModule, scenes: [], locations: [] }, { id: "start", kind: "start" })).not.toThrow();
+  });
 });
 
 describe("solo keeper durable turn lifecycle", () => {
@@ -190,7 +207,7 @@ describe("solo keeper durable turn lifecycle", () => {
     const options = { host, repository: runtime.hostRepository, module: miniModule, provider: "codex" as const, model: "" };
     await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "唱片机已被真正关闭。" } } });
     const causeEventId = [...host.world.tableStory.facts.keys()][0]!;
-    const runTurn = vi.fn().mockResolvedValueOnce({ narration: "", operations: [{ kind: "ending", causeEventId, title: "寂静", text: "剧院恢复安静。" }] }).mockResolvedValue(output("尾声"));
+    const runTurn = vi.fn().mockResolvedValueOnce({ narration: "", operations: [{ kind: "showScene", sceneId: miniModule.scenes[0]!.id, text: "唱片室安静下来。" }, { kind: "ending", causeEventId, title: "寂静", text: "剧院恢复安静。" }] }).mockResolvedValue(output("尾声"));
     const engine = new SoloKeeperEngine({ ...options, runTurn }); cleanups.push(() => engine.dispose());
     await engine.start(); await waitCompleted(engine);
     expect(engine.snapshot.status).toBe("completed");
@@ -211,7 +228,7 @@ describe("solo keeper durable turn lifecycle", () => {
     await runtime.start();
     const runTurn = vi.fn().mockImplementation(async request => {
       const trigger = request.context.trigger;
-      if (trigger.kind === "start") return output("你来到剧院后台。");
+      if (trigger.kind === "start") return { narration: "你来到剧院后台。", operations: [{ kind: "showScene", sceneId: miniModule.scenes[0]!.id, title: "唱片室", text: miniInvestigation.publicOpening }] };
       const event = request.context.recentPublicEvents.find((event: RoomEventV2) => event.eventId === trigger.eventId) as RoomEventV2;
       if (event.type === "chat.message") return { narration: "请进行侦查检定。", operations: [{ kind: "check", characterId: miniInvestigator.id, skill: "侦查", difficulty: "regular", reason: "检查底座" }] };
       if (event.type === "dice.result" && event.payload.checkRequestId) return { narration: "", operations: [{ kind: "checkOutcome", requestId: event.payload.checkRequestId, text: "你根据实际骰子结果确认了底座上的痕迹。" }] };

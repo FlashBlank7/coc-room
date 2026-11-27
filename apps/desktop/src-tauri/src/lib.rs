@@ -1584,6 +1584,7 @@ fn path_to_string(path: &Path) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
+    smoke_isolation::initialize_app_seat_service(&context.config().identifier);
     let isolation = match smoke_isolation::initialize() {
         Ok(value) => value,
         Err(error) => {

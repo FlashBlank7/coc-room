@@ -11,6 +11,7 @@ use std::{
 
 const LIMIT: usize = 32 * 1024;
 static ISOLATION: OnceLock<Isolation> = OnceLock::new();
+static APP_SEAT_SERVICE: OnceLock<String> = OnceLock::new();
 static PROGRESS: Mutex<(u64, u64, u8)> = Mutex::new((0, 0, 0));
 
 #[derive(Clone, Serialize)]
@@ -32,9 +33,34 @@ pub(crate) fn enabled() -> bool {
     current().is_some()
 }
 pub(crate) fn seat_service() -> &'static str {
-    current()
-        .map(|qa| qa.identifier.as_str())
-        .unwrap_or("org.coc-room.desktop")
+    select_seat_service(
+        current().map(|qa| qa.identifier.as_str()),
+        APP_SEAT_SERVICE.get().map(String::as_str).unwrap_or("org.coc-room.desktop"),
+    )
+}
+
+pub(crate) fn initialize_app_seat_service(identifier: &str) {
+    let _ = APP_SEAT_SERVICE.set(identifier.to_owned());
+}
+
+fn select_seat_service<'a>(smoke_identifier: Option<&'a str>, app_identifier: &'a str) -> &'a str {
+    smoke_identifier.unwrap_or(app_identifier)
+}
+
+#[cfg(test)]
+mod seat_service_tests {
+    use super::select_seat_service;
+
+    #[test]
+    fn ordinary_credentials_keep_the_exact_product_namespace() {
+        assert_eq!(select_seat_service(None, "org.coc-room.desktop"), "org.coc-room.desktop");
+    }
+
+    #[test]
+    fn custom_app_identity_and_smoke_credentials_stay_separate() {
+        assert_eq!(select_seat_service(None, "org.coc-room.desktop.qa-custom"), "org.coc-room.desktop.qa-custom");
+        assert_eq!(select_seat_service(Some("org.coc-room.desktop.qa-smoke"), "org.coc-room.desktop.qa-custom"), "org.coc-room.desktop.qa-smoke");
+    }
 }
 
 fn required(name: &str) -> Result<String, String> {

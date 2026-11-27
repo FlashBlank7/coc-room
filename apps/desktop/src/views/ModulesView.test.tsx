@@ -950,7 +950,7 @@ describe("ModulesView browser import", () => {
     }
   });
 
-  it("upgrades an older import from repository state and preserves its local source", async () => {
+  it("upgrades an older import without inheriting source from a different revision", async () => {
     const repository = await getRepository();
     const moduleId = "module_revision_upgrade_01";
     const existing = {
@@ -988,7 +988,8 @@ describe("ModulesView browser import", () => {
     expect(imported?.locations[0]?.name).toBe("观止剧场");
     expect(imported?.npcs[0]?.name).toBe("花小路");
     const stored = (await repository.listModules()).find((item) => item.package.moduleId === moduleId);
-    expect(stored?.sourceText).toBe("本机保存的原始模组正文");
+    expect(stored?.sourceText).toBe("");
+    expect((await repository.getModule(moduleId, 4))?.sourceText).toBe("本机保存的原始模组正文");
 
     const newerContent = JSON.stringify({
       ...incoming,
@@ -1001,6 +1002,28 @@ describe("ModulesView browser import", () => {
 
     await screen.findByLabelText("上游高版本内容模组内容浏览");
     expect(useAppStore.getState().modules.find((item) => item.moduleId === moduleId)?.revision).toBe(12);
+    expect((await repository.getModule(moduleId, 12))?.sourceText).toBe("");
+  });
+
+  it("retains only the matching saved revision source when a source-less cocmod is imported", async () => {
+    const repository = await getRepository();
+    const moduleId = "module_exact_import_source";
+    const exact = { ...createModulePackageWithEntities(), moduleId, revision: 2 };
+    const latest = { ...exact, revision: 4, metadata: { ...exact.metadata, title: "其他版本的模组" } };
+    await repository.saveModule({ package: exact, sourceText: "第二版对应原文" });
+    await repository.saveModule({ package: latest, sourceText: "第四版其他原文" });
+    useAppStore.setState({ modules: [latest] });
+    const bytes = await createCocmodPackage(exact);
+    const { container } = render(<ModulesView />);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="导入模组包文件"]')!;
+    const file = new File([Uint8Array.from(bytes).buffer], "matching.cocmod", { type: "application/zip" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByLabelText(`${exact.metadata.title}模组内容浏览`);
+    await waitFor(async () => expect((await repository.getModule(moduleId, 5))?.sourceText).toBe("第二版对应原文"));
+    expect((await repository.getModule(moduleId, 2))?.sourceText).toBe("第二版对应原文");
+    expect((await repository.getModule(moduleId, 4))?.sourceText).toBe("第四版其他原文");
+    await repository.deleteModule(moduleId);
   });
 
   it("opens, exports, edits, and deletes exact historical revisions without overwriting them", async () => {

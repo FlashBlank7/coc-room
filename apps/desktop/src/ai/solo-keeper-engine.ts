@@ -213,6 +213,7 @@ export class SoloKeeperEngine {
             output = soloKeeperTurnOutputSchema.parse(raw);
             if (abort.signal.aborted || this.disposed || this.journal!.paused) return;
             if (this.options.host.world.lastSequence !== turn.baseline) throw new Error("调查状态已经变化；请继续以当前现场重新裁定");
+            validateSoloKeeperOpening(output, this.options.module, turn.trigger);
             turn.actions = await planSoloKeeperActions(output, this.options.module, this.currentWorld(), this.options.host.localSeat);
             break;
           } catch (cause) {
@@ -274,6 +275,7 @@ export function buildSoloKeeperTurnRequest(
   world: RoomWorldStateV2,
   events: readonly RoomEventV2[],
 ): SoloKeeperTurnRequest {
+  assertSoloKeeperModuleIdentity(options.module, world);
   // Only public events enter the transcript. Private module/world stays in this dedicated KP boundary.
   const publicEvents = events.filter(event => event.audience.kind === "room" && (
     ["chat.message", "dice.result", "check.requested", "check.authorized", "check.closed", "check.outcome.described", "scene.focused"].includes(event.type)
@@ -313,7 +315,16 @@ export function buildSoloKeeperTurnRequest(
           description: artifact.description, body: artifact.body, audience: artifact.audience,
           archived: artifact.archived, locked: artifact.locked,
         })),
-        investigators: [...world.latestCharacters.values()].map(character => ({ ...character, extensions: {}, allowedChecks: soloKeeperAllowedChecks(character) })), tableSeats: [...world.tableSeats.values()],
+        // Portable characters may contain a previous campaign's hooks, places,
+        // private notes and full scene history in arbitrary prose. Mechanics and
+        // identity travel with the sheet; backstory enters this scene via chat.
+        investigators: [...world.latestCharacters.values()].map(character => ({
+          id: character.id, name: character.name, ownerPeerId: character.ownerPeerId,
+          occupation: character.occupation, characteristics: { ...character.characteristics },
+          derived: { ...character.derived }, status: { ...character.status },
+          skills: character.skills.map(skill => ({ id: skill.id, name: skill.name, value: skill.value })),
+          allowedChecks: soloKeeperAllowedChecks(character),
+        })), tableSeats: [...world.tableSeats.values()],
         checkRequests: [...world.checkRequests.values()], checkAuthorizations: [...world.checkAuthorizations.values()],
         checkClosures: [...world.checkClosures.values()], checkOutcomes: [...world.checkOutcomes.values()],
         facts: [...world.tableStory.facts].map(([eventId, text]) => ({ eventId, text })),
@@ -326,6 +337,18 @@ export function buildSoloKeeperTurnRequest(
 }
 
 type HostSeat = RoomSessionV2["localSeat"];
+function assertSoloKeeperModuleIdentity(module: ModulePackageV1, world: RoomWorldStateV2): void {
+  if (world.activeModule && (world.activeModule.moduleId !== module.moduleId || world.activeModule.revision !== module.revision)) {
+    throw new Error("当前房间模组已变化，主持上下文必须使用该房间的准确模组版本");
+  }
+}
+export function validateSoloKeeperOpening(output: SoloKeeperTurnOutput, module: ModulePackageV1, trigger: SoloKeeperTrigger): void {
+  if (trigger.kind !== "start" || module.scenes.length === 0 && module.locations.length === 0) return;
+  const sourceIds = new Set([...module.scenes, ...module.locations].map(source => source.id));
+  if (!output.operations.some(operation => operation.kind === "showScene" && sourceIds.has(operation.sceneId))) {
+    throw new Error(`开场必须使用当前模组已有的场景或地点，通过 showScene 引用其真实 ID；候选：${[...sourceIds].slice(0, 12).join("、")}`);
+  }
+}
 function validateProposal(world: RoomWorldStateV2, proposal: RoomEventProposalV2, sender: HostSeat, commandId: string): RoomWorldStateV2 {
   return reduceRoomWorldStateV2(world, {
     ...proposal, protocolVersion: 2, roomId: world.roomId!, eventId: commandId,
@@ -364,9 +387,7 @@ export async function planSoloKeeperActions(
 ): Promise<PlannedAction[]> {
   const output = soloKeeperTurnOutputSchema.parse(candidate);
   if (sender.role !== "host") throw new Error("只有 KP 能主持单人游戏");
-  if (initialWorld.activeModule && (initialWorld.activeModule.moduleId !== module.moduleId || initialWorld.activeModule.revision !== module.revision)) {
-    throw new Error("当前房间模组已变化");
-  }
+  assertSoloKeeperModuleIdentity(module, initialWorld);
   let world = initialWorld;
   const actions: PlannedAction[] = [];
   const add = (proposal: RoomEventProposalV2) => {

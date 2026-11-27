@@ -938,13 +938,17 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     const { backupSource } = options;
     const repository = await getRepository();
     const existing = await repository.getModule(candidate.moduleId);
+    const exact = existing?.package.revision === candidate.revision
+      ? existing
+      : existing ? await repository.getModule(candidate.moduleId, candidate.revision) : undefined;
     const restoring = backupSource !== undefined;
-    if (backupSource !== undefined && existing) {
-      const exact = await repository.getModule(candidate.moduleId, candidate.revision);
+    if (backupSource !== undefined) {
       if (exact) assertSameModuleBackup(exact, { package: candidate, sourceText: backupSource });
     }
     const modulePackage = restoring ? candidate : nextModuleRevision(candidate, existing ? [existing.package] : []);
-    const sourceText = backupSource ?? existing?.sourceText ?? "";
+    // A shared module ID does not establish that another revision has the same
+    // original. Source-less imports may reuse only the incoming exact revision.
+    const sourceText = backupSource ?? exact?.sourceText ?? "";
     await options.storeAssetBytes?.();
     await repository.saveModule({ package: modulePackage, sourceText }, restoring ? "restore" : undefined);
     await options.linkAssets?.(modulePackage);

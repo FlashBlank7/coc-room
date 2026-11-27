@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import type { ModulePackageV1 } from "@coc-room/protocol";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -23,13 +24,28 @@ export function SoloKeeperSetup({ onBack, onConnect, confirmStart }: {
   const [provider, setProvider] = useState(useAppStore.getState().parserProvider);
   const [model, setModel] = useState(provider === "codex" ? codexModel : deepseekModel);
   const [selected, setSelected] = useState(pending ? moduleKey(pending.moduleId, pending.revision) : "");
+  const [pinned, setPinned] = useState<ModulePackageV1>();
+  const [resolving, setResolving] = useState(false);
   const [cards, setCards] = useState<PersonalCharacterV2[]>();
   const [selectedCard, setSelectedCard] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const starting = useRef(false);
-  const module = modules.find(m => moduleKey(m.moduleId, m.revision) === selected) ?? modules[0];
+  const choices = pinned && !modules.some(m => m.moduleId === pinned.moduleId && m.revision === pinned.revision)
+    ? [pinned, ...modules] : modules;
+  const module = selected ? choices.find(m => moduleKey(m.moduleId, m.revision) === selected) : choices[0];
   const character = cards?.find(c => c.characterId === selectedCard) ?? cards?.[0];
+
+  useEffect(() => {
+    if (!pending || modules.some(m => m.moduleId === pending.moduleId && m.revision === pending.revision)) return;
+    let live = true;
+    setResolving(true);
+    getRepository().then(repo => repo.getModule(pending.moduleId, pending.revision))
+      .then(stored => { if (live) setPinned(stored?.package); })
+      .catch(() => { if (live) setError("读不到所选模组版本，请检查本机模组库。"); })
+      .finally(() => { if (live) setResolving(false); });
+    return () => { live = false; };
+  }, [pending, modules]);
 
   useEffect(() => {
     let live = true;
@@ -46,7 +62,10 @@ export function SoloKeeperSetup({ onBack, onConnect, confirmStart }: {
     setError("");
     try {
       const nickname = character.character.name;
-      const room = await createSoloRoom({ repository: await getRepository(), module, character, nickname, provider, model: model.trim() });
+      const repository = await getRepository();
+      const exact = await repository.getModule(module.moduleId, module.revision);
+      if (!exact) throw new Error("所选模组版本已从本机移除，请重新选择。");
+      const room = await createSoloRoom({ repository, module: exact.package, character, nickname, provider, model: model.trim() });
       useAppStore.getState().setPendingRoomModule(undefined);
       await onConnect(room, nickname);
     } catch (cause) {
@@ -63,8 +82,9 @@ export function SoloKeeperSetup({ onBack, onConnect, confirmStart }: {
     <form aria-label="AI KP 单人开团" className="grid gap-5 p-6 sm:p-8" onSubmit={event => { event.preventDefault(); void start(); }}>
       <button type="button" disabled={busy} onClick={onBack} className="flex items-center gap-2 justify-self-start text-sm text-zinc-400 hover:text-ink"><ArrowLeft size={16} />返回选择</button>
       <div><h2 className="font-serif text-3xl">AI KP 单人调查</h2><p className="mt-2 text-sm leading-6 text-zinc-400">你扮演调查员，AI 读这份模组并担任主持。检定由你亲自掷骰，现场进度保存在本机。</p></div>
-      {module ? <Field label="模组"><select aria-label="模组" className={selectStyle} value={moduleKey(module.moduleId, module.revision)} onChange={e => setSelected(e.target.value)}>
-        {modules.map(m => <option key={moduleKey(m.moduleId, m.revision)} value={moduleKey(m.moduleId, m.revision)}>{m.metadata.title} · 第 {m.revision} 版</option>)}
+      {choices.length > 0 || selected ? <Field label="模组"><select aria-label="模组" className={selectStyle} value={module ? moduleKey(module.moduleId, module.revision) : ""} onChange={e => setSelected(e.target.value)}>
+        {!module && <option value="" disabled>{resolving ? "正在读取所选版本…" : "所选版本不在本机，请重新选择"}</option>}
+        {choices.map(m => <option key={moduleKey(m.moduleId, m.revision)} value={moduleKey(m.moduleId, m.revision)}>{m.metadata.title} · 第 {m.revision} 版</option>)}
       </select></Field> : <Button type="button" variant="secondary" onClick={() => go("modules")}>去模组库导入模组包</Button>}
       {character ? <Field label="调查员"><select aria-label="调查员" className={selectStyle} value={character.characterId} onChange={e => setSelectedCard(e.target.value)}>
         {cards?.map(c => <option key={c.characterId} value={c.characterId}>{c.character.name}</option>)}
