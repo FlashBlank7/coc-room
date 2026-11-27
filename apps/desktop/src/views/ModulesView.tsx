@@ -12,7 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, readTextFile, writeFile } from "@tauri-apps/plugin-fs";
 import { useNativeModuleSourceDrop } from "../lib/use-native-module-source-drop";
-import { getRepository, type StoredModule, type StoredModuleDraft } from "../data/repository";
+import { assertSameModuleBackup, getRepository, type StoredModule, type StoredModuleDraft } from "../data/repository";
 import { describeParserFailure, describeParserProgress, getModuleParserProvenance, parseModule, renderPdfPages, selectModuleSource, type ParserError, type ParserProgress, type ParserResult, type PdfVisualPage } from "../lib/module-parser";
 import type { RoomSession } from "../network/RoomSession";
 import { RoomSessionV2 } from "../network/RoomSessionV2";
@@ -146,6 +146,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const sourceDragDepthRef = useRef(0);
   const browserSourceRef = useRef<HTMLInputElement>(null);
   const browserImportRef = useRef<HTMLInputElement>(null);
+  const packageDropRef = useRef<HTMLDivElement>(null);
+  const [packageDragOver, setPackageDragOver] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const parseTaskIdRef = useRef(0);
   const activeParseTaskRef = useRef<ActiveParseTask>();
@@ -924,21 +926,32 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
   const saveImportedModule = async (
     candidate: ModulePackageV1,
-    beforeSave?: (prepared: ModulePackageV1) => Promise<void>,
+    options: {
+      backupSource?: string;
+      storeAssetBytes?: () => Promise<void>;
+      linkAssets?: (stored: ModulePackageV1) => Promise<void>;
+    } = {},
   ) => {
+    const { backupSource } = options;
     const repository = await getRepository();
-    const storedModules = await repository.listModules();
     const existing = await repository.getModule(candidate.moduleId);
-    const modulePackage = nextModuleRevision(candidate, storedModules.map((item) => item.package));
-    await beforeSave?.(modulePackage);
-    await repository.saveModule({ package: modulePackage, sourceText: existing?.sourceText ?? "" });
+    const restoring = backupSource !== undefined;
+    if (backupSource !== undefined && existing) {
+      const exact = await repository.getModule(candidate.moduleId, candidate.revision);
+      if (exact) assertSameModuleBackup(exact, { package: candidate, sourceText: backupSource });
+    }
+    const modulePackage = restoring ? candidate : nextModuleRevision(candidate, existing ? [existing.package] : []);
+    const sourceText = backupSource ?? existing?.sourceText ?? "";
+    await options.storeAssetBytes?.();
+    await repository.saveModule({ package: modulePackage, sourceText }, restoring ? "restore" : undefined);
+    await options.linkAssets?.(modulePackage);
     // Importing other material must not delete an unrestored recovery draft;
     // the slot is only cleared alongside the dirty draft the keeper agreed to
     // replace in the import confirmation.
     if (draftDirty && !recoveryDraft) await invalidateDraftRecovery();
     await refreshLibrary();
     setDraft(JSON.stringify(modulePackage, null, 2));
-    setDraftSourceText(existing?.sourceText ?? "");
+    setDraftSourceText(sourceText);
     setDraftDirty(false);
     setDraftOrigin("stored");
     setSourcePending(false);
@@ -959,23 +972,37 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const importCocmodBytes = async (bytes: Uint8Array) => {
     try {
       const imported = await parseCocmodPackage(bytes);
-      const enriched = withStoredCocmodContents(imported.module, {
+      const hasPackagedContents = imported.boards.length > 0 || imported.assets.length > 0;
+      if (imported.sourceText !== undefined) {
+        const savedContents = storedCocmodContents(imported.module);
+        if (savedContents.boards.some(saved => !imported.boards.some(board => board.id === saved.id)) ||
+            savedContents.assets.some(saved => !imported.assets.some(asset => asset.assetId === saved.assetId))) {
+          throw new Error("备份中缺少模组所引用的画布或附件，模组未导入。");
+        }
+      }
+      const enriched = imported.sourceText === undefined || hasPackagedContents ? withStoredCocmodContents(imported.module, {
         boards: imported.boards,
         assets: imported.assets.map(({ bytes: _bytes, ...asset }) => asset),
-      });
-      await saveImportedModule(enriched, async (storedModule) => {
-        if (!hasManagedAssetStore()) return;
-        for (const [index, packaged] of imported.assets.entries()) {
-          const { bytes: assetBytes, extension: _extension, ...descriptor } = packaged;
-          const managed = await importReceivedManagedAsset(descriptor, [assetBytes]);
-          await addManagedAssetReference({
-            assetId: managed.asset.assetId,
-            ownerType: "module",
-            ownerId: storedModule.moduleId,
-            ownerRevision: storedModule.revision,
-            slot: `package:${index}`,
-          });
-        }
+      }) : imported.module;
+      await saveImportedModule(enriched, {
+        backupSource: imported.sourceText,
+        storeAssetBytes: async () => {
+          if (imported.assets.length && !hasManagedAssetStore()) throw new Error("此环境无法保存附件，模组未导入。请在可使用本地存储的浏览器或桌面端重试。");
+          for (const { bytes, extension: _extension, ...descriptor } of imported.assets) {
+            await importReceivedManagedAsset(descriptor, [bytes]);
+          }
+        },
+        linkAssets: async (storedModule) => {
+          for (const [index, asset] of imported.assets.entries()) {
+            await addManagedAssetReference({
+              assetId: asset.assetId,
+              ownerType: "module",
+              ownerId: storedModule.moduleId,
+              ownerRevision: storedModule.revision,
+              slot: `package:${index}`,
+            });
+          }
+        },
       });
       setWarnings(moduleSourceWarnings(enriched));
       setError(undefined);
@@ -995,6 +1022,21 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       else await importLegacyPackageContent(await readTextFile(path));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
+
+  const receivePackages = async (files: readonly (string | File)[]) => {
+    setPackageDragOver(false);
+    if (files.length !== 1) { setError("请一次拖入一份已整理的模组包。"); return; }
+    const file = files[0]!;
+    const name = typeof file === "string" ? file : file.name;
+    if (!/\.(cocmod|json)$/i.test(name)) { setError("这里接收 .cocmod 或旧版 JSON 模组包；PDF 等原文请放入原文区。"); return; }
+    if (typeof file !== "string") return importPackageFile(file);
+    if (!confirmReplaceDraft("导入另一份备团资料")) return;
+    try {
+      if (/\.cocmod$/i.test(name)) await importCocmodBytes(await readFile(file));
+      else await importLegacyPackageContent(await readTextFile(file));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+  useNativeModuleSourceDrop(packageDropRef, (paths) => void receivePackages(paths), setPackageDragOver, setError);
 
   const importPackageFile = async (file: File) => {
     if (!confirmReplaceDraft("导入另一份备团资料")) return;
@@ -1018,18 +1060,20 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     if (file) await importPackageFile(file);
   };
 
-  const exportPackage = async (modulePackage: ModulePackageV1) => {
+  const exportPackage = async (modulePackage: ModulePackageV1, includeSource = false) => {
     try {
+      const saved = includeSource ? await (await getRepository()).getModule(modulePackage.moduleId, modulePackage.revision) : undefined;
+      if (includeSource && !saved) throw new Error("这份模组版本已不存在，请刷新模组库。");
       const stored = storedCocmodContents(modulePackage);
       if (stored.assets.length > 0 && !hasManagedAssetStore()) {
-        throw new Error("该模组包含本地资源，请在桌面应用中导出完整 .cocmod 包");
+        throw new Error("无法读取本机附件，请在保存这份附件的浏览器或桌面端导出。");
       }
       const assets = await Promise.all(stored.assets.map(async (asset) => ({
         ...asset,
         bytes: await readCompleteManagedAsset(asset.assetId, asset.byteLength),
       })));
-      const content = await createCocmodPackage(modulePackage, { boards: stored.boards, assets });
-      const fileName = `${safeName(modulePackage.metadata.title)}-v${modulePackage.revision}.cocmod`;
+      const content = await createCocmodPackage(modulePackage, { boards: stored.boards, assets, sourceText: saved?.sourceText });
+      const fileName = `${safeName(modulePackage.metadata.title)}-v${modulePackage.revision}${includeSource ? "-备份" : ""}.cocmod`;
       if (window.__TAURI_INTERNALS__) {
         const path = await save({ defaultPath: fileName, filters: [{ name: "CoC module", extensions: ["cocmod"] }] });
         if (path) await writeFile(path, content);
@@ -1244,11 +1288,26 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 className="hidden"
                 onChange={(event) => void importBrowserPackage(event)}
               />
+              <div ref={packageDropRef} aria-label="拖入已整理模组包"
+                className={`rounded-lg border border-dashed p-3 ${packageDragOver ? "border-brass bg-brass/10" : "border-zinc-700"}`}
+                onDragOver={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setPackageDragOver(true);
+                }}
+                onDragLeave={() => setPackageDragOver(false)}
+                onDrop={(event) => {
+                  if (!hasDraggedFiles(event.dataTransfer)) return;
+                  event.preventDefault(); event.stopPropagation();
+                  if (!window.__TAURI_INTERNALS__) void receivePackages(Array.from(event.dataTransfer.files));
+                }}
+              >
               <div className="flex items-center justify-between gap-3">
                 <h2 className="font-semibold">我的备团资料</h2>
                 <Button variant="secondary" className="h-8 px-2 text-xs" onClick={() => void importPackage()}>
                   <Upload className="mr-1.5 h-3.5 w-3.5" />导入已整理的模组包
                 </Button>
+              </div>
+              <p className="mt-2 text-xs text-zinc-400">拖入模组包或迁移备份即可在本机打开，无需配置 AI。</p>
               </div>
               {!isWebTrial && localAiRuntime === "web-bridge" && <WorkspaceModulePackages onImport={importPackageFile} disabled={busy || parsing || guideBusy || savingDraft || sourceLoading} />}
               {modules.length > 0 && <p className="text-xs leading-5 text-zinc-400">已保存的资料可直接打开，无需再次整理或导入。</p>}
@@ -1300,6 +1359,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                               <Button aria-label={`打开${stored.package.metadata.title} v${revision}`} title="打开这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void openModule(stored.package)}><BookOpen className="h-3.5 w-3.5" /></Button>
                               {canManageRoomModule && !active && <Button aria-label={`切换房间模组版本：${stored.package.metadata.title} v${revision}`} title="用于本次跑团" variant="ghost" className="h-7 px-1.5" onClick={() => void switchModule(stored.package)}><Play className="h-3.5 w-3.5" /></Button>}
                               <Button aria-label={`导出${stored.package.metadata.title} v${revision}`} title="导出这一版" variant="ghost" className="h-7 px-1.5" onClick={() => void exportPackage(stored.package)}><Download className="h-3.5 w-3.5" /></Button>
+                              <Button aria-label={`备份${stored.package.metadata.title} v${revision}（含已保存原文）`} title="将这一版已保存的原文、备团资料和附件带到另一台设备，在模组库导入即可恢复" variant="ghost" className="h-7 px-1.5" onClick={() => void exportPackage(stored.package, true)}>迁移备份</Button>
                               <Button aria-label={`删除${stored.package.metadata.title} v${revision}`} title="删除这一版" variant="ghost" className="h-7 px-1.5 text-red-400" onClick={() => void removeRevision(stored.package)}><Trash2 className="h-3.5 w-3.5" /></Button>
                             </div>
                           );

@@ -100,7 +100,7 @@ export interface LocalRepository {
   savePersonalCharacterV2(record: PersonalCharacterV2): Promise<void>;
   listPersonalCharactersV2(): Promise<PersonalCharacterV2[]>;
   deletePersonalCharacterV2(characterId: string): Promise<void>;
-  saveModule(value: StoredModule): Promise<void>;
+  saveModule(value: StoredModule, mode?: "restore"): Promise<void>;
   getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined>;
   listModules(options?: ModuleListOptions): Promise<StoredModule[]>;
   deleteModule(moduleId: string): Promise<void>;
@@ -127,6 +127,16 @@ export function parseStoredModuleDraft(candidate: StoredModuleDraft): StoredModu
     package: modulePackage,
     warnings: [...candidate.warnings],
   });
+}
+
+export function assertSameModuleBackup(existing: StoredModule, candidate: StoredModule): void {
+  // Object member order is irrelevant to JSON. Ordered scene and clue arrays are significant.
+  const ordered = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value;
+  if (existing.sourceText !== candidate.sourceText ||
+      JSON.stringify(existing.package, ordered) !== JSON.stringify(candidate.package, ordered)) {
+    throw new Error(`本机已有内容不同的 v${candidate.package.revision}，这份备份没有写入。`);
+  }
 }
 
 function assertNewerModuleRevision(existing: ModulePackageV1 | undefined, candidate: ModulePackageV1): void {
@@ -602,21 +612,22 @@ class SqliteRepository implements LocalRepository {
     await this.db.execute("DELETE FROM personal_characters_v2 WHERE character_id=?", [characterId]);
   }
 
-  async saveModule(value: StoredModule): Promise<void> {
+  async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
     const modulePackage = modulePackageSchema.parse(value.package);
-    const existingRows = await this.db.select<Array<{ module_json: string }>>(
-      "SELECT module_json FROM modules WHERE id=? ORDER BY revision DESC LIMIT 1",
-      [modulePackage.moduleId],
-    );
-    const existing = existingRows[0]
-      ? modulePackageSchema.parse(JSON.parse(existingRows[0].module_json))
-      : undefined;
-    assertNewerModuleRevision(existing, modulePackage);
-    await this.db.execute(
+    if (mode !== "restore") {
+      const existing = await this.getModule(modulePackage.moduleId);
+      assertNewerModuleRevision(existing?.package, modulePackage);
+    }
+    const result = await this.db.execute(
       `INSERT INTO modules (id, revision, title, schema_version, source_text, module_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)${mode === "restore" ? " ON CONFLICT(id, revision) DO NOTHING" : ""}`,
       [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, modulePackage.schemaVersion, value.sourceText, JSON.stringify(modulePackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
     );
+    if (mode === "restore" && !result.rowsAffected) {
+      const existing = await this.getModule(modulePackage.moduleId, modulePackage.revision);
+      if (!existing) throw new Error("未能读取刚恢复的模组版本");
+      assertSameModuleBackup(existing, { package: modulePackage, sourceText: value.sourceText });
+    }
   }
 
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
@@ -938,11 +949,14 @@ export class MemoryRepository implements LocalRepository {
   async deletePersonalCharacterV2(characterId: string): Promise<void> {
     this.personalCharactersV2.delete(characterId);
   }
-  async saveModule(value: StoredModule): Promise<void> {
+  async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
     const modulePackage = modulePackageSchema.parse(value.package);
     const revisions = this.modules.get(modulePackage.moduleId) ?? new Map<number, StoredModule>();
     const latest = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0];
-    assertNewerModuleRevision(latest?.package, modulePackage);
+    if (mode === "restore") {
+      const existing = revisions.get(modulePackage.revision);
+      if (existing) return assertSameModuleBackup(existing, { ...value, package: modulePackage });
+    } else assertNewerModuleRevision(latest?.package, modulePackage);
     revisions.set(modulePackage.revision, structuredClone({ package: modulePackage, sourceText: value.sourceText }));
     this.modules.set(modulePackage.moduleId, revisions);
   }

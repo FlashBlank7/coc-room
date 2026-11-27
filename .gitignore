@@ -32,4 +32,8 @@ apps/desktop/src-tauri/icons/64x64.png
 apps/desktop/src-tauri/icons/Square*Logo.png
 apps/desktop/src-tauri/icons/StoreLogo.png
 local-modules/
+/*.cocmod
+/*.cocmod.json
+/qa/**/EBWebView/
+/qa/**/workerd/
 /观止-见世之蝶.zip

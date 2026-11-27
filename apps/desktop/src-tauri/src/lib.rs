@@ -23,6 +23,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::FsExt;
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
     ShellExt,
@@ -1163,6 +1164,14 @@ fn authorize_native_module_drop(
     Ok(())
 }
 
+fn dropped_package_limit(path: &Path) -> Option<u64> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "cocmod" => Some(512 * 1024 * 1024),
+        "json" => Some(16 * 1024 * 1024),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 async fn run_module_parser(
     app: tauri::AppHandle,
@@ -1653,11 +1662,21 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
-            let error = authorize_native_module_drop(
-                &window.state::<AuthorizedModuleSources>(),
-                window.label(),
-                event,
-            )
+            let package = paths.first().and_then(|path| dropped_package_limit(path));
+            let result = if let (Some(limit), [path]) = (package, paths.as_slice()) {
+                // Only the individual file physically dropped into the main window is readable.
+                (|| {
+                    let file = path.canonicalize().map_err(|_| "无法访问拖入的模组包".to_string())?;
+                    let meta = file.metadata().map_err(|_| "无法读取模组包信息".to_string())?;
+                    if dropped_package_limit(&file) != Some(limit) || !meta.is_file() || meta.len() == 0 || meta.len() > limit {
+                        return Err("模组包为空、是文件夹或超过文件大小上限".to_string());
+                    }
+                    window.fs_scope().allow_file(file).map_err(|error| error.to_string())
+                })()
+            } else {
+                authorize_native_module_drop(&window.state::<AuthorizedModuleSources>(), window.label(), event)
+            };
+            let error = result
             .err()
             .filter(|_| paths.len() == 1);
             // Tauri emits its built-in drop event BEFORE Builder listeners run.

@@ -22,6 +22,10 @@ const HASH_DIRECTORY: &str = "sha256";
 const TEMP_DIRECTORY: &str = ".tmp";
 const MAX_IMAGE_SOURCE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_IMAGE_ASSET_BYTES: usize = 8 * 1024 * 1024;
+// Some already-saved browser canvases include Chromium's fixed Google 2016 sRGB
+// profile. Its exact bytes contain no per-image metadata and are part of the asset ID.
+const CHROMIUM_SRGB_PROFILE_SHA256: &str =
+    "12afb4d9953adee0607d347daee5b78b18d6b3cab2d572b88970703f5edb37bc";
 const MAX_AUDIO_ASSET_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_EDGE: u32 = 8_192;
 const MAX_IMAGE_PIXELS: u64 = 32_000_000;
@@ -1130,6 +1134,8 @@ fn validate_received_static_webp(bytes: &[u8]) -> Result<(), String> {
     }
     let mut offset = 12_usize;
     let mut has_pixels = false;
+    let mut declares_profile = false;
+    let mut has_profile = false;
     while offset.checked_add(8).is_some_and(|end| end <= bytes.len()) {
         let chunk_type = &bytes[offset..offset + 4];
         let length = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
@@ -1140,11 +1146,22 @@ fn validate_received_static_webp(bytes: &[u8]) -> Result<(), String> {
         if data_end > bytes.len() {
             return Err("接收 WebP 分块不完整".to_string());
         }
-        if matches!(chunk_type, b"EXIF" | b"XMP " | b"ICCP") {
+        if matches!(chunk_type, b"EXIF" | b"XMP ") {
             return Err("接收 WebP 含有未剥离的元数据".to_string());
         }
-        if chunk_type == b"VP8X" && length >= 1 && bytes[data_start] & 0x2c != 0 {
-            return Err("接收 WebP 含动画或元数据扩展".to_string());
+        if chunk_type == b"VP8X" && length >= 1 {
+            if bytes[data_start] & 0x0c != 0 {
+                return Err("接收 WebP 含有未剥离的元数据".to_string());
+            }
+            declares_profile = bytes[data_start] & 0x20 != 0;
+        }
+        if chunk_type == b"ICCP" {
+            if has_profile || length != 456
+                || lowercase_hex(&Sha256::digest(&bytes[data_start..data_end])) != CHROMIUM_SRGB_PROFILE_SHA256
+            {
+                return Err("接收 WebP 含有未剥离的自定义色彩配置".to_string());
+            }
+            has_profile = true;
         }
         if matches!(chunk_type, b"VP8 " | b"VP8L") {
             has_pixels = true;
@@ -1153,6 +1170,9 @@ fn validate_received_static_webp(bytes: &[u8]) -> Result<(), String> {
             .checked_add(length & 1)
             .filter(|next| *next <= bytes.len())
             .ok_or_else(|| "接收 WebP 分块填充不完整".to_string())?;
+    }
+    if declares_profile != has_profile {
+        return Err("WebP 色彩配置与声明不一致".to_string());
     }
     if offset != bytes.len() || !has_pixels {
         return Err("接收 WebP 缺少完整的静态像素分块".to_string());
@@ -1865,6 +1885,21 @@ mod tests {
         assert!(validate_download_storage_key(&key).is_ok());
         assert!(validate_download_storage_key("../escape.part").is_err());
         assert!(validate_download_storage_key("download-ABC.part").is_err());
+    }
+
+    #[test]
+    fn historical_browser_srgb_is_portable_but_arbitrary_metadata_stays_rejected() {
+        let original = include_bytes!("../tests/fixtures/chromium-canvas-srgb.webp");
+        assert!(validate_received_static_webp(original).is_ok());
+        let offset = original.windows(4).position(|chunk| chunk == b"ICCP").unwrap();
+        let mut altered = original.to_vec();
+        altered[offset + 12] ^= 1;
+        assert!(validate_received_static_webp(&altered).is_err());
+        for metadata in [b"EXIF", b"XMP "] {
+            let mut changed = original.to_vec();
+            changed[offset..offset + 4].copy_from_slice(metadata);
+            assert!(validate_received_static_webp(&changed).is_err());
+        }
     }
 
     #[test]
