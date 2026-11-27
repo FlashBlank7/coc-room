@@ -51,18 +51,16 @@ export function describeParserProgress(progress: ParserProgress): string {
   const position = typeof details?.chunk_index === "number" && typeof details.chunk_count === "number"
     ? `第 ${details.chunk_index + 1}/${details.chunk_count} 段`
     : "当前文本段";
-  const material = details?.codex_stage === "world" ? "地点、场景、人物与物品" : details?.codex_stage === "checks" ? "各地点的检定与对象" : details?.codex_stage === "evidence" ? "线索、手札与检定关联" : "模组内容";
+  const material = details?.codex_stage === "world" ? "场景、地点与人物" : details?.codex_stage === "evidence" ? "线索、检定与手记" : "模组内容";
   if (typeof details?.event === "string" && details.event.startsWith("codex_")) {
     if (details.cli_phase === "starting") return `正在启动本机 Codex，准备处理${position}…`;
     if (details.cli_phase === "connected") return `已连接 Codex，正在提交${position}…`;
-    if (details.cli_phase === "generating") return `${details.provider === "deepseek" ? "DeepSeek" : "Codex"} 正在从${position}整理${material}…`;
+    if (details.cli_phase === "generating") return `Codex 正在从${position}整理${material}…`;
     if (details.cli_phase === "reported_error") return "Codex 暂未给出可用结果，正在等待明确的完成或失败状态…";
     if (details.cli_phase === "reconnecting") return "Codex 连接暂时中断，正在安全重连…";
     if (details.cli_phase === "completed") return `${position}的${material}已整理完成。`;
     if (details.cli_phase === "failed") return `Codex 未能完成${position}，正在整理可修复信息。`;
   }
-  if (details?.event === "extraction_stage_started") return `正在从${position}整理${material}…`;
-  if (details?.event === "codex_stage_cached") return `${position}的${material}已从缓存恢复。`;
   switch (progress.stage) {
     case "normalize": return "正在整理原文格式…";
     case "segment": return "正在把原文分成可核对的小段…";

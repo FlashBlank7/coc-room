@@ -85,7 +85,7 @@ class CanonicalSceneV1(CanonicalEntityBase):
     playerDescription: str | None = Field(default=None, max_length=8_000)
     synopsis: str = Field(max_length=100_000)
     locationIds: list[str] = Field(max_length=100)
-    itemIds: list[str] = Field(default_factory=list, max_length=200)
+    itemIds: list[str] | None = Field(default=None, max_length=200)
     npcIds: list[str] = Field(max_length=200)
     clueIds: list[str] = Field(max_length=200)
     handoutIds: list[str] = Field(max_length=200)
@@ -192,7 +192,7 @@ class CanonicalModulePackageV1(CanonicalModel):
     chapters: list[CanonicalChapterV1] = Field(max_length=500)
     scenes: list[CanonicalSceneV1] = Field(max_length=2_000)
     locations: list[CanonicalLocationV1] = Field(max_length=2_000)
-    items: list[CanonicalItemV1] = Field(default_factory=list, max_length=5_000)
+    items: list[CanonicalItemV1] | None = Field(default=None, max_length=5_000)
     npcs: list[CanonicalNpcV1] = Field(max_length=5_000)
     clues: list[CanonicalClueV1] = Field(max_length=5_000)
     handouts: list[CanonicalHandoutV1] = Field(max_length=5_000)
@@ -209,7 +209,7 @@ class CanonicalModulePackageV1(CanonicalModel):
             "scenes": self.scenes,
             "locations": self.locations,
             "npcs": self.npcs,
-            "items": self.items,
+            "items": self.items or [],
             "clues": self.clues,
             "handouts": self.handouts,
             "suggestedChecks": self.suggestedChecks,
@@ -253,7 +253,7 @@ class CanonicalModulePackageV1(CanonicalModel):
             require(chapter.sceneIds, ids["scenes"], f"chapter {chapter.id}")
         for scene in self.scenes:
             require(scene.locationIds, ids["locations"], f"scene {scene.id}")
-            require(scene.itemIds, ids["items"], f"scene {scene.id}")
+            require(scene.itemIds or [], ids["items"], f"scene {scene.id}")
             require(scene.npcIds, ids["npcs"], f"scene {scene.id}")
             require(scene.clueIds, ids["clues"], f"scene {scene.id}")
             require(scene.handoutIds, ids["handouts"], f"scene {scene.id}")
@@ -283,7 +283,7 @@ class CanonicalModulePackageV1(CanonicalModel):
             self.scenes
             + self.locations
             + self.npcs
-            + self.items
+            + (self.items or [])
             + self.clues
             + self.handouts
             + self.suggestedChecks
@@ -348,7 +348,6 @@ def to_canonical_package(
             + package.scenes
             + package.locations
             + package.npcs
-            + package.items
             + package.clues
             + package.handouts
             + package.suggested_checks
@@ -410,49 +409,6 @@ def to_canonical_package(
     if len(language) < 2:
         language = "zh-CN"
 
-    relations = list(package.relations)
-    from .models import EntityRelationV1
-
-    def link(entity, target, kind, reverse=False):
-        relations.append(
-            EntityRelationV1(
-                source_id=target if reverse else entity.id,
-                target_id=entity.id if reverse else target,
-                relation=kind,
-                source_refs=entity.source_refs,
-            )
-        )
-
-    for item in package.items:
-        for target in item.location_ids:
-            link(item, target, "located_at")
-    for clue in package.clues:
-        for target in clue.location_ids:
-            link(clue, target, "located_at")
-        for target in clue.item_ids:
-            link(clue, target, "about")
-        for target in clue.check_ids:
-            link(clue, target, "reveals", reverse=True)
-    for check in package.suggested_checks:
-        for target in check.location_ids:
-            link(check, target, "located_at")
-        for target in check.item_ids + check.npc_ids:
-            link(check, target, "examines")
-        for target in check.clue_ids:
-            link(check, target, "reveals")
-    # One stable edge per triple, union all available evidence references.
-    unique_relations = {}
-    for relation in relations:
-        key = (relation.source_id, relation.target_id, relation.relation)
-        if key not in unique_relations:
-            unique_relations[key] = relation.model_copy(deep=True)
-        else:
-            existing = unique_relations[key]
-            refs = {
-                (r.chunk_id, r.start, r.end): r
-                for r in existing.source_refs + relation.source_refs
-            }
-            existing.source_refs = list(refs.values())
     return CanonicalModulePackageV1(
         schemaVersion=1,
         moduleId=package.module_id,
@@ -493,7 +449,6 @@ def to_canonical_package(
                 synopsis=scene.summary[:100_000],
                 locationIds=scene.location_ids[:100],
                 npcIds=scene.npc_ids[:200],
-                itemIds=scene.item_ids[:200],
                 clueIds=scene.clue_ids[:200],
                 handoutIds=_unique_ids(
                     [
@@ -528,15 +483,6 @@ def to_canonical_package(
                 sourceRefs=_source_refs(location.source_refs, source_id),
             )
             for location in package.locations[:2_000]
-        ],
-        items=[
-            CanonicalItemV1(
-                id=item.id,
-                name=item.name[:240],
-                description=item.description[:100_000],
-                sourceRefs=_source_refs(item.source_refs, source_id),
-            )
-            for item in package.items[:5_000]
         ],
         npcs=[
             CanonicalNpcV1(
@@ -607,7 +553,7 @@ def to_canonical_package(
                 description=relation.description[:20_000],
                 sourceRefs=_source_refs(relation.source_refs, source_id),
             )
-            for relation in list(unique_relations.values())[:20_000]
+            for relation in package.relations[:20_000]
         ],
         extensions=package.extensions,
     )

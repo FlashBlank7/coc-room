@@ -22,7 +22,6 @@ from .client import (
 from .models import (
     CheckDifficulty,
     CodexEvidenceFragmentV1,
-    CodexChecksFragmentV1,
     CodexWorldFragmentV1,
     EntityRelationV1,
     IssueSeverity,
@@ -77,7 +76,6 @@ _USAGE_FIELDS = (
     "reasoning_output_tokens",
 )
 
-
 def _merge_provider_usage(total: dict[str, int], observed: dict[str, int]) -> None:
     for key in _USAGE_FIELDS:
         value = observed.get(key)
@@ -96,14 +94,11 @@ def _take_provider_usage(extractor: FragmentExtractor) -> dict[str, int]:
 def _combine_codex_stages(
     world: CodexWorldFragmentV1,
     evidence: CodexEvidenceFragmentV1,
-    checks: CodexChecksFragmentV1 | None = None,
 ) -> ModuleFragmentV1:
-    """Atomically assemble three validated extraction stages into the existing fragment."""
+    """Atomically assemble two validated Codex stages into the existing fragment."""
 
     if world.schema_version != evidence.schema_version:
-        raise ValueError(
-            "Codex extraction stages returned incompatible schema versions"
-        )
+        raise ValueError("Codex extraction stages returned incompatible schema versions")
     return ModuleFragmentV1.model_validate(
         {
             "schema_version": world.schema_version,
@@ -112,20 +107,15 @@ def _combine_codex_stages(
             "scenes": [item.model_dump(mode="python") for item in world.scenes],
             "locations": [item.model_dump(mode="python") for item in world.locations],
             "npcs": [item.model_dump(mode="python") for item in world.npcs],
-            "items": [item.model_dump(mode="python") for item in world.items],
             "clues": [item.model_dump(mode="python") for item in evidence.clues],
             "handouts": [item.model_dump(mode="python") for item in evidence.handouts],
             "suggested_checks": [
-                item.model_dump(mode="python")
-                for item in (checks.suggested_checks if checks else [])
+                item.model_dump(mode="python") for item in evidence.suggested_checks
             ],
             "keeper_notes": [
                 item.model_dump(mode="python") for item in evidence.keeper_notes
             ],
-            "relations": [
-                item.model_dump(mode="python")
-                for item in ((checks.relations if checks else []) + evidence.relations)
-            ],
+            "relations": [item.model_dump(mode="python") for item in evidence.relations],
             "extensions": {},
         }
     )
@@ -151,9 +141,7 @@ def _unique_refs(values: list[SourceRefV1 | dict[str, Any]]) -> list[SourceRefV1
     return result
 
 
-def _merge_nested_dicts(
-    existing: dict[str, Any], incoming: dict[str, Any]
-) -> dict[str, Any]:
+def _merge_nested_dicts(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
     """Merge complementary structured fields while keeping first-seen conflicts stable."""
 
     merged = dict(existing)
@@ -204,25 +192,13 @@ def _merge_entities(
 ) -> tuple[list[Any], dict[str, str]]:
     merged: dict[str, Any] = {}
     aliases: dict[str, str] = {}
-    ambiguous_aliases: set[str] = set()
     for item in items:
         label = str(getattr(item, label_field))
         key = _lookup_key(semantic_key(item) if semantic_key else label)
         canonical_id = stable_id(kind, key)
-        for alias in {
-            item.id,
-            _lookup_key(item.id),
-            label,
-            _lookup_key(label),
-            canonical_id,
-        }:
-            if alias and alias not in ambiguous_aliases:
-                previous = aliases.get(alias)
-                if previous is not None and previous != canonical_id:
-                    aliases.pop(alias, None)
-                    ambiguous_aliases.add(alias)
-                else:
-                    aliases[alias] = canonical_id
+        for alias in {item.id, _lookup_key(item.id), label, _lookup_key(label), canonical_id}:
+            if alias:
+                aliases.setdefault(alias, canonical_id)
         if key not in merged:
             data = item.model_dump(mode="python")
             data["id"] = canonical_id
@@ -260,15 +236,6 @@ def _merge_entities(
                 entity_id=canonical_id,
             )
         )
-    for alias in sorted(ambiguous_aliases):
-        issues.append(
-            ParseIssueV1(
-                severity=IssueSeverity.WARNING,
-                code="AMBIGUOUS_ENTITY_ALIAS",
-                stage="resolve_references",
-                message=f"Ignored ambiguous {kind} alias {alias!r}.",
-            )
-        )
     return list(merged.values()), aliases
 
 
@@ -304,9 +271,7 @@ def _resolve_many(
         [
             resolved
             for value in values
-            if (
-                resolved := _resolve_one(value, aliases, context=context, issues=issues)
-            )
+            if (resolved := _resolve_one(value, aliases, context=context, issues=issues))
             is not None
         ]
     )
@@ -314,7 +279,6 @@ def _resolve_many(
 
 _CHECK_DIFFICULTY_SUFFIXES: tuple[tuple[str, CheckDifficulty], ...] = (
     ("极难", CheckDifficulty.EXTREME),
-    ("艰难", CheckDifficulty.HARD),
     ("困难", CheckDifficulty.HARD),
     ("常规", CheckDifficulty.REGULAR),
     ("普通", CheckDifficulty.REGULAR),
@@ -329,8 +293,9 @@ def _resolve_scene_checks(
 ) -> None:
     """Keep every check the model attached to a scene playable.
 
-    A visible skill label may re-link to a known check for this scene.
-    Unsupported labels remain a review issue; they never manufacture blank checks.
+    A reference like "侦察困难" first re-links to an existing "侦察" check with
+    the difficulty suffix stripped; otherwise a minimal check entity is created
+    so the keeper still sees the suggestion instead of a silent removal.
     """
 
     resolved: list[str] = []
@@ -345,23 +310,14 @@ def _resolve_scene_checks(
         # Independent world/evidence extraction can name a reference differently.
         # Prefer the actual, fully specified check for THIS scene, never a same-
         # skill roll from an unrelated scene or an empty invented replacement.
-        local = [
-            check
-            for check in checks
-            if check.scene_id == scene.id
-            and _lookup_key(check.skill) == _lookup_key(normalized)
-        ]
+        local = [check for check in checks if check.scene_id == scene.id and _lookup_key(check.skill) == _lookup_key(normalized)]
         if local:
             resolved.extend(check.id for check in local)
             continue
         direct = check_aliases.get(raw) or check_aliases.get(_lookup_key(raw))
         if direct is not None:
-            candidate = next((check for check in checks if check.id == direct), None)
-            if candidate is not None and (
-                raw == candidate.id or candidate.scene_id in (None, scene.id)
-            ):
-                resolved.append(direct)
-                continue
+            resolved.append(direct)
+            continue
         skill = re.sub(r"(?:检定)?成功$|检定$", "", raw.strip()).strip()
         difficulty = CheckDifficulty.REGULAR
         for suffix, level in _CHECK_DIFFICULTY_SUFFIXES:
@@ -370,16 +326,11 @@ def _resolve_scene_checks(
                 difficulty = level
                 break
             if skill.startswith(suffix) and len(skill) > len(suffix):
-                skill = skill[len(suffix) :].strip()
+                skill = skill[len(suffix):].strip()
                 difficulty = level
                 break
         base = check_aliases.get(skill) or check_aliases.get(_lookup_key(skill))
-        candidate = next((check for check in checks if check.id == base), None)
-        if (
-            base is not None
-            and candidate is not None
-            and candidate.scene_id in (None, scene.id)
-        ):
+        if base is not None:
             resolved.append(base)
             issues.append(
                 ParseIssueV1(
@@ -394,15 +345,38 @@ def _resolve_scene_checks(
                 )
             )
             continue
-        issues.append(
-            ParseIssueV1(
-                severity=IssueSeverity.WARNING,
-                code="UNRESOLVED_REFERENCE",
-                stage="resolve_references",
-                message=f"Unresolved check {raw!r} in scene {scene.id}; no check was invented.",
-                entity_id=scene.id,
+        if not skill:
+            skill = raw.strip()
+        check_id = stable_id("check", f"{_lookup_key(skill)}|{difficulty.value}")
+        if check_id not in {check.id for check in checks}:
+            checks.append(
+                SuggestedCheckV1(
+                    id=check_id,
+                    skill=skill[:200],
+                    difficulty=difficulty,
+                    purpose="",
+                    success="",
+                    failure="",
+                    scene_id=None,
+                    source_refs=[],
+                )
             )
-        )
+            issues.append(
+                ParseIssueV1(
+                    severity=IssueSeverity.INFO,
+                    code="CHECK_REFERENCE_MATERIALIZED",
+                    stage="resolve_references",
+                    message=(
+                        f"Created a {difficulty.value} {skill!r} check for scene "
+                        f"{scene.id}; review its purpose and outcomes in the editor."
+                    ),
+                    entity_id=check_id,
+                )
+            )
+        for alias in {check_id, raw, _lookup_key(raw), skill, _lookup_key(skill)}:
+            if alias:
+                check_aliases.setdefault(alias, check_id)
+        resolved.append(check_id)
     scene.suggested_check_ids = _unique_strings(resolved)
 
 
@@ -460,11 +434,14 @@ def _clean_refs(
             and reference_matches_span(source_text, ref.start, ref.end, ref.excerpt)
         ):
             candidate = ref
-        elif ref.end <= len(chunk.text) and reference_matches_span(
-            source_text,
-            chunk.start + ref.start,
-            chunk.start + ref.end,
-            ref.excerpt,
+        elif (
+            ref.end <= len(chunk.text)
+            and reference_matches_span(
+                source_text,
+                chunk.start + ref.start,
+                chunk.start + ref.end,
+                ref.excerpt,
+            )
         ):
             candidate = ref.model_copy(
                 update={"start": chunk.start + ref.start, "end": chunk.start + ref.end}
@@ -625,10 +602,9 @@ class ModuleParser:
         normalized = normalize_text(config.source_text)
         if not normalized:
             raise ValueError("source document contains no text after normalization")
-        source_sha = (
-            config.source_sha256
-            or hashlib.sha256(config.source_text.encode("utf-8")).hexdigest()
-        )
+        source_sha = config.source_sha256 or hashlib.sha256(
+            config.source_text.encode("utf-8")
+        ).hexdigest()
         return {"normalized_text": normalized, "source_sha256": source_sha}
 
     @staticmethod
@@ -660,229 +636,158 @@ class ModuleParser:
         }
 
     @staticmethod
-    def _extract_ordered(state: WorkflowState) -> dict[str, Any]:
-        """All world chunks, then scoped checks, then evidence; never a scene cross-product."""
-        config, extractor, reporter = (
-            state["config"],
-            state["extractor"],
-            state["reporter"],
-        )
+    def _extract_staged_codex(state: WorkflowState) -> dict[str, Any]:
+        """Extract each live Codex chunk as two independently cached strict stages."""
+
+        config = state["config"]
+        extractor = state["extractor"]
+        reporter = state["reporter"]
         chunks = list(state["chunks"])
         issues = list(state["issues"])
+        fragments: list[ModuleFragmentV1] = []
         attempts = state["attempts"]
-        usage = dict(state.get("provider_usage", {}))
+        provider_usage = dict(state.get("provider_usage", {}))
         cache = (
             ExtractionCache(config.cache_dir)
             if config.cache_dir and getattr(extractor, "cacheable", True)
             else None
         )
-        stages = (
+        stages: tuple[
+            tuple[str, type[CodexWorldFragmentV1] | type[CodexEvidenceFragmentV1]],
+            ...,
+        ] = (
             ("world", CodexWorldFragmentV1),
-            ("checks", CodexChecksFragmentV1),
             ("evidence", CodexEvidenceFragmentV1),
         )
-        results: dict[str, dict[str, Any]] = {chunk.id: {} for chunk in chunks}
-        cache_schema = getattr(
-            extractor, "stage_cache_schema", extractor.stage_output_schema
+        stage_schema_sha: dict[str, str] = {}
+        stage_output_schema = getattr(extractor, "stage_output_schema")
+        stage_cache_schema = getattr(
+            extractor, "stage_cache_schema", stage_output_schema
         )
-        schema_hashes = {
-            stage: hashlib.sha256(
-                json.dumps(
-                    cache_schema(stage), sort_keys=True, separators=(",", ":")
-                ).encode("utf-8")
-            ).hexdigest()
-            for stage, _ in stages
-        }
-
-        def catalog(include_checks: bool) -> dict[str, list[dict[str, Any]]]:
-            # A bounded index, never another copy of the source or full entity prose.
-            entries: dict[str, dict[str, dict[str, Any]]] = {}
-            collisions: dict[str, set[str]] = {}
-            for chunk_result in results.values():
-                world = chunk_result.get("world")
-                if world:
-                    for kind, label in (
-                        ("locations", "name"),
-                        ("scenes", "title"),
-                        ("items", "name"),
-                        ("npcs", "name"),
-                    ):
-                        for entity in getattr(world, kind):
-                            entry = {
-                                "id": entity.id,
-                                "name": getattr(entity, label)[:160],
-                            }
-                            if kind == "items":
-                                entry["location_ids"] = entity.location_ids[:20]
-                            existing = entries.setdefault(kind, {}).get(entity.id)
-                            if existing is not None and existing != entry:
-                                collisions.setdefault(kind, set()).add(entity.id)
-                            entries[kind][entity.id] = entry
-                checks = chunk_result.get("checks")
-                if include_checks and checks:
-                    for check in checks.suggested_checks:
-                        entry = {
-                            "id": check.id,
-                            "skill": check.skill[:160],
-                            "difficulty": check.difficulty.value,
-                            "scene_id": check.scene_id,
-                            "location_ids": check.location_ids[:20],
-                            "item_ids": check.item_ids[:20],
-                            "npc_ids": check.npc_ids[:20],
-                        }
-                        existing = entries.setdefault("suggested_checks", {}).get(
-                            check.id
-                        )
-                        if existing is not None and existing != entry:
-                            collisions.setdefault("suggested_checks", set()).add(
-                                check.id
-                            )
-                        entries["suggested_checks"][check.id] = entry
-            output: dict[str, list[dict[str, Any]]] = {}
-            budget, count = 40_000, 0
-            # Give every kind a turn, with locations/checks first each round.
-            # A large item list must never consume the whole index before locations.
-            priority = ("locations", "suggested_checks", "scenes", "items", "npcs")
-            candidates = {
-                kind: iter(
-                    [
-                        entry
-                        for entity_id, entry in sorted(entries.get(kind, {}).items())
-                        if entity_id not in collisions.get(kind, set())
-                    ]
-                )
-                for kind in priority
-                if kind in entries
-            }
-            while candidates and count < 600 and budget > 0:
-                for kind in tuple(candidates):
-                    entry = next(candidates[kind], None)
-                    if entry is None:
-                        del candidates[kind]
-                        continue
-                    size = len(json.dumps(entry, ensure_ascii=False))
-                    if size > budget:
-                        continue
-                    output.setdefault(kind, []).append(entry)
-                    budget -= size
-                    count += 1
-                    if count >= 600:
-                        break
-            omitted = sum(len(values) for values in entries.values()) - count
-            if omitted:
-                issues.append(
-                    ParseIssueV1(
-                        severity=IssueSeverity.WARNING,
-                        code="CATALOG_ENTITIES_OMITTED",
-                        stage="extract",
-                        message=f"Bounded catalog kept {count} entities; omitted {omitted} ambiguous or over-budget entries. Unknown links must remain unresolved.",
-                    )
-                )
-                reporter(
-                    "extract",
-                    0.2 + 0.42 * stage_index / len(stages),
-                    "Some cross-chunk catalog entries were omitted",
-                    {
-                        "event": "catalog_bounded",
-                        "included_entities": count,
-                        "omitted_entities": omitted,
-                        "ambiguous_ids": sum(
-                            len(values) for values in collisions.values()
-                        ),
-                    },
-                )
-            return output
-
-        for stage_index, (stage, expected_model) in enumerate(stages):
-            # Stage-major scheduling makes locations in later chunks available to earlier checks.
-            known_catalog = (
-                catalog(include_checks=stage == "evidence")
-                if stage != "world" and len(chunks) > 1
-                else None
+        for stage, _model in stages:
+            schema_json = json.dumps(
+                stage_cache_schema(stage), sort_keys=True, separators=(",", ":")
             )
-            for index, chunk in enumerate(chunks):
-                local = results[chunk.id]
-                required = [name for name, _ in stages[:stage_index]]
-                if any(name not in local for name in required):
-                    continue
-                context = {
-                    name: local[name].model_dump(mode="json") for name in required
-                }
-                if known_catalog is not None:
-                    context["catalog"] = known_catalog
-                fraction = (stage_index + index / max(len(chunks), 1)) / len(stages)
-                progress_value = 0.2 + 0.42 * fraction
-                details_base = {
-                    "codex_stage": stage,
+            stage_schema_sha[stage] = hashlib.sha256(
+                schema_json.encode("utf-8")
+            ).hexdigest()
+
+        def identity_for(chunk: TextChunk, stage: str) -> CacheIdentity:
+            return CacheIdentity(
+                source_sha256=state["source_sha256"],
+                chunk_id=chunk.id,
+                chunk_sha256=chunk.sha256,
+                chunk_start=chunk.start,
+                chunk_end=chunk.end,
+                max_chunk_chars=state["chunk_max_chars"],
+                overlap_chars=state["chunk_overlap_chars"],
+                extractor=extractor.name,
+                model=extractor.model,
+                base_url=str(
+                    getattr(extractor, "base_url", config.base_url)
+                ).rstrip("/"),
+                max_output_tokens=int(
+                    getattr(
+                        extractor,
+                        "cache_max_output_tokens",
+                        getattr(extractor, "max_output_tokens", config.max_output_tokens),
+                    )
+                ),
+                extraction_prompt_version=(
+                    f"{extractor.extraction_prompt_version}:{stage}:v1"
+                ),
+                schema_sha256=stage_schema_sha[stage],
+                extraction_stage=stage,
+            )
+
+        extract_stage = getattr(extractor, "extract_stage")
+        for index, chunk in enumerate(chunks):
+            fraction = index / max(len(chunks), 1)
+            reporter(
+                "extract",
+                0.2 + 0.42 * fraction,
+                f"Extracting chunk {index + 1}/{len(chunks)} in two Codex stages",
+                {
                     "chunk_id": chunk.id,
                     "chunk_index": index,
                     "chunk_count": len(chunks),
-                }
-                identity = CacheIdentity(
-                    source_sha256=state["source_sha256"],
-                    chunk_id=chunk.id,
-                    chunk_sha256=chunk.sha256,
-                    chunk_start=chunk.start,
-                    chunk_end=chunk.end,
-                    max_chunk_chars=state["chunk_max_chars"],
-                    overlap_chars=state["chunk_overlap_chars"],
-                    extractor=extractor.name,
-                    model=extractor.model,
-                    base_url=str(
-                        getattr(extractor, "base_url", config.base_url)
-                    ).rstrip("/"),
-                    max_output_tokens=int(
-                        getattr(
-                            extractor,
-                            "cache_max_output_tokens",
-                            getattr(
-                                extractor, "max_output_tokens", config.max_output_tokens
+                    "stages": ["world", "evidence"],
+                },
+            )
+            stage_results: dict[
+                str, CodexWorldFragmentV1 | CodexEvidenceFragmentV1
+            ] = {}
+            stage_identities = {
+                stage: identity_for(chunk, stage) for stage, _model in stages
+            }
+            if cache is not None:
+                for stage, _model in stages:
+                    cached_stage = cache.load_stage(stage_identities[stage], stage)
+                    if cached_stage is not None:
+                        stage_results[stage] = cached_stage
+                        reporter(
+                            "extract",
+                            0.2 + 0.42 * fraction,
+                            (
+                                f"Loaded {stage} stage for chunk "
+                                f"{index + 1}/{len(chunks)} from cache"
                             ),
+                            {
+                                "event": "codex_stage_cached",
+                                "codex_stage": stage,
+                                "chunk_id": chunk.id,
+                                "cached": True,
+                            },
                         )
-                    ),
-                    extraction_prompt_version=f"{extractor.extraction_prompt_version}:{stage}:v1",
-                    schema_sha256=schema_hashes[stage],
-                    extraction_stage=stage,
-                    context_sha256=hashlib.sha256(
-                        json.dumps(
-                            context, sort_keys=True, separators=(",", ":")
-                        ).encode("utf-8")
-                    ).hexdigest(),
-                )
-                cached = cache.load_stage(identity, stage) if cache else None
-                if cached is not None:
-                    local[stage] = cached
-                    reporter(
-                        "extract",
-                        progress_value,
-                        f"Loaded {stage} stage from cache",
-                        {**details_base, "event": "codex_stage_cached", "cached": True},
-                    )
+
+            chunk_usage: dict[str, int] = {}
+            chunk_failed = False
+            for stage, expected_model in stages:
+                if stage in stage_results:
                     continue
-                reporter(
-                    "extract",
-                    progress_value,
-                    f"Extracting {stage} stage",
-                    {**details_base, "event": "extraction_stage_started"},
-                )
-                previous_error, result, last_failure = None, None, None
-                stage_usage: dict[str, int] = {}
+
+                previous_error: str | None = None
+                failures: list[ExtractionError] = []
+                result: CodexWorldFragmentV1 | CodexEvidenceFragmentV1 | None = None
                 for retry in range(config.max_retries + 1):
                     attempts += 1
 
-                    def provider_progress(phase: str, details: dict[str, Any]) -> None:
+                    def provider_progress(
+                        phase: str,
+                        details: dict[str, Any],
+                        *,
+                        current_stage: str = stage,
+                    ) -> None:
+                        messages = {
+                            "started": "Codex started",
+                            "waiting": "Waiting for Codex",
+                            "completed": "Codex completed its turn",
+                            "timed_out": "Codex timed out",
+                            "stalled": "Codex stopped after repeated error events",
+                            "failed": "Codex turn failed",
+                        }
                         reporter(
                             "extract",
-                            progress_value,
-                            f"{config.provider} {phase} on {stage} stage",
-                            {**details_base, "event": f"codex_{phase}", **details},
+                            0.2 + 0.42 * fraction,
+                            (
+                                f"{messages.get(phase, 'Codex progress')} on "
+                                f"{current_stage} stage for chunk "
+                                f"{index + 1}/{len(chunks)}"
+                            ),
+                            {
+                                "event": f"codex_{phase}",
+                                "codex_stage": current_stage,
+                                "chunk_id": chunk.id,
+                                "chunk_index": index,
+                                "chunk_count": len(chunks),
+                                **details,
+                            },
                         )
 
                     try:
-                        extracted = extractor.extract_stage(
+                        extracted = extract_stage(
                             chunk,
                             stage=stage,
-                            known_context=context,
                             previous_error=previous_error,
                             progress=provider_progress,
                         )
@@ -898,109 +803,121 @@ class ModuleParser:
                                     severity=IssueSeverity.INFO,
                                     code="EXTRACTION_RETRIED",
                                     stage="extract",
-                                    message=f"Chunk {chunk.id} {stage} stage succeeded after {retry} retries.",
+                                    message=(
+                                        f"Chunk {chunk.id} {stage} stage succeeded after "
+                                        f"{retry} retry attempt(s)."
+                                    ),
                                     chunk_id=chunk.id,
                                 )
                             )
                         break
-                    except (ExtractionError, TypeError, ValueError) as exc:
+                    except ExtractionError as exc:
+                        failures.append(exc)
                         if isinstance(exc, ProviderResponseError) and not exc.retryable:
                             raise
-                        last_failure = (
-                            exc
-                            if isinstance(exc, ExtractionError)
-                            else InvalidStructureError("Invalid typed stage result")
-                        )
-                        if not isinstance(exc, ExtractionError) and hasattr(
-                            exc, "errors"
-                        ):
-                            from .client import safe_validation_errors
-
-                            last_failure.validation_errors = safe_validation_errors(
-                                exc, expected_model
-                            )
-                        validation_errors = getattr(
-                            last_failure, "validation_errors", []
-                        )
-                        # Only machine error codes and whitelisted schema paths; never provider drafts or inputs.
+                        previous_error = f"{exc.code}: {str(exc)}"
+                        if retry >= config.max_retries or not exc.retryable:
+                            break
                         reporter(
                             "extract",
-                            progress_value,
-                            f"{stage} stage attempt failed",
+                            0.2 + 0.42 * fraction,
+                            (
+                                f"Retrying {stage} stage for chunk "
+                                f"{index + 1}/{len(chunks)}"
+                            ),
                             {
-                                **details_base,
-                                "event": "extraction_attempt_failed",
-                                "code": last_failure.code,
-                                "retry": retry,
-                                "validation_errors": validation_errors,
+                                "chunk_id": chunk.id,
+                                "codex_stage": stage,
+                                "retry": retry + 1,
+                                "code": exc.code,
                             },
                         )
-                        issues.append(
-                            ParseIssueV1(
-                                severity=IssueSeverity.INFO,
-                                code="EXTRACTION_ATTEMPT_FAILED",
-                                stage="extract",
-                                chunk_id=chunk.id,
-                                message=f"{stage} attempt {retry + 1}: {last_failure.code}; schema errors: {json.dumps(validation_errors)[:1500]}",
-                            )
+                    except (TypeError, ValueError) as exc:
+                        failure = InvalidStructureError(
+                            f"{stage} stage returned an invalid typed result"
                         )
-                        previous_error = f"{last_failure.code}: {str(last_failure)}"
-                        if retry >= config.max_retries or not last_failure.retryable:
+                        failures.append(failure)
+                        previous_error = f"{failure.code}: {str(failure)}"
+                        if retry >= config.max_retries:
                             break
                     finally:
-                        observed = _take_provider_usage(extractor)
-                        _merge_provider_usage(usage, observed)
-                        _merge_provider_usage(stage_usage, observed)
+                        observed_usage = _take_provider_usage(extractor)
+                        _merge_provider_usage(provider_usage, observed_usage)
+                        _merge_provider_usage(chunk_usage, observed_usage)
+
                 if result is None:
+                    last = failures[-1] if failures else None
+                    issue_code = last.code if last else "EXTRACTION_FAILED"
                     issues.append(
                         ParseIssueV1(
                             severity=IssueSeverity.ERROR,
-                            code=last_failure.code
-                            if last_failure
-                            else "EXTRACTION_FAILED",
+                            code=issue_code,
                             stage="extract",
-                            message=f"Chunk {chunk.id} {stage} stage did not complete; incomplete chunk was not merged.",
+                            message=(
+                                f"Chunk {chunk.id} {stage} stage did not complete; "
+                                "its other stage was not merged into the module draft."
+                            ),
                             chunk_id=chunk.id,
-                            retryable=bool(last_failure and last_failure.retryable),
+                            retryable=bool(last and last.retryable),
                         )
                     )
-                    continue
-                local[stage] = result
-                if cache:
-                    cache.store_stage(identity, stage, result)
+                    chunk_failed = True
+                    break
+
+                stage_results[stage] = result
+                if cache is not None:
+                    cache.store_stage(stage_identities[stage], stage, result)
                 reporter(
                     "extract",
-                    progress_value,
-                    f"Completed {stage} stage",
+                    0.2 + 0.42 * fraction,
+                    (
+                        f"Completed {stage} stage for chunk "
+                        f"{index + 1}/{len(chunks)}"
+                    ),
                     {
-                        **details_base,
                         "event": "codex_stage_completed",
-                        "usage": stage_usage,
+                        "codex_stage": stage,
+                        "chunk_id": chunk.id,
                     },
                 )
-        fragments = [
-            _combine_codex_stages(local["world"], local["evidence"], local["checks"])
-            for local in results.values()
-            if all(stage in local for stage, _ in stages)
-        ]
+
+            if chunk_failed or set(stage_results) != {"world", "evidence"}:
+                continue
+            world = CodexWorldFragmentV1.model_validate(
+                stage_results["world"].model_dump(mode="python")
+            )
+            evidence = CodexEvidenceFragmentV1.model_validate(
+                stage_results["evidence"].model_dump(mode="python")
+            )
+            fragments.append(_combine_codex_stages(world, evidence))
+            reporter(
+                "extract",
+                0.2 + 0.42 * ((index + 1) / len(chunks)),
+                f"Completed chunk {index + 1}/{len(chunks)}",
+                {
+                    "event": "chunk_completed",
+                    "chunk_id": chunk.id,
+                    "usage": chunk_usage,
+                    "codex_stages": ["world", "evidence"],
+                },
+            )
+
         reporter("extract", 0.64, "Entity extraction complete", None)
         return {
             "fragments": fragments,
             "issues": issues,
             "attempts": attempts,
-            "provider_usage": usage,
+            "provider_usage": provider_usage,
         }
 
     @staticmethod
     def _extract(state: WorkflowState) -> dict[str, Any]:
-        if not state["config"].mock and bool(
-            getattr(
-                state["extractor"],
-                "supports_ordered_extraction",
-                getattr(state["extractor"], "supports_staged_codex", False),
-            )
+        if (
+            not state["config"].mock
+            and state["config"].provider == "codex"
+            and bool(getattr(state["extractor"], "supports_staged_codex", False))
         ):
-            return ModuleParser._extract_ordered(state)
+            return ModuleParser._extract_staged_codex(state)
 
         config = state["config"]
         extractor = state["extractor"]
@@ -1040,9 +957,9 @@ class ModuleParser:
                 overlap_chars=overlap_chars,
                 extractor=extractor.name,
                 model=extractor.model,
-                base_url=str(getattr(extractor, "base_url", config.base_url)).rstrip(
-                    "/"
-                ),
+                base_url=str(
+                    getattr(extractor, "base_url", config.base_url)
+                ).rstrip("/"),
                 max_output_tokens=int(
                     getattr(
                         extractor,
@@ -1062,11 +979,7 @@ class ModuleParser:
                 "extract",
                 0.2 + 0.42 * fraction,
                 f"Extracting chunk {index + 1}/{len(chunks)}",
-                {
-                    "chunk_id": chunk.id,
-                    "chunk_index": index,
-                    "chunk_count": len(chunks),
-                },
+                {"chunk_id": chunk.id, "chunk_index": index, "chunk_count": len(chunks)},
             )
             identity = identity_for(
                 chunk,
@@ -1091,7 +1004,9 @@ class ModuleParser:
             for retry in range(config.max_retries + 1):
                 attempts += 1
 
-                def provider_progress(phase: str, details: dict[str, Any]) -> None:
+                def provider_progress(
+                    phase: str, details: dict[str, Any]
+                ) -> None:
                     messages = {
                         "started": f"Codex started chunk {index + 1}/{len(chunks)}",
                         "waiting": f"Waiting for Codex on chunk {index + 1}/{len(chunks)}",
@@ -1191,9 +1106,7 @@ class ModuleParser:
 
     @staticmethod
     def _resolve_references(state: WorkflowState) -> dict[str, Any]:
-        state["reporter"](
-            "resolve_references", 0.7, "Resolving entity references", None
-        )
+        state["reporter"]("resolve_references", 0.7, "Resolving entity references", None)
         issues = list(state["issues"])
         fragments = state["fragments"]
 
@@ -1218,19 +1131,6 @@ class ModuleParser:
             semantic_key=None,
             issues=issues,
         )
-        items, item_aliases = _merge_entities(
-            [item for fragment in fragments for item in fragment.items],
-            kind="item",
-            label_field="name",
-            semantic_key=lambda item: item.name
-            + "|"
-            + ",".join(
-                sorted(
-                    location_aliases.get(value, value) for value in item.location_ids
-                )
-            ),
-            issues=issues,
-        )
         clues, clue_aliases = _merge_entities(
             [item for fragment in fragments for item in fragment.clues],
             kind="clue",
@@ -1242,28 +1142,7 @@ class ModuleParser:
             [item for fragment in fragments for item in fragment.suggested_checks],
             kind="check",
             label_field="skill",
-            semantic_key=lambda item: "|".join(
-                [
-                    item.skill,
-                    item.difficulty.value,
-                    scene_aliases.get(item.scene_id or "", item.scene_id or ""),
-                    ",".join(
-                        sorted(
-                            location_aliases.get(value, value)
-                            for value in item.location_ids
-                        )
-                    ),
-                    ",".join(
-                        sorted(
-                            item_aliases.get(value, value) for value in item.item_ids
-                        )
-                    ),
-                    ",".join(
-                        sorted(npc_aliases.get(value, value) for value in item.npc_ids)
-                    ),
-                    item.purpose,
-                ]
-            ),
+            semantic_key=lambda item: f"{item.skill}|{item.scene_id or ''}|{item.purpose}",
             issues=issues,
         )
         notes, note_aliases = _merge_entities(
@@ -1287,20 +1166,7 @@ class ModuleParser:
             issues=issues,
         )
 
-        for item in items:
-            item.location_ids = _resolve_many(
-                item.location_ids,
-                location_aliases,
-                context=f"item {item.id} locations",
-                issues=issues,
-            )
         for scene in scenes:
-            scene.item_ids = _resolve_many(
-                scene.item_ids,
-                item_aliases,
-                context=f"scene {scene.id} items",
-                issues=issues,
-            )
             scene.location_ids = _resolve_many(
                 scene.location_ids,
                 location_aliases,
@@ -1308,10 +1174,7 @@ class ModuleParser:
                 issues=issues,
             )
             scene.npc_ids = _resolve_many(
-                scene.npc_ids,
-                npc_aliases,
-                context=f"scene {scene.id} npcs",
-                issues=issues,
+                scene.npc_ids, npc_aliases, context=f"scene {scene.id} npcs", issues=issues
             )
             scene.clue_ids = _resolve_many(
                 scene.clue_ids,
@@ -1326,23 +1189,8 @@ class ModuleParser:
                 issues=issues,
             )
         for clue in clues:
-            clue.check_ids = _resolve_many(
-                clue.check_ids,
-                check_aliases,
-                context=f"clue {clue.id} checks",
-                issues=issues,
-            )
-            clue.item_ids = _resolve_many(
-                clue.item_ids,
-                item_aliases,
-                context=f"clue {clue.id} items",
-                issues=issues,
-            )
             clue.scene_ids = _resolve_many(
-                clue.scene_ids,
-                scene_aliases,
-                context=f"clue {clue.id} scenes",
-                issues=issues,
+                clue.scene_ids, scene_aliases, context=f"clue {clue.id} scenes", issues=issues
             )
             clue.location_ids = _resolve_many(
                 clue.location_ids,
@@ -1351,22 +1199,6 @@ class ModuleParser:
                 issues=issues,
             )
         for check in checks:
-            for field_name, aliases in [
-                ("location_ids", location_aliases),
-                ("item_ids", item_aliases),
-                ("npc_ids", npc_aliases),
-                ("clue_ids", clue_aliases),
-            ]:
-                setattr(
-                    check,
-                    field_name,
-                    _resolve_many(
-                        getattr(check, field_name),
-                        aliases,
-                        context=f"check {check.id} {field_name}",
-                        issues=issues,
-                    ),
-                )
             if check.scene_id is not None:
                 check.scene_id = _resolve_one(
                     check.scene_id,
@@ -1376,10 +1208,7 @@ class ModuleParser:
                 )
         for note in notes:
             note.scene_ids = _resolve_many(
-                note.scene_ids,
-                scene_aliases,
-                context=f"note {note.id} scenes",
-                issues=issues,
+                note.scene_ids, scene_aliases, context=f"note {note.id} scenes", issues=issues
             )
         for handout in handouts:
             handout.scene_ids = _resolve_many(
@@ -1402,10 +1231,7 @@ class ModuleParser:
                 if scene.id not in clue_by_id[clue_id].scene_ids:
                     clue_by_id[clue_id].scene_ids.append(scene.id)
             _resolve_scene_checks(scene, check_aliases, checks, issues)
-            scene.suggested_check_ids = _unique_strings(
-                scene.suggested_check_ids
-                + [check.id for check in checks if check.scene_id == scene.id]
-            )
+            scene.suggested_check_ids = _unique_strings(scene.suggested_check_ids + [check.id for check in checks if check.scene_id == scene.id])
         handout_by_id = {handout.id: handout for handout in handouts}
         for handout in handouts:
             for scene_id in handout.scene_ids:
@@ -1420,9 +1246,7 @@ class ModuleParser:
 
         chunk_map = {chunk.id: chunk for chunk in state["chunks"]}
         source_length = len(state["normalized_text"])
-        for item in (
-            scenes + locations + npcs + items + clues + handouts + checks + notes
-        ):
+        for item in scenes + locations + npcs + clues + handouts + checks + notes:
             item.source_refs = _clean_refs(
                 item.source_refs,
                 chunks=chunk_map,
@@ -1437,7 +1261,6 @@ class ModuleParser:
             scene_aliases,
             location_aliases,
             npc_aliases,
-            item_aliases,
             clue_aliases,
             handout_aliases,
             check_aliases,
@@ -1482,11 +1305,7 @@ class ModuleParser:
                 )
                 relations.append(
                     relation.model_copy(
-                        update={
-                            "source_id": source_id,
-                            "target_id": target_id,
-                            "source_refs": refs,
-                        }
+                        update={"source_id": source_id, "target_id": target_id, "source_refs": refs}
                     )
                 )
 
@@ -1501,26 +1320,16 @@ class ModuleParser:
         inferred_title = infer_title(
             state["normalized_text"], state["config"].source_name
         )
-        has_explicit_heading = bool(re.search(r"(?m)^#\s+\S", state["normalized_text"]))
-        title = (
-            inferred_title
-            if has_explicit_heading
-            else (extracted_title or inferred_title)
+        has_explicit_heading = bool(
+            re.search(r"(?m)^#\s+\S", state["normalized_text"])
         )
+        title = inferred_title if has_explicit_heading else (extracted_title or inferred_title)
         author = next(
-            (
-                fragment.metadata.author
-                for fragment in fragments
-                if fragment.metadata.author
-            ),
+            (fragment.metadata.author for fragment in fragments if fragment.metadata.author),
             None,
         )
         language = next(
-            (
-                fragment.metadata.language
-                for fragment in fragments
-                if fragment.metadata.language
-            ),
+            (fragment.metadata.language for fragment in fragments if fragment.metadata.language),
             None,
         )
         tags = _unique_strings(
@@ -1562,7 +1371,6 @@ class ModuleParser:
             scenes=scenes,
             locations=locations,
             npcs=npcs,
-            items=items,
             clues=clues,
             handouts=handouts,
             suggested_checks=checks,

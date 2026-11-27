@@ -181,7 +181,9 @@ def completed(text: str) -> dict:
 
 
 def test_responses_api_uses_json_schema_and_parses_fragment() -> None:
-    source_ref = SourceRefV1(chunk_id="chunk-0001", start=0, end=4, excerpt="test")
+    source_ref = SourceRefV1(
+        chunk_id="chunk-0001", start=0, end=4, excerpt="test"
+    )
     expected = ModuleFragmentV1(
         scenes=[
             SceneV1(
@@ -243,11 +245,10 @@ def test_responses_api_uses_json_schema_and_parses_fragment() -> None:
     assert request_body["text"]["format"]["name"] == "module_fragment_v1"
     assert request_body["model"] == "deepseek-v4-flash"
     assert extractor.extraction_prompt_version == DEEPSEEK_EXTRACTION_PROMPT_VERSION
-    assert DEEPSEEK_EXTRACTION_PROMPT_VERSION == "deepseek-fragment-v8-ordered-context"
-    assert (
-        "handout_text only for a short exact player-safe clue reveal"
-        in request_body["instructions"]
-    )
+    assert DEEPSEEK_EXTRACTION_PROMPT_VERSION == "deepseek-fragment-v7-pdf-visual-transcripts"
+    assert "handout_text only for a short exact player-safe clue reveal" in request_body[
+        "instructions"
+    ]
     assert "independent handouts" in request_body["instructions"]
     assert "Do not create chapters" in request_body["instructions"]
     assert "player_description only" in request_body["instructions"]
@@ -271,34 +272,22 @@ def test_responses_api_uses_json_schema_and_parses_fragment() -> None:
         (completed(""), EmptyResponseError),
         (completed('{"schema_version":"1.0"'), TruncatedResponseError),
         (completed("not json"), InvalidStructureError),
-        (
-            {
-                "status": "incomplete",
-                "incomplete_details": {"reason": "max_output_tokens"},
-            },
-            TruncatedResponseError,
-        ),
+        ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}, TruncatedResponseError),
     ],
 )
-def test_empty_truncated_and_invalid_responses_are_typed(
-    body: dict, error: type[Exception]
-) -> None:
+def test_empty_truncated_and_invalid_responses_are_typed(body: dict, error: type[Exception]) -> None:
     extractor, _ = client_for(body)
     with pytest.raises(error):
         extractor.extract(CHUNK)
 
 
-def test_codex_cli_uses_isolated_ephemeral_schema_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_codex_cli_uses_isolated_ephemeral_schema_run(monkeypatch: pytest.MonkeyPatch) -> None:
     expected = ModuleFragmentV1(
         locations=[LocationV1(id="location:test", name="Archive")]
     )
     captured: dict[str, object] = {}
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         captured["command"] = command
@@ -353,7 +342,9 @@ def test_codex_cli_uses_isolated_ephemeral_schema_run(
     assert "--json" in command
     assert command[command.index("--sandbox") + 1] == "read-only"
     config_values = [
-        command[index + 1] for index, value in enumerate(command) if value == "--config"
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--config"
     ]
     assert config_values[0] == 'web_search="disabled"'
     assert not any(
@@ -393,16 +384,16 @@ def test_codex_cli_uses_isolated_ephemeral_schema_run(
     }
     assert "OPENAI_API_KEY" not in options["env"]
     assert extractor.extraction_prompt_version == CODEX_EXTRACTION_PROMPT_VERSION
-    assert CODEX_EXTRACTION_PROMPT_VERSION == ("codex-cli-fragment-v9-ordered-context")
+    assert CODEX_EXTRACTION_PROMPT_VERSION == (
+        "codex-cli-fragment-v8-staged-compact-envelope"
+    )
     assert extractor.cacheable is True
 
 
 def test_codex_pdf_visual_pages_use_only_verified_temporary_images() -> None:
     captured: dict[str, object] = {}
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         captured["command"] = command
@@ -413,16 +404,10 @@ def test_codex_pdf_visual_pages_use_only_verified_temporary_images() -> None:
             if value == "--image"
         ]
         assert [path.name for path in image_paths] == ["page-001.png", "page-002.png"]
-        assert all(
-            path.parent == options["cwd"] and path.read_bytes() == ONE_PIXEL_PNG
-            for path in image_paths
-        )
+        assert all(path.parent == options["cwd"] and path.read_bytes() == ONE_PIXEL_PNG for path in image_paths)
         captured["image_paths"] = image_paths
         schema_path = Path(command[command.index("--output-schema") + 1])
-        assert (
-            json.loads(schema_path.read_text("utf-8"))
-            == codex_pdf_visual_output_schema()
-        )
+        assert json.loads(schema_path.read_text("utf-8")) == codex_pdf_visual_output_schema()
         result_path = Path(command[command.index("--output-last-message") + 1])
         result_path.write_text(
             json.dumps(
@@ -454,14 +439,14 @@ def test_codex_pdf_visual_pages_use_only_verified_temporary_images() -> None:
     assert isinstance(command, list) and isinstance(options, dict)
     assert command.count("--image") == 2
     config_values = [
-        command[index + 1] for index, value in enumerate(command) if value == "--config"
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--config"
     ]
     developer_config = next(
         value for value in config_values if value.startswith("developer_instructions=")
     )
-    assert (
-        json.loads(developer_config.split("=", 1)[1]) == CODEX_PDF_VISUAL_INSTRUCTIONS
-    )
+    assert json.loads(developer_config.split("=", 1)[1]) == CODEX_PDF_VISUAL_INSTRUCTIONS
     assert json.loads(str(options["input"])) == {
         "pages": [
             {"pageNumber": 1, "sha256": hashlib.sha256(ONE_PIXEL_PNG).hexdigest()},
@@ -486,18 +471,14 @@ def test_codex_pdf_visual_pages_reject_untrusted_descriptors(
 ) -> None:
     extractor = CodexCliExtractor(
         executable="codex-test-double",
-        runner=lambda *_args, **_options: pytest.fail(
-            "invalid images must not start Codex"
-        ),
+        runner=lambda *_args, **_options: pytest.fail("invalid images must not start Codex"),
     )
     with pytest.raises(InvalidStructureError):
         extractor.extract_pdf_visual_pages(pages)
 
 
 def test_codex_pdf_visual_pages_require_exact_ordered_output() -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -577,9 +558,7 @@ def test_codex_schema_is_strict_and_converts_character_maps() -> None:
         ]
     )
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -631,9 +610,10 @@ def test_codex_compact_envelope_schema_and_cache_contract_track_target_schema() 
             "transport_schema": envelope,
             "target_schema": target,
         }
-    assert CodexCliExtractor.stage_cache_schema(
-        "world"
-    ) != CodexCliExtractor.stage_cache_schema("evidence")
+    assert (
+        CodexCliExtractor.stage_cache_schema("world")
+        != CodexCliExtractor.stage_cache_schema("evidence")
+    )
     with pytest.raises(ValueError, match="unsupported Codex extraction stage"):
         CodexCliExtractor.stage_output_schema("other")  # type: ignore[arg-type]
 
@@ -656,9 +636,7 @@ def test_codex_compact_envelope_schema_and_cache_contract_track_target_schema() 
 def test_codex_compact_envelope_is_strict_and_typed(
     raw: str, error: type[Exception]
 ) -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -673,9 +651,7 @@ def test_codex_compact_envelope_is_strict_and_typed(
 def test_codex_compact_envelope_limits_inner_payload_before_parsing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -694,7 +670,7 @@ def test_codex_compact_envelope_limits_inner_payload_before_parsing(
         ("{not json", TruncatedResponseError),
         ("not json", InvalidStructureError),
         ("[]", InvalidStructureError),
-        ("```json\n{}\n```", InvalidStructureError),
+        ('```json\n{}\n```', InvalidStructureError),
         (
             '{"schema_version":"1.0","schema_version":"1.0"}',
             InvalidStructureError,
@@ -704,9 +680,7 @@ def test_codex_compact_envelope_limits_inner_payload_before_parsing(
 def test_codex_compact_envelope_rejects_invalid_inner_json(
     payload: str, error: type[Exception]
 ) -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -719,7 +693,9 @@ def test_codex_compact_envelope_rejects_invalid_inner_json(
 
 
 def test_codex_stages_use_disjoint_strict_schemas_and_preserve_public_fields() -> None:
-    source_ref = SourceRefV1(chunk_id="chunk-0001", start=0, end=4, excerpt="test")
+    source_ref = SourceRefV1(
+        chunk_id="chunk-0001", start=0, end=4, excerpt="test"
+    )
     world = CodexWorldFragmentV1(
         locations=[
             LocationV1(
@@ -763,9 +739,7 @@ def test_codex_stages_use_disjoint_strict_schemas_and_preserve_public_fields() -
     )
     captured_stages: list[str] = []
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         prompt = json.loads(str(options["input"]))
@@ -810,12 +784,12 @@ def test_codex_stages_use_disjoint_strict_schemas_and_preserve_public_fields() -
         "scenes",
         "locations",
         "npcs",
-        "items",
     }
     assert set(evidence_schema["properties"]) == {
         "schema_version",
         "clues",
         "handouts",
+        "suggested_checks",
         "keeper_notes",
         "relations",
     }
@@ -841,9 +815,7 @@ def test_codex_source_cannot_escape_the_json_data_field() -> None:
     )
     captured: dict[str, object] = {}
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         captured["command"] = command
@@ -870,9 +842,7 @@ def test_codex_extractor_is_always_cacheable(model: str) -> None:
 
 
 def test_codex_cli_auth_failure_is_safe_and_not_retryable() -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         return subprocess.CompletedProcess(command, 1)
 
@@ -886,9 +856,7 @@ def test_codex_cli_auth_failure_is_safe_and_not_retryable() -> None:
 def test_codex_cli_timeout_is_safe_and_retryable() -> None:
     calls = 0
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         nonlocal calls
         del options
         calls += 1
@@ -906,9 +874,7 @@ def test_codex_cli_timeout_is_safe_and_retryable() -> None:
 
 
 def test_codex_cli_builtin_timeout_is_classified_as_timeout() -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
@@ -924,9 +890,7 @@ def test_codex_cli_builtin_timeout_is_classified_as_timeout() -> None:
 
 
 def test_codex_cli_turn_failed_takes_priority_over_runner_timeout() -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         event_stream = options["stdout"]
@@ -948,16 +912,15 @@ def test_codex_cli_emits_waiting_heartbeats_and_preserves_jsonl_usage() -> None:
     expected = ModuleFragmentV1()
     captured_options: dict[str, object] = {}
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         captured_options.update(options)
         event_stream = options["stdout"]
         assert hasattr(event_stream, "write") and hasattr(event_stream, "flush")
         event_stream.write(  # type: ignore[union-attr]
-            '{"type":"thread.started","thread_id":"safe"}\n' '{"type":"turn.started"}\n'
+            '{"type":"thread.started","thread_id":"safe"}\n'
+            '{"type":"turn.started"}\n'
         )
         event_stream.flush()  # type: ignore[union-attr]
         time.sleep(0.04)
@@ -982,13 +945,10 @@ def test_codex_cli_emits_waiting_heartbeats_and_preserves_jsonl_usage() -> None:
         runner=runner,
     )
 
-    assert (
-        extractor.extract(
-            CHUNK,
-            progress=lambda phase, details: observed.append((phase, details)),
-        )
-        == expected
-    )
+    assert extractor.extract(
+        CHUNK,
+        progress=lambda phase, details: observed.append((phase, details)),
+    ) == expected
 
     assert observed[0][0] == "started"
     assert any(
@@ -1012,9 +972,7 @@ def test_codex_cli_emits_waiting_heartbeats_and_preserves_jsonl_usage() -> None:
 def test_codex_cli_treats_error_events_as_nonterminal_until_turn_finishes() -> None:
     expected = ModuleFragmentV1()
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         event_stream = options["stdout"]
@@ -1043,13 +1001,10 @@ def test_codex_cli_treats_error_events_as_nonterminal_until_turn_finishes() -> N
         runner=runner,
     )
 
-    assert (
-        extractor.extract(
-            CHUNK,
-            progress=lambda phase, details: observed.append((phase, details)),
-        )
-        == expected
-    )
+    assert extractor.extract(
+        CHUNK,
+        progress=lambda phase, details: observed.append((phase, details)),
+    ) == expected
     phases = [details.get("cli_phase") for _, details in observed]
     assert "reported_error" in phases
     assert "generating" in phases[phases.index("reported_error") + 1 :]
@@ -1058,9 +1013,7 @@ def test_codex_cli_treats_error_events_as_nonterminal_until_turn_finishes() -> N
 def test_codex_cli_does_not_treat_unknown_item_event_as_recovery() -> None:
     expected = ModuleFragmentV1()
 
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)
         event_stream = options["stdout"]
@@ -1086,13 +1039,10 @@ def test_codex_cli_does_not_treat_unknown_item_event_as_recovery() -> None:
         runner=runner,
     )
 
-    assert (
-        extractor.extract(
-            CHUNK,
-            progress=lambda phase, details: observed.append((phase, details)),
-        )
-        == expected
-    )
+    assert extractor.extract(
+        CHUNK,
+        progress=lambda phase, details: observed.append((phase, details)),
+    ) == expected
     assert any(
         phase == "waiting" and details.get("cli_phase") == "reported_error"
         for phase, details in observed
@@ -1105,7 +1055,9 @@ def test_managed_codex_process_kills_stalled_error_event_and_hides_detail(
     def script(process: FakeManagedCodexProcess) -> None:
         process.emit('{"type":"thread.started","thread_id":"safe"}')
         process.emit('{"type":"turn.started"}')
-        process.emit('{"type":"error","message":"private DNS detail and source text"}')
+        process.emit(
+            '{"type":"error","message":"private DNS detail and source text"}'
+        )
 
     monkeypatch.setattr(parser_client, "CODEX_ERROR_STALL_GRACE_SECONDS", 0.05)
     extractor, processes = managed_codex_extractor(monkeypatch, script)
@@ -1164,9 +1116,7 @@ def test_managed_codex_process_caps_a_continuous_error_streak(
     monkeypatch.setattr(parser_client, "CODEX_REPORTED_ERROR_MAX_SECONDS", 0.06)
     extractor, processes = managed_codex_extractor(monkeypatch, script)
 
-    with pytest.raises(
-        ProviderResponseError, match="stopped making progress"
-    ) as failure:
+    with pytest.raises(ProviderResponseError, match="stopped making progress") as failure:
         extractor.extract(CHUNK)
 
     assert failure.value.code == "CODEX_CLI_STALLED"
@@ -1231,9 +1181,13 @@ def test_managed_codex_final_drain_observes_turn_failed_after_event_read_limit(
     def script(process: FakeManagedCodexProcess) -> None:
         for index in range(20):
             process.emit(
-                json.dumps({"type": "item.updated", "private": f"detail-{index:02d}"})
+                json.dumps(
+                    {"type": "item.updated", "private": f"detail-{index:02d}"}
+                )
             )
-        process.emit('{"type":"turn.failed","error":{"message":"private tail detail"}}')
+        process.emit(
+            '{"type":"turn.failed","error":{"message":"private tail detail"}}'
+        )
         process.finish(17)
 
     monkeypatch.setattr(parser_client, "MAX_CODEX_EVENT_BYTES", 128)
@@ -1268,13 +1222,10 @@ def test_managed_codex_process_clears_error_stall_deadline_on_normal_item(
     extractor, processes = managed_codex_extractor(monkeypatch, script)
     observed: list[tuple[str, dict[str, object]]] = []
 
-    assert (
-        extractor.extract(
-            CHUNK,
-            progress=lambda phase, details: observed.append((phase, details)),
-        )
-        == expected
-    )
+    assert extractor.extract(
+        CHUNK,
+        progress=lambda phase, details: observed.append((phase, details)),
+    ) == expected
 
     assert processes[0].killed is False
     phases = [details.get("cli_phase") for _, details in observed]
@@ -1284,9 +1235,7 @@ def test_managed_codex_process_clears_error_stall_deadline_on_normal_item(
 
 
 def test_codex_cli_nonzero_exit_does_not_echo_stderr() -> None:
-    def runner(
-        command: list[str], **options: object
-    ) -> subprocess.CompletedProcess[str]:
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         del options
         if command[1:] == ["login", "status"]:
             return subprocess.CompletedProcess(command, 0)

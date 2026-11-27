@@ -12,7 +12,6 @@ from coc_module_parser.client import (
     ProviderResponseError,
     SequenceExtractor,
     codex_evidence_output_schema,
-    codex_checks_output_schema,
     codex_world_output_schema,
 )
 from coc_module_parser.cache import CACHE_VERSION, CacheIdentity
@@ -20,7 +19,6 @@ from coc_module_parser.models import (
     CharacterV1,
     ClueV1,
     CodexEvidenceFragmentV1,
-    CodexChecksFragmentV1,
     CodexWorldFragmentV1,
     FragmentMetadataV1,
     HandoutV1,
@@ -62,8 +60,6 @@ class StagedSequenceExtractor:
         return (
             codex_world_output_schema()
             if stage == "world"
-            else codex_checks_output_schema()
-            if stage == "checks"
             else codex_evidence_output_schema()
         )
 
@@ -148,11 +144,13 @@ def test_segment_honors_a_large_explicit_chunk_size_without_utf8_shrinking() -> 
     assert len(state["chunks"]) == 1
 
 
-def test_live_codex_combines_three_validated_stages_and_reuses_stage_cache(
+def test_live_codex_combines_two_validated_stages_and_reuses_stage_cache(
     tmp_path: Path,
 ) -> None:
     source = "test"
-    source_ref = SourceRefV1(chunk_id="chunk-0001", start=0, end=4, excerpt=source)
+    source_ref = SourceRefV1(
+        chunk_id="chunk-0001", start=0, end=4, excerpt=source
+    )
     world = CodexWorldFragmentV1(
         scenes=[
             SceneV1(
@@ -211,9 +209,7 @@ def test_live_codex_combines_three_validated_stages_and_reuses_stage_cache(
         cache_dir=tmp_path,
     )
     progress: list[dict[str, object]] = []
-    first = StagedSequenceExtractor(
-        [("world", world), ("checks", CodexChecksFragmentV1()), ("evidence", evidence)]
-    )
+    first = StagedSequenceExtractor([("world", world), ("evidence", evidence)])
 
     result = ModuleParser(first).parse(
         config,
@@ -222,12 +218,12 @@ def test_live_codex_combines_three_validated_stages_and_reuses_stage_cache(
         ),
     )
 
-    assert first.calls == ["world", "checks", "evidence"]
-    assert result.extraction_attempts == 3
+    assert first.calls == ["world", "evidence"]
+    assert result.extraction_attempts == 2
     assert result.validated_fragment_count == 1
-    assert result.provider_usage.completed_turns == 3
-    assert result.provider_usage.input_tokens == 260
-    assert result.provider_usage.output_tokens == 50
+    assert result.provider_usage.completed_turns == 2
+    assert result.provider_usage.input_tokens == 180
+    assert result.provider_usage.output_tokens == 35
     assert result.module.locations[0].player_description == (
         "Dusty shelves rise beneath a cracked skylight."
     )
@@ -251,33 +247,23 @@ def test_live_codex_combines_three_validated_stages_and_reuses_stage_cache(
         details["codex_stage"]
         for details in progress
         if details.get("event") == "codex_started"
-    } == {"world", "checks", "evidence"}
+    } == {"world", "evidence"}
 
     cache_payloads = [
         json.loads(path.read_text("utf-8")) for path in tmp_path.rglob("*.json")
     ]
-    assert {payload["stage"] for payload in cache_payloads} == {
-        "world",
-        "checks",
-        "evidence",
-    }
-    assert {payload["identity"]["extraction_stage"] for payload in cache_payloads} == {
-        "world",
-        "checks",
-        "evidence",
-    }
-    assert (
-        len({payload["identity"]["schema_sha256"] for payload in cache_payloads}) == 3
-    )
+    assert {payload["stage"] for payload in cache_payloads} == {"world", "evidence"}
+    assert {
+        payload["identity"]["extraction_stage"] for payload in cache_payloads
+    } == {"world", "evidence"}
+    assert len({payload["identity"]["schema_sha256"] for payload in cache_payloads}) == 2
 
     replay = StagedSequenceExtractor([])
     replayed = ModuleParser(replay).parse(config)
     assert replay.calls == []
     assert replayed.extraction_attempts == 0
     assert replayed.validated_fragment_count == 1
-    assert replayed.module.model_dump(mode="json") == result.module.model_dump(
-        mode="json"
-    )
+    assert replayed.module.model_dump(mode="json") == result.module.model_dump(mode="json")
 
 
 def test_live_codex_evidence_timeout_never_merges_cached_world_stage(
@@ -296,14 +282,12 @@ def test_live_codex_evidence_timeout_never_merges_cached_world_stage(
         max_retries=0,
         cache_dir=tmp_path,
     )
-    first = StagedSequenceExtractor(
-        [("world", world), ("checks", CodexChecksFragmentV1()), ("evidence", timeout)]
-    )
+    first = StagedSequenceExtractor([("world", world), ("evidence", timeout)])
 
     partial = ModuleParser(first).parse(config)
 
-    assert first.calls == ["world", "checks", "evidence"]
-    assert partial.extraction_attempts == 3
+    assert first.calls == ["world", "evidence"]
+    assert partial.extraction_attempts == 2
     assert partial.validated_fragment_count == 0
     assert partial.module.locations == []
     assert partial.status == "needs_review"
@@ -313,7 +297,7 @@ def test_live_codex_evidence_timeout_never_merges_cached_world_stage(
     cache_payloads = [
         json.loads(path.read_text("utf-8")) for path in tmp_path.rglob("*.json")
     ]
-    assert {payload["stage"] for payload in cache_payloads} == {"world", "checks"}
+    assert [payload["stage"] for payload in cache_payloads] == ["world"]
 
     evidence = CodexEvidenceFragmentV1(
         clues=[ClueV1(id="clue:raw", title="Recovered", content="Recovered")]
@@ -324,9 +308,7 @@ def test_live_codex_evidence_timeout_never_merges_cached_world_stage(
     assert resumed.calls == ["evidence"]
     assert complete.extraction_attempts == 1
     assert complete.validated_fragment_count == 1
-    assert [item.name for item in complete.module.locations] == [
-        "Never partially merged"
-    ]
+    assert [item.name for item in complete.module.locations] == ["Never partially merged"]
     assert [item.title for item in complete.module.clues] == ["Recovered"]
 
 
@@ -342,7 +324,7 @@ def test_live_codex_stall_returns_repairable_partial_without_more_calls(
         code="CODEX_CLI_STALLED",
     )
     extractor = StagedSequenceExtractor(
-        [("world", world), ("checks", CodexChecksFragmentV1()), ("evidence", stalled)]
+        [("world", world), ("evidence", stalled)]
     )
 
     result = ModuleParser(extractor).parse(
@@ -355,13 +337,13 @@ def test_live_codex_stall_returns_repairable_partial_without_more_calls(
         )
     )
 
-    assert extractor.calls == ["world", "checks", "evidence"]
+    assert extractor.calls == ["world", "evidence"]
     assert result.status == "needs_review"
     assert result.validated_fragment_count == 0
     assert result.module.locations == []
     assert any(issue.code == "CODEX_CLI_STALLED" for issue in result.issues)
     cached = [json.loads(path.read_text("utf-8")) for path in tmp_path.rglob("*.json")]
-    assert {payload["stage"] for payload in cached} == {"world", "checks"}
+    assert [payload["stage"] for payload in cached] == ["world"]
 
 
 def test_deterministic_mock_extracts_independent_handout_without_chapters() -> None:
@@ -372,9 +354,7 @@ def test_deterministic_mock_extracts_independent_handout_without_chapters() -> N
     assert [item.title for item in result.module.handouts] == ["Sealed invitation"]
     assert result.module.scenes[0].handout_ids == [result.module.handouts[0].id]
     assert result.module.handouts[0].scene_ids == [result.module.scenes[0].id]
-    assert (
-        result.module.handouts[0].source_refs[0].excerpt == "Handout: Sealed invitation"
-    )
+    assert result.module.handouts[0].source_refs[0].excerpt == "Handout: Sealed invitation"
 
 
 def test_invalid_fragment_retries_only_failed_chunk() -> None:
@@ -412,7 +392,9 @@ def test_codex_timeout_exhausts_retries_records_error_and_later_chunks_continue(
         f"## Chunk {index}\n" + (chr(96 + index) * 900) for index in range(1, 4)
     )
     fragments = [
-        ModuleFragmentV1(scenes=[SceneV1(id=f"scene:{index}", title=f"Chunk {index}")])
+        ModuleFragmentV1(
+            scenes=[SceneV1(id=f"scene:{index}", title=f"Chunk {index}")]
+        )
         for index in range(2, 4)
     ]
     extractor = SequenceExtractor([timeout(), timeout(), *fragments])
@@ -473,9 +455,7 @@ def test_workflow_forwards_codex_lifecycle_heartbeats_and_aggregates_usage() -> 
 
     reported: list[dict[str, object]] = []
     result = ModuleParser(ObservableExtractor()).parse(
-        ParseConfig(
-            source_text="# Test", provider="codex", model="gpt-test", mock=True
-        ),
+        ParseConfig(source_text="# Test", provider="codex", model="gpt-test", mock=True),
         reporter=lambda _stage, _fraction, _message, details: (
             reported.append(details) if details else None
         ),
@@ -497,7 +477,9 @@ def test_failed_chunk_rerun_reuses_cached_validated_chunks(tmp_path: Path) -> No
         f"## Chunk {index}\n" + (chr(96 + index) * 900) for index in range(1, 4)
     )
     fragments = [
-        ModuleFragmentV1(scenes=[SceneV1(id=f"scene:{index}", title=f"Chunk {index}")])
+        ModuleFragmentV1(
+            scenes=[SceneV1(id=f"scene:{index}", title=f"Chunk {index}")]
+        )
         for index in range(1, 4)
     ]
     config = ParseConfig(
@@ -620,7 +602,9 @@ def test_exhausted_retry_returns_valid_partial_draft() -> None:
 
 
 def test_source_heading_wins_over_model_fragment_suffix() -> None:
-    fragment = ModuleFragmentV1(metadata=FragmentMetadataV1(title="见世之蝶 (Fragment 1)"))
+    fragment = ModuleFragmentV1(
+        metadata=FragmentMetadataV1(title="见世之蝶 (Fragment 1)")
+    )
     result = ModuleParser(SequenceExtractor([fragment])).parse(
         ParseConfig(source_text="# 见世之蝶\n\n正文", mock=True)
     )
@@ -657,7 +641,7 @@ def test_reference_resolution_accepts_ids_or_visible_names() -> None:
     assert any(issue.code == "UNRESOLVED_REFERENCE" for issue in result.issues)
 
 
-def test_scene_check_references_relink_known_checks_without_invention() -> None:
+def test_scene_check_references_relink_by_difficulty_or_materialize() -> None:
     from coc_module_parser.models import CheckDifficulty, SuggestedCheckV1
 
     fragment = ModuleFragmentV1(
@@ -687,13 +671,21 @@ def test_scene_check_references_relink_known_checks_without_invention() -> None:
     )
     scene = result.module.scenes[0]
     checks = {check.id: check for check in result.module.suggested_checks}
-    assert scene.suggested_check_ids == list(checks)
-    assert len(checks) == 1
-    assert next(iter(checks.values())).skill == "聆听"
+    assert len(scene.suggested_check_ids) == 3
+    linked = [checks[check_id] for check_id in scene.suggested_check_ids]
+    listen = next(check for check in linked if check.skill == "聆听")
+    occult = next(check for check in linked if check.skill == "神秘学")
+    spot = next(check for check in linked if check.skill == "侦察")
+    assert listen.id == next(
+        check.id for check in result.module.suggested_checks if check.skill == "聆听"
+    )
+    assert occult.difficulty == CheckDifficulty.REGULAR
+    assert spot.difficulty == CheckDifficulty.EXTREME
     assert any(issue.code == "CHECK_REFERENCE_RELINKED" for issue in result.issues)
-    assert sum(issue.code == "UNRESOLVED_REFERENCE" for issue in result.issues) == 2
+    assert any(issue.code == "CHECK_REFERENCE_MATERIALIZED" for issue in result.issues)
     assert not any(
-        issue.code == "CHECK_REFERENCE_MATERIALIZED" for issue in result.issues
+        issue.code == "UNRESOLVED_REFERENCE" and "checks" in issue.message
+        for issue in result.issues
     )
 
 
@@ -716,54 +708,20 @@ def test_cache_reuses_validated_fragment_and_never_contains_key(tmp_path: Path) 
 
 def test_evidence_scene_links_survive_different_world_stage_labels() -> None:
     from coc_module_parser.models import ClueV1, SuggestedCheckV1, CheckDifficulty
-
     fragment = ModuleFragmentV1(
-        scenes=[
-            SceneV1(
-                id="office",
-                title="Office",
-                clue_ids=["Old newspaper"],
-                suggested_check_ids=["心理学普通成功"],
-            ),
-            SceneV1(id="warehouse", title="Warehouse", suggested_check_ids=["普通心理学成功"]),
-        ],
-        clues=[
-            ClueV1(
-                id="report",
-                title="Accident report",
-                content="Read without a roll",
-                scene_ids=["office"],
-            )
-        ],
-        suggested_checks=[
-            SuggestedCheckV1(
-                id="office-psych",
-                skill="心理学",
-                scene_id="office",
-                success="Only knows he is hiding something",
-            ),
-            SuggestedCheckV1(
-                id="warehouse-psych",
-                skill="心理学",
-                scene_id="warehouse",
-                difficulty=CheckDifficulty.HARD,
-                success="Different person's reaction",
-            ),
-        ],
+        scenes=[SceneV1(id="office", title="Office", clue_ids=["Old newspaper"], suggested_check_ids=["心理学普通成功"]),
+                SceneV1(id="warehouse", title="Warehouse", suggested_check_ids=["普通心理学成功"])],
+        clues=[ClueV1(id="report", title="Accident report", content="Read without a roll", scene_ids=["office"])],
+        suggested_checks=[SuggestedCheckV1(id="office-psych", skill="心理学", scene_id="office", success="Only knows he is hiding something"),
+                          SuggestedCheckV1(id="warehouse-psych", skill="心理学", scene_id="warehouse", difficulty=CheckDifficulty.HARD, success="Different person's reaction")],
     )
-    result = ModuleParser(SequenceExtractor([fragment])).parse(
-        ParseConfig(source_text="test", mock=True)
-    )
+    result = ModuleParser(SequenceExtractor([fragment])).parse(ParseConfig(source_text="test", mock=True))
     office, warehouse = result.module.scenes
     assert office.clue_ids == [result.module.clues[0].id]
     checks = {check.id: check for check in result.module.suggested_checks}
     assert len(checks) == 2
-    assert [checks[id].success for id in office.suggested_check_ids] == [
-        "Only knows he is hiding something"
-    ]
-    assert [checks[id].success for id in warehouse.suggested_check_ids] == [
-        "Different person's reaction"
-    ]
+    assert [checks[id].success for id in office.suggested_check_ids] == ["Only knows he is hiding something"]
+    assert [checks[id].success for id in warehouse.suggested_check_ids] == ["Different person's reaction"]
     assert checks[warehouse.suggested_check_ids[0]].difficulty == CheckDifficulty.HARD
 
 
@@ -782,9 +740,7 @@ def test_non_cacheable_extractor_never_reuses_an_implicit_provider_default(
     assert list(tmp_path.rglob("*.json")) == []
 
 
-def test_cache_identity_includes_provider_and_generation_settings(
-    tmp_path: Path,
-) -> None:
+def test_cache_identity_includes_provider_and_generation_settings(tmp_path: Path) -> None:
     source = "# Cache identity"
     first = SequenceExtractor([ModuleFragmentV1()])
     ModuleParser(first).parse(
@@ -852,7 +808,7 @@ def test_cache_identity_includes_extraction_prompt_version(tmp_path: Path) -> No
         "privacy-prompt-v1",
         "privacy-prompt-v2",
     }
-    assert CACHE_VERSION == "module-fragment-cache-v6-ordered-context"
+    assert CACHE_VERSION == "module-fragment-cache-v5-codex-staged"
 
 
 def test_player_description_schema_cache_version_cannot_reuse_v3_entries() -> None:
@@ -1051,9 +1007,7 @@ def test_overlapping_chunks_merge_nested_source_references() -> None:
                 id="scene-two",
                 title="Repeated",
                 source_refs=[
-                    SourceRefV1(
-                        chunk_id="chunk-0002", start=100, end=104, excerpt="xxxx"
-                    )
+                    SourceRefV1(chunk_id="chunk-0002", start=100, end=104, excerpt="xxxx")
                 ],
             )
         ]

@@ -32,7 +32,6 @@ TOP_LEVEL_KEYS = {
     "scenes",
     "locations",
     "npcs",
-    "items",
     "clues",
     "handouts",
     "suggestedChecks",
@@ -126,12 +125,7 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
         "createdAt": "2026-08-27T10:00:00.000Z",
         "updatedAt": "2026-08-27T10:00:00.000Z",
     }
-    assert set(payload["sourceDocuments"][0]) == {
-        "id",
-        "name",
-        "mediaType",
-        "contentHash",
-    }
+    assert set(payload["sourceDocuments"][0]) == {"id", "name", "mediaType", "contentHash"}
     assert set(payload["scenes"][0]) == {
         "id",
         "name",
@@ -140,7 +134,6 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
         "synopsis",
         "locationIds",
         "npcIds",
-        "itemIds",
         "clueIds",
         "handoutIds",
         "suggestedCheckIds",
@@ -165,18 +158,13 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
     }
     assert payload["scenes"][0]["handoutIds"] == [
         "handout:test",
-        next(
-            item["id"] for item in payload["handouts"] if item["id"] != "handout:test"
-        ),
+        next(item["id"] for item in payload["handouts"] if item["id"] != "handout:test"),
     ]
     assert payload["handouts"][0]["content"] == "Come at midnight."
     assert payload["handouts"][0]["sourceRefs"] == payload["scenes"][0]["sourceRefs"]
     assert payload["clues"][0]["revealText"] == "Read me"
     assert payload["clues"][0]["isCore"] is True
-    assert (
-        payload["scenes"][0]["sourceRefs"][0]["sourceId"]
-        == payload["sourceDocuments"][0]["id"]
-    )
+    assert payload["scenes"][0]["sourceRefs"][0]["sourceId"] == payload["sourceDocuments"][0]["id"]
     assert CanonicalModulePackageV1.model_validate(payload) == canonical
 
 
@@ -184,7 +172,9 @@ def test_absent_player_descriptions_remain_absent_in_canonical_json() -> None:
     internal = ModulePackageV1(
         module_id="module:no-public-copy",
         metadata=ModuleMetadataV1(title="No public copy"),
-        source=SourceDocumentV1(name="private.md", sha256="d" * 64, char_count=7),
+        source=SourceDocumentV1(
+            name="private.md", sha256="d" * 64, char_count=7
+        ),
         locations=[
             LocationV1(
                 id="location:private",
@@ -213,7 +203,9 @@ def test_absent_player_descriptions_remain_absent_in_canonical_json() -> None:
     assert payload["locations"][0]["description"] == (
         "The vault contains the final monster."
     )
-    assert payload["npcs"][0]["description"] == ("The patron is the final monster.")
+    assert payload["npcs"][0]["description"] == (
+        "The patron is the final monster."
+    )
     assert CanonicalModulePackageV1.model_validate(payload) == canonical
 
 
@@ -259,3 +251,26 @@ def test_canonical_validation_is_strict_and_ids_are_globally_unique() -> None:
     duplicate["clues"][0]["id"] = "shared:id"
     with pytest.raises(ValidationError, match="shared"):
         CanonicalModulePackageV1.model_validate(duplicate)
+
+
+def test_saved_item_aware_package_round_trips_without_changing_legacy_output():
+    module = ModulePackageV1(
+        module_id="module:study",
+        metadata=ModuleMetadataV1(title="Study"),
+        source=SourceDocumentV1(name="study.txt", sha256="d" * 64, char_count=5),
+        scenes=[SceneV1(id="scene:desk", title="Desk")],
+    )
+    canonical = to_canonical_package(
+        module, normalized_text="study", source_media_type="text/plain",
+        generated_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+    ).model_dump(mode="json", exclude_none=True)
+    assert "items" not in canonical and "itemIds" not in canonical["scenes"][0]
+    canonical["items"] = [
+        {"id": "item:book", "name": "Book", "description": "", "sourceRefs": []}
+    ]
+    canonical["scenes"][0]["itemIds"] = ["item:book"]
+    reader = CanonicalModulePackageV1.model_validate(canonical)
+    assert reader.model_dump(mode="json", exclude_none=True) == canonical
+    canonical["scenes"][0]["itemIds"] = ["item:missing"]
+    with pytest.raises(ValidationError, match="unknown references"):
+        CanonicalModulePackageV1.model_validate(canonical)
