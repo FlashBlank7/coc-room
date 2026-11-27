@@ -45,6 +45,18 @@ describe("table check chat flow", () => {
     await act(async () => { settle("done"); });
     const other = fixture(true); render(<TableCheckPanel session={other.session} world={world} />); expect(other.rollDiceConfirmed).not.toHaveBeenCalled();
   });
+  it("waits for a solo investigator to click even after approval", async () => {
+    const f = fixture(false);
+    Object.assign(f.session, { room: { relayUrl: "local://solo" } });
+    const request = { requestId: "solo-roll", characterId: "card", characterName: "森川", skillName: "博学", reason: "阅读碑文", requesterSeatId: "player", requestedAt: new Date().toISOString(), audience: { kind: "room" as const } };
+    const authorization = { requestId: request.requestId, skillName: "博学", target: 70, requiredDifficulty: "hard" as const, bonusDice: 0, penaltyDice: 0, note: "批准", requesterSeatId: "player", authorizedAt: new Date().toISOString() };
+    const world = { ...f.world, checkRequests: new Map([[request.requestId, request]]), checkAuthorizations: new Map([[request.requestId, authorization]]) };
+    render(<TableCheckPanel session={f.session} world={world} />);
+    const button = screen.getByRole("button", { name: "准备好了，掷骰" });
+    expect(f.rollDiceConfirmed).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(f.rollDiceConfirmed).toHaveBeenCalledOnce());
+  });
   it("offers KP approval in the chat request card and honors the requested hard difficulty", async () => {
     const f = fixture(true); const request = { requestId: "approve", characterId: "card", characterName: "森川", skillName: "博学", suggestedDifficulty: "hard" as const, proposedTarget: 70, reason: "阅读碑文", requesterSeatId: "player", requestedAt: new Date().toISOString(), audience: { kind: "room" as const } };
     render(<TableCheckRequestCard session={f.session} world={{ ...f.world, checkRequests: new Map([[request.requestId, request]]) }} requestId="approve" />);

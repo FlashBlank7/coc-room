@@ -1747,6 +1747,8 @@ pub fn run() {
                     npc_reply::cancel_character_draft,
                     npc_reply::run_npc_stats_draft,
                     npc_reply::cancel_npc_stats_draft,
+                    npc_reply::run_keeper_turn,
+                    npc_reply::cancel_keeper_turn,
                     npc_reply::run_keeper_guide,
                     npc_reply::cancel_keeper_guide,
                     select_module_source,
@@ -1765,6 +1767,7 @@ pub fn run() {
                             | "run_npc_reply"
                             | "run_character_draft"
                             | "run_npc_stats_draft"
+                            | "run_keeper_turn"
                             | "run_keeper_guide"
                     )
                 {

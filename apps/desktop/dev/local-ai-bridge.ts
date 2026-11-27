@@ -24,6 +24,7 @@ const CHARACTER_DRAFT_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/character-draft`;
 const NPC_STATS_DRAFT_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/npc-stats-draft`;
 const NPC_REPLY_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/npc-reply`;
 const KEEPER_GUIDE_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/keeper-guide`;
+const KEEPER_TURN_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/keeper-turn`;
 const IMAGE_GENERATION_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/image-generation`;
 const IMAGE_CAPABILITIES_ROUTE = `${LOCAL_AI_BRIDGE_PREFIX}/image-capabilities`;
 const MAX_IMAGE_REQUEST_BYTES = 1024 * 1024;
@@ -409,6 +410,7 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
             || pathname === NPC_STATS_DRAFT_ROUTE
             || pathname === NPC_REPLY_ROUTE
             || pathname === KEEPER_GUIDE_ROUTE
+            || pathname === KEEPER_TURN_ROUTE
           )) {
             if (runningTasks >= MAX_CONCURRENT_TASKS) throw new BridgeHttpError(409, "LOCAL_AI_BUSY", "本地 AI 并发任务已满，请稍候");
             const requestLimit = pathname === CHARACTER_DRAFT_ROUTE
@@ -431,6 +433,9 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
                 playerName: parsed.playerName,
                 ownerSeatId: parsed.ownerSeatId,
               };
+            } else if (pathname === KEEPER_TURN_ROUTE) {
+              const parsed = validateKeeperTurnRequest(raw);
+              payload = { ...parsed, action: "generate_keeper_turn" };
             } else if (pathname === KEEPER_GUIDE_ROUTE) {
               const parsed = validateKeeperGuideRequest(raw);
               payload = {
@@ -699,6 +704,27 @@ export function validateKeeperGuideRequest(raw: unknown): {
   };
 }
 
+export function validateKeeperTurnRequest(raw: unknown): { id: string; provider: BridgeProvider; model: string; context: string } {
+  const value = requireRecord(raw);
+  assertExactKeys(value, ["id", "provider", "model", "context"]);
+  const context = requireBoundedText(value.context, 1, 4_000_000, "主持上下文");
+  let decoded: unknown;
+  try { decoded = JSON.parse(context); } catch { throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持上下文无效"); }
+  const data = requireRecord(decoded);
+  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction"]);
+  requireRecord(data.module); requireRecord(data.world); requireRecord(data.trigger);
+  if (!Array.isArray(data.recentPublicEvents)) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持事件无效");
+  if (data.originalSourceText !== undefined) requireBoundedText(data.originalSourceText, 0, 120_000, "模组原文");
+  if (data.sourceCoverage !== undefined && !["structured-only", "full-original", "original-excerpt"].includes(String(data.sourceCoverage))) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "原文覆盖范围无效");
+  if (data.correction !== undefined) {
+    const correction = requireRecord(data.correction);
+    assertExactKeys(correction, ["reason", "previousOutput"]);
+    requireBoundedText(correction.reason, 1, 2000, "回合修正原因");
+    if (correction.previousOutput !== undefined) requireRecord(correction.previousOutput);
+  }
+  return { id: validateFixedAiRequestId(value.id), provider: validateProvider(value.provider), model: validateModel(value.model), context };
+}
+
 export function validateNpcReplyRequest(raw: unknown): {
   id: string;
   provider: BridgeProvider;
@@ -915,6 +941,7 @@ function isFixedAiAction(action: unknown): boolean {
   return action === "generate_character_draft"
     || action === "generate_npc_stats_draft"
     || action === "generate_keeper_guide"
+    || action === "generate_keeper_turn"
     || action === "generate_npc_reply";
 }
 
@@ -938,6 +965,8 @@ export function sanitizeSidecarMessage(
     ? "角色草稿生成失败，未创建替代内容"
     : action === "generate_npc_stats_draft"
       ? "NPC 属性草稿生成失败，未修改人物"
+      : action === "generate_keeper_turn"
+        ? "AI 主持回合失败，当前游戏进度已保留"
       : action === "generate_keeper_guide"
         ? "主持引导生成失败，已整理资料仍保留"
       : "NPC 回复生成失败，未发布替代内容";

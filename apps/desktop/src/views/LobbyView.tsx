@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { ArrowLeft, BookOpen, DoorOpen, History, Play, Users } from "lucide-react";
+import { ArrowLeft, BookOpen, DoorOpen, History, Play, ScrollText, Users } from "lucide-react";
+import { SoloKeeperSetup } from "./SoloKeeperSetup";
 import {
   relayCreateRoomRequestSchema,
   relayCreateRoomResponseSchema,
@@ -55,7 +56,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
   const setPendingRoomModule = useAppStore((state) => state.setPendingRoomModule);
   const setActiveView = useAppStore((state) => state.setActiveView);
-  const [intent, setIntent] = useState<"choose" | "host" | "join">(pendingRoomModule && !currentRoom ? "host" : "choose");
+  const [intent, setIntent] = useState<"choose" | "host" | "join" | "solo">(pendingRoomModule && !currentRoom ? "host" : "choose");
   const [nickname, setNickname] = useState(localStorage.getItem("coc-room.nickname") ?? "");
   const [roomName, setRoomName] = useState("周末调查局");
   const [invite, setInvite] = useState("");
@@ -342,7 +343,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             <p className="text-xs font-semibold uppercase tracking-[.2em] text-zinc-600">新的开始</p>
             <h2 id="new-investigation" className="mt-1 font-serif text-2xl">你要主持，还是加入朋友的房间？</h2>
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className={isBrowserTrial ? "grid gap-4 md:grid-cols-2" : "grid gap-4 md:grid-cols-3"}>
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><Users className="h-5 w-5" /></span>
               <span className="mt-5 block font-serif text-2xl text-ink">我是 KP，开一个新团</span>
@@ -355,16 +356,25 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
               <span className="mt-2 block text-sm leading-6 text-zinc-400">只需要你的称呼，以及 KP 单独发给你的邀请。</span>
               <span className="mt-5 block text-sm font-semibold text-sky-300">粘贴邀请 →</span>
             </button>
+            {!isBrowserTrial && <button type="button" disabled={operationBusy} onClick={() => setIntent("solo")} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:border-brass/60 hover:bg-zinc-900 focus-visible:ring-2 focus-visible:ring-brass">
+              <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><ScrollText className="h-5 w-5" /></span>
+              <span className="mt-5 block font-serif text-2xl text-ink">单人调查 · AI KP</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">选一份已有模组和一张调查员卡，让 AI 主持。</span>
+              <span className="mt-5 block text-sm font-semibold text-brass">选择模组与角色 →</span>
+            </button>}
           </div>
           {!showLibrary && <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
             <BookOpen className="h-4 w-4" /><span>还不开团，先为 KP 准备模组</span>
           </button>}
         </section>}
 
+        {intent === "solo" && <SoloKeeperSetup onBack={() => setIntent("choose")} onConnect={onConnect} confirmStart={() => confirmLeavingCurrentRoom("开始单人调查")} />}
+
         {intent === "host" && <Panel className="mx-auto w-full max-w-2xl p-0">
           <form aria-label="创建调查房间" className="grid gap-5 p-6 sm:p-8" onSubmit={(event) => { event.preventDefault(); void createRoom(); }}>
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }} className="flex items-center gap-2 justify-self-start text-sm text-zinc-500 hover:text-ink disabled:opacity-40"><ArrowLeft className="h-4 w-4" />返回选择</button>
             <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">KP · 第一步</p><h2 className="mt-2 font-serif text-3xl">创建今晚的调查房间</h2><p className="mt-2 text-sm leading-6 text-zinc-400">填好称呼和房间名就能进入。进入后再邀请玩家，不需要先准备模组或地图。</p></div>
+            {pendingRoomModule && !isBrowserTrial && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => setIntent("solo")}>用这份模组单人调查 · AI KP</Button>}
             {pendingRoomModule && (
               <section aria-label="新房间待用模组" className="rounded-xl border border-brass/40 bg-brass/5 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">

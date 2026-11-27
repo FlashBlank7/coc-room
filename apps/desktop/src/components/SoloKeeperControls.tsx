@@ -1,0 +1,35 @@
+import { useEffect, useState } from "react";
+import { Pause, RotateCcw } from "lucide-react";
+import type { SoloKeeperEngine, SoloKeeperSnapshot } from "../ai/solo-keeper-engine";
+import { Button } from "./ui/Button";
+
+const labels: Record<SoloKeeperSnapshot["status"], string> = {
+  idle: "等待调查员行动", thinking: "正在准备回应…", applying: "正在更新现场…", paused: "已暂停", error: "本回合未完成", completed: "本次调查已结束",
+};
+
+export function SoloKeeperControls({ engine }: { engine: SoloKeeperEngine }) {
+  const [snapshot, setSnapshot] = useState(() => engine.snapshot);
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    const update = () => setSnapshot(engine.snapshot);
+    const unsubscribe = engine.subscribe(update);
+    update();
+    return unsubscribe;
+  }, [engine]);
+
+  async function run(action: () => Promise<void>) {
+    try { setFailure(""); await action(); }
+    catch (e) { setFailure(e instanceof Error ? e.message : "操作失败，请重试。"); }
+  }
+  const { status, error } = snapshot;
+  return <section aria-label="AI KP 主持控制" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-brass/25 bg-zinc-950 px-4 py-1.5 text-sm">
+    <strong className="text-brass">AI KP</strong>
+    <span role="status" className="mr-auto text-zinc-300">{labels[status]}</span>
+    {(status === "error" || status === "paused") && <Button variant="secondary" onClick={() => void run(() => status === "error" ? engine.continue() : engine.resume())}><RotateCcw size={14} className="mr-1" />{status === "error" ? "重试本回合" : "恢复主持"}</Button>}
+    {status === "idle" && <Button variant="ghost" onClick={() => void run(() => engine.continue())}>请 KP 继续</Button>}
+    {status === "completed" && <Button variant="ghost" onClick={() => void run(() => engine.continue())}>继续尾声</Button>}
+    {status !== "paused" && status !== "completed" && <Button variant="ghost" onClick={() => void run(() => engine.pause())}><Pause size={14} className="mr-1" />暂停主持</Button>}
+    {snapshot.pendingCount > 0 && <Button variant="ghost" onClick={() => void run(() => engine.cancel())}>取消待处理回合</Button>}
+    {(failure || error) && <p role="alert" className="basis-full break-words text-xs text-red-300">{failure || error}</p>}
+  </section>;
+}

@@ -13,6 +13,7 @@ import {
   SidecarLifecycle,
   validateBridgeHttpRequest,
   validateCharacterDraftRequest,
+  validateKeeperTurnRequest,
   validateNpcReplyRequest,
   validateImageJobRequest,
   validateNpcStatsDraftRequest,
@@ -23,6 +24,15 @@ import {
 
 const origin = "http://127.0.0.1:1420";
 const sessionToken = "a".repeat(43);
+
+it("allows only bounded JSON keeper context and fixed providers, never commands or secrets", () => {
+  const valid = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify({ module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } }) };
+  expect(validateKeeperTurnRequest(valid)).toEqual(valid);
+  for (const field of ["api_key", "base_url", "command", "tools", "source_path"]) expect(() => validateKeeperTurnRequest({ ...valid, [field]: "forbidden" })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...valid, context: "x".repeat(4_000_001) })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ command: "cmd" }) })).toThrow();
+  expect(sanitizeSidecarMessage({ type: "error", error: { code: "INVALID_STRUCTURE", message: "secret" } }, "generate_keeper_turn")).toMatchObject({ message: "AI 主持回合失败，当前游戏进度已保留" });
+});
 
 it("treats keeper preparation as a fixed AI operation and redacts its provider error", () => {
   expect(sanitizeSidecarMessage({ protocol_version: "1.0", request_id: "keeper", type: "error", message: "private source text", error: { code: "INVALID_STRUCTURE", message: "private source text" } }, "generate_keeper_guide"))

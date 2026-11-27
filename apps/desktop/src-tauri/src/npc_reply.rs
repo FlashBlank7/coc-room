@@ -772,6 +772,114 @@ pub(crate) fn cancel_keeper_guide(
     cancel_text_ai_job(&execution, &request_id)
 }
 
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeeperTurnRequest {
+    id: String,
+    provider: String,
+    model: String,
+    context: String,
+}
+
+#[derive(Serialize)]
+struct SidecarKeeperTurnRequest<'a> {
+    id: &'a str,
+    action: &'static str,
+    provider: &'a str,
+    model: &'a str,
+    context: &'a str,
+    api_key: Option<&'a str>,
+}
+
+fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), String> {
+    validate_request_id(&request.id)?;
+    if !matches!(request.provider.as_str(), "codex" | "deepseek") {
+        return Err("不支持的AI 主持回合提供者".to_string());
+    }
+    if request.model.len() > 100
+        || !request
+            .model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+    {
+        return Err("AI 主持回合模型名称无效".to_string());
+    }
+    validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
+    let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
+    let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
+    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
+        return Err("主持上下文结构无效".to_string());
+    }
+    if let Some(text) = object.get("originalSourceText") {
+        validate_text(text.as_str().ok_or_else(|| "模组原文无效".to_string())?, 0, 120_000, "模组原文")?;
+    }
+    if let Some(coverage) = object.get("sourceCoverage") {
+        if !matches!(coverage.as_str(), Some("structured-only" | "full-original" | "original-excerpt")) {
+            return Err("原文覆盖范围无效".to_string());
+        }
+    }
+    if let Some(correction) = object.get("correction") {
+        let correction = correction.as_object().ok_or_else(|| "回合修正无效".to_string())?;
+        if correction.keys().any(|key| !["reason", "previousOutput"].contains(&key.as_str())) {
+            return Err("回合修正含未知字段".to_string());
+        }
+        validate_text(correction.get("reason").and_then(Value::as_str).ok_or_else(|| "回合修正原因无效".to_string())?, 1, 2000, "回合修正原因")?;
+        if correction.get("previousOutput").is_some_and(|value| !value.is_object()) {
+            return Err("上次回合输出无效".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn run_keeper_turn(
+    app: tauri::AppHandle,
+    execution: State<'_, NpcReplyExecutionState>,
+    request: KeeperTurnRequest,
+) -> Result<Vec<Value>, String> {
+    validate_keeper_turn_request(&request)?;
+    let permit = execution.acquire(&request.id)?;
+    let api_key = if request.provider == "deepseek" {
+        Some(Zeroizing::new(
+            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                .get_password()
+                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+        ))
+    } else {
+        None
+    };
+    let serialized = Zeroizing::new(
+        serde_json::to_string(&SidecarKeeperTurnRequest {
+            id: &request.id,
+            action: "generate_keeper_turn",
+            provider: &request.provider,
+            model: &request.model,
+            context: &request.context,
+            api_key: api_key.as_deref().map(String::as_str),
+        })
+        .map_err(|_| "无法序列化AI 主持回合请求".to_string())?,
+    );
+    drop(api_key);
+    run_text_preparation_sidecar(
+        app,
+        &request.id,
+        permit,
+        serialized,
+        Instant::now() + NPC_REPLY_TIMEOUT,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn cancel_keeper_turn(
+    execution: State<'_, NpcReplyExecutionState>,
+    request_id: String,
+) -> Result<bool, String> {
+    cancel_text_ai_job(&execution, &request_id)
+}
+
 fn validate_npc_stats_draft_request(request: &NpcStatsDraftRequest) -> Result<(), String> {
     validate_request_id(&request.id)?;
     if request.action != "generate_npc_stats_draft" {
@@ -1196,6 +1304,21 @@ impl Drop for NpcSidecarChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeper_turn_accepts_closed_story_context_but_never_host_controls() {
+        let valid = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":"{\"module\":{},\"world\":{},\"recentPublicEvents\":[],\"trigger\":{\"kind\":\"start\"}}"});
+        let request: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
+        assert!(validate_keeper_turn_request(&request).is_ok());
+        for field in ["command", "source_path", "api_key", "tools", "action", "base_url"] {
+            let mut candidate = valid.clone();
+            candidate[field] = serde_json::json!("forbidden");
+            assert!(serde_json::from_value::<KeeperTurnRequest>(candidate).is_err());
+        }
+        let mut invalid_context = request;
+        invalid_context.context = "{\"command\":\"cmd\"}".to_string();
+        assert!(validate_keeper_turn_request(&invalid_context).is_err());
+    }
 
     #[test]
     fn keeper_guide_accepts_only_bounded_text_and_fixed_provider_fields() {

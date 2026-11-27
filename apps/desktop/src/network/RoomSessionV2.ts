@@ -262,6 +262,9 @@ export class RoomSessionV2 {
     await this.transport.start();
   }
 
+  /** Local authority owners release their exclusive lock only after persistence drains. */
+  whenCommandsIdle(): Promise<void> { return this.commandQueue; }
+
   stop(): void {
     this.stopped = true;
     this.sceneChangeDelivery.clear();

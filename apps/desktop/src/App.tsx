@@ -27,6 +27,9 @@ import { SynchronizedAudioRuntime, type AudioSyncStatus } from "./lib/audio-sync
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import type { RoomAssetCoordinator } from "./network/RoomAssetCoordinator";
 import type { CharacterDraftExecutionRequest, RoomAiJobCoordinator } from "./ai/room-ai-job-coordinator";
+import type { SoloRoomRuntime } from "./network/solo-session";
+import type { SoloKeeperEngine } from "./ai/solo-keeper-engine";
+import { SoloKeeperControls } from "./components/SoloKeeperControls";
 
 // The lobby is the only unconditional first screen. Preparation, character
 // management, settings, and both room generations are fetched when the user
@@ -57,6 +60,9 @@ interface PendingConnectionAttempt {
   session?: { stop(): void };
   assetCoordinator?: RoomAssetCoordinator;
   aiCoordinator?: RoomAiJobCoordinator;
+  soloRuntime?: SoloRoomRuntime;
+  soloEngine?: SoloKeeperEngine;
+  soloHostAssets?: RoomAssetCoordinator;
 }
 
 class SupersededConnectionAttemptError extends Error {
@@ -70,6 +76,9 @@ function disposePendingConnectionAttempt(attempt: PendingConnectionAttempt | und
   if (!attempt || attempt.disposed) return;
   attempt.disposed = true;
   attempt.aiCoordinator?.shutdown();
+  attempt.soloEngine?.dispose();
+  attempt.soloHostAssets?.dispose();
+  attempt.soloRuntime?.stop();
   attempt.assetCoordinator?.dispose();
   attempt.session?.stop();
 }
@@ -114,6 +123,10 @@ export function App() {
   const sessionV2Ref = useRef<RoomSessionV2>();
   const assetCoordinatorRef = useRef<RoomAssetCoordinator>();
   const aiCoordinatorRef = useRef<RoomAiJobCoordinator>();
+  const soloRuntimeRef = useRef<SoloRoomRuntime>();
+  const soloEngineRef = useRef<SoloKeeperEngine>();
+  const soloHostAssetsRef = useRef<RoomAssetCoordinator>();
+  const [soloEngine, setSoloEngine] = useState<SoloKeeperEngine>();
   const connectionAttemptIdRef = useRef(0);
   const pendingConnectionAttemptRef = useRef<PendingConnectionAttempt>();
   const [requestCharacterDraft, setRequestCharacterDraft] = useState<((prompt: string, playerName: string) => Promise<Coc7Character>)>();
@@ -221,6 +234,12 @@ export function App() {
       aiCoordinatorRef.current = undefined;
       assetCoordinatorRef.current = undefined;
       liveAiCoordinator?.shutdown();
+      soloEngineRef.current?.dispose();
+      soloEngineRef.current = undefined;
+      soloHostAssetsRef.current?.dispose();
+      soloHostAssetsRef.current = undefined;
+      soloRuntimeRef.current?.stop();
+      soloRuntimeRef.current = undefined;
       liveAssetCoordinator?.dispose();
       liveSession?.stop();
       liveSessionV2?.stop();
@@ -242,6 +261,12 @@ export function App() {
     aiCoordinatorRef.current = undefined;
     assetCoordinatorRef.current = undefined;
     liveAiCoordinator?.shutdown();
+    soloEngineRef.current?.dispose();
+    soloEngineRef.current = undefined;
+    soloHostAssetsRef.current?.dispose();
+    soloHostAssetsRef.current = undefined;
+    soloRuntimeRef.current?.stop();
+    soloRuntimeRef.current = undefined;
     liveAssetCoordinator?.dispose();
     liveSession?.stop();
     liveSessionV2?.stop();
@@ -255,6 +280,7 @@ export function App() {
     setResolveRoomAsset(undefined);
     setSession(undefined);
     setSessionV2(undefined);
+    setSoloEngine(undefined);
     setViewsV2([]);
     setWorldV2(createRoomWorldStateV2(roomId));
     setSeatsV2([]);
@@ -295,7 +321,12 @@ export function App() {
           import("./ai/room-ai-job-coordinator"),
         ]);
         assertAttemptOwner();
-        const next = new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl, repository });
+        const soloRuntime = room.relayUrl === "local://solo"
+          ? await (await import("./network/solo-session")).SoloRoomRuntime.create({ room, displayName: nickname, repository })
+          : undefined;
+        attempt.soloRuntime = soloRuntime;
+        assertAttemptOwner();
+        const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl, repository });
         attempt.session = next;
         let active = false;
         const settings = useAppStore.getState();
@@ -420,7 +451,8 @@ export function App() {
           if (active && sessionV2Ref.current === next) useAppStore.getState().setConnectionError(message);
         };
 
-        await next.start();
+        if (soloRuntime) await soloRuntime.start();
+        else await next.start();
         assertAttemptOwner();
         if (hasManagedAssetStore()) {
           const { RoomAssetCoordinator: RoomAssetCoordinatorRuntime } = await import("./network/RoomAssetCoordinator");
@@ -431,6 +463,37 @@ export function App() {
             }
           });
           attempt.assetCoordinator = coordinator;
+          if (soloRuntime) {
+            attempt.soloHostAssets = new RoomAssetCoordinatorRuntime(soloRuntime.host, (event) => {
+              if (active && sessionV2Ref.current === next && event.kind === "error") useAppStore.getState().setConnectionError(event.message);
+            });
+          }
+        }
+        let nextSoloEngine: SoloKeeperEngine | undefined;
+        if (soloRuntime) {
+          const [{ SoloKeeperEngine: SoloKeeperEngineRuntime }, storedModule] = await Promise.all([
+            import("./ai/solo-keeper-engine"),
+            repository.getModule(soloRuntime.metadata.moduleId, soloRuntime.metadata.moduleRevision),
+          ]);
+          assertAttemptOwner();
+          if (!storedModule) throw new Error("这局单人调查的模组版本已不在本机");
+          nextSoloEngine = new SoloKeeperEngineRuntime({
+            host: soloRuntime.host, repository: soloRuntime.hostRepository, module: storedModule.package,
+            sourceText: storedModule.sourceText,
+            provider: soloRuntime.metadata.provider, model: soloRuntime.metadata.model,
+          });
+          attempt.soloEngine = nextSoloEngine;
+          const engine = nextSoloEngine;
+          soloRuntime.onHostWorld = () => {
+            void engine.observe().catch((error) => {
+              if (active && sessionV2Ref.current === next) useAppStore.getState().setConnectionError(error instanceof Error ? error.message : String(error));
+            });
+          };
+          soloRuntime.host.onError = (message) => {
+            if (active && sessionV2Ref.current === next) useAppStore.getState().setConnectionError(message);
+          };
+          await engine.start();
+          assertAttemptOwner();
         }
         const refreshedRooms = await repository.listRooms();
         assertAttemptOwner();
@@ -443,8 +506,15 @@ export function App() {
         sessionV2Ref.current = next;
         aiCoordinatorRef.current = aiCoordinator;
         assetCoordinatorRef.current = coordinator;
+        soloRuntimeRef.current = soloRuntime;
+        soloEngineRef.current = nextSoloEngine;
+        soloHostAssetsRef.current = attempt.soloHostAssets;
+        attempt.soloRuntime = undefined;
+        attempt.soloEngine = undefined;
+        attempt.soloHostAssets = undefined;
+        setSoloEngine(nextSoloEngine);
         active = true;
-        setRequestCharacterDraft(() => (prompt: string, playerName: string) => {
+        if (!soloRuntime) setRequestCharacterDraft(() => (prompt: string, playerName: string) => {
           setAiDraftStage(undefined);
           return aiCoordinator.requestCharacterDraft(prompt, playerName)
             .finally(() => setAiDraftStage(undefined));
@@ -555,7 +625,10 @@ export function App() {
     const repository = await getRepository();
     const isV2 = (room.protocolVersion ?? 1) === 2;
     const events = isV2 ? [] : await repository.listEvents(room.id);
-    const localViewsV2 = isV2 ? await repository.listEventViewsV2(room.id) : [];
+    const recordRepository = room.relayUrl === "local://solo"
+      ? (await import("./data/solo-scoped-repository")).createSoloScopedRepository(repository, room.id, "player")
+      : repository;
+    const localViewsV2 = isV2 ? await recordRepository.listEventViewsV2(room.id) : [];
     stopLiveRuntime();
     clearSessionPresentation();
     useAppStore.getState().setConnectionError(undefined);
@@ -643,7 +716,9 @@ export function App() {
         <Suspense fallback={<AppViewLoading />}>
           {activeView === "lobby" && <LobbyView onConnect={connect} onOpenLocalRecord={openLocalRecord} />}
           {activeView === "room" && currentRoom && (currentRoom.protocolVersion ?? 1) === 2
-            ? <RoomViewV2
+            ? <div className="flex h-full min-h-0 flex-col">
+              {soloEngine && <SoloKeeperControls engine={soloEngine} />}
+              <div className="min-h-0 flex-1"><RoomViewV2
                 requestCharacterDraft={requestCharacterDraft}
                 aiDraftStage={aiDraftStage}
                 room={currentRoom}
@@ -674,7 +749,8 @@ export function App() {
                   aiCoordinatorRef.current?.rejectRequest(jobId);
                   setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
                 }}
-              />
+              /></div>
+              </div>
             : activeView === "room" && <RoomView session={session} readOnly={isViewingLocalRecord} onLeave={leave} />}
           {activeView === "characters" && <CharactersView
             session={sessionV2 ?? session}
