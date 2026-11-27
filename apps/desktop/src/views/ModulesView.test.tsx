@@ -36,12 +36,19 @@ afterEach(async () => {
 });
 
 describe("ModulesView saved library entry", () => {
-  it("opens saved material first without parsing, importing, or creating a revision", async () => {
+  it.each([
+    { provider: "codex" as const, bridge: false },
+    { provider: "deepseek" as const, bridge: false },
+    { provider: "codex" as const, bridge: true },
+    { provider: "deepseek" as const, bridge: true },
+  ])("opens saved material without AI/bridge requests or new revisions ($provider, bridge=$bridge)", async ({ provider, bridge }) => {
     const repository = await getRepository();
     const modulePackage = { ...createModulePackageWithEntities(), moduleId: "module_entry_saved" };
     await repository.saveModule({ package: modulePackage, sourceText: "已经整理的原文" });
-    useAppStore.setState({ modules: [modulePackage] });
-    const parse = vi.spyOn(globalThis, "fetch");
+    useAppStore.setState({ modules: [modulePackage], parserProvider: provider });
+    if (bridge) document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    const parse = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Browsing must not contact AI or the local bridge"));
+    vi.mocked(invoke).mockClear();
     const save = vi.spyOn(repository, "saveModule");
     render(<ModulesView />);
 
@@ -52,6 +59,7 @@ describe("ModulesView saved library entry", () => {
     expect(source.open).toBe(false);
     expect(screen.getByText("已保存的资料可直接打开，无需再次整理或导入。")).toBeTruthy();
     expect(parse).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("整理新模组原文"));
@@ -60,6 +68,7 @@ describe("ModulesView saved library entry", () => {
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "新的模组原文" } });
     expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("新的模组原文");
     expect(parse).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
     await repository.deleteModule(modulePackage.moduleId);
   });
 
@@ -1396,7 +1405,10 @@ describe("ModulesView room publishing controls", () => {
 });
 
 describe("ModulesView recovery draft preservation", () => {
-  it("keeps an unrestored recovery draft when the keeper browses other saved material", async () => {
+  it.each([false, true])("browses saved material and restores a recovery draft without AI/bridge requests (bridge=%s)", async (bridge) => {
+    if (bridge) document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Recovery must remain local"));
+    vi.mocked(invoke).mockClear();
     const repository = await getRepository();
     const savedModule = {
       ...createModulePackageWithEntities(),
@@ -1435,6 +1447,8 @@ describe("ModulesView recovery draft preservation", () => {
       .getByRole("button", { name: "恢复并继续检查" }));
     const restored = await screen.findByLabelText("未保存的解析草稿");
     expect(within(restored).getByText(/已恢复上次未保存的草稿/)).not.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
 
     await repository.deleteModule(savedModule.moduleId);
   });

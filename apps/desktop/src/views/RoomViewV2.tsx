@@ -302,7 +302,8 @@ export function RoomViewV2({
   const [localImageEntityId, setLocalImageEntityId] = useState("");
   const [imageDraft, setImageDraft] = useState<CodexImageDraft>();
   const [imageBusy, setImageBusy] = useState(false);
-  const [imageCapabilityProbeTick, setImageCapabilityProbeTick] = useState(0);
+  const [checkingImageCapabilities, setCheckingImageCapabilities] = useState(false);
+  const imageCapabilityAttemptRef = useRef(0);
   const [npcStatsTargetId, setNpcStatsTargetId] = useState("");
   const [npcStatsGuidance, setNpcStatsGuidance] = useState("");
   const [npcStatsDraft, setNpcStatsDraft] = useState<{
@@ -648,22 +649,13 @@ export function RoomViewV2({
     }
   }, [authenticationState, resolveAsset, world.artifacts]);
   useEffect(() => {
-    if (!imageKeeperAuthorization || readOnly || !hasManagedAssetStore()) return;
-    let active = true;
-    void codexImageExecutor.capabilities(imageKeeperAuthorization)
-      .then((capabilities) => { if (active) setImageCapabilities(capabilities); })
-      .catch((error) => {
-        if (!active) return;
-        setImageCapabilities({
-          installed: false,
-          compatible: false,
-          authenticated: false,
-          imageGeneration: false,
-          message: imageCapabilityMessage(error),
-        });
-      });
-    return () => { active = false; };
-  }, [imageKeeperAuthorization, readOnly, setConnectionError, imageCapabilityProbeTick]);
+    // Browsing/restoring a room is entirely local. Only the explicit image
+    // capability action below may inspect Codex or contact the AI bridge.
+    ++imageCapabilityAttemptRef.current;
+    setImageCapabilities(undefined);
+    setCheckingImageCapabilities(false);
+    return () => { ++imageCapabilityAttemptRef.current; };
+  }, [imageKeeperAuthorization, readOnly]);
   useEffect(() => {
     let cancelled = false;
     setActiveModulePackage(undefined);
@@ -1256,6 +1248,27 @@ export function RoomViewV2({
     } catch {
       setInvitationCopied(false);
       setConnectionError("没有自动复制成功。请手动选中邀请文字并复制，再发给这位玩家。");
+    }
+  };
+
+  const checkImageCapabilities = async () => {
+    if (!imageKeeperAuthorization || readOnly || !hasManagedAssetStore() || checkingImageCapabilities || imageBusy) return;
+    const attempt = ++imageCapabilityAttemptRef.current;
+    setCheckingImageCapabilities(true);
+    try {
+      const capabilities = await codexImageExecutor.capabilities(imageKeeperAuthorization);
+      if (attempt === imageCapabilityAttemptRef.current) setImageCapabilities(capabilities);
+    } catch (error) {
+      if (attempt !== imageCapabilityAttemptRef.current) return;
+      setImageCapabilities({
+        installed: false,
+        compatible: false,
+        authenticated: false,
+        imageGeneration: false,
+        message: imageCapabilityMessage(error),
+      });
+    } finally {
+      if (attempt === imageCapabilityAttemptRef.current) setCheckingImageCapabilities(false);
     }
   };
 
@@ -2176,11 +2189,14 @@ export function RoomViewV2({
         <Panel className="grid gap-3 p-4">
           <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">生成一张图片草稿</h2></div>
           <p className="text-[11px] leading-4 text-zinc-500">一次只生成一张。图片先留给 KP 检查，确认前不会出现在玩家画面或资料中。</p>
+          <Button variant="secondary" className="justify-self-start" disabled={checkingImageCapabilities || imageBusy || !imageKeeperAuthorization || !hasManagedAssetStore()} onClick={() => void checkImageCapabilities()}>
+            {checkingImageCapabilities ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+            {checkingImageCapabilities ? "正在检测图片能力…" : imageCapabilities ? "重新检测图片能力" : "检测图片生成能力"}
+          </Button>
           {imageCapabilities && <div className="flex flex-wrap items-center gap-2">
             <p className={`text-[11px] ${imageCapabilities.imageGeneration ? "text-emerald-400" : "text-amber-300"}`}>
               {imageCapabilities.imageGeneration ? "图片能力可用" : imageCapabilities.message ?? "当前 Codex 会话没有图片能力"}
             </p>
-            {!imageCapabilities.imageGeneration && <button type="button" className="text-[11px] text-zinc-400 underline hover:text-zinc-200" onClick={() => setImageCapabilityProbeTick((tick) => tick + 1)}>重新检测</button>}
           </div>}
           <Field label="要生成什么"><select aria-label="图片类型" className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={imageKind} onChange={(event) => { setImageKind(event.target.value as CodexImageJobKind); setImageTarget(""); setImageDraft(undefined); }}>
             <option value="location">地点背景</option><option value="npc">NPC 肖像</option><option value="character">调查员肖像</option><option value="textlessMap">无文字地图</option>
@@ -2194,7 +2210,7 @@ export function RoomViewV2({
           }}><Sparkles className="mr-2 h-4 w-4" />按所选目标自动填写（含人设与模组背景）</Button>
           <Field label="画面风格（可留空）"><Input value={imageStyle} maxLength={500} onChange={(event) => setImageStyle(event.target.value)} placeholder="例如：旧纸蚀刻、昏暗写实" /></Field>
           <div className="flex gap-2">
-            <Button className="flex-1" disabled={imageBusy || !imageTarget || !imageDescription.trim() || imageCapabilities?.imageGeneration !== true} onClick={() => void generateImageDraft()}>
+            <Button className="flex-1" disabled={imageBusy || checkingImageCapabilities || !imageTarget || !imageDescription.trim() || imageCapabilities?.imageGeneration !== true} onClick={() => void generateImageDraft()}>
               {imageBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}生成一个候选
             </Button>
             {imageBusy && <Button variant="secondary" onClick={() => void cancelImageDraftGeneration()}><Square className="mr-2 h-4 w-4" />立即停止</Button>}

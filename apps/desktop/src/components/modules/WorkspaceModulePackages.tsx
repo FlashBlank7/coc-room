@@ -105,6 +105,7 @@ export function WorkspaceModulePackages({ onImport, disabled = false }: {
     <summary className="cursor-pointer text-sm text-brass">本机现成模组包</summary>
     <div className="mt-3 grid gap-3">
       <p className="text-xs leading-5 text-zinc-400">来自本机工作区的 local-modules；点选后导入模组库。完整包优先列出，旧版 JSON 也可选择。</p>
+      <p className="text-xs leading-5 text-zinc-500">此目录入口仅供本机开发页使用，需要本机安全桥。已有包文件可直接使用“导入已整理的模组包”，无需安全桥或 AI 密钥。</p>
       <div><Button variant="secondary" className="h-7 px-2 text-xs" disabled={loading || !!importing} onClick={() => void refresh()}>{loading ? "读取列表中…" : "刷新列表"}</Button></div>
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       {packages?.length === 0 && <p className="text-xs text-zinc-400">本机目录暂无可导入的 .cocmod 或 .cocmod.json 包。</p>}
