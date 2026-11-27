@@ -1,6 +1,7 @@
 import { moduleLocationReferenceId } from "./TableActivities.helpers";
+import { associationsOf, buildAssociationIndex } from "../../module/module-associations";
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { createActivityState, evaluateActivityClueCondition, type ActivityAction, type ActivityState, type EntryActivity, type InvestigationActivity, type ModulePackageV1, type RoomEventV2, type RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
@@ -120,31 +121,33 @@ interface LocationDraft { locationId?: string; sourceId?: string; publicSourceId
 const MODULE_LOCATION_MIME = "application/x-coc-room-module-location";
 export function TableActivityCanvas(props: TableActivityProps) {
   const { session, world, modulePackage, disabled } = props; const state = activities(world); const { submit, busy, error, setError } = useActivitySubmit(session, disabled);
+  const [selectedLocationId, setSelectedLocationId] = useState<string>(); const [confirmLocationId, setConfirmLocationId] = useState<string>();
+  const [sourceIds, setSourceIds] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => { let alive = true; if (!session.isHost || !modulePackage) return; void Promise.all(modulePackage.locations.map(async location => [await moduleLocationReferenceId(modulePackage, location.id), location.id] as const)).then(entries => { if (alive) setSourceIds(new Map(entries)); }); return () => { alive = false; }; }, [modulePackage, session.isHost]);
   const [draft, setDraft] = useState<LocationDraft>(); const [collapsed, setCollapsed] = useState(false); const [drawing, setDrawing] = useState(false); const [color, setColor] = useState("#d6b77b"); const [preview, setPreview] = useState<{ x: number; y: number }[]>([]);
   const prepareLocation = async (location: ModulePackageV1["locations"][number], position = { x: 500, y: 250 }) => {
-    if (!modulePackage) return;
+    if (!session.isHost || disabled || !modulePackage) return;
     try {
       const opaqueSource = await moduleLocationReferenceId(modulePackage, location.id);
-      const existing = Object.values(state.locations).find((item) => (item.sourceLocationId === opaqueSource || item.sourceLocationId === location.id) && (item.sourceModuleId === undefined || item.sourceModuleId === modulePackage.moduleId) && (item.sourceRevision === undefined || item.sourceRevision === modulePackage.revision));
-      setDraft({ ...(existing ? { locationId: existing.locationId } : {}), sourceId: location.id, publicSourceId: opaqueSource, name: existing?.name ?? location.name, text: existing?.text ?? location.playerDescription ?? "", ...position });
+      setDraft({ sourceId: location.id, publicSourceId: opaqueSource, name: location.playerDescription?.trim() ? location.name : "", text: location.playerDescription ?? "", ...position });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "无法准备地点引用"); }
   };
-  const gesture = useRef<{ kind: "stroke"; points: { x: number; y: number }[] } | { kind: "location" | "character"; id: string; point: { x: number; y: number } }>();
+  const gesture = useRef<{ kind: "stroke"; points: { x: number; y: number }[] } | { kind: "location" | "character"; id: string; point: { x: number; y: number }; moved?: boolean }>();
   const pointAt = (event: PointerEvent<SVGSVGElement>) => { const rect = event.currentTarget.getBoundingClientRect(); return { x: Math.max(0, Math.min(1000, (event.clientX - rect.left) / (rect.width || 1000) * 1000)), y: Math.max(0, Math.min(600, (event.clientY - rect.top) / (rect.height || 600) * 600)) }; };
   const start = (event: PointerEvent<SVGSVGElement>) => {
     if (busy || event.button !== 0) return; const point = pointAt(event); const target = (event.target as Element).closest("[data-location-id],[data-character-id]");
     const locationId = target?.getAttribute("data-location-id"); const characterId = target?.getAttribute("data-character-id");
     if (drawing) { gesture.current = { kind: "stroke", points: [point] }; setPreview([point]); }
-    else if (locationId && session.isHost) gesture.current = { kind: "location", id: locationId, point };
+    else if (locationId && session.isHost) { setSelectedLocationId(locationId); setConfirmLocationId(undefined); gesture.current = { kind: "location", id: locationId, point }; }
     else if (characterId && (session.isHost || [...world.tableSeats.values()].some((seat) => seat.characterId === characterId && canControl(props, seat.tableSeatId)))) gesture.current = { kind: "character", id: characterId, point };
     else return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
-  const move = (event: PointerEvent<SVGSVGElement>) => { const current = gesture.current; if (!current) return; const point = pointAt(event); if (current.kind === "stroke") { if (current.points.length < 1200) current.points.push(point); setPreview([...current.points]); } else current.point = point; };
+  const move = (event: PointerEvent<SVGSVGElement>) => { const current = gesture.current; if (!current) return; const point = pointAt(event); if (current.kind === "stroke") { if (current.points.length < 1200) current.points.push(point); setPreview([...current.points]); } else { current.moved = current.moved || Math.hypot(point.x - current.point.x, point.y - current.point.y) > 3; current.point = point; } };
   const finish = (event: PointerEvent<SVGSVGElement>) => {
     const current = gesture.current; gesture.current = undefined; setPreview([]); if (!current || busy) return;
     if (current.kind === "stroke") { if (current.points.length >= 2) void submit({ kind: "activity.canvas.stroke.add", strokeId: crypto.randomUUID(), color: color as "#d6b77b", width: 3, points: current.points }); }
-    else void submit(current.kind === "location" ? { kind: "activity.location.move", locationId: current.id, position: pointAt(event) } : { kind: "activity.character.move", characterId: current.id, position: pointAt(event) });
+    else if (current.moved) void submit(current.kind === "location" ? { kind: "activity.location.move", locationId: current.id, position: pointAt(event) } : { kind: "activity.character.move", characterId: current.id, position: pointAt(event) });
   };
   const drop = (event: React.DragEvent<SVGSVGElement>) => {
     event.preventDefault(); if (!session.isHost || busy || !modulePackage) return;
@@ -154,6 +157,20 @@ export function TableActivityCanvas(props: TableActivityProps) {
       const location = modulePackage.locations.find((item) => item.id === payload.locationId); if (!location) throw new Error("找不到这个模组地点");
       const rect = event.currentTarget.getBoundingClientRect(); prepareLocation(location, { x: Math.max(0, Math.min(1000, (event.clientX - rect.left) / (rect.width || 1000) * 1000)), y: Math.max(0, Math.min(600, (event.clientY - rect.top) / (rect.height || 600) * 600)) });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "无法识别这个地点"); }
+  };
+  const selectedLocation = selectedLocationId ? state.locations[selectedLocationId] : undefined;
+  const parentId = selectedLocation?.sourceLocationId ? sourceIds.get(selectedLocation.sourceLocationId) ?? selectedLocation.sourceLocationId : undefined;
+  const associationIndex = useMemo(() => session.isHost && modulePackage ? buildAssociationIndex(modulePackage) : undefined, [session.isHost, modulePackage]);
+  const inherited = useMemo(() => associationIndex && modulePackage && parentId && selectedLocation?.sourceModuleId === modulePackage.moduleId && selectedLocation.sourceRevision === modulePackage.revision
+    ? associationsOf(associationIndex, parentId).filter(({ entry }) => entry.kind === "check" || entry.kind === "clue")
+    : [], [associationIndex, modulePackage, parentId, selectedLocation?.sourceModuleId, selectedLocation?.sourceRevision]);
+  const [enterBusy, setEnterBusy] = useState(false); const entryLock = useRef(false);
+  const enter = async () => {
+    if (!session.isHost || disabled || busy || entryLock.current || !selectedLocation || world.activeSceneEntityId === selectedLocation.locationId) return;
+    entryLock.current = true; setEnterBusy(true); setError("");
+    try { await session.submitConfirmed({ type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId: selectedLocation.locationId, announcement: `${selectedLocation.name}调查` } }); setConfirmLocationId(undefined); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { entryLock.current = false; setEnterBusy(false); }
   };
   const draftSource = draft?.sourceId ? modulePackage?.locations.find((location) => location.id === draft.sourceId) : undefined;
   const strokes = Object.values(state.strokes); const myStroke = strokes.filter((item) => item.authorSeatId === session.localSeat.seatId).at(-1);
@@ -166,10 +183,15 @@ export function TableActivityCanvas(props: TableActivityProps) {
     <svg aria-label="无底图共享画布" role="img" viewBox="0 0 1000 600" className="aspect-[5/3] w-full touch-none rounded border border-zinc-800 bg-zinc-950" onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={() => { gesture.current = undefined; setPreview([]); }} onDragOver={(event) => { if (session.isHost && !busy) event.preventDefault(); }} onDrop={drop}>
       {strokes.map((stroke) => <polyline key={stroke.strokeId} points={points(stroke.points)} stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round" strokeLinejoin="round" fill="none" pointerEvents="none" />)}
       {preview.length > 0 && <polyline points={points(preview)} stroke={color} strokeWidth="3" fill="none" pointerEvents="none" />}
-      {Object.values(state.locations).map((location) => <g key={location.locationId} data-location-id={location.locationId} transform={`translate(${location.position.x} ${location.position.y})`} className={session.isHost && !drawing ? "cursor-move" : ""}><rect x="-90" y="-28" width="180" height="56" rx="8" fill="#1f2025" stroke="#927d53" /><text textAnchor="middle" dominantBaseline="middle" fill="#d6b77b" fontSize="16">{location.name.length > 11 ? `${location.name.slice(0, 10)}…` : location.name}</text><title>{location.name}{location.text ? `：${location.text}` : ""}</title></g>)}
+      {Object.values(state.locations).map((location) => <g key={location.locationId} data-location-id={location.locationId} role="button" tabIndex={0} aria-label={`地点：${location.name}`} onClick={() => { if (session.isHost && !drawing) { setSelectedLocationId(location.locationId); setConfirmLocationId(undefined); } }} onKeyDown={(event) => { if (session.isHost && !busy && !drawing && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); setSelectedLocationId(location.locationId); setConfirmLocationId(undefined); } }} transform={`translate(${location.position.x} ${location.position.y})`} className={session.isHost && !drawing ? "cursor-move" : ""}><rect x="-90" y="-28" width="180" height="56" rx="8" fill="#1f2025" stroke="#927d53" /><text textAnchor="middle" dominantBaseline="middle" fill="#d6b77b" fontSize="16">{location.name.length > 11 ? `${location.name.slice(0, 10)}…` : location.name}</text><title>{location.name}{location.text ? `：${location.text}` : ""}</title></g>)}
       {[...world.tableStory.npcLocations].map(([npcId, locationId], index) => { const npc = world.entities.get(npcId); const place = state.locations[locationId]; return npc && place ? <g key={npcId} transform={`translate(${Math.min(950, place.position.x + 105)} ${Math.min(570, place.position.y + index % 3 * 27)})`}><text fill="#a5b4fc" fontSize="13">{npc.name}</text><title>{npc.name} · {place.name}</title></g> : null; })}
       {seats.map((seat, index) => { const character = world.latestCharacters.get(seat.characterId!); if (!character) return null; const position = state.characterPositions[character.id] ?? { x: 90 + index * 130, y: 535 }; const location = state.locations[state.characterLocations[character.id]!]; return <g key={seat.tableSeatId} data-character-id={character.id} transform={`translate(${position.x} ${position.y})`} className={!drawing && (session.isHost || canControl(props, seat.tableSeatId)) ? "cursor-move" : ""}><circle r="23" fill="#282b30" stroke="#a1a1aa" /><text textAnchor="middle" dominantBaseline="middle" fill="#f4f4f5" fontSize="16">{character.name.slice(0, 1)}</text><text y="40" textAnchor="middle" fill="#e5e7eb" fontSize="14">{character.name}</text><title>{character.name} · {location?.name ?? "尚未入场"}</title></g>; })}
     </svg>
+    {session.isHost && selectedLocation && <section aria-label="选中的地点实例" className="space-y-2 rounded border border-brass/40 p-3">
+      <p className="text-sm text-brass">{selectedLocation.name}</p><p className="text-xs text-zinc-500">独立地点实例 · 重复拖入同一模组地点会保留各自位置与当前场景。</p>
+      {inherited.length > 0 && <details><summary className="cursor-pointer text-xs text-amber-200">继承的检定与线索（仅 KP）</summary><div className="mt-2 space-y-2">{inherited.map(({ entry, direct, scenes }) => <article key={entry.id} className="text-xs text-zinc-400"><b>{entry.kind === "check" ? "检定" : "线索"}：{entry.name}</b><p>{direct.length ? `直接关联：${direct.join("；")}` : `同场景参考：${scenes.map(id => modulePackage?.scenes.find(scene => scene.id === id)?.name ?? id).join("、")}；不视为地点专属`}</p>{entry.fields.filter(([, text]) => text).map(([label, text]) => <p key={label}>{label}：{text}</p>)}</article>)}</div></details>}
+      {world.activeSceneEntityId === selectedLocation.locationId ? <p role="status" className="text-xs text-emerald-300">这里是当前调查场景</p> : confirmLocationId === selectedLocation.locationId ? <div className="space-y-2"><p className="text-xs text-zinc-400">确认进入“{selectedLocation.name}”？所有玩家的当前场景将切换，聊天中会显示“{selectedLocation.name}调查”。</p><Button disabled={busy || enterBusy} onClick={() => void enter()}>确认进入：{selectedLocation.name}</Button><Button variant="ghost" disabled={busy || enterBusy} onClick={() => setConfirmLocationId(undefined)}>取消进入</Button></div> : <Button variant="secondary" disabled={busy || enterBusy} onClick={() => setConfirmLocationId(selectedLocation.locationId)}>进入调查：{selectedLocation.name}</Button>}
+    </section>}
     <div className="flex flex-wrap gap-3 text-xs text-zinc-400">{seats.map((seat) => { const character = world.latestCharacters.get(seat.characterId!); return character ? <span key={seat.tableSeatId}>{character.name} · {state.locations[state.characterLocations[character.id]!]?.name ?? "尚未入场"}</span> : null; })}</div>
     {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
   </div>

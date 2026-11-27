@@ -1,0 +1,19 @@
+{
+  "sha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "location": {
+    "人物": 5,
+    "物品": 5,
+    "检定": 63,
+    "线索": 17
+  },
+  "firstAid": 6,
+  "firstAidInRoom": 6,
+  "firstAidWithBothFilters": 0,
+  "liveSampleScopedCheckAndNoRollClue": true,
+  "itemToLocationAndCheck": true,
+  "characterToLocation": true,
+  "checkDetailAndBack": true,
+  "noDirectLocationInvented": true,
+  "aiRequests": 0,
+  "pageErrors": []
+}

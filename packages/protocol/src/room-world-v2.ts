@@ -540,10 +540,16 @@ export function reduceRoomWorldStateV2(
       if (event.sender.role !== "host") throw new Error("only the host may focus the current scene");
       const scene = state.entities.get(event.payload.sceneEntityId);
       if (scene === undefined) {
-        throw new Error(`scene entity ${event.payload.sceneEntityId} does not exist`);
+        // Shared-table sites use independent instance IDs rather than room
+        // entity cards. They still use this one authoritative narrative focus.
+        const location = state.tableActivities.locations[event.payload.sceneEntityId];
+        if (!location) throw new Error(`scene entity ${event.payload.sceneEntityId} does not exist`);
+        if (event.audience.kind !== "room") throw new Error("shared location focus must use room audience");
+        state.activeSceneEntityId = location.locationId;
+        break;
       }
-      if (scene.kind !== "scene") {
-        throw new Error(`entity ${scene.entityId} is not a scene`);
+      if (scene.kind !== "scene" && scene.kind !== "location") {
+        throw new Error(`entity ${scene.entityId} is not a scene or location`);
       }
       if (!isSameAudienceV2(event.audience, scene.audience)) {
         throw new Error(`scene focus must use scene ${scene.entityId} audience`);

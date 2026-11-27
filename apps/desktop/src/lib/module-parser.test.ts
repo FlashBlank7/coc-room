@@ -44,7 +44,7 @@ describe("module parser progress events", () => {
         chunk_index: 1,
         chunk_count: 4,
       },
-    })).toBe("Codex 正在从第 2/4 段整理场景、地点与人物…");
+    })).toBe("Codex 正在从第 2/4 段整理地点、场景、人物与物品…");
     expect(describeParserProgress({
       type: "progress",
       stage: "extract",

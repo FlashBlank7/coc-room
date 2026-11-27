@@ -40,6 +40,34 @@ const BOB: SeatV2 = {
 const ROOM: AudienceV2 = { kind: "room" };
 
 describe("HostEventSequencerV2", () => {
+  it("deduplicates re-entry by the active site instance while allowing a sibling from the same template", () => {
+    const sequencer = deterministicSequencer();
+    let next = 2600;
+    const commit = (proposal: RoomEventProposalV2, seat = HOST) => sequencer.commitCommand(createRoomCommandV2(ROOM_ID, seat, proposal, commandId(next++)), seat);
+    for (const locationId of ["site-a", "site-b"]) commit({ type: "table.action", audience: ROOM, payload: { action: { kind: "activity.location.publish", locationId, name: "地点A", text: "公开", position: { x: 200, y: 200 }, sourceLocationId: "shared-template" } } });
+    const focus = (sceneEntityId: string): RoomEventProposalV2 => ({ type: "scene.focused", audience: ROOM, payload: { sceneEntityId, announcement: "地点A调查" } });
+    const first = commit(focus("site-a"));
+    expect(commit(focus("site-a"))).toMatchObject({ duplicate: true, event: { eventId: first.event.eventId } });
+    expect(() => commit(focus("site-a"), ALICE)).toThrow();
+    expect(commit(focus("site-b")).duplicate).toBe(false);
+    expect(sequencer.lastSequence).toBe(4);
+    expect(sequencer.world.activeSceneEntityId).toBe("site-b");
+  });
+
+  it("accepts only existing public chat references of the matching kind before sequencing", () => {
+    const sequencer = deterministicSequencer();
+    const publicEvent = sequencer.commitCommand(createRoomCommandV2(ROOM_ID, HOST, { type: "system.notice", audience: ROOM, payload: { level: "info", message: "公开消息" } }, commandId(2400)), HOST).event;
+    const privateEvent = sequencer.commitCommand(createRoomCommandV2(ROOM_ID, HOST, { type: "system.notice", audience: { kind: "host" }, payload: { level: "info", message: "秘密消息" } }, commandId(2401)), HOST).event;
+    for (const [eventId, kind] of [[privateEvent.eventId, "notice"], [commandId(9999), "notice"], [publicEvent.eventId, "dice"]] as const) {
+      const command = createRoomCommandV2(ROOM_ID, ALICE, { type: "chat.message", audience: ROOM, payload: { message: "引用", format: "plain", references: [{ eventId, kind }] } }, commandId(2499));
+      expect(() => sequencer.preflightCommand(command, ALICE)).toThrow(/existing public room event/);
+      expect(() => sequencer.commitCommand(command, ALICE)).toThrow(/existing public room event/);
+    }
+    const accepted = sequencer.commitCommand(createRoomCommandV2(ROOM_ID, ALICE, { type: "chat.message", audience: ROOM, payload: { message: "引用", format: "plain", references: [{ eventId: publicEvent.eventId, kind: "notice" }] } }, commandId(2402)), ALICE);
+    expect(accepted.event.type).toBe("chat.message");
+    expect(sequencer.lastSequence).toBe(3);
+  });
+
   it("evicts the oldest inbox card without losing the original actionable chat request", () => {
     const host = deterministicSequencer();
     let sequence = 2200;

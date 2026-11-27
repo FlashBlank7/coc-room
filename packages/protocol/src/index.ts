@@ -18,3 +18,4 @@ export * from "./schemas/module.js";
 export * from "./schemas/relay.js";
 export * from "./schemas/room.js";
 export * from "./schemas/room-v2.js";
+export * from "./schemas/chat-reference.js";

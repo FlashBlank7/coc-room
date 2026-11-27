@@ -95,10 +95,20 @@ class LocationV1(StrictModel):
     @field_validator("aliases")
     @classmethod
     def unique_aliases(cls, values: list[str]) -> list[str]:
-        cleaned = list(dict.fromkeys(value.strip() for value in values if value.strip()))
+        cleaned = list(
+            dict.fromkeys(value.strip() for value in values if value.strip())
+        )
         if any(len(value) > 160 for value in cleaned):
             raise ValueError("location aliases must contain at most 160 characters")
         return cleaned
+
+
+class ItemV1(StrictModel):
+    id: str = Field(pattern=ENTITY_ID_PATTERN)
+    name: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=100_000)
+    location_ids: list[str] = Field(default_factory=list)
+    source_refs: list[SourceRefV1] = Field(default_factory=list)
 
 
 class CharacterV1(StrictModel):
@@ -110,8 +120,13 @@ class CharacterV1(StrictModel):
     @field_validator("characteristics", "skills")
     @classmethod
     def validate_percentages(cls, values: dict[str, int]) -> dict[str, int]:
-        if any(isinstance(value, bool) or not 0 <= value <= 999 for value in values.values()):
-            raise ValueError("characteristic and skill values must be integers from 0 to 999")
+        if any(
+            isinstance(value, bool) or not 0 <= value <= 999
+            for value in values.values()
+        ):
+            raise ValueError(
+                "characteristic and skill values must be integers from 0 to 999"
+            )
         return values
 
 
@@ -146,7 +161,9 @@ class NPCV1(StrictModel):
     @field_validator("traits")
     @classmethod
     def validate_traits(cls, values: list[str]) -> list[str]:
-        cleaned = list(dict.fromkeys(value.strip() for value in values if value.strip()))
+        cleaned = list(
+            dict.fromkeys(value.strip() for value in values if value.strip())
+        )
         if any(len(value) > 500 for value in cleaned):
             raise ValueError("NPC traits must contain at most 500 characters")
         return cleaned
@@ -174,6 +191,8 @@ class ClueV1(StrictModel):
     )
     scene_ids: list[str] = Field(default_factory=list)
     location_ids: list[str] = Field(default_factory=list)
+    check_ids: list[str] = Field(default_factory=list)
+    item_ids: list[str] = Field(default_factory=list)
     source_refs: list[SourceRefV1] = Field(default_factory=list)
 
 
@@ -191,6 +210,10 @@ class SuggestedCheckV1(StrictModel):
     success: str = Field(default="", max_length=50_000)
     failure: str = Field(default="", max_length=50_000)
     scene_id: str | None = None
+    location_ids: list[str] = Field(default_factory=list)
+    item_ids: list[str] = Field(default_factory=list)
+    npc_ids: list[str] = Field(default_factory=list)
+    clue_ids: list[str] = Field(default_factory=list)
     source_refs: list[SourceRefV1] = Field(default_factory=list)
 
 
@@ -204,6 +227,7 @@ class SceneV1(StrictModel):
         description="Player-safe opening draft: only immediately perceptible facts, never the plot summary, secrets, future events or NPC motives. Null if unsupported.",
     )
     location_ids: list[str] = Field(default_factory=list)
+    item_ids: list[str] = Field(default_factory=list)
     npc_ids: list[str] = Field(default_factory=list)
     clue_ids: list[str] = Field(default_factory=list)
     handout_ids: list[str] = Field(default_factory=list, max_length=200)
@@ -244,7 +268,9 @@ class KeeperNoteV1(StrictModel):
 def _validate_extensions(value: dict[str, Any]) -> dict[str, Any]:
     import re
 
-    invalid = [key for key in value if not re.fullmatch(EXTENSION_NAMESPACE_PATTERN, key)]
+    invalid = [
+        key for key in value if not re.fullmatch(EXTENSION_NAMESPACE_PATTERN, key)
+    ]
     if invalid:
         raise ValueError(
             "extension keys must be reverse-domain-like namespaces; invalid: "
@@ -263,6 +289,7 @@ class ModulePackageV1(StrictModel):
     scenes: list[SceneV1] = Field(default_factory=list)
     locations: list[LocationV1] = Field(default_factory=list)
     npcs: list[NPCV1] = Field(default_factory=list)
+    items: list[ItemV1] = Field(default_factory=list)
     clues: list[ClueV1] = Field(default_factory=list)
     handouts: list[HandoutV1] = Field(default_factory=list, max_length=5_000)
     suggested_checks: list[SuggestedCheckV1] = Field(default_factory=list)
@@ -279,6 +306,7 @@ class ModulePackageV1(StrictModel):
             ("scene", self.scenes),
             ("location", self.locations),
             ("npc", self.npcs),
+            ("item", self.items),
             ("clue", self.clues),
             ("handout", self.handouts),
             ("suggested_check", self.suggested_checks),
@@ -296,6 +324,7 @@ class ModulePackageV1(StrictModel):
         scene_ids = {item.id for item in self.scenes}
         location_ids = {item.id for item in self.locations}
         npc_ids = {item.id for item in self.npcs}
+        item_ids = {item.id for item in self.items}
         clue_ids = {item.id for item in self.clues}
         handout_ids = {item.id for item in self.handouts}
         check_ids = {item.id for item in self.suggested_checks}
@@ -303,12 +332,15 @@ class ModulePackageV1(StrictModel):
         def require(values: list[str], allowed: set[str], context: str) -> None:
             unknown = sorted(set(values) - allowed)
             if unknown:
-                raise ValueError(f"{context} references unknown ids: {', '.join(unknown)}")
+                raise ValueError(
+                    f"{context} references unknown ids: {', '.join(unknown)}"
+                )
 
         for chapter in self.chapters:
             require(chapter.scene_ids, scene_ids, f"chapter {chapter.id}")
         for scene in self.scenes:
             require(scene.location_ids, location_ids, f"scene {scene.id} locations")
+            require(scene.item_ids, item_ids, f"scene {scene.id} items")
             require(scene.npc_ids, npc_ids, f"scene {scene.id} npcs")
             require(scene.clue_ids, clue_ids, f"scene {scene.id} clues")
             require(scene.handout_ids, handout_ids, f"scene {scene.id} handouts")
@@ -320,6 +352,16 @@ class ModulePackageV1(StrictModel):
         for clue in self.clues:
             require(clue.scene_ids, scene_ids, f"clue {clue.id} scenes")
             require(clue.location_ids, location_ids, f"clue {clue.id} locations")
+        for item in self.items:
+            require(item.location_ids, location_ids, f"item {item.id} locations")
+        for clue in self.clues:
+            require(clue.item_ids, item_ids, f"clue {clue.id} items")
+            require(clue.check_ids, check_ids, f"clue {clue.id} checks")
+        for check in self.suggested_checks:
+            require(check.location_ids, location_ids, f"check {check.id} locations")
+            require(check.item_ids, item_ids, f"check {check.id} items")
+            require(check.npc_ids, npc_ids, f"check {check.id} npcs")
+            require(check.clue_ids, clue_ids, f"check {check.id} clues")
         for handout in self.handouts:
             require(handout.scene_ids, scene_ids, f"handout {handout.id} scenes")
         for check in self.suggested_checks:
@@ -336,6 +378,7 @@ class ModulePackageV1(StrictModel):
             self.scenes
             + self.locations
             + self.npcs
+            + self.items
             + self.clues
             + self.handouts
             + self.suggested_checks
@@ -366,6 +409,7 @@ class ModuleFragmentV1(StrictModel):
     scenes: list[SceneV1] = Field(default_factory=list)
     locations: list[LocationV1] = Field(default_factory=list)
     npcs: list[NPCV1] = Field(default_factory=list)
+    items: list[ItemV1] = Field(default_factory=list)
     clues: list[ClueV1] = Field(default_factory=list)
     handouts: list[HandoutV1] = Field(default_factory=list, max_length=5_000)
     suggested_checks: list[SuggestedCheckV1] = Field(default_factory=list)
@@ -385,15 +429,23 @@ class CodexWorldFragmentV1(StrictModel):
     scenes: list[SceneV1] = Field(default_factory=list)
     locations: list[LocationV1] = Field(default_factory=list)
     npcs: list[NPCV1] = Field(default_factory=list)
+    items: list[ItemV1] = Field(default_factory=list)
+
+
+class CodexChecksFragmentV1(StrictModel):
+    """Second stage: checks tied to the exact known world entity IDs."""
+
+    schema_version: Literal["1.0"] = "1.0"
+    suggested_checks: list[SuggestedCheckV1] = Field(default_factory=list)
+    relations: list[EntityRelationV1] = Field(default_factory=list)
 
 
 class CodexEvidenceFragmentV1(StrictModel):
-    """Strict second-stage Codex output for playable evidence and relationships."""
+    """Strict third-stage output for evidence tied to the known world and checks."""
 
     schema_version: Literal["1.0"] = "1.0"
     clues: list[ClueV1] = Field(default_factory=list)
     handouts: list[HandoutV1] = Field(default_factory=list, max_length=5_000)
-    suggested_checks: list[SuggestedCheckV1] = Field(default_factory=list)
     keeper_notes: list[KeeperNoteV1] = Field(default_factory=list)
     relations: list[EntityRelationV1] = Field(default_factory=list)
 
@@ -476,6 +528,8 @@ _MIGRATION_KEY_ALIASES = {
     "sourceRefs": "source_refs",
     "sceneIds": "scene_ids",
     "locationIds": "location_ids",
+    "itemIds": "item_ids",
+    "checkIds": "check_ids",
     "npcIds": "npc_ids",
     "clueIds": "clue_ids",
     "handoutIds": "handout_ids",

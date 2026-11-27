@@ -1,0 +1,12 @@
+{
+  "attempts": 0,
+  "provider_called": false,
+  "same_single_chunk_context": true,
+  "counts": {
+    "locations": 2,
+    "items": 3,
+    "clues": 2,
+    "suggestedChecks": 1,
+    "relations": 14
+  }
+}

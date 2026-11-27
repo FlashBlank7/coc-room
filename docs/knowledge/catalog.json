@@ -3,6 +3,16 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "location-lookup-and-room-events-20261128",
+      "path": "../../qa/module-associations-20261128/README.md",
+      "kind": "module-query-parser-and-table-interaction",
+      "status": "local-tested",
+      "scope": "Saved module lookup in Edge, separately grounded synthetic model output, KP and player scene focus and cited room events. Planning gpt-6-astra ultra, implementation gpt-6.1-sol high.",
+      "serviceTier": null,
+      "agentTokens": null,
+      "agentCost": null
+    },
+    {
       "id": "portable-library-20261128",
       "path": "../../qa/product-integration-20261128/README.md",
       "kind": "module-transfer-and-local-library-acceptance",

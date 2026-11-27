@@ -10,10 +10,15 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .models import CodexEvidenceFragmentV1, CodexWorldFragmentV1, ModuleFragmentV1
+from .models import (
+    CodexEvidenceFragmentV1,
+    CodexChecksFragmentV1,
+    CodexWorldFragmentV1,
+    ModuleFragmentV1,
+)
 
 
-CACHE_VERSION = "module-fragment-cache-v5-codex-staged"
+CACHE_VERSION = "module-fragment-cache-v6-ordered-context"
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +37,7 @@ class CacheIdentity:
     extraction_prompt_version: str
     schema_sha256: str
     extraction_stage: str = "fragment"
+    context_sha256: str = ""
     cache_version: str = CACHE_VERSION
 
     def canonical(self) -> dict[str, Any]:
@@ -61,7 +67,14 @@ class ExtractionCache:
             if payload.get("identity") != identity.canonical():
                 return None
             return ModuleFragmentV1.model_validate(payload["fragment"])
-        except (OSError, KeyError, TypeError, ValueError, ValidationError, json.JSONDecodeError):
+        except (
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            json.JSONDecodeError,
+        ):
             return None
 
     def store(self, identity: CacheIdentity, fragment: ModuleFragmentV1) -> None:
@@ -74,11 +87,20 @@ class ExtractionCache:
 
     def load_stage(
         self, identity: CacheIdentity, stage: str
-    ) -> CodexWorldFragmentV1 | CodexEvidenceFragmentV1 | None:
-        if stage not in {"world", "evidence"} or identity.extraction_stage != stage:
-            raise ValueError("Codex stage cache identity does not match the requested stage")
+    ) -> CodexWorldFragmentV1 | CodexChecksFragmentV1 | CodexEvidenceFragmentV1 | None:
+        if (
+            stage not in {"world", "checks", "evidence"}
+            or identity.extraction_stage != stage
+        ):
+            raise ValueError(
+                "Codex stage cache identity does not match the requested stage"
+            )
         path = self._path(identity)
-        model = CodexWorldFragmentV1 if stage == "world" else CodexEvidenceFragmentV1
+        model = {
+            "world": CodexWorldFragmentV1,
+            "checks": CodexChecksFragmentV1,
+            "evidence": CodexEvidenceFragmentV1,
+        }[stage]
         try:
             raw = path.read_text(encoding="utf-8")
             payload = json.loads(raw)
@@ -88,20 +110,40 @@ class ExtractionCache:
             ):
                 return None
             return model.model_validate(payload["fragment"])
-        except (OSError, KeyError, TypeError, ValueError, ValidationError, json.JSONDecodeError):
+        except (
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            ValidationError,
+            json.JSONDecodeError,
+        ):
             return None
 
     def store_stage(
         self,
         identity: CacheIdentity,
         stage: str,
-        fragment: CodexWorldFragmentV1 | CodexEvidenceFragmentV1,
+        fragment: CodexWorldFragmentV1
+        | CodexChecksFragmentV1
+        | CodexEvidenceFragmentV1,
     ) -> None:
-        if stage not in {"world", "evidence"} or identity.extraction_stage != stage:
-            raise ValueError("Codex stage cache identity does not match the requested stage")
-        expected = CodexWorldFragmentV1 if stage == "world" else CodexEvidenceFragmentV1
+        if (
+            stage not in {"world", "checks", "evidence"}
+            or identity.extraction_stage != stage
+        ):
+            raise ValueError(
+                "Codex stage cache identity does not match the requested stage"
+            )
+        expected = {
+            "world": CodexWorldFragmentV1,
+            "checks": CodexChecksFragmentV1,
+            "evidence": CodexEvidenceFragmentV1,
+        }[stage]
         if not isinstance(fragment, expected):
-            raise TypeError("Codex stage cache value does not match the requested stage")
+            raise TypeError(
+                "Codex stage cache value does not match the requested stage"
+            )
         self._atomic_store(
             self._path(identity),
             {

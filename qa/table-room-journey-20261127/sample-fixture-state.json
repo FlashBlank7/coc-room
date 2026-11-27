@@ -1,0 +1,630 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "http://127.0.0.1:19806",
+      "localStorage": [],
+      "indexedDB": [
+        {
+          "name": "coc-room-web-dev",
+          "version": 3,
+          "stores": [
+            {
+              "name": "asset-grants-v2",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "authority-events-v2",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "event-views-v2",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "events-v1",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "module-drafts",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "modules",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [
+                {
+                  "value": {
+                    "key": "35:org.coc-room.web-trial.tide-bell.v1|1:1",
+                    "value": {
+                      "package": {
+                        "schemaVersion": 1,
+                        "moduleId": "org.coc-room.web-trial.tide-bell.v1",
+                        "revision": 1,
+                        "metadata": {
+                          "title": "潮汐馆的第十三声",
+                          "authors": [],
+                          "language": "zh-CN",
+                          "source": "CoC Room 原创浏览器试玩样例",
+                          "summary": "风暴抵达岬湾镇前，潮汐馆的壁柜传来一声多余的闭馆铃。",
+                          "createdAt": "2026-11-15T00:00:00.000Z",
+                          "updatedAt": "2026-11-15T00:00:00.000Z"
+                        },
+                        "overview": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。",
+                        "sourceDocuments": [
+                          {
+                            "id": "tide-bell-source",
+                            "name": "潮汐馆的第十三声.txt",
+                            "mediaType": "text/plain"
+                          }
+                        ],
+                        "chapters": [
+                          {
+                            "id": "tide-bell-night-watch",
+                            "title": "闭馆以后",
+                            "order": 0,
+                            "sceneIds": [
+                              "tide-bell-recording-room"
+                            ],
+                            "notes": ""
+                          }
+                        ],
+                        "scenes": [
+                          {
+                            "id": "tide-bell-recording-room",
+                            "name": "潮汐馆记录室",
+                            "description": "调查一声多出来的闭馆铃，决定如何处理记录室壁柜里的旧铃。",
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 37,
+                                "end": 134,
+                                "excerpt": "风暴将至，潮汐馆的窗玻璃已经泛白。闭馆铃照例响了十二下。你们走进记录室时，锁好的壁柜里又传来一下，只有贴近门板才听得见。值夜的卢弦递过一条擦手巾：‘我都记在桌上了。麻烦你们看看，是我数错了吗？’"
+                              },
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 136,
+                                "end": 229,
+                                "excerpt": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。"
+                              }
+                            ],
+                            "playerDescription": "风暴将至，潮汐馆的窗玻璃已经泛白。闭馆铃照例响了十二下。你们走进记录室时，锁好的壁柜里又传来一下，只有贴近门板才听得见。值夜的卢弦递过一条擦手巾：‘我都记在桌上了。麻烦你们看看，是我数错了吗？’",
+                            "synopsis": "先问卢弦，再查点钟表背面的旧字。获得线索后，调查员可以按旧字行动。",
+                            "locationIds": [
+                              "tide-bell-tide-house"
+                            ],
+                            "npcIds": [
+                              "tide-bell-lu"
+                            ],
+                            "clueIds": [
+                              "tide-bell-back-of-toll-sheet"
+                            ],
+                            "handoutIds": [],
+                            "suggestedCheckIds": [
+                              "tide-bell-spot-hidden-sheet"
+                            ],
+                            "keeperNotes": "直接翻查点钟表就能发现旧字。若选择迎光查看夹层，可用一次普通侦查检定试玩。失败后仍可向卢弦求助。"
+                          }
+                        ],
+                        "locations": [
+                          {
+                            "id": "tide-bell-tide-house",
+                            "name": "潮汐馆",
+                            "description": "今晚的潮位与旧事发生当晚相同。",
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 320,
+                                "end": 351,
+                                "excerpt": "记录室的壁柜上着锁。桌上的点钟表沾了几滴水，临海窗被插销锁住。"
+                              }
+                            ],
+                            "playerDescription": "记录室的壁柜上着锁。桌上的点钟表沾了几滴水，临海窗被插销锁住。",
+                            "aliases": []
+                          }
+                        ],
+                        "npcs": [
+                          {
+                            "id": "tide-bell-lu",
+                            "name": "卢弦",
+                            "description": "卢弦小时候随母亲学过听潮。她害怕镇里把异响归咎于她，起初只谈值夜规矩。被问及旧记录时，她会指向桌上的点钟表。",
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 264,
+                                "end": 318,
+                                "excerpt": "卢弦小时候随母亲学过听潮。她害怕镇里把异响归咎于她，起初只谈值夜规矩。被问及旧记录时，她会指向桌上的点钟表。"
+                              }
+                            ],
+                            "playerDescription": "卢弦是潮汐馆的值夜员。她把钥匙放在桌上，希望你们帮她核对钟声。",
+                            "role": "潮汐馆值夜员",
+                            "motivation": "查清异常钟声，保住值夜工作。",
+                            "traits": [
+                              "先确认门窗都锁好，才肯坐下来讲话。"
+                            ]
+                          }
+                        ],
+                        "clues": [
+                          {
+                            "id": "tide-bell-back-of-toll-sheet",
+                            "name": "点钟表背面的旧字",
+                            "description": "旧字留下让第十三声回到海上的做法。卢弦不知道上面写了什么。",
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 353,
+                                "end": 400,
+                                "excerpt": "点钟表背面抄着一行旧字：‘第十三声留给海上没回来的人。念沈澄的名字，开窗，掀起铃舌上的铜片。’"
+                              }
+                            ],
+                            "revealText": "点钟表背面抄着一行旧字：‘第十三声留给海上没回来的人。念沈澄的名字，开窗，掀起铃舌上的铜片。’",
+                            "isCore": true
+                          }
+                        ],
+                        "handouts": [],
+                        "suggestedChecks": [
+                          {
+                            "id": "tide-bell-spot-hidden-sheet",
+                            "skill": "侦查",
+                            "difficulty": "regular",
+                            "purpose": "迎着窗光查看点钟表是否有夹层。",
+                            "onSuccess": "你发现了点钟表的夹层。揭开表纸，公开「点钟表背面的旧字」。",
+                            "onFailure": "你们没找到点钟表的夹层，柜门里又响了一下。若向卢弦问起旧纸，她会想起这张点钟表曾经装裱过，帮你们揭起表纸的一角。",
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 402,
+                                "end": 458,
+                                "excerpt": "你们没找到点钟表的夹层，柜门里又响了一下。若向卢弦问起旧纸，她会想起这张点钟表曾经装裱过，帮你们揭起表纸的一角。"
+                              }
+                            ]
+                          }
+                        ],
+                        "keeperNotes": [
+                          {
+                            "id": "tide-bell-private-truth",
+                            "title": "第十三声从哪里来",
+                            "content": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。",
+                            "relatedEntityIds": [
+                              "tide-bell-recording-room",
+                              "tide-bell-back-of-toll-sheet"
+                            ],
+                            "sourceRefs": [
+                              {
+                                "sourceId": "tide-bell-source",
+                                "start": 136,
+                                "end": 229,
+                                "excerpt": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。"
+                              }
+                            ]
+                          }
+                        ],
+                        "relations": [],
+                        "keeperGuide": {
+                          "schemaVersion": 1,
+                          "truth": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。",
+                          "hook": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。",
+                          "clueTrail": [],
+                          "timeline": [],
+                          "endings": [],
+                          "pacing": "公开旧字后，把是否依照它行动交给调查员。",
+                          "preparation": {
+                            "truth": {
+                              "title": "主持人知道的真相",
+                              "text": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。",
+                              "kind": "source",
+                              "sources": [
+                                {
+                                  "sourceId": "tide-bell-source",
+                                  "excerpt": "三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。"
+                                }
+                              ]
+                            },
+                            "hook": {
+                              "title": "如何介入",
+                              "text": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。",
+                              "kind": "source",
+                              "sources": [
+                                {
+                                  "sourceId": "tide-bell-source",
+                                  "excerpt": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。"
+                                }
+                              ]
+                            },
+                            "essentials": [
+                              {
+                                "title": "先记住这件事",
+                                "text": "调查只需找到点钟表背面的旧字。让线索推动故事，检定决定调查员是否要多问卢弦一句。",
+                                "kind": "advice",
+                                "sources": []
+                              }
+                            ],
+                            "playerBriefing": {
+                              "title": "调查员开场前知道什么",
+                              "text": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。",
+                              "kind": "source",
+                              "sources": [
+                                {
+                                  "sourceId": "tide-bell-source",
+                                  "excerpt": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。"
+                                }
+                              ]
+                            },
+                            "publicClues": [
+                              {
+                                "clueId": "tide-bell-back-of-toll-sheet",
+                                "text": "点钟表背面抄着一行旧字：‘第十三声留给海上没回来的人。念沈澄的名字，开窗，掀起铃舌上的铜片。’",
+                                "when": {
+                                  "title": "何时揭示",
+                                  "text": "调查员翻查点钟表、透光找到夹层，或请卢弦帮忙揭开表纸时，可以发出这条线索。",
+                                  "kind": "advice",
+                                  "sources": []
+                                }
+                              }
+                            ],
+                            "timeline": [
+                              {
+                                "title": "闭馆后",
+                                "text": "若大家犹豫，可以再响一次第十三声，让他们注意壁柜或继续查纸。",
+                                "kind": "advice",
+                                "sources": []
+                              }
+                            ],
+                            "endings": [
+                              {
+                                "title": "把最后一声送回海上",
+                                "text": "窗被推开，调查员念出沈澄的名字。铜片掀起的那一刻，铃没再响。过了一会儿，海上很远的地方才传来一声钟。",
+                                "kind": "source",
+                                "sources": [
+                                  {
+                                    "sourceId": "tide-bell-source",
+                                    "excerpt": "窗被推开，调查员念出沈澄的名字。铜片掀起的那一刻，铃没再响。过了一会儿，海上很远的地方才传来一声钟。"
+                                  }
+                                ]
+                              },
+                              {
+                                "title": "暂时离开",
+                                "text": "调查员可以记下这次异常再离开。下一个相同潮位，第十三声仍会响起。",
+                                "kind": "advice",
+                                "sources": []
+                              }
+                            ],
+                            "cast": [
+                              {
+                                "npcId": "tide-bell-lu",
+                                "notes": [
+                                  {
+                                    "title": "卢弦怎么说、知道多少",
+                                    "text": "卢弦小时候随母亲学过听潮。她害怕镇里把异响归咎于她，起初只谈值夜规矩。被问及旧记录时，她会指向桌上的点钟表。",
+                                    "kind": "source",
+                                    "sources": [
+                                      {
+                                        "sourceId": "tide-bell-source",
+                                        "excerpt": "卢弦小时候随母亲学过听潮。她害怕镇里把异响归咎于她，起初只谈值夜规矩。被问及旧记录时，她会指向桌上的点钟表。"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            "scenes": [
+                              {
+                                "sceneId": "tide-bell-recording-room",
+                                "purpose": {
+                                  "title": "这一幕要发生什么",
+                                  "text": "从异常钟声问到桌上的点钟表，把处理旧铃的决定留给调查员。",
+                                  "kind": "advice",
+                                  "sources": []
+                                },
+                                "openingDraft": "风暴将至，潮汐馆的窗玻璃已经泛白。闭馆铃照例响了十二下。你们走进记录室时，锁好的壁柜里又传来一下，只有贴近门板才听得见。值夜的卢弦递过一条擦手巾：‘我都记在桌上了。麻烦你们看看，是我数错了吗？’",
+                                "publicEntities": [
+                                  {
+                                    "kind": "npc",
+                                    "entityId": "tide-bell-lu",
+                                    "text": "卢弦是潮汐馆的值夜员。她把钥匙放在桌上，希望你们帮她核对钟声。",
+                                    "when": {
+                                      "title": "登场时机",
+                                      "text": "读过开场后，调查员在记录室看到的人与物。",
+                                      "kind": "advice",
+                                      "sources": []
+                                    }
+                                  },
+                                  {
+                                    "kind": "location",
+                                    "entityId": "tide-bell-tide-house",
+                                    "text": "记录室的壁柜上着锁。桌上的点钟表沾了几滴水，临海窗被插销锁住。",
+                                    "when": {
+                                      "title": "登场时机",
+                                      "text": "读过开场后，调查员在记录室看到的人与物。",
+                                      "kind": "advice",
+                                      "sources": []
+                                    }
+                                  }
+                                ],
+                                "actions": [
+                                  {
+                                    "intent": "把点钟表举起来，对着窗光看。",
+                                    "response": {
+                                      "title": "给一次侦查机会",
+                                      "text": "成功就发现夹层。失败后，卢弦仍可帮忙揭开表纸。",
+                                      "kind": "advice",
+                                      "sources": []
+                                    },
+                                    "checkId": "tide-bell-spot-hidden-sheet"
+                                  }
+                                ],
+                                "exits": [
+                                  {
+                                    "title": "拿到旧字之后",
+                                    "text": "让调查员决定是否打开窗、掀铜片，或者先追问这是谁的名字。",
+                                    "kind": "advice",
+                                    "sources": []
+                                  }
+                                ],
+                                "pitfalls": []
+                              }
+                            ]
+                          }
+                        },
+                        "extensions": {
+                          "org.coc-room.web-trial.sample": "tide-bell-v1"
+                        }
+                      },
+                      "sourceText": "1931 年，岬湾镇。你们是受镇报委托、来潮汐馆核对异常钟声的调查员。\n\n风暴将至，潮汐馆的窗玻璃已经泛白。闭馆铃照例响了十二下。你们走进记录室时，锁好的壁柜里又传来一下，只有贴近门板才听得见。值夜的卢弦递过一条擦手巾：‘我都记在桌上了。麻烦你们看看，是我数错了吗？’\n\n三十年前，上一任值夜人把溺亡船工的名字压在闭馆铃的铜片下面，让本该送往海上的第十三声困在柜中。今晚同样的潮位再次出现。念出那个名字，再打开窗，把扣住铃舌的铜片掀起，声音会顺着风回到海上。\n\n卢弦是潮汐馆的值夜员。她把钥匙放在桌上，希望你们帮她核对钟声。\n\n卢弦小时候随母亲学过听潮。她害怕镇里把异响归咎于她，起初只谈值夜规矩。被问及旧记录时，她会指向桌上的点钟表。\n\n记录室的壁柜上着锁。桌上的点钟表沾了几滴水，临海窗被插销锁住。\n\n点钟表背面抄着一行旧字：‘第十三声留给海上没回来的人。念沈澄的名字，开窗，掀起铃舌上的铜片。’\n\n你们没找到点钟表的夹层，柜门里又响了一下。若向卢弦问起旧纸，她会想起这张点钟表曾经装裱过，帮你们揭起表纸的一角。\n\n窗被推开，调查员念出沈澄的名字。铜片掀起的那一刻，铃没再响。过了一会儿，海上很远的地方才传来一声钟。"
+                    }
+                  }
+                }
+              ],
+              "indexes": []
+            },
+            {
+              "name": "personal-characters-v2",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [
+                {
+                  "value": {
+                    "key": "org.coc-room.web-trial.tide-bell.v1.repairer",
+                    "value": {
+                      "characterId": "org.coc-room.web-trial.tide-bell.v1.repairer",
+                      "revision": 1,
+                      "character": {
+                        "schemaVersion": 1,
+                        "id": "org.coc-room.web-trial.tide-bell.v1.repairer",
+                        "ownerPeerId": "web-trial-local",
+                        "name": "何照",
+                        "playerName": "试玩调查员",
+                        "occupation": "仪表修理员",
+                        "age": 34,
+                        "residence": "岬湾镇",
+                        "birthplace": "",
+                        "characteristics": {
+                          "str": 60,
+                          "con": 60,
+                          "siz": 55,
+                          "dex": 65,
+                          "app": 45,
+                          "int": 65,
+                          "pow": 50,
+                          "edu": 55,
+                          "luck": 55
+                        },
+                        "derived": {
+                          "hitPoints": 11,
+                          "maxHitPoints": 11,
+                          "magicPoints": 10,
+                          "maxMagicPoints": 10,
+                          "sanity": 50,
+                          "maxSanity": 99,
+                          "movementRate": 9,
+                          "build": 0,
+                          "damageBonus": "0"
+                        },
+                        "skills": [
+                          {
+                            "id": "spot-hidden",
+                            "name": "侦查",
+                            "baseValue": 25,
+                            "value": 55,
+                            "checked": false
+                          },
+                          {
+                            "id": "listen",
+                            "name": "聆听",
+                            "baseValue": 20,
+                            "value": 45,
+                            "checked": false
+                          },
+                          {
+                            "id": "mechanical-repair",
+                            "name": "机械维修",
+                            "baseValue": 10,
+                            "value": 70,
+                            "checked": false
+                          },
+                          {
+                            "id": "locksmith",
+                            "name": "锁匠",
+                            "baseValue": 1,
+                            "value": 45,
+                            "checked": false
+                          }
+                        ],
+                        "status": {
+                          "temporaryInsanity": false,
+                          "indefiniteInsanity": false,
+                          "majorWound": false,
+                          "dying": false,
+                          "unconscious": false
+                        },
+                        "inventory": [],
+                        "background": {
+                          "personalDescription": "负责修理港口的潮汐仪和雾钟。今早来过潮汐馆，闭馆铃当时运转正常。",
+                          "ideologyAndBeliefs": "",
+                          "significantPeople": "",
+                          "meaningfulLocations": "",
+                          "treasuredPossessions": "",
+                          "traits": "",
+                          "injuriesAndScars": "",
+                          "phobiasAndManias": "",
+                          "arcaneTomesSpellsAndArtifacts": "",
+                          "encountersWithStrangeEntities": ""
+                        },
+                        "notes": "",
+                        "updatedAt": "2026-11-15T00:00:00.000Z",
+                        "extensions": {
+                          "org.coc-room.web-trial.sample": "tide-bell-v1"
+                        }
+                      },
+                      "privateNotes": "",
+                      "createdAt": "2026-11-15T00:00:00.000Z",
+                      "updatedAt": "2026-11-15T00:00:00.000Z"
+                    }
+                  }
+                },
+                {
+                  "value": {
+                    "key": "org.coc-room.web-trial.tide-bell.v1.reporter",
+                    "value": {
+                      "characterId": "org.coc-room.web-trial.tide-bell.v1.reporter",
+                      "revision": 1,
+                      "character": {
+                        "schemaVersion": 1,
+                        "id": "org.coc-room.web-trial.tide-bell.v1.reporter",
+                        "ownerPeerId": "web-trial-local",
+                        "name": "姜弥",
+                        "playerName": "试玩调查员",
+                        "occupation": "镇报记者",
+                        "age": 28,
+                        "residence": "岬湾镇",
+                        "birthplace": "",
+                        "characteristics": {
+                          "str": 45,
+                          "con": 55,
+                          "siz": 50,
+                          "dex": 60,
+                          "app": 55,
+                          "int": 70,
+                          "pow": 55,
+                          "edu": 65,
+                          "luck": 50
+                        },
+                        "derived": {
+                          "hitPoints": 10,
+                          "maxHitPoints": 10,
+                          "magicPoints": 11,
+                          "maxMagicPoints": 11,
+                          "sanity": 55,
+                          "maxSanity": 99,
+                          "movementRate": 8,
+                          "build": 0,
+                          "damageBonus": "0"
+                        },
+                        "skills": [
+                          {
+                            "id": "spot-hidden",
+                            "name": "侦查",
+                            "baseValue": 25,
+                            "value": 65,
+                            "checked": false
+                          },
+                          {
+                            "id": "listen",
+                            "name": "聆听",
+                            "baseValue": 20,
+                            "value": 55,
+                            "checked": false
+                          },
+                          {
+                            "id": "library-use",
+                            "name": "图书馆使用",
+                            "baseValue": 20,
+                            "value": 60,
+                            "checked": false
+                          },
+                          {
+                            "id": "persuade",
+                            "name": "说服",
+                            "baseValue": 10,
+                            "value": 55,
+                            "checked": false
+                          }
+                        ],
+                        "status": {
+                          "temporaryInsanity": false,
+                          "indefiniteInsanity": false,
+                          "majorWound": false,
+                          "dying": false,
+                          "unconscious": false
+                        },
+                        "inventory": [],
+                        "background": {
+                          "personalDescription": "常替镇报核对旧照片和事故档案。上次来潮汐馆是为了借一张旧海图。",
+                          "ideologyAndBeliefs": "",
+                          "significantPeople": "",
+                          "meaningfulLocations": "",
+                          "treasuredPossessions": "",
+                          "traits": "",
+                          "injuriesAndScars": "",
+                          "phobiasAndManias": "",
+                          "arcaneTomesSpellsAndArtifacts": "",
+                          "encountersWithStrangeEntities": ""
+                        },
+                        "notes": "",
+                        "updatedAt": "2026-11-15T00:00:00.000Z",
+                        "extensions": {
+                          "org.coc-room.web-trial.sample": "tide-bell-v1"
+                        }
+                      },
+                      "privateNotes": "",
+                      "createdAt": "2026-11-15T00:00:00.000Z",
+                      "updatedAt": "2026-11-15T00:00:00.000Z"
+                    }
+                  }
+                }
+              ],
+              "indexes": []
+            },
+            {
+              "name": "rooms",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "seats-v2",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            },
+            {
+              "name": "settings",
+              "autoIncrement": false,
+              "keyPath": "key",
+              "records": [],
+              "indexes": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

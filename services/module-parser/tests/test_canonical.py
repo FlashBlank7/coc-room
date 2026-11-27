@@ -32,6 +32,7 @@ TOP_LEVEL_KEYS = {
     "scenes",
     "locations",
     "npcs",
+    "items",
     "clues",
     "handouts",
     "suggestedChecks",
@@ -125,7 +126,12 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
         "createdAt": "2026-08-27T10:00:00.000Z",
         "updatedAt": "2026-08-27T10:00:00.000Z",
     }
-    assert set(payload["sourceDocuments"][0]) == {"id", "name", "mediaType", "contentHash"}
+    assert set(payload["sourceDocuments"][0]) == {
+        "id",
+        "name",
+        "mediaType",
+        "contentHash",
+    }
     assert set(payload["scenes"][0]) == {
         "id",
         "name",
@@ -134,6 +140,7 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
         "synopsis",
         "locationIds",
         "npcIds",
+        "itemIds",
         "clueIds",
         "handoutIds",
         "suggestedCheckIds",
@@ -158,13 +165,18 @@ def test_canonical_output_matches_shared_protocol_shape() -> None:
     }
     assert payload["scenes"][0]["handoutIds"] == [
         "handout:test",
-        next(item["id"] for item in payload["handouts"] if item["id"] != "handout:test"),
+        next(
+            item["id"] for item in payload["handouts"] if item["id"] != "handout:test"
+        ),
     ]
     assert payload["handouts"][0]["content"] == "Come at midnight."
     assert payload["handouts"][0]["sourceRefs"] == payload["scenes"][0]["sourceRefs"]
     assert payload["clues"][0]["revealText"] == "Read me"
     assert payload["clues"][0]["isCore"] is True
-    assert payload["scenes"][0]["sourceRefs"][0]["sourceId"] == payload["sourceDocuments"][0]["id"]
+    assert (
+        payload["scenes"][0]["sourceRefs"][0]["sourceId"]
+        == payload["sourceDocuments"][0]["id"]
+    )
     assert CanonicalModulePackageV1.model_validate(payload) == canonical
 
 
@@ -172,9 +184,7 @@ def test_absent_player_descriptions_remain_absent_in_canonical_json() -> None:
     internal = ModulePackageV1(
         module_id="module:no-public-copy",
         metadata=ModuleMetadataV1(title="No public copy"),
-        source=SourceDocumentV1(
-            name="private.md", sha256="d" * 64, char_count=7
-        ),
+        source=SourceDocumentV1(name="private.md", sha256="d" * 64, char_count=7),
         locations=[
             LocationV1(
                 id="location:private",
@@ -203,9 +213,7 @@ def test_absent_player_descriptions_remain_absent_in_canonical_json() -> None:
     assert payload["locations"][0]["description"] == (
         "The vault contains the final monster."
     )
-    assert payload["npcs"][0]["description"] == (
-        "The patron is the final monster."
-    )
+    assert payload["npcs"][0]["description"] == ("The patron is the final monster.")
     assert CanonicalModulePackageV1.model_validate(payload) == canonical
 
 

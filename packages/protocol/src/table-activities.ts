@@ -76,7 +76,6 @@ export function applyActivityAction(state: ActivityState, candidate: ActivityAct
       host(); const existing = state.locations[action.locationId];
       const opaqueMigration = existing && existing.sourceLocationId !== undefined && !/^module-location-[a-f0-9]{64}$/.test(existing.sourceLocationId) && /^module-location-[a-f0-9]{64}$/.test(action.sourceLocationId ?? "");
       if (existing && ((existing.sourceLocationId !== action.sourceLocationId && !opaqueMigration) || (existing.sourceModuleId !== undefined && existing.sourceModuleId !== action.sourceModuleId) || (existing.sourceRevision !== undefined && existing.sourceRevision !== action.sourceRevision))) throw new Error("不能改变地点的模组身份");
-      if (action.sourceLocationId && Object.values(state.locations).some((item) => item.locationId !== action.locationId && item.sourceLocationId === action.sourceLocationId && item.sourceModuleId === action.sourceModuleId && item.sourceRevision === action.sourceRevision)) throw new Error("这个模组地点已经公开，请移动原地点");
       const { kind: _kind, ...value } = action;
       return { ...state, locations: { ...state.locations, [action.locationId]: value } };
     }

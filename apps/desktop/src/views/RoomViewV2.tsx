@@ -2,6 +2,8 @@ import { TableActivityCard, TableActivityCanvas, TableActivityLauncher } from ".
 import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset } from "../components/room/v2/TableCheckComposer";
 import { TableCheckCard, TableCheckPanel, TableCheckOverlay, TableCheckRequestCard } from "../components/room/v2/TableCheckPanel";
 import { TableCheckFloatingDice } from "../components/room/v2/TableCheckFloatingDice";
+import { PublicEventReferenceV2 } from "../components/room/v2/PublicEventReferenceV2";
+import { readPublicEventReferenceDrop, resolvePublicEventReference, ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
 import { TableSageV2 } from "../components/room/v2/TableSageV2";
 import { StoryEventCard, TableClueSharing, TableStoryTools } from "../components/room/v2/TableStoryTools";
 import { isActivityAction, isTableCheckAction, tableActionLabel } from "@coc-room/protocol";
@@ -21,6 +23,7 @@ import {
   type BoardV1,
   type CheckAuthorizationV2,
   type CheckRequestV2,
+  type ChatEventReferenceV2,
   type Coc7Character,
   type ModulePackageV1,
   type NpcInteractionSessionV1,
@@ -90,6 +93,7 @@ import {
 } from "../ai/npc-scene-reply";
 import { KeeperGuideContentV2 } from "../components/modules/KeeperGuidePanelV2";
 import { presentModuleSceneV2 } from "../components/room/v2/investigation-workspace-helpers";
+import { CanvasSceneEntryV2 } from "../components/room/v2/CanvasSceneEntryV2";
 import { useAppStore } from "../store/app-store";
 import {
   tauriNpcStatsDraftExecutor,
@@ -243,6 +247,8 @@ export function RoomViewV2({
   const [selectedBoardItemId, setSelectedBoardItemId] = useState<string>();
   const [caseFileBoardId, setCaseFileBoardId] = useState<string>();
   const [message, setMessage] = useState("");
+  const [messageReferences, setMessageReferences] = useState<ChatEventReferenceV2[]>([]);
+  useEffect(() => setMessageReferences([]), [room.id]);
   const tableComposerRef = useRef<TableCheckComposerHandle>(null);
   const [checkPreset, setCheckPreset] = useState<TableCheckPreset>();
   const [attachedCheck, setAttachedCheck] = useState(false);
@@ -337,9 +343,9 @@ export function RoomViewV2({
     ? board.items.filter((item) => canSeatMoveBoardItem(world, board, item, session))
     : [];
   const activeSceneCandidate = world.activeSceneEntityId
-    ? world.entities.get(world.activeSceneEntityId)
+    ? world.entities.get(world.activeSceneEntityId) ?? (world.tableActivities.locations[world.activeSceneEntityId] ? { schemaVersion: 2 as const, entityId: world.activeSceneEntityId, revision: 1, kind: "location" as const, name: world.tableActivities.locations[world.activeSceneEntityId]!.name, description: world.tableActivities.locations[world.activeSceneEntityId]!.text, artifactIds: [], audience: { kind: "room" as const }, data: {}, extensions: {} } : undefined)
     : undefined;
-  const activeScene = activeSceneCandidate?.kind === "scene" ? activeSceneCandidate : undefined;
+  const activeScene = activeSceneCandidate?.kind === "scene" || activeSceneCandidate?.kind === "location" ? activeSceneCandidate : undefined;
   const activeScenePresentations = activeScene
     ? [...world.entities.values()].filter((entity) => entity.entityId !== activeScene.entityId && entityPresentedInScene(entity, activeScene.entityId))
     : [];
@@ -747,17 +753,25 @@ export function RoomViewV2({
         payload: {
           message: value,
           format: "plain",
+          ...(messageReferences.length ? { references: messageReferences } : {}),
           ...(session.isHost && speakAsNpc
             ? { persona: { name: speakAsNpc.name, entityId: speakAsNpc.entityId } }
             : {}),
         },
       });
       setMessage(current => current.trim() === value ? "" : current);
+      setMessageReferences([]);
       revealLiveStory();
     } finally {
       messageFlight.current = false;
     }
   });
+
+  const attachMessageReference = (reference: ChatEventReferenceV2) => {
+    if (!resolvePublicEventReference(reference, views)) return;
+    setMessageReferences(current => current.some(item => item.eventId === reference.eventId) ? current : [...current, reference].slice(0, 8));
+    messageInputRef.current?.focus();
+  };
 
   const roll = () => run(async () => {
     if (!session) return;
@@ -1634,6 +1648,7 @@ export function RoomViewV2({
             </div>
           </section>}
           {activeRoomTab === "scene" && <>
+          {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId} className="mx-auto mb-3 max-w-4xl rounded-lg border border-brass/30 bg-brass/5 px-3 py-2 text-sm text-brass">当前场景：<b>{activeScene.name}</b></p>}
           <details className="mx-auto mb-3 max-w-4xl rounded-xl border border-zinc-800 px-3 py-2">
           <summary className="cursor-pointer text-sm text-zinc-400">场景、座位与房间管理</summary>
           <section ref={sceneHeroRef} aria-label="当前情境" className={`mx-auto mb-5 max-w-6xl overflow-hidden rounded-2xl border ${activeScene ? "border-brass/30 bg-gradient-to-br from-brass/10 via-zinc-950 to-zinc-950" : "border-zinc-800 bg-zinc-950/50"}`}>
@@ -1759,6 +1774,7 @@ export function RoomViewV2({
                   ? (payload, point) => void run(() => handleModuleSceneDropV2(session, activeModulePackage, board.boardId, payload, point))
                   : undefined}
               />
+              {session && <CanvasSceneEntryV2 world={world} session={session} board={board} item={selectedBoardItem} readOnly={commandsDisabled} onError={setConnectionError} />}
               {session?.isHost && !readOnly && selectedBoardItem && <div role="toolbar" aria-label={`画面项目操作：${selectedBoardItem.label || "未命名项目"}`} className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/90 px-2 py-1.5 text-xs">
                 <b className="max-w-40 truncate text-zinc-200">{selectedBoardItem.label || "未命名项目"}</b>
                 <Button className="h-7 px-2 text-xs" variant="secondary" onClick={() => commitSelectedBoardItem({ ...selectedBoardItem, scale: clampBoardScale(selectedBoardItem.scale - 0.1) })}>缩小</Button>
@@ -1868,7 +1884,7 @@ export function RoomViewV2({
               <TableStoryTools session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={session.isHost ? activeModulePackage : undefined} disabled={commandsDisabled}/>
             </div>}
             <div className="grid gap-2">{liveStoryEvents.length === 0 ? <div className="rounded-xl border border-dashed border-zinc-800 px-4 py-8 text-center text-sm text-zinc-600">还没有现场记录。说出第一句开场，调查就开始了。</div> : liveStoryEvents.map((event) => {
-              let card: React.ReactNode = <V2EventCard event={event} resolveAsset={resolveAsset}/>;
+              let card: React.ReactNode = <V2EventCard event={event} views={views} resolveAsset={resolveAsset}/>;
               if (session && event.type === "table.action") {
                 const action = event.payload.action;
                 if (isActivityAction(action)) {
@@ -1966,7 +1982,7 @@ export function RoomViewV2({
               ? <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-600">还没有可读记录。</p>
               : filteredRecordEvents.length === 0
                 ? <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-600">没有找到符合条件的记录。换个关键词，或清除筛选后再看。</p>
-                : filteredRecordEvents.map((event) => <V2EventCard key={event.eventId} event={event} resolveAsset={resolveAsset} />)}</div>
+                : filteredRecordEvents.map((event) => <V2EventCard key={event.eventId} event={event} views={views} resolveAsset={resolveAsset} />)}</div>
           </section>}
         </div>
 
@@ -2004,10 +2020,11 @@ export function RoomViewV2({
           </div>}
           <div className="mx-auto flex max-w-4xl items-end gap-2">
             <div className="min-w-0 flex-1">
+            {messageReferences.length > 0 && <section aria-label="发言引用" className="mb-2 grid gap-1">{messageReferences.map(reference=><div key={reference.eventId} className="flex items-start gap-2"><div className="min-w-0 flex-1"><PublicEventReferenceV2 reference={reference} views={views}/></div><button type="button" aria-label={`移除引用：${resolvePublicEventReference(reference, views)?.title ?? "内容"}`} className="mt-2 p-1 text-zinc-500 hover:text-ink" onClick={()=>setMessageReferences(current=>current.filter(item=>item.eventId!==reference.eventId))}><X className="h-3.5 w-3.5"/></button></div>)}</section>}
             <Textarea
               ref={messageInputRef}
-              onDragOver={event=>{if(event.dataTransfer.types.includes(TABLE_SKILL_DRAG_MIME)) event.preventDefault();}}
-              onDrop={event=>{const preset=parseTableCheckDrop(event.dataTransfer);if(preset){event.preventDefault();setCheckPreset(preset);setAttachedCheck(true);}}}
+              onDragOver={event=>{if(event.dataTransfer.types.includes(TABLE_SKILL_DRAG_MIME) || event.dataTransfer.types.includes(ROOM_EVENT_REFERENCE_MIME)) event.preventDefault();}}
+              onDrop={event=>{const reference=readPublicEventReferenceDrop(event.dataTransfer);if(reference){event.preventDefault();attachMessageReference(reference);return;}const preset=parseTableCheckDrop(event.dataTransfer);if(preset){event.preventDefault();setCheckPreset(preset);setAttachedCheck(true);}}}
               rows={2}
               value={message}
               disabled={commandsDisabled}
@@ -2030,7 +2047,7 @@ export function RoomViewV2({
       </section>
 
       {session && !readOnly && <>
-        <TableCheckFloatingDice session={session} world={world} disabled={commandsDisabled} onOpenChecks={()=>setOpenCheckQueue(open=>!open)} onReturnToChat={jumpToCheck} onError={setConnectionError}/>
+        <TableCheckFloatingDice session={session} world={world} views={views} onReference={attachMessageReference} disabled={commandsDisabled} onOpenChecks={()=>setOpenCheckQueue(open=>!open)} onReturnToChat={jumpToCheck} onError={setConnectionError}/>
         <div className={openCheckQueue ? "fixed right-4 top-24 z-40 max-h-[65vh] w-80 overflow-auto rounded-xl border border-brass/40 bg-panel p-3 shadow-2xl" : "hidden"}>
           {openCheckQueue && <button className="mb-2 text-xs text-brass" onClick={()=>setOpenCheckQueue(false)}>关闭检定请求列表</button>}
           <TableCheckPanel session={session} world={world} showQueue={openCheckQueue} disabled={commandsDisabled} onError={setConnectionError} onReturnToChat={id=>{setOpenCheckQueue(false);jumpToCheck(id);}}/>
@@ -2672,13 +2689,15 @@ function eventAccentClass(event: RoomEventV2): string {
 
 function V2EventCard({
   event,
+  views = [],
   resolveAsset,
 }: {
   event: RoomEventV2;
+  views?: readonly RoomEventViewV2[];
   resolveAsset?: (asset: AssetDescriptorV1) => Promise<string>;
 }) {
   const persona = event.type === "chat.message" ? event.payload.persona : undefined;
-  return <article className={`rounded-xl border border-l-4 bg-zinc-900/55 px-4 py-3 ${eventAccentClass(event)}`}><header className="mb-1.5 flex items-center gap-2 text-xs text-zinc-500"><span className={`font-medium ${persona ? "text-brass" : "text-zinc-300"}`}>{persona ? persona.name : event.sender.displayName}</span>{persona && <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[9px] font-semibold text-brass">NPC</span>}<time>{new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></header><div className="text-sm leading-6 text-ink">{eventBody(event, resolveAsset)}</div></article>;
+  return <article className={`rounded-xl border border-l-4 bg-zinc-900/55 px-4 py-3 ${eventAccentClass(event)}`}><header className="mb-1.5 flex items-center gap-2 text-xs text-zinc-500"><span className={`font-medium ${persona ? "text-brass" : "text-zinc-300"}`}>{persona ? persona.name : event.sender.displayName}</span>{persona && <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[9px] font-semibold text-brass">NPC</span>}<time>{new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></header><div className="text-sm leading-6 text-ink">{event.type === "chat.message" && event.payload.references?.map(reference=><PublicEventReferenceV2 key={reference.eventId} reference={reference} views={views}/>)}{eventBody(event, resolveAsset)}</div></article>;
 }
 
 function RoomErrorNoticeV2({ error, onDismiss }: { error: string; onDismiss(): void }) {
@@ -2722,7 +2741,7 @@ function eventBody(
     case "clue.unclaimed": return <p><b>{event.payload.characterName}</b> 将一条公开线索移出了自己的重点</p>;
     case "module.switched": return <p>本次调查改用模组：<b>{event.payload.title}</b></p>;
     case "room.settings.updated": return event.payload.characterBriefing ? <p className="whitespace-pre-wrap">KP 更新了本团车卡说明：{event.payload.characterBriefing.text}</p> : <p>房间新内容默认设为{event.payload.defaultVisibility === "public" ? "公开" : "秘密"}</p>;
-    case "scene.focused": return <p>KP 推进了当前情境</p>;
+    case "scene.focused": return <p>{event.payload.announcement ?? "KP 推进了当前情境"}</p>;
     case "entity.upserted": return <div><b>{event.payload.entity.name}</b><p className="mt-1 whitespace-pre-wrap text-zinc-400">{event.payload.entity.description}</p></div>;
     case "artifact.upserted": return <div><b>{event.payload.artifact.title}</b><p className="mt-1 whitespace-pre-wrap text-zinc-400">{event.payload.artifact.body}</p><ArtifactAttachmentViewerV2 artifact={event.payload.artifact} resolveAsset={resolveAsset} compact /></div>;
     case "board.created": return <p>新建画面：<b>{event.payload.board.name}</b></p>;

@@ -1,0 +1,28 @@
+{
+  "python": {
+    "command": ".venv/Scripts/python.exe -m pytest --tb=short",
+    "cwd": "F:/CodeField/coc-room/services/module-parser",
+    "passed": 264,
+    "failed": 0,
+    "seconds": 14.44
+  },
+  "frontend_parser": {
+    "command": "pnpm --filter @coc-room/desktop exec vitest run src/lib/module-parser.test.ts",
+    "passed": 14,
+    "failed": 0
+  },
+  "source_sha256": {
+    "models.py": "f37b7451a1d9336452f9178305659dcaa8fbc710bf7eb9edf54c2324ffcb0ecb",
+    "client.py": "4ffa1bc63f8683fa5a3951c2e586ec2ac54b6c85d3767e3e5e0317f6ea3a270c",
+    "cache.py": "eecb403d47f8f8f185bf4343f96a9ae83e2096423f43f74065d360ccc90aa007",
+    "canonical.py": "d047e1637eded4c050ecd362a2220d7698f7c05f457f8b28f5799e35c486becd",
+    "workflow.py": "a1c4433df6d84d57b23b13572602c16662b79fdb6ce856ad31a4ccf17cd98cd1"
+  },
+  "live_final_summary": "live-summary.json",
+  "cache_replay": "final-cache-replay.json",
+  "live_assertions": "live-acceptance.json",
+  "unverified_edge_count": 1,
+  "model_resolved": null,
+  "cost": null,
+  "server_service_tier": null
+}

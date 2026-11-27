@@ -1,0 +1,348 @@
+{
+  "status": "ready_for_review",
+  "module": {
+    "schema_version": "1.0",
+    "module_id": "module:d1b272ce09ebb68a",
+    "metadata": {
+      "title": "合成测试：旧站调查",
+      "author": null,
+      "system": "CoC 7e",
+      "language": "zh",
+      "tags": []
+    },
+    "source": {
+      "name": "synthetic-source.md",
+      "sha256": "0f9c0f32dc68217b76df2eb35f9e1e423e1ec8c0bfd4caeed418585f6fbdbb82",
+      "char_count": 162
+    },
+    "overview": "",
+    "chapters": [],
+    "scenes": [
+      {
+        "id": "scene:83b89e14680a8aa1",
+        "title": "检查站房",
+        "summary": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功则发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。",
+        "player_description": "站房里有一张桌子，桌上放着一把铜钥匙。",
+        "location_ids": [
+          "location:c8ca911f1931f646",
+          "location:c2f2c02f1c2e16ce"
+        ],
+        "item_ids": [
+          "item:7ad26f347fc5024e",
+          "item:2bd3d575919d8c67",
+          "item:c036cdbd7a1e47e7"
+        ],
+        "npc_ids": [],
+        "clue_ids": [
+          "clue:1499a9af33066b1d",
+          "clue:9dfbdae78f9df517"
+        ],
+        "handout_ids": [
+          "handout:48717bcf59975055"
+        ],
+        "suggested_check_ids": [
+          "check:c7bd47d3cecba1c4"
+        ],
+        "keeper_notes": [
+          "本段没有说明仓库里的检定。"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 12,
+            "end": 19,
+            "excerpt": "## 检查站房"
+          }
+        ]
+      }
+    ],
+    "locations": [
+      {
+        "id": "location:c8ca911f1931f646",
+        "name": "站房",
+        "description": "站房和仓库是两个独立地点。站房有一张桌子，桌上放着一把铜钥匙。调查员查看铜钥匙时，可以进行一次困难侦查检定。成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。",
+        "player_description": "站房里有一张桌子，桌上放着一把铜钥匙。",
+        "features": [
+          "桌子",
+          "桌上的铜钥匙"
+        ],
+        "aliases": [],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 20,
+            "end": 51,
+            "excerpt": "站房和仓库是两个独立地点。站房有一张桌子，桌上放着一把铜钥匙。"
+          }
+        ]
+      },
+      {
+        "id": "location:c2f2c02f1c2e16ce",
+        "name": "仓库",
+        "description": "仓库和站房是两个独立地点。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。",
+        "player_description": "仓库门口有一张写着“周三停运”的告示。",
+        "features": [
+          "门口的告示"
+        ],
+        "aliases": [],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 20,
+            "end": 33,
+            "excerpt": "站房和仓库是两个独立地点。"
+          }
+        ]
+      }
+    ],
+    "npcs": [],
+    "items": [
+      {
+        "id": "item:7ad26f347fc5024e",
+        "name": "桌子",
+        "description": "站房里的一张桌子，桌上放着一把铜钥匙。",
+        "location_ids": [
+          "location:c8ca911f1931f646"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 33,
+            "end": 51,
+            "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+          }
+        ]
+      },
+      {
+        "id": "item:2bd3d575919d8c67",
+        "name": "铜钥匙",
+        "description": "放在站房的桌上，钥匙齿间夹着蓝色油漆。",
+        "location_ids": [
+          "location:c8ca911f1931f646"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 33,
+            "end": 51,
+            "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+          }
+        ]
+      },
+      {
+        "id": "item:c036cdbd7a1e47e7",
+        "name": "告示",
+        "description": "仓库门口的一张告示，写着“周三停运”。",
+        "location_ids": [
+          "location:c2f2c02f1c2e16ce"
+        ],
+        "source_refs": []
+      }
+    ],
+    "clues": [
+      {
+        "id": "clue:1499a9af33066b1d",
+        "title": "蓝色油漆",
+        "content": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。",
+        "handout_text": "钥匙齿间夹着蓝色油漆",
+        "is_core": false,
+        "scene_ids": [
+          "scene:83b89e14680a8aa1"
+        ],
+        "location_ids": [
+          "location:c8ca911f1931f646"
+        ],
+        "check_ids": [
+          "check:c7bd47d3cecba1c4"
+        ],
+        "item_ids": [
+          "item:2bd3d575919d8c67"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 51,
+            "end": 112,
+            "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+          }
+        ]
+      },
+      {
+        "id": "clue:9dfbdae78f9df517",
+        "title": "周三停运",
+        "content": "仓库门口的告示写着“周三停运”，无须检定即可读到。",
+        "handout_text": null,
+        "is_core": false,
+        "scene_ids": [
+          "scene:83b89e14680a8aa1"
+        ],
+        "location_ids": [
+          "location:c2f2c02f1c2e16ce"
+        ],
+        "check_ids": [],
+        "item_ids": [
+          "item:c036cdbd7a1e47e7"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 112,
+            "end": 149,
+            "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+          }
+        ]
+      }
+    ],
+    "handouts": [
+      {
+        "id": "handout:48717bcf59975055",
+        "title": "告示",
+        "description": "仓库门口的告示。",
+        "content": "周三停运",
+        "scene_ids": [
+          "scene:83b89e14680a8aa1"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 112,
+            "end": 130,
+            "excerpt": "仓库门口有一张写着“周三停运”的告示"
+          }
+        ]
+      }
+    ],
+    "suggested_checks": [
+      {
+        "id": "check:c7bd47d3cecba1c4",
+        "skill": "侦查",
+        "difficulty": "hard",
+        "purpose": "调查员在站房查看铜钥匙",
+        "success": "成功发现钥匙齿间夹着蓝色油漆",
+        "failure": "失败则没有发现油漆",
+        "scene_id": "scene:83b89e14680a8aa1",
+        "location_ids": [
+          "location:c8ca911f1931f646"
+        ],
+        "item_ids": [
+          "item:2bd3d575919d8c67"
+        ],
+        "npc_ids": [],
+        "clue_ids": [],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 12,
+            "end": 19,
+            "excerpt": "## 检查站房"
+          },
+          {
+            "chunk_id": "chunk-0001",
+            "start": 51,
+            "end": 102,
+            "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。"
+          }
+        ]
+      }
+    ],
+    "keeper_notes": [
+      {
+        "id": "note:73e8ca89b28d6999",
+        "title": "仓库检定",
+        "content": "本段没有说明仓库里的检定。",
+        "scene_ids": [
+          "scene:83b89e14680a8aa1"
+        ],
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 149,
+            "end": 162,
+            "excerpt": "本段没有说明仓库里的检定。"
+          }
+        ]
+      }
+    ],
+    "relations": [
+      {
+        "source_id": "location:c8ca911f1931f646",
+        "target_id": "location:c2f2c02f1c2e16ce",
+        "relation": "distinct_location",
+        "description": "站房和仓库是两个独立地点。",
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 20,
+            "end": 33,
+            "excerpt": "站房和仓库是两个独立地点。"
+          }
+        ]
+      },
+      {
+        "source_id": "item:2bd3d575919d8c67",
+        "target_id": "item:7ad26f347fc5024e",
+        "relation": "placed_on",
+        "description": "铜钥匙放在站房的桌子上。",
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 33,
+            "end": 51,
+            "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+          }
+        ]
+      },
+      {
+        "source_id": "check:c7bd47d3cecba1c4",
+        "target_id": "clue:1499a9af33066b1d",
+        "relation": "reveals_on_success",
+        "description": "困难侦查检定成功时发现钥匙齿间的蓝色油漆。",
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 51,
+            "end": 112,
+            "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+          }
+        ]
+      },
+      {
+        "source_id": "handout:48717bcf59975055",
+        "target_id": "clue:9dfbdae78f9df517",
+        "relation": "contains_clue",
+        "description": "告示上的“周三停运”是一条线索。",
+        "source_refs": [
+          {
+            "chunk_id": "chunk-0001",
+            "start": 112,
+            "end": 149,
+            "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+          }
+        ]
+      }
+    ],
+    "extensions": {}
+  },
+  "issues": [
+    {
+      "severity": "warning",
+      "code": "UNRESOLVED_REFERENCE",
+      "stage": "resolve_references",
+      "message": "Removed unresolved reference '周三停运' from scene scene:83b89e14680a8aa1 handouts.",
+      "entity_id": null,
+      "chunk_id": null,
+      "retryable": false,
+      "source_ref": null
+    }
+  ],
+  "extraction_attempts": 0,
+  "validated_fragment_count": 1,
+  "provider_usage": {
+    "completed_turns": 0,
+    "input_tokens": 0,
+    "cached_input_tokens": 0,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 0,
+    "reasoning_output_tokens": 0
+  }
+}

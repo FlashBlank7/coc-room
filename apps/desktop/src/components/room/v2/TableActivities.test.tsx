@@ -25,7 +25,7 @@ function tableEvent(action: ActivityAction): RoomEventV2 {
 }
 function opening(kind: "activity.entry.open" | "activity.investigation.open", activityId: string): RoomEventV2 { return tableEvent(kind === "activity.entry.open" ? { kind, activityId, tableSeatIds: ["chair"] } : { kind, activityId, tableSeatIds: ["chair"], locationId: "loc" }); }
 
-it("privately confirms module.locations public copy, reuses the same parsed identity and allows closing the canvas", async () => {
+it("privately confirms module locations, creates distinct instances with the same parent and allows closing the canvas", async () => {
   const t = setup(); t.module.locations[0]!.id = "KEEPER_SECRET_SOURCE_ID";
   const ui = render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
   fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
@@ -42,10 +42,11 @@ it("privately confirms module.locations public copy, reuses the same parsed iden
   ui.rerender(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
   fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
   await screen.findByLabelText("公开地点名称");
-  expect(screen.getByLabelText("公开地点名称")).toHaveValue("门口的图书馆");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("图书馆");
   fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
   await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledTimes(2));
-  expect(Object.keys(t.world.tableActivities.locations)).toEqual([originalId]);
+  expect(Object.keys(t.world.tableActivities.locations)).toHaveLength(2);
+  expect(new Set(Object.values(t.world.tableActivities.locations).map(location => location.sourceLocationId)).size).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "收起画布" }));
   expect(screen.queryByRole("img", { name: "无底图共享画布" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "展开画布" }));
@@ -68,6 +69,33 @@ it("players control their own preparation and destination through the entry chat
   fireEvent.click(screen.getByRole("button", { name: "确认地点" }));
   await waitFor(() => expect(t.world.tableActivities.entries.entry?.choices.chair).toBe("loc"));
   expect(t.world.tableActivities.characterLocations).toEqual({});
+});
+
+it("lets KP enter one selected shared location after confirmation and keeps current-instance entry disabled", async () => {
+  const t = setup();
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "site-one", name: "地点A", text: "公开门厅", position: { x: 200, y: 200 } } } });
+  const ui = render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "地点：地点A" }));
+  fireEvent.click(screen.getByRole("button", { name: "进入调查：地点A" }));
+  expect(t.host.submitConfirmed).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "确认进入：地点A" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledTimes(2));
+  expect(t.host.submitConfirmed).toHaveBeenLastCalledWith({ type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId: "site-one", announcement: "地点A调查" } });
+  t.setWorld({ ...t.world, activeSceneEntityId: "site-one" });
+  ui.rerender(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  expect(screen.getByRole("status")).toHaveTextContent("当前调查场景");
+  expect(screen.queryByRole("button", { name: "进入调查：地点A" })).toBeNull();
+});
+
+it("requires writing a public name when a template has no public text and never falls back to keeper description", async () => {
+  const t = setup(); t.module.locations[0]!.playerDescription = undefined;
+  render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
+  await screen.findByLabelText("公开地点描述");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("");
+  expect(screen.getByLabelText("公开地点描述")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "确认公开地点" })).toBeDisabled();
+  expect(t.host.submitConfirmed).not.toHaveBeenCalled();
 });
 
 it("read-only disables publishing and drawing, while players never receive the KP launcher or module sources", () => {

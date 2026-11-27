@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "origin": "http://127.0.0.1:19813",
+  "at": "2026-11-27T23:09:12.910Z",
+  "temp": "F:\\CodexData\\tmp",
+  "checks": [
+    "Incoming real player check raises unread badge; viewing inbox clears it.",
+    "KP selects real check event with text; player opens actual check details without controls.",
+    "Native HTML drag attaches real public card; player sees identity/attributes/skills and no commands.",
+    "Both pages reload from persisted log; host reads remain cleared and player citations reopen."
+  ],
+  "pageErrors": []
+}

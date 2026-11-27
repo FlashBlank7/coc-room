@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "locations": [
+      "站房",
+      "仓库"
+    ],
+    "items": [
+      "桌子",
+      "铜钥匙",
+      "告示"
+    ],
+    "clues": [
+      "蓝色油漆",
+      "周三停运"
+    ],
+    "suggestedChecks": [
+      "侦查"
+    ]
+  },
+  "edges": [
+    {
+      "from": "站房",
+      "to": "仓库",
+      "kind": "distinct_location",
+      "sourceRefs": 1
+    },
+    {
+      "from": "铜钥匙",
+      "to": "桌子",
+      "kind": "placed_on",
+      "sourceRefs": 1
+    },
+    {
+      "from": "侦查",
+      "to": "蓝色油漆",
+      "kind": "reveals_on_success",
+      "sourceRefs": 1
+    },
+    {
+      "from": "告示",
+      "to": "周三停运",
+      "kind": "contains_clue",
+      "sourceRefs": 1
+    },
+    {
+      "from": "桌子",
+      "to": "站房",
+      "kind": "located_at",
+      "sourceRefs": 1
+    },
+    {
+      "from": "铜钥匙",
+      "to": "站房",
+      "kind": "located_at",
+      "sourceRefs": 1
+    },
+    {
+      "from": "告示",
+      "to": "仓库",
+      "kind": "located_at",
+      "sourceRefs": 0
+    },
+    {
+      "from": "蓝色油漆",
+      "to": "站房",
+      "kind": "located_at",
+      "sourceRefs": 1
+    },
+    {
+      "from": "蓝色油漆",
+      "to": "铜钥匙",
+      "kind": "about",
+      "sourceRefs": 1
+    },
+    {
+      "from": "侦查",
+      "to": "蓝色油漆",
+      "kind": "reveals",
+      "sourceRefs": 1
+    },
+    {
+      "from": "周三停运",
+      "to": "仓库",
+      "kind": "located_at",
+      "sourceRefs": 1
+    },
+    {
+      "from": "周三停运",
+      "to": "告示",
+      "kind": "about",
+      "sourceRefs": 1
+    },
+    {
+      "from": "侦查",
+      "to": "站房",
+      "kind": "located_at",
+      "sourceRefs": 2
+    },
+    {
+      "from": "侦查",
+      "to": "铜钥匙",
+      "kind": "examines",
+      "sourceRefs": 2
+    }
+  ],
+  "checks": [
+    {
+      "id": "check:c7bd47d3cecba1c4",
+      "skill": "侦查",
+      "difficulty": "hard",
+      "purpose": "调查员在站房查看铜钥匙",
+      "onSuccess": "成功发现钥匙齿间夹着蓝色油漆",
+      "onFailure": "失败则没有发现油漆",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 12,
+          "end": 19,
+          "excerpt": "## 检查站房"
+        },
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 102,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。"
+        }
+      ]
+    }
+  ],
+  "missing_reference_edge_count": 1
+}

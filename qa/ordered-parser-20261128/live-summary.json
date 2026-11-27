@@ -1,0 +1,35 @@
+{
+  "status": "ready_for_review",
+  "elapsed_seconds": 74.36,
+  "attempts": 3,
+  "validated_fragments": 1,
+  "counts": {
+    "locations": 2,
+    "items": 3,
+    "clues": 2,
+    "suggestedChecks": 1,
+    "relations": 14
+  },
+  "usage": {
+    "completed_turns": 3,
+    "input_tokens": 42014,
+    "cached_input_tokens": 22016,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2855,
+    "reasoning_output_tokens": 809
+  },
+  "issues": [
+    {
+      "code": "UNRESOLVED_REFERENCE",
+      "message": "Removed unresolved reference '周三停运' from scene scene:83b89e14680a8aa1 handouts."
+    }
+  ],
+  "environment": {
+    "TEMP": "F:/CodexData/tmp",
+    "TMP": "F:/CodexData/tmp",
+    "TMPDIR": "F:/CodexData/tmp"
+  },
+  "tempfile": "F:\\CodexData\\tmp",
+  "server_service_tier": null,
+  "cost": null
+}

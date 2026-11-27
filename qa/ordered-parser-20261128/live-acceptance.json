@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "assertions": [
+    "one hard check only",
+    "check belongs only to station",
+    "check reveals paint clue",
+    "warehouse notice has no check prerequisite",
+    "notice belongs to warehouse",
+    "every provided source excerpt matches exact source text"
+  ],
+  "missing_reference_edge_ids": [
+    "relation:368d4c0c8695d345"
+  ],
+  "missing_reference_edge_count": 1,
+  "cloud_reparse_of_user_module": false
+}

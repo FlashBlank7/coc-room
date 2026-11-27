@@ -1,0 +1,453 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "module:d1b272ce09ebb68a",
+  "revision": 1,
+  "metadata": {
+    "title": "合成测试：旧站调查",
+    "authors": [],
+    "language": "zh",
+    "summary": "# 合成测试：旧站调查\n## 检查站房\n站房和仓库是两个独立地点。站房有一张桌子，桌上放着一把铜钥匙。调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。本段没有说明仓库里的检定。",
+    "createdAt": "2026-11-27T23:11:42.277Z",
+    "updatedAt": "2026-11-27T23:11:42.277Z"
+  },
+  "overview": "",
+  "sourceDocuments": [
+    {
+      "id": "source:6920896c9ee9e08d",
+      "name": "synthetic-source.md",
+      "mediaType": "text/markdown",
+      "contentHash": "0f9c0f32dc68217b76df2eb35f9e1e423e1ec8c0bfd4caeed418585f6fbdbb82"
+    }
+  ],
+  "chapters": [],
+  "scenes": [
+    {
+      "id": "scene:83b89e14680a8aa1",
+      "name": "检查站房",
+      "description": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功则发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 12,
+          "end": 19,
+          "excerpt": "## 检查站房"
+        }
+      ],
+      "playerDescription": "站房里有一张桌子，桌上放着一把铜钥匙。",
+      "synopsis": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功则发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。",
+      "locationIds": [
+        "location:c8ca911f1931f646",
+        "location:c2f2c02f1c2e16ce"
+      ],
+      "itemIds": [
+        "item:7ad26f347fc5024e",
+        "item:2bd3d575919d8c67",
+        "item:c036cdbd7a1e47e7"
+      ],
+      "npcIds": [],
+      "clueIds": [
+        "clue:1499a9af33066b1d",
+        "clue:9dfbdae78f9df517"
+      ],
+      "handoutIds": [
+        "handout:48717bcf59975055",
+        "handout:f8ce52ca99f93cb0"
+      ],
+      "suggestedCheckIds": [
+        "check:c7bd47d3cecba1c4"
+      ],
+      "keeperNotes": "本段没有说明仓库里的检定。"
+    }
+  ],
+  "locations": [
+    {
+      "id": "location:c8ca911f1931f646",
+      "name": "站房",
+      "description": "站房和仓库是两个独立地点。站房有一张桌子，桌上放着一把铜钥匙。调查员查看铜钥匙时，可以进行一次困难侦查检定。成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。\n\n- 桌子\n- 桌上的铜钥匙",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 20,
+          "end": 51,
+          "excerpt": "站房和仓库是两个独立地点。站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ],
+      "playerDescription": "站房里有一张桌子，桌上放着一把铜钥匙。",
+      "aliases": []
+    },
+    {
+      "id": "location:c2f2c02f1c2e16ce",
+      "name": "仓库",
+      "description": "仓库和站房是两个独立地点。仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。\n\n- 门口的告示",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 20,
+          "end": 33,
+          "excerpt": "站房和仓库是两个独立地点。"
+        }
+      ],
+      "playerDescription": "仓库门口有一张写着“周三停运”的告示。",
+      "aliases": []
+    }
+  ],
+  "items": [
+    {
+      "id": "item:7ad26f347fc5024e",
+      "name": "桌子",
+      "description": "站房里的一张桌子，桌上放着一把铜钥匙。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 33,
+          "end": 51,
+          "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ]
+    },
+    {
+      "id": "item:2bd3d575919d8c67",
+      "name": "铜钥匙",
+      "description": "放在站房的桌上，钥匙齿间夹着蓝色油漆。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 33,
+          "end": 51,
+          "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ]
+    },
+    {
+      "id": "item:c036cdbd7a1e47e7",
+      "name": "告示",
+      "description": "仓库门口的一张告示，写着“周三停运”。",
+      "sourceRefs": []
+    }
+  ],
+  "npcs": [],
+  "clues": [
+    {
+      "id": "clue:1499a9af33066b1d",
+      "name": "蓝色油漆",
+      "description": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ],
+      "revealText": "钥匙齿间夹着蓝色油漆",
+      "isCore": false
+    },
+    {
+      "id": "clue:9dfbdae78f9df517",
+      "name": "周三停运",
+      "description": "仓库门口的告示写着“周三停运”，无须检定即可读到。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 112,
+          "end": 149,
+          "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+        }
+      ],
+      "revealText": "",
+      "isCore": false
+    }
+  ],
+  "handouts": [
+    {
+      "id": "handout:48717bcf59975055",
+      "name": "告示",
+      "description": "仓库门口的告示。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 112,
+          "end": 130,
+          "excerpt": "仓库门口有一张写着“周三停运”的告示"
+        }
+      ],
+      "title": "告示",
+      "content": "周三停运"
+    },
+    {
+      "id": "handout:f8ce52ca99f93cb0",
+      "name": "蓝色油漆",
+      "description": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定。成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ],
+      "title": "蓝色油漆",
+      "content": "钥匙齿间夹着蓝色油漆"
+    }
+  ],
+  "suggestedChecks": [
+    {
+      "id": "check:c7bd47d3cecba1c4",
+      "skill": "侦查",
+      "difficulty": "hard",
+      "purpose": "调查员在站房查看铜钥匙",
+      "onSuccess": "成功发现钥匙齿间夹着蓝色油漆",
+      "onFailure": "失败则没有发现油漆",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 12,
+          "end": 19,
+          "excerpt": "## 检查站房"
+        },
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 102,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。"
+        }
+      ]
+    }
+  ],
+  "keeperNotes": [
+    {
+      "id": "note:73e8ca89b28d6999",
+      "title": "仓库检定",
+      "content": "本段没有说明仓库里的检定。",
+      "relatedEntityIds": [
+        "scene:83b89e14680a8aa1"
+      ],
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 149,
+          "end": 162,
+          "excerpt": "本段没有说明仓库里的检定。"
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "relation:357a6f034bb00733",
+      "fromEntityId": "location:c8ca911f1931f646",
+      "toEntityId": "location:c2f2c02f1c2e16ce",
+      "kind": "distinct_location",
+      "description": "站房和仓库是两个独立地点。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 20,
+          "end": 33,
+          "excerpt": "站房和仓库是两个独立地点。"
+        }
+      ]
+    },
+    {
+      "id": "relation:18fe6dda919b32ee",
+      "fromEntityId": "item:2bd3d575919d8c67",
+      "toEntityId": "item:7ad26f347fc5024e",
+      "kind": "placed_on",
+      "description": "铜钥匙放在站房的桌子上。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 33,
+          "end": 51,
+          "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ]
+    },
+    {
+      "id": "relation:bf1e7c779bd013bf",
+      "fromEntityId": "check:c7bd47d3cecba1c4",
+      "toEntityId": "clue:1499a9af33066b1d",
+      "kind": "reveals_on_success",
+      "description": "困难侦查检定成功时发现钥匙齿间的蓝色油漆。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:f51717cecce44bb2",
+      "fromEntityId": "handout:48717bcf59975055",
+      "toEntityId": "clue:9dfbdae78f9df517",
+      "kind": "contains_clue",
+      "description": "告示上的“周三停运”是一条线索。",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 112,
+          "end": 149,
+          "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:ee4b325deb49bb05",
+      "fromEntityId": "item:7ad26f347fc5024e",
+      "toEntityId": "location:c8ca911f1931f646",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 33,
+          "end": 51,
+          "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ]
+    },
+    {
+      "id": "relation:72453d8d5d9c7ddb",
+      "fromEntityId": "item:2bd3d575919d8c67",
+      "toEntityId": "location:c8ca911f1931f646",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 33,
+          "end": 51,
+          "excerpt": "站房有一张桌子，桌上放着一把铜钥匙。"
+        }
+      ]
+    },
+    {
+      "id": "relation:368d4c0c8695d345",
+      "fromEntityId": "item:c036cdbd7a1e47e7",
+      "toEntityId": "location:c2f2c02f1c2e16ce",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": []
+    },
+    {
+      "id": "relation:16c03b107e543237",
+      "fromEntityId": "clue:1499a9af33066b1d",
+      "toEntityId": "location:c8ca911f1931f646",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:8bd4e3aa7068022e",
+      "fromEntityId": "clue:1499a9af33066b1d",
+      "toEntityId": "item:2bd3d575919d8c67",
+      "kind": "about",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:dcb1aa498bfb3a6b",
+      "fromEntityId": "check:c7bd47d3cecba1c4",
+      "toEntityId": "clue:1499a9af33066b1d",
+      "kind": "reveals",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 112,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。蓝色油漆是一条线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:f398f25dc2998fa3",
+      "fromEntityId": "clue:9dfbdae78f9df517",
+      "toEntityId": "location:c2f2c02f1c2e16ce",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 112,
+          "end": 149,
+          "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:d62d01ca8e2c701a",
+      "fromEntityId": "clue:9dfbdae78f9df517",
+      "toEntityId": "item:c036cdbd7a1e47e7",
+      "kind": "about",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 112,
+          "end": 149,
+          "excerpt": "仓库门口有一张写着“周三停运”的告示，无须检定即可读到，告示内容也是线索。"
+        }
+      ]
+    },
+    {
+      "id": "relation:b62d98a2931ebc32",
+      "fromEntityId": "check:c7bd47d3cecba1c4",
+      "toEntityId": "location:c8ca911f1931f646",
+      "kind": "located_at",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 12,
+          "end": 19,
+          "excerpt": "## 检查站房"
+        },
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 102,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。"
+        }
+      ]
+    },
+    {
+      "id": "relation:a17952eea9a27c43",
+      "fromEntityId": "check:c7bd47d3cecba1c4",
+      "toEntityId": "item:2bd3d575919d8c67",
+      "kind": "examines",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 12,
+          "end": 19,
+          "excerpt": "## 检查站房"
+        },
+        {
+          "sourceId": "source:6920896c9ee9e08d",
+          "start": 51,
+          "end": 102,
+          "excerpt": "调查员在站房查看铜钥匙时，可以进行一次困难侦查检定；成功发现钥匙齿间夹着蓝色油漆，失败则没有发现油漆。"
+        }
+      ]
+    }
+  ],
+  "extensions": {}
+}

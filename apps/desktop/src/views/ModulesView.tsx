@@ -127,6 +127,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const [selectedRevision, setSelectedRevision] = useState<number>();
   const [moduleHistories, setModuleHistories] = useState<Record<string, StoredModule[]>>({});
   const [workspaceMode, setWorkspaceMode] = useState<"browse" | "structured" | "json">("browse");
+  const [libraryLookup, setLibraryLookup] = useState<{ moduleId: string; revision: number; entityId: string; sequence: number }>();
   const [progress, setProgress] = useState<ParserProgress[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -287,6 +288,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   }, [setModules]);
 
   const showStoredModule = useCallback((stored: StoredModule) => {
+    setLibraryLookup(undefined);
     setSelectedModuleId(stored.package.moduleId);
     setSelectedRevision(stored.package.revision);
     setDraft(JSON.stringify(stored.package, null, 2));
@@ -319,7 +321,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     setWorkspaceMode("browse");
   };
 
-  const openModule = useCallback(async (modulePackage: ModulePackageV1) => {
+  const openModule = useCallback(async (modulePackage: ModulePackageV1, entityId?: string) => {
     if (!confirmReplaceDraft("打开其他备团资料")) return;
     try {
       const repository = await getRepository();
@@ -331,6 +333,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       // just confirmed to drop.
       if (draftDirty && !recoveryDraft) await invalidateDraftRecovery();
       showStoredModule(stored);
+      if (entityId) setLibraryLookup({ moduleId: modulePackage.moduleId, revision: modulePackage.revision, entityId, sequence: performance.now() });
       rememberHistory(
         modulePackage.moduleId,
         await repository.listModules({ moduleId: modulePackage.moduleId, latestOnly: false }),
@@ -1330,7 +1333,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                       </div>
                     </div>
                     <div className="mt-1 text-xs text-zinc-500">{modulePackage.scenes.length} 场景 · {modulePackage.locations.length} 地点 · {modulePackage.npcs.length} NPC</div>
-                    <ModuleLibraryEntityDirectory modulePackage={modulePackage} />
+                    <ModuleLibraryEntityDirectory modulePackage={modulePackage} onLookup={id => void openModule(modulePackage, id)} />
                     <div className="mt-3 flex flex-wrap gap-1">
                       <Button variant="secondary" className="h-8 px-2" onClick={() => void openModule(modulePackage)}>
                         <BookOpen className="mr-1.5 h-3.5 w-3.5" />查看资料
@@ -1735,7 +1738,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     setWarnings((current) => moduleSourceWarnings(next, current));
                   }}
                 />
-                <ModuleEntityBrowser key={`${parsedDraft.data.moduleId}-${parsedDraft.data.revision}`} modulePackage={parsedDraft.data} />
+                <ModuleEntityBrowser key={`${parsedDraft.data.moduleId}-${parsedDraft.data.revision}-${libraryLookup?.sequence ?? 0}`} modulePackage={parsedDraft.data}
+                  initialLookupId={libraryLookup?.moduleId === parsedDraft.data.moduleId && libraryLookup.revision === parsedDraft.data.revision ? libraryLookup.entityId : undefined} />
                 {sessionV2?.isHost && isActiveRoomModule(parsedDraft.data) && (
                   <RoomEntityPublishingV2
                     modulePackage={parsedDraft.data}
@@ -2033,7 +2037,7 @@ function RoomEntityPublishingV2({
   );
 }
 
-function ModuleLibraryEntityDirectory({ modulePackage }: { modulePackage: ModulePackageV1 }) {
+function ModuleLibraryEntityDirectory({ modulePackage, onLookup }: { modulePackage: ModulePackageV1; onLookup: (id: string) => void }) {
   const groups = [
     {
       label: "地点",
@@ -2058,13 +2062,15 @@ function ModuleLibraryEntityDirectory({ modulePackage }: { modulePackage: Module
           ) : (
             <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto pr-1">
               {items.map((item) => (
-                <span
+                <button
+                  type="button"
                   key={item.id}
                   title={item.id}
-                  className="rounded bg-zinc-900 px-1.5 py-1 text-[11px] leading-none text-zinc-300"
+                  onClick={() => onLookup(item.id)}
+                  className="rounded bg-zinc-900 px-1.5 py-1 text-[11px] leading-none text-zinc-300 hover:text-brass"
                 >
                   {item.name}
-                </span>
+                </button>
               ))}
             </div>
           )}

@@ -54,6 +54,7 @@ export const moduleSceneSchema = moduleEntityBase
     npcIds: z.array(entityIdSchema).max(200),
     clueIds: z.array(entityIdSchema).max(200),
     handoutIds: z.array(entityIdSchema).max(200),
+    itemIds: z.array(entityIdSchema).max(200).optional(),
     suggestedCheckIds: z.array(entityIdSchema).max(100),
     keeperNotes: z.string().max(100_000),
   })
@@ -329,6 +330,7 @@ export const modulePackageSchema = z
     chapters: z.array(moduleChapterSchema).max(500),
     scenes: z.array(moduleSceneSchema).max(2_000),
     locations: z.array(moduleLocationSchema).max(2_000),
+    items: z.array(moduleEntityBase.strict()).max(5_000).optional(),
     npcs: z.array(moduleNpcSchema).max(5_000),
     clues: z.array(moduleClueSchema).max(5_000),
     handouts: z.array(moduleHandoutSchema).max(5_000),
@@ -343,6 +345,7 @@ export const modulePackageSchema = z
     const sourceIds = uniqueEntityIds(modulePackage.sourceDocuments, "sourceDocuments", context);
     const sceneIds = uniqueEntityIds(modulePackage.scenes, "scenes", context);
     const locationIds = uniqueEntityIds(modulePackage.locations, "locations", context);
+    const itemIds = uniqueEntityIds(modulePackage.items ?? [], "items", context);
     const npcIds = uniqueEntityIds(modulePackage.npcs, "npcs", context);
     const clueIds = uniqueEntityIds(modulePackage.clues, "clues", context);
     const handoutIds = uniqueEntityIds(modulePackage.handouts, "handouts", context);
@@ -355,6 +358,7 @@ export const modulePackageSchema = z
       ["chapters", modulePackage.chapters],
       ["scenes", modulePackage.scenes],
       ["locations", modulePackage.locations],
+      ["items", modulePackage.items ?? []],
       ["npcs", modulePackage.npcs],
       ["clues", modulePackage.clues],
       ["handouts", modulePackage.handouts],
@@ -409,6 +413,7 @@ export const modulePackageSchema = z
 
     modulePackage.scenes.forEach((scene, index) => {
       validateRefs(scene.locationIds, locationIds, ["scenes", index, "locationIds"]);
+      validateRefs(scene.itemIds ?? [], itemIds, ["scenes", index, "itemIds"]);
       validateRefs(scene.npcIds, npcIds, ["scenes", index, "npcIds"]);
       validateRefs(scene.clueIds, clueIds, ["scenes", index, "clueIds"]);
       validateRefs(scene.handoutIds, handoutIds, ["scenes", index, "handoutIds"]);
@@ -427,6 +432,7 @@ export const modulePackageSchema = z
     const entitiesWithSources = [
       ...modulePackage.scenes,
       ...modulePackage.locations,
+      ...(modulePackage.items ?? []),
       ...modulePackage.npcs,
       ...modulePackage.clues,
       ...modulePackage.handouts,

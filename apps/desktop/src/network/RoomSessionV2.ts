@@ -29,6 +29,7 @@ import {
   verifySeatProof,
 } from "../lib/seat-credentials";
 import { RoomTransport, type ConnectionPath, type RoomWireMessage } from "./RoomTransport";
+import { SceneChangeDeliveryWindow } from "./SceneChangeDeliveryWindow";
 import {
   AssetTransferManager,
   type AssetTransferEvent,
@@ -165,6 +166,7 @@ export class RoomSessionV2 {
   private readonly readyAssetsBySeat = new Map<string, Set<string>>();
   private readonly assetReadinessWaiters = new Set<PendingAssetReadiness>();
   private stopped = false;
+  private readonly sceneChangeDelivery = new SceneChangeDeliveryWindow();
 
   onViews?: (views: RoomEventViewV2[]) => void;
   onWorld?: (world: RoomWorldStateV2) => void;
@@ -262,6 +264,7 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    this.sceneChangeDelivery.clear();
     if (this.checkPhaseTimer !== undefined) globalThis.clearTimeout(this.checkPhaseTimer);
     this.checkPhaseTimer = undefined;
     if (this.repairTimer !== undefined) globalThis.clearTimeout(this.repairTimer);
@@ -957,6 +960,18 @@ export class RoomSessionV2 {
           );
           await this.persistDeliveredAssetGrants(targetSeat, view);
           this.transport.sendToPeer(targetPeerId, { kind: "v2.event", view });
+        }
+        if (event.type === "scene.focused") {
+          this.sceneChangeDelivery.open(() => {
+            if (this.stopped || this.requireSequencer().world.activeSceneEntityId !== event.payload.sceneEntityId) return;
+            // Repeat the same event identity, never a new focus or chat command.
+            // EventViewReplicaV2 removes duplicates and applies sequence order.
+            for (const [targetPeerId, targetSeat] of this.authenticatedByPeer) {
+              if (targetPeerId === this.room.localPeerId) continue;
+              const view = projectRoomEventV2(event, targetSeat, this.requireSequencer().world.eventAudiences.get(event.eventId));
+              this.transport.sendToPeer(targetPeerId, { kind: "v2.event", view });
+            }
+          });
         }
       }
       if (peerId) {

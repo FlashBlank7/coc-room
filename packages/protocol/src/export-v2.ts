@@ -370,7 +370,7 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
       return {
         ...base,
         label: "推进当前场景",
-        paragraphs: ["KP 将跑团焦点切换到了新的场景。"],
+        paragraphs: [event.payload.announcement ?? "KP 将跑团焦点切换到了新的场景。"],
         fields: [["场景实体 ID", event.payload.sceneEntityId]],
       };
     case "artifact.upserted": {

@@ -23,6 +23,7 @@ import { RoomCommandRejectedError, type RoomSessionV2 } from "../../../network/R
 import { Button } from "../../ui/Button";
 import { Field, Input, Textarea } from "../../ui/Field";
 import { Panel } from "../../ui/Panel";
+import { ModuleAssociationExplorer } from "../../module/ModuleAssociationExplorer";
 import { GuideNote } from "../../modules/KeeperPreparationReader";
 import { ClueDiscoveryGuidance } from "../../modules/ClueDiscoveryGuidance";
 import { SceneEntityGuidance } from "../../modules/SceneEntityGuidance";
@@ -237,6 +238,10 @@ export function KeeperModuleWorkbenchV2({
         </div>
         <span className="rounded bg-amber-950 px-2 py-1 text-[10px] text-amber-300">仅 KP</span>
       </div>
+      <details>
+        <summary className="cursor-pointer text-sm text-brass">查询模组关联</summary>
+        <ModuleAssociationExplorer key={modulePackage.moduleId + ":" + modulePackage.revision} modulePackage={modulePackage} />
+      </details>
 
       <p className="rounded border border-zinc-800 bg-zinc-950 p-2 text-[11px] leading-4 text-zinc-500">
         先向玩家呈现当前情境，再根据行动公开地点、NPC 与线索。地图只是可选的视觉辅助；拖入地图只会建立不含剧情正文的标记。

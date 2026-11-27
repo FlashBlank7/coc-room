@@ -1,4 +1,5 @@
 import { validateTableCheckRoll } from "./table-checks.js";
+import { chatReferenceKindForEventV2 } from "./schemas/chat-reference.js";
 import { rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
 import {
   audienceV2Schema,
@@ -107,8 +108,9 @@ export class HostEventSequencerV2 {
       ...proposal,
     });
     authorizeEvent(preview, this.state);
+    this.validateChatReferences(preview);
     reduceRoomWorldStateV2(this.state, preview);
-    return { duplicate: false };
+    return { duplicate: preview.type === "scene.focused" && preview.payload.sceneEntityId === this.state.activeSceneEntityId };
   }
 
   commitCommand(
@@ -160,6 +162,15 @@ export class HostEventSequencerV2 {
       ...proposal,
     });
     authorizeEvent(event, this.state);
+    this.validateChatReferences(event);
+    if (event.type === "scene.focused" && sender.role === "host" && event.payload.sceneEntityId === this.state.activeSceneEntityId) {
+      reduceRoomWorldStateV2(this.state, event); // still validate audience and target
+      const previous = [...this.bySequence.values()].reverse().find((candidate) => candidate.type === "scene.focused" && candidate.payload.sceneEntityId === event.payload.sceneEntityId);
+      if (previous) {
+        this.byCommandId.set(command.commandId, previous);
+        return { event: previous, duplicate: true };
+      }
+    }
     this.remember(event);
     return { event, duplicate: false };
   }
@@ -185,6 +196,16 @@ export class HostEventSequencerV2 {
 
   findById(eventId: string): RoomEventV2 | undefined {
     return this.byId.get(eventId);
+  }
+
+  private validateChatReferences(event: RoomEventV2): void {
+    if (event.type !== "chat.message") return;
+    for (const reference of event.payload.references ?? []) {
+      const source = this.byId.get(reference.eventId);
+      if (!source || source.audience.kind !== "room" || reference.kind !== chatReferenceKindForEventV2(source)) {
+        throw new Error("Chat references must target an existing public room event");
+      }
+    }
   }
 
   private remember(event: RoomEventV2): void {

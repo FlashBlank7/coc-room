@@ -1,0 +1,30 @@
+{
+  "status": "ready_for_review",
+  "elapsed_seconds": 80.92,
+  "attempts": 3,
+  "validated_fragments": 1,
+  "counts": {
+    "locations": 2,
+    "items": 3,
+    "clues": 2,
+    "suggestedChecks": 1,
+    "relations": 14
+  },
+  "usage": {
+    "completed_turns": 3,
+    "input_tokens": 42850,
+    "cached_input_tokens": 8576,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 3364,
+    "reasoning_output_tokens": 856
+  },
+  "issues": [],
+  "environment": {
+    "TEMP": "F:/CodexData/tmp",
+    "TMP": "F:/CodexData/tmp",
+    "TMPDIR": "F:/CodexData/tmp"
+  },
+  "tempfile": "F:\\CodexData\\tmp",
+  "server_service_tier": null,
+  "cost": null
+}

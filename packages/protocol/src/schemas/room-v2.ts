@@ -6,6 +6,7 @@ import { storyActionSchema } from "../table-story.js";
 import { diceRollResultSchema } from "../dice.js";
 import { coc7CharacterSchema } from "./character.js";
 import { characterBriefingSchema } from "./character-briefing.js";
+import { chatEventReferenceV2Schema } from "./chat-reference.js";
 import {
   entityIdSchema,
   extensionsSchema,
@@ -441,6 +442,7 @@ export const chatMessageEventV2Schema = roomEventV2BaseSchema
     payload: z.object({
       message: z.string().min(1).max(20_000),
       format: z.enum(["plain", "markdown"]),
+      references: z.array(chatEventReferenceV2Schema).max(8).optional(),
       // "Speak as": the host voices an NPC directly in the shared story
       // stream, the way a keeper does at a real table. Host-only (enforced by
       // the reducer); entityId links the line to the NPC card when it exists.
@@ -641,7 +643,7 @@ export const entityUpsertedEventV2Schema = roomEventV2BaseSchema
 export const sceneFocusedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("scene.focused"),
-    payload: z.object({ sceneEntityId: entityIdSchema }).strict(),
+    payload: z.object({ sceneEntityId: entityIdSchema, announcement: z.string().min(1).max(500).optional() }).strict(),
   })
   .strict();
 

@@ -1,0 +1,16 @@
+{
+  "platform": "Windows x64 NSIS",
+  "installer": "密斯卡托尼克终端_0.1.0_x64-setup.exe",
+  "bytes": 44982462,
+  "sha256": "904a00a5b5421bf1226ca4ac453397a2836234d2854f92447074a2f5dfb3c0e0",
+  "sidecarSha256": "ed0096daf70379fc416819574b3d149cf175c77ffdaedd351866aceb4444648d",
+  "frozenModulesVerified": 16,
+  "frozenUtf8Smoke": "passed",
+  "frontendAcceptance": "Edge, existing and synthetic package imports",
+  "installedBuildRun": false,
+  "desktopPassed": 783,
+  "desktopDefaultSkipped": 17,
+  "protocolPassed": 118,
+  "relayPassed": 27,
+  "pythonPassed": 264
+}

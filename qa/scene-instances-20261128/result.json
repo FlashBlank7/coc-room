@@ -1,0 +1,26 @@
+{
+  "completedAt": "2026-11-27T23:13:13.100Z",
+  "origins": [
+    "http://127.0.0.1:19813",
+    "http://127.0.0.1:19814"
+  ],
+  "fixture": "F:\\code\\coc-room\\qa\\table-room-journey-20261127\\sample-fixture-state.json",
+  "ids": [
+    "fc2ab6e4-5b35-4c9e-a4b1-5d86f8456453",
+    "532404f7-b57e-4062-9cbf-6ca851f7b62a"
+  ],
+  "checks": [
+    "missing-public-text-no-private-name-fallback",
+    "private-drag-cancel",
+    "literal-location-template-twice-distinct-ids",
+    "inherited-check-and-clue-reference",
+    "kp-confirm-entry",
+    "public-current-scene",
+    "player-receive-only",
+    "finite-notification-no-extra-chat",
+    "player-reload-after-five-seconds",
+    "host-reload-restores-authoritative-instance",
+    "no-browser-errors"
+  ],
+  "errors": []
+}

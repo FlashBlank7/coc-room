@@ -74,16 +74,16 @@ describe("调查与条件", () => {
 });
 
 describe("共享画布与私密天数", () => {
-  it("reuses a published module location identity and rejects creating a second identity for the same source", () => {
+  it("allows independent site instances sharing a template while preserving each instance identity", () => {
     const t = table(); const sourced = { ...publish, sourceLocationId: "source-location", sourceModuleId: "module", sourceRevision: 1 } as const;
     t.act(sourced);
-    expect(() => t.act({ ...sourced, locationId: "duplicate" })).toThrow("已经公开");
+    t.act({ ...sourced, locationId: "duplicate" });
     t.act({ ...sourced, name: "重新确认的公开名称", text: "经 KP 改写的描述" });
-    expect(Object.keys(t.state.locations)).toEqual(["library"]);
+    expect(Object.keys(t.state.locations)).toEqual(["library", "duplicate"]);
     expect(t.state.locations.library?.name).toBe("重新确认的公开名称");
     expect(() => t.act({ ...sourced, sourceModuleId: "another-module" })).toThrow("不能改变");
     t.act({ ...sourced, sourceLocationId: `module-location-${"a".repeat(64)}` });
-    expect(Object.keys(t.state.locations)).toEqual(["library"]);
+    expect(Object.keys(t.state.locations)).toEqual(["library", "duplicate"]);
     expect(t.state.locations.library?.sourceLocationId).toBe(`module-location-${"a".repeat(64)}`);
   });
   it("keeps simultaneous different-author strokes, enforces undo ownership, and preserves immutable snapshots", () => {
