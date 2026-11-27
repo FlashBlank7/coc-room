@@ -123,7 +123,16 @@ function WaitPhase([string]$ForRole,[string]$Expected,[int]$ForGeneration=1){
 }
 function WaitResult([string]$ForRole,[int]$ForGeneration=1){
   $target=Join-Path $run "$ForRole.result-g$ForGeneration.json";$deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
-  while(-not(Test-Path -LiteralPath $target)){if([datetime]::UtcNow -gt $deadline){throw "Timed out awaiting $ForRole result"};AssertAlive $ForRole $ForGeneration;Start-Sleep -Milliseconds 350}
+  while (-not (Test-Path -LiteralPath $target)) {
+    if ([datetime]::UtcNow -gt $deadline) { throw "Timed out awaiting $ForRole result" }
+    try { AssertAlive $ForRole $ForGeneration }
+    catch {
+      # The process can publish its result and exit between the two observations.
+      if (Test-Path -LiteralPath $target) { break }
+      throw
+    }
+    Start-Sleep -Milliseconds 350
+  }
   $value=Get-Content -LiteralPath $target -Raw|ConvertFrom-Json
   if(-not $value.ok){throw "Native $ForRole diagnostic failed; see private result file"}
   $receipt=Get-Content -LiteralPath (Join-Path $run "$ForRole.process-g$ForGeneration.json") -Raw|ConvertFrom-Json

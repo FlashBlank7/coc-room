@@ -1,0 +1,38 @@
+{
+  "platform": "Windows x64 WebView2",
+  "source": "Original browser-generated format 2 backup and separate format 1 baseline save, synthetic data only",
+  "installerSha256": "c8e78a624bec15517486d1eb428cf56ad7bc301bd7465edc464b6f99407fc824",
+  "upgrade": {
+    "from": "0.1.0",
+    "to": "0.1.0",
+    "binaryChanged": true,
+    "identity": "isolated QA installer"
+  },
+  "nativeSQLiteAndManagedBytes": {
+    "upgrade-read": {
+      "legacyRowUnchanged": true,
+      "noNewAssetsOnConflict": true
+    },
+    "conflict": {
+      "legacyRowUnchanged": true,
+      "noNewAssetsOnConflict": true
+    },
+    "import-backup": {
+      "exactModuleRevisionAndSource": true,
+      "modulePackageMatchesBrowserExport": true,
+      "assetMetadataMatchesBrowserExport": true,
+      "assetBytesMatchBrowserExport": true
+    },
+    "restart-read": {
+      "exactModuleRevisionAndSource": true,
+      "modulePackageMatchesBrowserExport": true,
+      "assetMetadataMatchesBrowserExport": true,
+      "assetBytesMatchBrowserExport": true
+    }
+  },
+  "limits": [
+    "same Windows machine",
+    "QA installer identity",
+    "OS file picker and physical Explorer drag not exercised"
+  ]
+}

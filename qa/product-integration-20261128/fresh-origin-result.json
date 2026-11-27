@@ -1,0 +1,29 @@
+{
+  "startedAt": "2026-11-27T22:27:19.187Z",
+  "source": "current checkout",
+  "node": "v22.23.2",
+  "browser": "msedge",
+  "fixture": {
+    "moduleId": "org.coc-room.qa.portable-ui.v1",
+    "revision": 3,
+    "sourceCharacters": 569,
+    "assetBytes": 604
+  },
+  "ai": {
+    "status": "skipped",
+    "reason": "No preseeded isolated QA room/profile supplied; migration does not require one."
+  },
+  "migration": {
+    "dropRestoresSourceRevisionAndBytes": true,
+    "duplicateDropVersionCount": 1,
+    "conflictingSourceSameRevisionRejected": true,
+    "conflictLeavesPriorLibraryAndAssetBytesUnchanged": true,
+    "fullBrowserRelaunchPreservesExactSourceVersionAndAttachment": true,
+    "aiOrBridgeRequests": 0,
+    "startedWithEmptyLibrary": true
+  },
+  "libraryServer": "fresh random-port Vite; bridge disabled",
+  "libraryPort": 54566,
+  "status": "passed",
+  "completedAt": "2026-11-27T22:27:31.682Z"
+}

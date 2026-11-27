@@ -1,7 +1,14 @@
 {
   "version": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "entries": [
+    {
+      "id": "portable-library-20261128",
+      "path": "../../qa/product-integration-20261128/README.md",
+      "kind": "module-transfer-and-local-library-acceptance",
+      "status": "local-tested",
+      "scope": "Exact revision, saved source and attachment bytes, repeated import and conflict handling, on-demand AI capability checks, and the separate read-only room transcript."
+    },
     {
       "id": "module-library-return-20261127",
       "path": "../../qa/module-library-return-20261127/README.md",

@@ -1,0 +1,10 @@
+{
+  "scope": "final evidence directory text files and decompressed cocmod entries; excludes this report and image media",
+  "scannedTextFiles": 9,
+  "scannedTextPayloadsIncludingArchiveEntries": 19,
+  "credentialPatternMatches": 0,
+  "forbiddenFiles": [],
+  "uiScreenshotsVisuallyReviewed": 2,
+  "personalProfilesOrDatabasesIncluded": false,
+  "hardcodedDependencyPathsOrPresetProfilePathsInVerifier": false
+}

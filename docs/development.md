@@ -259,3 +259,9 @@ pnpm build:windows
 NSIS 安装包输出到 `apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`；不同 Tauri/Cargo 环境也可能省略 target triple 这一层，可在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 查找。首版没有商业代码签名，Windows SmartScreen 可能提示未知发布者。
 
 CI 的 Windows job 会优先使用手工运行时的 `relay_url` 输入，其次使用仓库变量 `PUBLIC_RELAY_URL`，都未设置时才回退到 `http://127.0.0.1:8787`。它会构建 NSIS，在临时目录静默安装，精确启动桌面主程序后卸载。发布前应设置生产 HTTPS origin，并先运行 `pnpm --filter @coc-room/relay smoke https://...` 验收节点。
+
+## 可移植的模组备份
+
+网页 IndexedDB 和桌面 SQLite 使用同一个文件格式交换已保存的模组。普通分享包保留 `formatVersion: 1`。资料库的「迁移备份」生成 `formatVersion: 2`，沿用 `module.json`、画布和按 SHA-256 寻址的附件，在清单中增加 `source: { path: "source.txt", sha256 }`。原文采用 UTF-8；空字符串、换行及开头的 BOM 都按实际内容保留。备份的单位是一个模组修订版。
+
+恢复前核对清单、原文和附件，再以 `(moduleId, revision)` 保存。空缺版本可按任意顺序补入。内容完全相同的既有版本可重复恢复，冲突须提示并保留目标端记录。旧 JSON 和普通分享包继续沿用原导入规则。房间记录依当前席位的视图单独导出，席位凭据和模型账号不在模组文件内。
