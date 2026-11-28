@@ -1,0 +1,322 @@
+{
+  "scope": "Offline normal generate_keeper_turn entry; mocked CLI login/exec only; separate Python interpreter per implementation/sample.",
+  "actualModelCalls": 0,
+  "rows": [
+    {
+      "sample": "split-interview",
+      "comparison": "standard-equals-frozen-old",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 132084,
+            "sha256": "4f5c637a42d6772a683ca6a21a16a6bbb8bc1f45aae6271be88cfc05a10018f5"
+          },
+          "current": {
+            "bytes": 132084,
+            "sha256": "4f5c637a42d6772a683ca6a21a16a6bbb8bc1f45aae6271be88cfc05a10018f5"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          },
+          "current": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          },
+          "current": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    },
+    {
+      "sample": "split-interview",
+      "comparison": "compact-equals-frozen-first",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 112007,
+            "sha256": "e552daa9018147e6e3a5c2b1c78948bd290fc8bf7efe51c7bdd0e84a28a8f09c"
+          },
+          "current": {
+            "bytes": 112007,
+            "sha256": "e552daa9018147e6e3a5c2b1c78948bd290fc8bf7efe51c7bdd0e84a28a8f09c"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          },
+          "current": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          },
+          "current": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    },
+    {
+      "sample": "partial-reunion",
+      "comparison": "standard-equals-frozen-old",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 129933,
+            "sha256": "612f512945428fed48283d21874fe74ad71dafc90ae39d71fe56d725447a0f60"
+          },
+          "current": {
+            "bytes": 129933,
+            "sha256": "612f512945428fed48283d21874fe74ad71dafc90ae39d71fe56d725447a0f60"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          },
+          "current": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          },
+          "current": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    },
+    {
+      "sample": "partial-reunion",
+      "comparison": "compact-equals-frozen-first",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 108025,
+            "sha256": "5bd0eca58e63ed4decc9ff22434cf4bb21d0aec949a95fd8d7dad4e8a91670e3"
+          },
+          "current": {
+            "bytes": 108025,
+            "sha256": "5bd0eca58e63ed4decc9ff22434cf4bb21d0aec949a95fd8d7dad4e8a91670e3"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          },
+          "current": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          },
+          "current": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    },
+    {
+      "sample": "departure-revival",
+      "comparison": "standard-equals-frozen-old",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 146284,
+            "sha256": "4a2e31e16978fa0efa4a9b9748c6dc90b92d51d6c11ce84571c33961f602ffbf"
+          },
+          "current": {
+            "bytes": 146284,
+            "sha256": "4a2e31e16978fa0efa4a9b9748c6dc90b92d51d6c11ce84571c33961f602ffbf"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          },
+          "current": {
+            "bytes": 14166,
+            "sha256": "ff2a1d9c4dc75e98830b0ac894922eaabe5c03a53b5ba5d0e4737b55299e081d"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          },
+          "current": {
+            "bytes": 14123,
+            "sha256": "7f7845f819bf0406bb1ee33e1ddd061b25bb9f74f989cca1c581633144018551"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    },
+    {
+      "sample": "departure-revival",
+      "comparison": "compact-equals-frozen-first",
+      "fields": {
+        "prompt": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 122973,
+            "sha256": "4f847236cb506c478c3d265ffe6a7d8e08a6834f47aed38f4e748bfef5df18e3"
+          },
+          "current": {
+            "bytes": 122973,
+            "sha256": "4f847236cb506c478c3d265ffe6a7d8e08a6834f47aed38f4e748bfef5df18e3"
+          }
+        },
+        "developerConfig": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          },
+          "current": {
+            "bytes": 15068,
+            "sha256": "fe129a26eba2aec419df89e8299391dea056a222d5735753f7554c94b017e7ee"
+          }
+        },
+        "developerInstructions": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          },
+          "current": {
+            "bytes": 15025,
+            "sha256": "654c98bae6797a3f92b8ed06a529a13e1a6cf88addc5a290e3ab0d4650fd8df2"
+          }
+        },
+        "outputSchema": {
+          "exactMatch": true,
+          "frozen": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          },
+          "current": {
+            "bytes": 7491,
+            "sha256": "b33f739812d731836db991db605eb8b4b0d4f88408aa2488a5cf9b2ab94b0cdf"
+          }
+        }
+      },
+      "frozenPromptMatchesPreviouslyMeasuredLiveInput": true,
+      "passed": true
+    }
+  ],
+  "passed": true,
+  "privateCaptureRoot": ".tmp/keeper-cost-study/offline-choice-parity",
+  "frontEndDispatchCoveredHere": false,
+  "productionDeploymentOrPublicAvailabilityCheckedHere": false
+}

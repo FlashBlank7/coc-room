@@ -29,6 +29,9 @@ export function useTableAi(session: RoomSessionV2 | undefined, world: RoomWorldS
       if (!live) return;
       if (moduleId && !selected) throw new Error("本机缺少房间所选模组的对应版本。");
       instance = new TableAiEngine({ host: session, repository, provider, model,
+        // Read only when an investigator starts inference; changing this local
+        // preference must not dispose an engine or cancel an in-flight turn.
+        investigatorModel: () => useAppStore.getState().deepseekTeammateModel === "deepseek-flash" ? "deepseek-flash" : model,
         module: selected?.package, sourceText: selected?.sourceText });
       current.current = instance;
       await instance.start();

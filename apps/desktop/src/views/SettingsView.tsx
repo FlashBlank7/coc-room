@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Bot, KeyRound, RadioTower, RefreshCw, Save, Trash2 } from "lucide-react";
 import { deleteDeepseekKey, getCodexStatus, hasDeepseekKey, saveDeepseekKey } from "../lib/module-parser";
 import { clearWebDevelopmentData, getRepository } from "../data/repository";
-import { isBrowserTrial, useAppStore, type ModuleParserProvider } from "../store/app-store";
+import { isBrowserTrial, useAppStore, type DeepseekTeammateModel, type KeeperInputMode, type ModuleParserProvider } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -32,14 +32,20 @@ export function SettingsView() {
   const savedParserProvider = useAppStore((state) => state.parserProvider);
   const savedCodexModel = useAppStore((state) => state.codexModel);
   const savedDeepseekModel = useAppStore((state) => state.deepseekModel);
+  const savedKeeperInputMode = useAppStore((state) => state.keeperInputMode);
+  const savedDeepseekTeammateModel = useAppStore((state) => state.deepseekTeammateModel);
   const setRelayUrl = useAppStore((state) => state.setRelayUrl);
   const commitParserProvider = useAppStore((state) => state.setParserProvider);
   const commitCodexModel = useAppStore((state) => state.setCodexModel);
   const commitDeepseekModel = useAppStore((state) => state.setDeepseekModel);
+  const commitKeeperInputMode = useAppStore((state) => state.setKeeperInputMode);
+  const commitDeepseekTeammateModel = useAppStore((state) => state.setDeepseekTeammateModel);
   const [relayUrl, setRelayUrlDraft] = useState(savedRelayUrl);
   const [parserProvider, setParserProvider] = useState<ModuleParserProvider>(savedParserProvider);
   const [codexModel, setCodexModel] = useState(savedCodexModel);
   const [deepseekModel, setDeepseekModel] = useState(savedDeepseekModel);
+  const [keeperInputMode, setKeeperInputMode] = useState<KeeperInputMode>(savedKeeperInputMode);
+  const [deepseekTeammateModel, setDeepseekTeammateModel] = useState<DeepseekTeammateModel>(savedDeepseekTeammateModel);
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
   const [browserKey, setBrowserKey] = useState("");
@@ -69,6 +75,8 @@ export function SettingsView() {
   useEffect(() => setRelayUrlDraft(savedRelayUrl), [savedRelayUrl]);
   useEffect(() => setCodexModel(savedCodexModel), [savedCodexModel]);
   useEffect(() => setDeepseekModel(savedDeepseekModel), [savedDeepseekModel]);
+  useEffect(() => setKeeperInputMode(savedKeeperInputMode), [savedKeeperInputMode]);
+  useEffect(() => setDeepseekTeammateModel(savedDeepseekTeammateModel), [savedDeepseekTeammateModel]);
 
   const saveAll = async () => {
     try {
@@ -82,10 +90,14 @@ export function SettingsView() {
       await repository.setSetting("moduleParserProvider", parserProvider);
       await repository.setSetting("codexModel", normalizedCodexModel);
       await repository.setSetting("deepseekModel", normalizedDeepseekModel);
+      await repository.setSetting("keeperInputMode", keeperInputMode);
+      await repository.setSetting("deepseekTeammateModel", deepseekTeammateModel);
       setRelayUrl(normalizedRelayUrl);
       commitParserProvider(parserProvider);
       commitCodexModel(normalizedCodexModel);
       commitDeepseekModel(normalizedDeepseekModel);
+      commitKeeperInputMode(keeperInputMode);
+      commitDeepseekTeammateModel(deepseekTeammateModel);
       if (!isWebDevelopment && parserProvider === "deepseek" && key.trim()) {
         await saveDeepseekKey(key.trim());
         setKey("");
@@ -235,6 +247,17 @@ export function SettingsView() {
               <option value="deepseek">使用 DeepSeek</option>
             </select>
           </Field>
+          <Field label="AI KP 输入" hint="默认使用标准；精简模式的节省与表现可能波动。">
+            <select
+              aria-label="AI KP 输入"
+              value={keeperInputMode}
+              onChange={(event) => setKeeperInputMode(event.target.value as KeeperInputMode)}
+              className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm text-ink outline-none focus:border-brass"
+            >
+              <option value="standard">标准</option>
+              <option value="compact">精简（实验）</option>
+            </select>
+          </Field>
           {parserProvider === "codex" ? (
             <div className="grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
               <div className="flex items-center gap-2 text-sm font-medium text-zinc-300"><Bot className="h-4 w-4 text-brass" />Codex 是否可以使用</div>
@@ -274,6 +297,17 @@ export function SettingsView() {
             <div className="grid gap-4 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
               <Field label="DeepSeek 模型">
                 <Input value={deepseekModel} onChange={(event) => setDeepseekModel(event.target.value)} />
+              </Field>
+              <Field label="AI 调查员队友" hint="只影响同桌 AI 调查员的后续发言；KP 继续使用上面的模型。">
+                <select
+                  aria-label="AI 调查员队友"
+                  value={deepseekTeammateModel}
+                  onChange={(event) => setDeepseekTeammateModel(event.target.value as DeepseekTeammateModel)}
+                  className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm text-ink outline-none focus:border-brass"
+                >
+                  <option value="follow">跟随当前模型</option>
+                  <option value="deepseek-flash">使用 DeepSeek Flash</option>
+                </select>
               </Field>
               {isWebDevelopment ? (
                 <>

@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { soloKeeperTurnOutputSchema, type SoloKeeperTurnOutput, type SoloKeeperTurnRequest } from "./solo-keeper-contract";
 import { runWebDevelopmentAiTask, type WebDevelopmentAiBridgeRunner } from "./web-development-ai-bridge";
+import { compactKeeperPromptContext } from "./keeper-prompt-context";
+import { useAppStore } from "../store/app-store";
 
 type NativeInvoke = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 interface ProviderDependencies {
@@ -17,7 +19,10 @@ export async function draftSoloKeeperTurn(
   deps: ProviderDependencies = {},
 ): Promise<SoloKeeperTurnOutput> {
   if (signal.aborted) throw cancelled();
-  const context = JSON.stringify(request.context);
+  const compact = useAppStore.getState().keeperInputMode === "compact";
+  const context = JSON.stringify(compact
+    ? { ...compactKeeperPromptContext(request.context), keeperInputMode: "compact" }
+    : request.context);
   if ([...context].length > 4_000_000) throw new Error("主持上下文超过本地容量，请另存当前进度后整理模组。");
   const payload = { id: request.requestId, provider: request.provider, model: request.model, context };
   try {

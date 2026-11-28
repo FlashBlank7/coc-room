@@ -808,8 +808,11 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
     validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
     let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
     let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
-    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
+    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
         return Err("主持上下文结构无效".to_string());
+    }
+    if object.get("keeperInputMode").is_some_and(|mode| mode.as_str() != Some("compact")) {
+        return Err("主持输入模式无效".to_string());
     }
     if let Some(value) = object.get("retrieval") {
         let retrieval = value.as_object().ok_or_else(|| "主持场景检索资料无效".to_string())?;
@@ -1332,6 +1335,30 @@ impl Drop for NpcSidecarChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeper_turn_accepts_only_optional_compact_mode_inside_context() {
+        let context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"}});
+        let request_json = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()});
+        let mut request: KeeperTurnRequest = serde_json::from_value(request_json.clone()).unwrap();
+        assert!(validate_keeper_turn_request(&request).is_ok());
+        let mut compact = context.clone();
+        compact["keeperInputMode"] = serde_json::json!("compact");
+        request.context = compact.to_string();
+        assert!(validate_keeper_turn_request(&request).is_ok());
+        for invalid in [Value::Null, serde_json::json!(""), serde_json::json!("standard"), serde_json::json!("Compact"), serde_json::json!("compact "), serde_json::json!(1), serde_json::json!(true), serde_json::json!(["compact"]), serde_json::json!({})] {
+            let mut candidate = context.clone();
+            candidate["keeperInputMode"] = invalid;
+            request.context = candidate.to_string();
+            assert!(validate_keeper_turn_request(&request).is_err());
+        }
+        let mut misplaced = request_json;
+        misplaced["keeperInputMode"] = serde_json::json!("compact");
+        assert!(serde_json::from_value::<KeeperTurnRequest>(misplaced).is_err());
+        compact["tools"] = serde_json::json!([]);
+        request.context = compact.to_string();
+        assert!(validate_keeper_turn_request(&request).is_err());
+    }
 
     #[test]
     fn keeper_turn_accepts_closed_story_context_but_never_host_controls() {

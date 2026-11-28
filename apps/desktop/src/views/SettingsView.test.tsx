@@ -44,6 +44,8 @@ describe("SettingsView network diagnostics", () => {
     useAppStore.getState().setParserProvider("codex");
     useAppStore.getState().setCodexModel("");
     useAppStore.getState().setDeepseekModel("deepseek-v4-flash");
+    useAppStore.getState().setKeeperInputMode("standard");
+    useAppStore.getState().setDeepseekTeammateModel("follow");
     await (await getRepository()).setSetting("moduleParserProvider", "codex");
   });
 
@@ -157,6 +159,45 @@ describe("SettingsView network diagnostics", () => {
 
     await waitFor(() => expect(useAppStore.getState().parserProvider).toBe("deepseek"));
     expect(await (await getRepository()).getSetting("moduleParserProvider")).toBe("deepseek");
+  });
+
+  it("defaults KP input to standard and saves the experimental compact choice with existing settings", async () => {
+    const first = render(<SettingsView />);
+    expect(screen.getByLabelText("AI KP 输入")).toHaveValue("standard");
+    fireEvent.change(screen.getByLabelText("AI KP 输入"), { target: { value: "compact" } });
+    expect(useAppStore.getState().keeperInputMode).toBe("standard");
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(useAppStore.getState().keeperInputMode).toBe("compact"));
+    expect(await (await getRepository()).getSetting("keeperInputMode")).toBe("compact");
+    first.unmount();
+    render(<SettingsView />);
+    expect(screen.getByLabelText("AI KP 输入")).toHaveValue("compact");
+    fireEvent.change(screen.getByLabelText("AI KP 输入"), { target: { value: "standard" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(useAppStore.getState().keeperInputMode).toBe("standard"));
+    expect(await (await getRepository()).getSetting("keeperInputMode")).toBe("standard");
+  });
+
+  it("offers the teammate model only for DeepSeek and saves it independently of the KP model", async () => {
+    useAppStore.getState().setDeepseekModel("deepseek-v4-pro");
+    const first = render(<SettingsView />);
+    expect(screen.queryByLabelText("AI 调查员队友")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("AI 文字服务"), { target: { value: "deepseek" } });
+    expect(screen.getByLabelText("AI 调查员队友")).toHaveValue("follow");
+    fireEvent.change(screen.getByLabelText("AI 调查员队友"), { target: { value: "deepseek-flash" } });
+    expect(useAppStore.getState().deepseekTeammateModel).toBe("follow");
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(useAppStore.getState().deepseekTeammateModel).toBe("deepseek-flash"));
+    expect(useAppStore.getState().deepseekModel).toBe("deepseek-v4-pro");
+    expect(await (await getRepository()).getSetting("deepseekTeammateModel")).toBe("deepseek-flash");
+    first.unmount();
+    render(<SettingsView />);
+    expect(screen.getByLabelText("AI 调查员队友")).toHaveValue("deepseek-flash");
+    fireEvent.change(screen.getByLabelText("AI 调查员队友"), { target: { value: "follow" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(useAppStore.getState().deepseekTeammateModel).toBe("follow"));
+    expect(await (await getRepository()).getSetting("deepseekTeammateModel")).toBe("follow");
+    expect(useAppStore.getState().deepseekModel).toBe("deepseek-v4-pro");
   });
 
   it("does not change the active relay while an edited address is still unsaved", async () => {

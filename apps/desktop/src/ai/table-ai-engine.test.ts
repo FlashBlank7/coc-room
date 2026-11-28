@@ -5,7 +5,9 @@ import { miniInvestigator, miniModule, miniRoomRecord } from "../test/scenarios/
 import { TableAiEngine } from "./table-ai-engine";
 import type { TableInvestigatorRequest } from "./table-investigator-provider";
 import type { SoloKeeperTurnRequest } from "./solo-keeper-contract";
-import { buildTableInvestigatorContext } from "./table-investigator-provider";
+import { buildTableInvestigatorContext, draftTableInvestigatorAction } from "./table-investigator-provider";
+import { draftSoloKeeperTurn } from "./solo-keeper-provider";
+import type { WebDevelopmentAiBridgeRunner } from "./web-development-ai-bridge";
 import type { RoomEventProposalV2 } from "@coc-room/protocol";
 
 const cleanups: (() => void)[] = [];
@@ -29,6 +31,70 @@ function track(engine: TableAiEngine) { cleanups.push(() => engine.dispose()); r
 async function idle(engine: TableAiEngine) { await vi.waitFor(() => { expect(engine.snapshot.status).toBe("idle"); expect(engine.snapshot.pendingCount).toBe(0); }); }
 
 describe("ordinary shared table AI runtime", () => {
+  it.each([
+    ["deepseek", undefined, "deepseek-v4-pro"],
+    ["deepseek", "deepseek-flash", "deepseek-flash"],
+    ["codex", "deepseek-flash", "deepseek-v4-pro"],
+  ] as const)("routes %s teammate inference with override %s without changing keeper dispatch", async (provider, investigatorModel, expected) => {
+    const f = await fixture(true);
+    const keeperSeat = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(keeperSeat, "keeper", "AI KP");
+    await f.host.selectGameRole("investigator");
+    const human = [...f.host.authorityWorld.tableSeats.values()].find(seat => seat.occupantSeatId === f.host.localSeat.seatId)!;
+    await f.host.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: human.tableSeatId,
+      character: { ...f.character, id: "human-card", ownerPeerId: f.host.localSeat.seatId } } });
+    const runKeeper = vi.fn(async (_request: SoloKeeperTurnRequest) => ({ narration: "门开着。", operations: [] }));
+    const runInvestigator = vi.fn(async (_request: TableInvestigatorRequest) => "我看看门锁。");
+    const mainModel = provider === "codex" ? "gpt-6.2-sol" : "deepseek-v4-pro";
+    const engine = track(new TableAiEngine({ ...f.options, provider, model: mainModel, investigatorModel, runKeeper, runInvestigator }));
+    await engine.start(); await idle(engine);
+    expect(runKeeper).toHaveBeenCalled();
+    for (const [request] of runKeeper.mock.calls) expect(request).toMatchObject({ provider, model: mainModel });
+    expect(runInvestigator).toHaveBeenCalledOnce();
+    expect(runInvestigator.mock.calls[0]![0]).toMatchObject({ provider, model: provider === "codex" ? mainModel : expected, context: { identity: { seatId: f.actor.seatId } } });
+    expect(runInvestigator.mock.calls.some(([request]) => request.context.identity?.seatId === f.host.localSeat.seatId)).toBe(false);
+  });
+
+  it.each([false, true])("keeps designated DeepSeek models through actual provider serialization (native=%s)", async native => {
+    const f = await fixture(true);
+    const keeperSeat = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(keeperSeat, "keeper", "AI KP");
+    const dispatched: { route: string; provider: unknown; model: unknown }[] = [];
+    const envelope = (route: string, payload: Record<string, unknown>) => {
+      dispatched.push({ route, provider: payload.provider, model: payload.model });
+      return [{ protocol_version: "1.0", request_id: payload.id, type: "result", result: route.includes("keeper")
+        ? { turn: { narration: "门开着。", operations: [] } } : { reply: { spokenText: "我检查门锁。" } } }];
+    };
+    const runWeb: WebDevelopmentAiBridgeRunner = async (route, payload) => envelope(route, payload);
+    const invokeNative = async (command: string, args: Record<string, unknown>) => envelope(command, args.request as Record<string, unknown>);
+    const dependencies = { native, runWeb, invokeNative: invokeNative as never };
+    const engine = track(new TableAiEngine({ ...f.options, provider: "deepseek", model: "deepseek-v4-pro", investigatorModel: "deepseek-flash",
+      runKeeper: (request, signal) => draftSoloKeeperTurn(request, signal, dependencies),
+      runInvestigator: (request, signal) => draftTableInvestigatorAction(request, signal, dependencies) }));
+    await engine.start(); await idle(engine);
+    const keeper = dispatched.filter(call => call.route.includes("keeper"));
+    const investigator = dispatched.filter(call => call.route.includes("npc"));
+    expect(keeper.length).toBeGreaterThan(0);
+    expect(keeper.every(call => call.provider === "deepseek" && call.model === "deepseek-v4-pro")).toBe(true);
+    expect(investigator).toEqual([{ route: native ? "run_npc_reply" : "npc-reply", provider: "deepseek", model: "deepseek-flash" }]);
+  });
+
+  it("reads a changed teammate model on the next action without replacing the engine or changing the KP model", async () => {
+    const f = await fixture(true);
+    const keeperSeat = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(keeperSeat, "keeper", "AI KP");
+    let teammateModel = "deepseek-v4-pro";
+    const runKeeper = vi.fn(async (_request: SoloKeeperTurnRequest) => ({ narration: "请继续。", operations: [] }));
+    const runInvestigator = vi.fn(async (_request: TableInvestigatorRequest) => "我看看门锁。");
+    const engine = track(new TableAiEngine({ ...f.options, provider: "deepseek", model: "deepseek-v4-pro", investigatorModel: () => teammateModel, runKeeper, runInvestigator }));
+    await engine.start(); await idle(engine);
+    expect(runInvestigator.mock.calls[0]![0].model).toBe("deepseek-v4-pro");
+    teammateModel = "deepseek-flash";
+    await engine.continue(); await idle(engine);
+    expect(runInvestigator.mock.calls[1]![0]).toMatchObject({ provider: "deepseek", model: "deepseek-flash" });
+    for (const [request] of runKeeper.mock.calls) expect(request).toMatchObject({ provider: "deepseek", model: "deepseek-v4-pro" });
+  });
+
   it("uses confirmed map entry IDs for same-named locations and scopes explicit releases at reveal time", async () => {
     const f = await fixture();
     const room = { kind: "room" } as const;

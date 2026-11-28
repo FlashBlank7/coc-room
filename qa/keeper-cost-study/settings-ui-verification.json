@@ -1,0 +1,27 @@
+{
+  "origin": "http://127.0.0.1:19854",
+  "browser": "Edge headless, isolated persistent F-drive profile",
+  "profile": "F:/CodexData/tmp/coc-cost-settings-JprUo6",
+  "steps": [
+    "Fresh profile defaults to standard; selected compact and saved.",
+    "Compact remains selected after page refresh.",
+    "Selected DeepSeek, independent KP model deepseek-v4-pro and investigator Flash; saved without a key.",
+    "Refresh preserved compact, Flash and independent KP model.",
+    "Closed and reopened browser profile: all four preferences persisted; API key remains empty."
+  ],
+  "blockedAiRequests": 8,
+  "blockedAiPaths": [
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status",
+    "/__coc_room_local_ai/v1/status"
+  ],
+  "blockedExternalRequests": 0,
+  "pageErrors": [],
+  "modelRequestsSent": 0,
+  "success": true
+}

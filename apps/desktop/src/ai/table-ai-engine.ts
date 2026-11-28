@@ -18,6 +18,8 @@ export interface TableAiSnapshot { status: "idle" | "thinking" | "applying" | "p
 export interface TableAiEngineOptions {
   host: RoomSessionV2; repository: Repository; module?: ModulePackageV1; sourceText?: string;
   provider: "codex" | "deepseek"; model: string;
+  /** Shared-table AI investigators only. Codex always keeps the main model. */
+  investigatorModel?: string | (() => string);
   runKeeper?: (request: SoloKeeperTurnRequest, signal: AbortSignal) => Promise<SoloKeeperTurnOutput>;
   runInvestigator?: (request: TableInvestigatorRequest, signal: AbortSignal) => Promise<string>;
 }
@@ -303,8 +305,10 @@ export class TableAiEngine {
       roomId: host.room.id, seatId: actor.seatId, tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
       agentId: JSON.stringify([host.room.id, actor.seatId, turn.assignmentId ?? turn.tableSeatId]),
     });
+    const override = this.options.provider === "deepseek" ? this.options.investigatorModel : undefined;
+    const investigatorModel = typeof override === "function" ? override() : override ?? this.options.model;
     const message = await (this.options.runInvestigator ?? draftTableInvestigatorAction)({ requestId: turn.requestId,
-      provider: this.options.provider, model: this.options.model, context }, signal);
+      provider: this.options.provider, model: investigatorModel, context }, signal);
     if (!message.trim() || message.length > 8_000) throw new Error("AI 调查员返回的行动格式无效");
     return [{ kind: "event", commandId: crypto.randomUUID(), proposal: { type: "chat.message", audience: { kind: "room" }, payload: { message: message.trim(), format: "plain" } } }];
   }

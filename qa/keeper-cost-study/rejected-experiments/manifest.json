@@ -1,0 +1,64 @@
+{
+  "scope": "Production TypeScript/TSX/Python only; tests, generated files, private scenario data, prompts, and native responses excluded. UTF8 patches use LF; byte-level source hashes retain original line endings.",
+  "transitions": [
+    {
+      "transition": "new-to-revised",
+      "patch": "new-to-revised.patch",
+      "patchSha256": "498a3e0731f4561a7494c0cf23025d17a143e67a5f5fb6c7511807a23a30f930",
+      "files": [
+        {
+          "path": "apps/desktop/src/ai/solo-keeper-contract.ts",
+          "beforeSha256": "538e09f553c5d15124fabe230d67e078c6fce942ccbdd4e7bbaa61470878383f",
+          "afterSha256": "9ce757fee7237b62806959af07d8a2cc71097f445fdfa7a1fdc4bed1aadf26f4"
+        },
+        {
+          "path": "apps/desktop/src/ai/solo-keeper-engine.ts",
+          "beforeSha256": "8e48bfb080831686a51af0985715108152c3ebe7a4a141f3044a30617d2e431e",
+          "afterSha256": "1d7b546c466a735c28cf0bf9be3ce08345d0a3ae625eaf0a594899d81bdb5c92"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_prompt_guides.py",
+          "beforeSha256": null,
+          "afterSha256": "4c1662c7ff1641385cb948c492c8a5c5843d51428550f681cb36d56a0a8fd5ac"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_skills.py",
+          "beforeSha256": "28ca839656e5179d579d78c041c024c37d55630d01dd33917aeeb7da3e54466b",
+          "afterSha256": "9bc06b3355bd53a2a3b9d66a20c0c0903e1c333d87c029ee3cf0ac07f733084c"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_turn_provider.py",
+          "beforeSha256": "22d5100f732bb1a78f4cf7f61d56a9cb5d6ed07bd3673ea11430c10e54b8f608",
+          "afterSha256": "8b3dadbe7e12ea7ebd840cd32aea7fa395cdd957e5e6918e128505ab7b973374"
+        }
+      ]
+    },
+    {
+      "transition": "revised-to-scoped",
+      "patch": "revised-to-scoped.patch",
+      "patchSha256": "b5089c9c3b547f2a2a01582cc5e4d9380ab1ee2ce7932bc13debc3df3ebf8d06",
+      "files": [
+        {
+          "path": "apps/desktop/src/ai/solo-keeper-contract.ts",
+          "beforeSha256": "9ce757fee7237b62806959af07d8a2cc71097f445fdfa7a1fdc4bed1aadf26f4",
+          "afterSha256": "82477560b30e3feadbfdc01d92de282f209d11f9d64d225c36f81e760ea491ec"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_prompt_viewpoint.py",
+          "beforeSha256": null,
+          "afterSha256": "1533cbfea089fd84efd0320ee6f15446cafdc62cc9b06597c06bd808f4203af8"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_turn_normalization.py",
+          "beforeSha256": null,
+          "afterSha256": "815e91b9d0a9fc538eabe6c645aa761f43bc93add7f404343d78753b7fadd0ce"
+        },
+        {
+          "path": "services/module-parser/src/coc_module_parser/keeper_turn_provider.py",
+          "beforeSha256": "8b3dadbe7e12ea7ebd840cd32aea7fa395cdd957e5e6918e128505ab7b973374",
+          "afterSha256": "42ea25cdd8e0b73c4358788d81adf66793e84f77e0169e3d5f121fa440fa6405"
+        }
+      ]
+    }
+  ]
+}

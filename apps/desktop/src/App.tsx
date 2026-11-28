@@ -208,13 +208,15 @@ export function App() {
     let active = true;
     setHydration({ status: "loading" });
     void getRepository().then(async (repository) => {
-      const [rooms, modules, relayUrl, parserProvider, codexModel, deepseekModel] = await Promise.all([
+      const [rooms, modules, relayUrl, parserProvider, codexModel, deepseekModel, keeperInputMode, deepseekTeammateModel] = await Promise.all([
         repository.listRooms(),
         repository.listModules(),
         repository.getSetting("relayUrl"),
         repository.getSetting("moduleParserProvider"),
         repository.getSetting("codexModel"),
         repository.getSetting("deepseekModel"),
+        repository.getSetting("keeperInputMode"),
+        repository.getSetting("deepseekTeammateModel"),
       ]);
       if (!active) return;
       const state = useAppStore.getState();
@@ -224,6 +226,8 @@ export function App() {
       if (parserProvider === "codex" || parserProvider === "deepseek") state.setParserProvider(parserProvider);
       if (codexModel !== undefined) state.setCodexModel(codexModel);
       if (deepseekModel) state.setDeepseekModel(deepseekModel);
+      state.setKeeperInputMode(keeperInputMode === "compact" ? "compact" : "standard");
+      state.setDeepseekTeammateModel(deepseekTeammateModel === "deepseek-flash" ? "deepseek-flash" : "follow");
       setHydration({ status: "ready" });
     }).catch((error) => {
       if (active) setHydration({ status: "failed", message: error instanceof Error ? error.message : String(error) });

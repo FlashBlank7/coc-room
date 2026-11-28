@@ -1,0 +1,995 @@
+{
+  "oldCommit": "73bd001ae294c8e3f8e93a19bc7d1e228af5a7b2",
+  "requestedModel": "gpt-6.2-sol",
+  "registeredProtocol": "qa/keeper-cost-study/registration.json",
+  "rows": [
+    {
+      "sample": "split-interview",
+      "variant": "old",
+      "lastSequence": 62,
+      "lastEventId": "dcf87b6c-c760-48c2-a6ba-4cff5b5e8c4e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "f2f05562573a61a90ceeea174e712c6cc0f796aa6b6df9bf7d508da8adb868a5",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 110797,
+      "wireContextBytes": 110797,
+      "wireContextSha256": "5cda4d8419c2f435729af3801049955f119ff98ed99924319d5dc41ad7e8c0c0",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 54134,
+        "world": 17876,
+        "trigger": 109,
+        "recentPublicEvents": 15548,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 4,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 132084,
+      "providerInputSha256": "4f5c637a42d6772a683ca6a21a16a6bbb8bc1f45aae6271be88cfc05a10018f5",
+      "wallSeconds": 14.688,
+      "cost": null,
+      "native": {
+        "call_id": "e725fbb2-a566-4458-ad4c-0d36facefb7e",
+        "request_id": "ece2d8f8-fbe8-4901-a828-4a3e97ece11e",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:53:29.115430+00:00",
+        "finished_at": "2026-11-28T14:53:43.792688+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 60861,
+        "cached_input_tokens": 13184,
+        "output_tokens": 441,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 14.676202,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "partial-reunion",
+      "variant": "old",
+      "lastSequence": 92,
+      "lastEventId": "fc5d7aae-0ce5-4d7b-8d72-8d1669e99a9e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "37ccf208f6c18f6540d544ee85150b30d957620e27d86161c8d9092d5a865a25",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 108646,
+      "wireContextBytes": 108646,
+      "wireContextSha256": "5906c645fe161b59a23f05762151071055b2c0065d7b5da8a40a3d5c754e2acb",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 53944,
+        "world": 17876,
+        "trigger": 109,
+        "recentPublicEvents": 13587,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": false,
+        "error": "Error: 地点变更必须引用本桌当前移动之后的真实事件原句与目标地点"
+      },
+      "correctionStructuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 129933,
+      "providerInputSha256": "612f512945428fed48283d21874fe74ad71dafc90ae39d71fe56d725447a0f60",
+      "wallSeconds": 9.141,
+      "cost": null,
+      "native": {
+        "call_id": "64980012-5fad-4baa-a263-693c1eb7b3c4",
+        "request_id": "98958153-1e98-491d-bacb-470313b6e127",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:55:29.665742+00:00",
+        "finished_at": "2026-11-28T14:55:38.793649+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 60353,
+        "cached_input_tokens": 0,
+        "output_tokens": 203,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 9.128173,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "old",
+      "lastSequence": 130,
+      "lastEventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 1,
+      "prefixSha256": "97987b05ce851bbbacc3f41ada987a5a74428fc34de640bc706e219cac767cb3",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 124997,
+      "wireContextBytes": 124997,
+      "wireContextSha256": "6aecc1f2c2abe84067cad2e59e038b37eb5924b74a5200c194a04d4711861d60",
+      "fieldsBytes": {
+        "module": 33912,
+        "sourceCoverage": 18,
+        "retrieval": 59428,
+        "world": 16644,
+        "trigger": 109,
+        "recentPublicEvents": 14694,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 3
+      },
+      "providerInputBytes": 146284,
+      "providerInputSha256": "4a2e31e16978fa0efa4a9b9748c6dc90b92d51d6c11ce84571c33961f602ffbf",
+      "wallSeconds": 10.969,
+      "cost": null,
+      "native": {
+        "call_id": "41e0a4be-26da-4267-8f5c-c25bcfa8014d",
+        "request_id": "9e3198b9-f14b-4580-82f9-b8c07cfb42a7",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:55:55.658083+00:00",
+        "finished_at": "2026-11-28T14:56:06.623282+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 65995,
+        "cached_input_tokens": 13184,
+        "output_tokens": 261,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 10.965245,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "partial-reunion",
+      "variant": "old",
+      "phase": "ordinary-correction",
+      "providerInputBytes": 130499,
+      "providerInputSha256": "5ad36de322d28d334a23839a666209803774a19d6b81c0fec688534a4eb600b4",
+      "wallSeconds": 8.688,
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "cost": null,
+      "native": {
+        "call_id": "6891d242-76fd-4fba-848b-460c7d133c04",
+        "request_id": "e7cbd17b-e6ee-403c-90a5-3551d1fae7ea",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:58:38.745486+00:00",
+        "finished_at": "2026-11-28T14:58:47.416318+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 60527,
+        "cached_input_tokens": 13440,
+        "output_tokens": 212,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 8.671546,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "split-interview",
+      "variant": "new",
+      "lastSequence": 62,
+      "lastEventId": "dcf87b6c-c760-48c2-a6ba-4cff5b5e8c4e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "f2f05562573a61a90ceeea174e712c6cc0f796aa6b6df9bf7d508da8adb868a5",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 110797,
+      "wireContextBytes": 98710,
+      "wireContextSha256": "6619d221c4fcdeb7c43332b210b2d779f8ccab87fcd5b2622d0431b413c9abc6",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 54134,
+        "world": 17876,
+        "trigger": 109,
+        "recentPublicEvents": 15548,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 112007,
+      "providerInputSha256": "e552daa9018147e6e3a5c2b1c78948bd290fc8bf7efe51c7bdd0e84a28a8f09c",
+      "wallSeconds": 9.938,
+      "cost": null,
+      "native": {
+        "call_id": "5c80ac93-0c98-40e1-88e2-72d99301b61e",
+        "request_id": "6048be6d-404b-47ab-88f3-372b382b4d6f",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:55:16.286165+00:00",
+        "finished_at": "2026-11-28T14:55:26.220592+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 52176,
+        "cached_input_tokens": 10880,
+        "output_tokens": 252,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 9.934887,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "partial-reunion",
+      "variant": "new",
+      "lastSequence": 92,
+      "lastEventId": "fc5d7aae-0ce5-4d7b-8d72-8d1669e99a9e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "37ccf208f6c18f6540d544ee85150b30d957620e27d86161c8d9092d5a865a25",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 108646,
+      "wireContextBytes": 95151,
+      "wireContextSha256": "46809fbeefa8e22b7f2137e6d4d0792de3c2660725c9a0fa6f53fe8fd1dc161c",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 53944,
+        "world": 17876,
+        "trigger": 109,
+        "recentPublicEvents": 13587,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 108025,
+      "providerInputSha256": "5bd0eca58e63ed4decc9ff22434cf4bb21d0aec949a95fd8d7dad4e8a91670e3",
+      "wallSeconds": 8.531,
+      "cost": null,
+      "native": {
+        "call_id": "7229d5f2-cdf1-47c5-a086-c5acdfa306ab",
+        "request_id": "465f97d5-59d3-489a-b6df-7beff45c8182",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:55:42.476404+00:00",
+        "finished_at": "2026-11-28T14:55:50.994220+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 50914,
+        "cached_input_tokens": 0,
+        "output_tokens": 179,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 8.518143,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "new",
+      "lastSequence": 130,
+      "lastEventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 1,
+      "prefixSha256": "97987b05ce851bbbacc3f41ada987a5a74428fc34de640bc706e219cac767cb3",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 124997,
+      "wireContextBytes": 111322,
+      "wireContextSha256": "1a5778bdce342b998d3f57093ba1d3d2b6704eda0525e040c1fd39f215b87eae",
+      "fieldsBytes": {
+        "module": 33912,
+        "sourceCoverage": 18,
+        "retrieval": 59428,
+        "world": 16644,
+        "trigger": 109,
+        "recentPublicEvents": 14694,
+        "tableRole": 95
+      },
+      "structuralValidation": {
+        "passed": false,
+        "error": "Error: 地点变更必须引用本桌当前移动之后的真实事件原句与目标地点"
+      },
+      "correctionStructuralValidation": {
+        "passed": true,
+        "plannedActions": 1
+      },
+      "providerInputBytes": 122973,
+      "providerInputSha256": "4f847236cb506c478c3d265ffe6a7d8e08a6834f47aed38f4e748bfef5df18e3",
+      "wallSeconds": 16.172,
+      "cost": null,
+      "native": {
+        "call_id": "54863dd6-2966-411d-9132-797edbe2036e",
+        "request_id": "fa43c576-6d33-4dff-a1c8-f8ac861057be",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:56:10.242477+00:00",
+        "finished_at": "2026-11-28T14:56:26.402461+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56255,
+        "cached_input_tokens": 13440,
+        "output_tokens": 576,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 16.160151,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "new",
+      "phase": "ordinary-correction",
+      "providerInputBytes": 124384,
+      "providerInputSha256": "c31c7808b1f7dbb71c95cb9d63acc2f9c80c6f885895d8a8e882f7068c586ba8",
+      "wallSeconds": 9.422,
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 1
+      },
+      "cost": null,
+      "native": {
+        "call_id": "4d1b4590-72e4-49c2-a685-1cb07baaf2b7",
+        "request_id": "3f2718bf-5f4f-4e38-8e12-b9475e3743b0",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T14:58:50.798331+00:00",
+        "finished_at": "2026-11-28T14:59:00.217464+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56713,
+        "cached_input_tokens": 10880,
+        "output_tokens": 132,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 9.419111,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "split-interview",
+      "variant": "revised",
+      "lastSequence": 62,
+      "lastEventId": "dcf87b6c-c760-48c2-a6ba-4cff5b5e8c4e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "f2f05562573a61a90ceeea174e712c6cc0f796aa6b6df9bf7d508da8adb868a5",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 111234,
+      "wireContextBytes": 99147,
+      "wireContextSha256": "79c5c7a61c029a37e4ecd4a8e8cc2f136fc9386c4f5a6ca8be95904df36b3fef",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 54134,
+        "world": 18313,
+        "trigger": 109,
+        "recentPublicEvents": 15548,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "15495c721167ea928ff4fd0f9c58b5a1821dbac93de6a124cd39e94998c0de5f",
+          "revisedSha256": "170b8510623a37a30245a032bb00fa1d22ba161874381d3ba94bdd5ff6deffdd",
+          "oldBytes": 17876,
+          "revisedBytes": 18313
+        }
+      ],
+      "structuralValidation": {
+        "passed": false,
+        "error": "Keeper turn did not match allowed game operations (operations.4.observe.text:string_too_short; operations.5.observe.text:string_too_short)",
+        "stage": "provider"
+      },
+      "retryKind": "ordinary-continue-after-provider-rejection-without-correction",
+      "correctionStructuralValidation": {
+        "passed": true,
+        "plannedActions": 4,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 112310,
+      "providerInputSha256": "cab004d3e97c987c85a366142fd99555ffd6ad93a85f8104331ed8bc54fa7e64",
+      "wallSeconds": 11.0,
+      "cost": null,
+      "native": {
+        "call_id": "2fd5cec8-4f9a-4849-971e-390d1c9625de",
+        "request_id": "3cffe964-6602-499f-a346-4433e6e3ee92",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:04:12.710569+00:00",
+        "finished_at": "2026-11-28T15:04:23.705982+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 52060,
+        "cached_input_tokens": 0,
+        "output_tokens": 315,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 10.995008,
+        "status": "error",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "partial-reunion",
+      "variant": "revised",
+      "lastSequence": 92,
+      "lastEventId": "fc5d7aae-0ce5-4d7b-8d72-8d1669e99a9e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "37ccf208f6c18f6540d544ee85150b30d957620e27d86161c8d9092d5a865a25",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 109083,
+      "wireContextBytes": 95588,
+      "wireContextSha256": "9430be069f5c80509e6304b53dd36ed38032f6b547e4cfd990cc0715839afdf6",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 53944,
+        "world": 18313,
+        "trigger": 109,
+        "recentPublicEvents": 13587,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "f9652342d1f2dda0990e8c85ba4b45a601900673719627c3312c66a249e49dc0",
+          "revisedSha256": "5d5b8a23b6e71a04b8d1d7f6df087ec7856e7cc744db408146a84f9bfa3ba510",
+          "oldBytes": 17876,
+          "revisedBytes": 18313
+        }
+      ],
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 108328,
+      "providerInputSha256": "4b0bb1303929482aa7873fbb33fba4de2f2367f4fea262a795b6b31e6d897f1b",
+      "wallSeconds": 8.578,
+      "cost": null,
+      "native": {
+        "call_id": "c389a73e-48d6-4453-91c3-7b294f092a61",
+        "request_id": "717394ea-42a2-4e99-ace6-4c69223928ad",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:04:27.356734+00:00",
+        "finished_at": "2026-11-28T15:04:35.939860+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 50798,
+        "cached_input_tokens": 0,
+        "output_tokens": 195,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 8.583512,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "revised",
+      "lastSequence": 130,
+      "lastEventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 1,
+      "prefixSha256": "97987b05ce851bbbacc3f41ada987a5a74428fc34de640bc706e219cac767cb3",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 125133,
+      "wireContextBytes": 111458,
+      "wireContextSha256": "def1fa226e521cf38f22951d01b3f9b73edad60967ed4e2c9c0ca3574189326e",
+      "fieldsBytes": {
+        "module": 33912,
+        "sourceCoverage": 18,
+        "retrieval": 59428,
+        "world": 16780,
+        "trigger": 109,
+        "recentPublicEvents": 14694,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "e5e5a61d4f3693e2f96c44096713b93cd35070b84be0ed21ba2854808a4f46ff",
+          "revisedSha256": "663417a537acd323a31fcc1e1e2fb170cd5898714e41d36f3ccfd4c01d2dcfb5",
+          "oldBytes": 16644,
+          "revisedBytes": 16780
+        }
+      ],
+      "structuralValidation": {
+        "passed": false,
+        "error": "Error: 纯切镜头只能选择当前已入座调查员实际所在的地点，不能新造地点或移动任何人"
+      },
+      "correctionStructuralValidation": {
+        "passed": true,
+        "plannedActions": 2
+      },
+      "providerInputBytes": 123109,
+      "providerInputSha256": "14deb92d7fef41f78b9138e7c0986d652fac3c1a2a4ad57fc19e40264c3731dd",
+      "wallSeconds": 26.797,
+      "cost": null,
+      "native": {
+        "call_id": "ed889fee-4928-4532-8bd1-4299f3b69955",
+        "request_id": "d161a531-c3aa-4470-9144-f413f62a7534",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:04:49.202624+00:00",
+        "finished_at": "2026-11-28T15:05:15.976722+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56086,
+        "cached_input_tokens": 13184,
+        "output_tokens": 916,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 26.774049,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "split-interview",
+      "variant": "revised",
+      "phase": "ordinary-continue",
+      "providerInputBytes": 112310,
+      "providerInputSha256": "cab004d3e97c987c85a366142fd99555ffd6ad93a85f8104331ed8bc54fa7e64",
+      "wallSeconds": 25.296,
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 4,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "cost": null,
+      "native": {
+        "call_id": "3b2d8ecd-cee2-4601-8761-2646b11c249c",
+        "request_id": "684c866e-905a-4fd4-8747-1e7267d9d0b0",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:06:05.011179+00:00",
+        "finished_at": "2026-11-28T15:06:30.311854+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 52060,
+        "cached_input_tokens": 0,
+        "output_tokens": 955,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 25.300597,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "revised",
+      "phase": "ordinary-correction",
+      "providerInputBytes": 125206,
+      "providerInputSha256": "27e9da2fd1130de02bd23533f6fe0ca2832f9ae9c630e3a5078f794b75e26d22",
+      "wallSeconds": 10.11,
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2
+      },
+      "cost": null,
+      "native": {
+        "call_id": "dc352abf-7b67-416e-b461-9380de70164f",
+        "request_id": "4de99abc-66d1-4cf9-a447-accea6a4717d",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:06:33.315238+00:00",
+        "finished_at": "2026-11-28T15:06:43.423180+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56671,
+        "cached_input_tokens": 0,
+        "output_tokens": 282,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 10.1068,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "split-interview",
+      "variant": "scoped",
+      "lastSequence": 62,
+      "lastEventId": "dcf87b6c-c760-48c2-a6ba-4cff5b5e8c4e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "f2f05562573a61a90ceeea174e712c6cc0f796aa6b6df9bf7d508da8adb868a5",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 111234,
+      "wireContextBytes": 99147,
+      "wireContextSha256": "79c5c7a61c029a37e4ecd4a8e8cc2f136fc9386c4f5a6ca8be95904df36b3fef",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 54134,
+        "world": 18313,
+        "trigger": 109,
+        "recentPublicEvents": 15548,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "15495c721167ea928ff4fd0f9c58b5a1821dbac93de6a124cd39e94998c0de5f",
+          "revisedSha256": "170b8510623a37a30245a032bb00fa1d22ba161874381d3ba94bdd5ff6deffdd",
+          "oldBytes": 17876,
+          "revisedBytes": 18313
+        }
+      ],
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 16,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 112310,
+      "providerInputSha256": "cab004d3e97c987c85a366142fd99555ffd6ad93a85f8104331ed8bc54fa7e64",
+      "wallSeconds": 20.375,
+      "cost": null,
+      "native": {
+        "call_id": "6ae50ae4-c4b5-4425-8f88-99b1a74f2cee",
+        "request_id": "d1ff2ce0-cdff-4fd8-82db-bfa9f3bedb32",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:11:11.114925+00:00",
+        "finished_at": "2026-11-28T15:11:31.480849+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 52151,
+        "cached_input_tokens": 0,
+        "output_tokens": 767,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 20.365784,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "partial-reunion",
+      "variant": "scoped",
+      "lastSequence": 92,
+      "lastEventId": "fc5d7aae-0ce5-4d7b-8d72-8d1669e99a9e",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 3,
+      "prefixSha256": "37ccf208f6c18f6540d544ee85150b30d957620e27d86161c8d9092d5a865a25",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 109083,
+      "wireContextBytes": 95588,
+      "wireContextSha256": "9430be069f5c80509e6304b53dd36ed38032f6b547e4cfd990cc0715839afdf6",
+      "fieldsBytes": {
+        "module": 22920,
+        "sourceCoverage": 18,
+        "retrieval": 53944,
+        "world": 18313,
+        "trigger": 109,
+        "recentPublicEvents": 13587,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "f9652342d1f2dda0990e8c85ba4b45a601900673719627c3312c66a249e49dc0",
+          "revisedSha256": "5d5b8a23b6e71a04b8d1d7f6df087ec7856e7cc744db408146a84f9bfa3ba510",
+          "oldBytes": 17876,
+          "revisedBytes": 18313
+        }
+      ],
+      "structuralValidation": {
+        "passed": true,
+        "plannedActions": 2,
+        "privacyProjection": {
+          "aiSeats": 2,
+          "witnessDetailAbsent": true
+        }
+      },
+      "providerInputBytes": 108328,
+      "providerInputSha256": "4b0bb1303929482aa7873fbb33fba4de2f2367f4fea262a795b6b31e6d897f1b",
+      "wallSeconds": 8.719,
+      "cost": null,
+      "native": {
+        "call_id": "83b10721-63be-4b2e-82e5-0ba60b1459bf",
+        "request_id": "85d83537-814a-401e-a759-6ed391c3bc8e",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:11:34.834748+00:00",
+        "finished_at": "2026-11-28T15:11:43.540231+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 50889,
+        "cached_input_tokens": 0,
+        "output_tokens": 198,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 8.704611,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "scoped",
+      "lastSequence": 130,
+      "lastEventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+      "worldSharedTable": true,
+      "investigatorSeatCount": 1,
+      "prefixSha256": "97987b05ce851bbbacc3f41ada987a5a74428fc34de640bc706e219cac767cb3",
+      "moduleSha256": "5046696e7effe79933b5bb98e323db773c464e15c3ce1141553f0750c2164cbf",
+      "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "contextBytes": 125133,
+      "wireContextBytes": 111458,
+      "wireContextSha256": "def1fa226e521cf38f22951d01b3f9b73edad60967ed4e2c9c0ca3574189326e",
+      "fieldsBytes": {
+        "module": 33912,
+        "sourceCoverage": 18,
+        "retrieval": 59428,
+        "world": 16780,
+        "trigger": 109,
+        "recentPublicEvents": 14694,
+        "tableRole": 95
+      },
+      "derivedContextDifferences": [
+        {
+          "field": "world",
+          "oldSha256": "e5e5a61d4f3693e2f96c44096713b93cd35070b84be0ed21ba2854808a4f46ff",
+          "revisedSha256": "663417a537acd323a31fcc1e1e2fb170cd5898714e41d36f3ccfd4c01d2dcfb5",
+          "oldBytes": 16644,
+          "revisedBytes": 16780
+        }
+      ],
+      "structuralValidation": {
+        "passed": false,
+        "error": "Error: 地点变更必须引用本桌当前移动之后的真实事件原句与目标地点"
+      },
+      "correctionStructuralValidation": {
+        "passed": false,
+        "error": "Error: 同一回合不能为同一调查员安排多次移动；请按实际行动逐回合推进"
+      },
+      "providerInputBytes": 123109,
+      "providerInputSha256": "14deb92d7fef41f78b9138e7c0986d652fac3c1a2a4ad57fc19e40264c3731dd",
+      "wallSeconds": 17.343,
+      "cost": null,
+      "native": {
+        "call_id": "3b74a667-5991-471b-9cae-97f8144398b2",
+        "request_id": "4af5b036-77ea-4e1f-a42b-eae38ffc681e",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:11:46.845759+00:00",
+        "finished_at": "2026-11-28T15:12:04.188544+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56082,
+        "cached_input_tokens": 0,
+        "output_tokens": 538,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 17.34269,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    },
+    {
+      "sample": "departure-revival",
+      "variant": "scoped",
+      "phase": "ordinary-correction",
+      "providerInputBytes": 124876,
+      "providerInputSha256": "d7c5423d58c1db7f1d5e918e0d4c38b68506e5140245bdf41a1dad8d7f16b198",
+      "wallSeconds": 25.25,
+      "structuralValidation": {
+        "passed": false,
+        "error": "Error: 同一回合不能为同一调查员安排多次移动；请按实际行动逐回合推进"
+      },
+      "cost": null,
+      "native": {
+        "call_id": "25dec065-9903-452c-8145-0bf12c107bbb",
+        "request_id": "5509e1d5-6db6-482e-90fe-41f59a862775",
+        "requested_model": "gpt-6.2-sol",
+        "actual_model": null,
+        "service_tier": null,
+        "started_at": "2026-11-28T15:12:29.766326+00:00",
+        "finished_at": "2026-11-28T15:12:55.012249+00:00",
+        "usage_source": "codex.exec.turn.completed",
+        "input_tokens": 56636,
+        "cached_input_tokens": 0,
+        "output_tokens": 1019,
+        "reasoning_tokens": null,
+        "elapsed_seconds": 25.245367,
+        "status": "ok",
+        "native_completed_events": 1,
+        "native_error_events": 0,
+        "native_tool_completed_events": 0,
+        "native_tool_started_events": 0
+      }
+    }
+  ],
+  "totals": {
+    "old": {
+      "input": 187209,
+      "cached": 26368,
+      "output": 905,
+      "wallSeconds": 34.798,
+      "providerBytes": 408301,
+      "structuralPassed": 2,
+      "uncached": 160841
+    },
+    "new": {
+      "input": 159345,
+      "cached": 24320,
+      "output": 1007,
+      "wallSeconds": 34.641000000000005,
+      "providerBytes": 343005,
+      "structuralPassed": 2,
+      "uncached": 135025
+    },
+    "revised": {
+      "input": 158944,
+      "cached": 13184,
+      "output": 1426,
+      "wallSeconds": 46.375,
+      "providerBytes": 343747,
+      "structuralPassed": 1,
+      "uncached": 145760
+    },
+    "scoped": {
+      "input": 159122,
+      "cached": 0,
+      "output": 1503,
+      "wallSeconds": 46.437,
+      "providerBytes": 343747,
+      "structuralPassed": 2,
+      "uncached": 159122
+    }
+  },
+  "includingOrdinaryCorrections": {
+    "old": {
+      "input": 247736,
+      "cached": 39808,
+      "output": 1117,
+      "wallSeconds": 43.486000000000004,
+      "providerBytes": 538800,
+      "structuralPassed": 3,
+      "uncached": 207928,
+      "calls": 4
+    },
+    "new": {
+      "input": 216058,
+      "cached": 35200,
+      "output": 1139,
+      "wallSeconds": 44.063,
+      "providerBytes": 467389,
+      "structuralPassed": 3,
+      "uncached": 180858,
+      "calls": 4
+    },
+    "revised": {
+      "input": 267675,
+      "cached": 13184,
+      "output": 2663,
+      "wallSeconds": 81.78099999999999,
+      "providerBytes": 581263,
+      "structuralPassed": 3,
+      "uncached": 254491,
+      "calls": 5
+    },
+    "scoped": {
+      "input": 215758,
+      "cached": 0,
+      "output": 2522,
+      "wallSeconds": 71.687,
+      "providerBytes": 468623,
+      "structuralPassed": 2,
+      "uncached": 215758,
+      "calls": 4
+    }
+  },
+  "inputReductionPercent": 14.8839,
+  "inputReductionIncludingCorrectionsPercent": 12.787,
+  "actualCost": null,
+  "priceExpression": "For prices U,C,O per million uncached-input,cached-input,output tokens: (uncached*U+cached*C+output*O)/1e6. Native bill absent.",
+  "thresholdPassed": false,
+  "acceptance": "Not accepted: below registered 25% input reduction; candidate departure needs correction and corrected answer only signals interruption instead of explicitly portraying revival. Both arms require one correction in different cases; all final outputs pass structural planner.",
+  "limits": "Three fixed one-turn probes, no campaign, no user aesthetic/experience rating. Actual model, tier, bill and reasoning split unreported. No inference of universally faster operation.",
+  "revisedInputReductionPercent": 15.0981,
+  "revisedInputReductionIncludingCorrectionsPercent": -8.0485,
+  "revisedAcceptance": "Not accepted: first-pass provider/planner success 1/3; 5 calls after normal retries, aggregate input exceeds old by 8.0485% and wait is 81.781 versus 43.486 seconds. Supported revival recovered after correction; split retry is heavily padded. Projected AI investigator inputs preserve witness privacy.",
+  "scopedInputReductionPercent": 15.003,
+  "scopedInputReductionIncludingCorrectionsPercent": 12.9081,
+  "scopedAcceptance": "Not accepted: below unchanged 25% savings threshold; departure first pass and its one ordinary correction both rejected by actual planner, leaving 2/3 executable outcomes. Scoped first replies had zero empty observations, so successful normalization of an empty observation was not measured. Witness privacy passed actual projected AI-input checks; verbosity and wait remain higher.",
+  "totalActualKeeperCalls": 17,
+  "publicConclusion": "No compact candidate met the registered combined saving and quality criteria. Preserve an explicit opt-in and retain the standard path by default; there is no measured bill reduction or speed improvement to promise."
+}

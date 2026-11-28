@@ -1,7 +1,18 @@
 {
   "version": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-11-29",
   "entries": [
+    {
+      "id": "keeper-cost-study-20261129",
+      "path": "../../qa/keeper-cost-study/README.md",
+      "kind": "keeper-cost-quality",
+      "status": "local-tested",
+      "scope": "《死去的房客》三个固定现场，标准与三种精简方案，17 次真实 KP 调用，计入失败和纠正。标准与第一版最终都能在三个现场执行，第一版离场复苏描写变弱。DeepSeek 费用按旧桌回执折算，模型未实跑。",
+      "planner": "gpt-6-astra / ultra",
+      "implementationReview": "gpt-6.1-sol / high",
+      "serviceTier": null,
+      "agentCost": null
+    },
     {
       "id": "ai-character-knowledge-20261128",
       "path": "../../qa/ai-knowledge-20261128/README.md",

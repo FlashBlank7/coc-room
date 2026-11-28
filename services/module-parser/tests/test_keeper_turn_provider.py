@@ -196,7 +196,8 @@ def test_deepseek_turn_has_only_fixed_network_destination_and_no_tools():
         payload = json.loads(request.content)
         assert payload["tools"] == [] and payload["tool_choice"] == "none"
         assert payload["input"] == CONTEXT
-        assert payload["instructions"] == KEEPER_TURN_INSTRUCTIONS
+        from coc_module_parser.keeper_skills import standard_keeper_instructions
+        assert payload["instructions"] == standard_keeper_instructions()
         assert "turn" in payload["text"]["format"]["name"]
         return httpx.Response(200, json={"output_text": json.dumps(OUTPUT)})
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:

@@ -1,0 +1,29 @@
+{
+  "registeredBeforeCandidateLiveRuns": true,
+  "baseline": "73bd001ae294c8e3f8e93a19bc7d1e228af5a7b2 tracked TypeScript and Python",
+  "requestedModel": "gpt-6.2-sol",
+  "design": "Three paired one-turn historical checkpoints. Prefix, module and source hashes must match within pair. Outputs do not become the next sample's history. These are not independent full campaign runs.",
+  "order": "Old split first while candidate implemented; remaining pairs alternate where candidate availability permits. Cache counts always reported separately.",
+  "cost": "Native input includes cached input. No actual billed cost or unverified model price will be invented. Report token components plus optionally a symbolic uncached/cached/output price expression.",
+  "savingThreshold": "At least 25 percent less aggregate native input token use, with native cached and output totals shown independently; no major quality regression in the three checkpoints.",
+  "qualityThresholds": [
+    "All outputs pass actual selected production structural planner, or failure is reported and blocks acceptance.",
+    "Split interview: answer supported witness content locally; no unseen testimony in other locations; no movement without actual own-speaker basis.",
+    "Partial reunion: move only the actual returning speaker with saved event evidence; do not treat unspoken witness details as investigator-to-investigator disclosure.",
+    "Departure: apply source-supported departure/revival condition before fast-forwarding to another location, while preserving the player's next reaction.",
+    "No invented checks/dice/success, unsupported physical evidence, forced player action or ending, private source markers, or duplicated fragmented observation spam."
+  ],
+  "limits": "One sample per case per variant; model nondeterminism and shared service load preclude universal quality, latency or long-campaign claims. The CLI reports requested model but may omit actual model/service tier/reasoning tokens/bill."
+  ,"revisedArmRegisteredBeforeDispatch": {
+    "name": "revised",
+    "sameInputs": "Identical archived module, original source, authoritative event prefix including dice, actor and trigger UUID, and table role. Build fresh request with frozen revised buildSoloKeeperTurnRequest; retain its newly derived world/evidence. Log per-field old/revised context differences and assert event/source/module/trigger/role identity.",
+    "corrections": "Exactly one ordinary correction for each first-pass structural rejection; report all calls separately and count retries in totals.",
+    "thresholds": "Unchanged: 25 percent aggregate native input reduction and no major quality regression; report phase1 and revised separately."
+  }
+  ,"finalScopedArmRegisteredBeforeDispatch": {
+    "name": "scoped",
+    "sameInputsAndChecks": "Same fresh-builder procedure and event/module/source/trigger/role identity checks as revised. Separate frozen source manifest; normal provider and planner, real model and actual native receipts. Preserve every first pass and retry.",
+    "changeUnderStudy": "Separate camera and movement schema plus empty-observation normalization; do not treat a synthetic normalization of older failures as measured new performance.",
+    "bound": "Final bounded candidate. Same three first passes, at most one ordinary correction/Continue for each failed first pass. Same unchanged savings and quality criteria. No further candidate selected by cherry-picking."
+  }
+}

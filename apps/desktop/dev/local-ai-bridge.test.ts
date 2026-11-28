@@ -55,6 +55,19 @@ it("accepts the private scene retrieval envelope on the real Keeper route", () =
   }
 });
 
+it("accepts only optional compact mode inside keeper context while preserving legacy requests", () => {
+  const context = { module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } };
+  const legacy = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify(context) };
+  expect(validateKeeperTurnRequest(legacy)).toEqual(legacy);
+  const compact = { ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "compact" }) };
+  expect(validateKeeperTurnRequest(compact)).toEqual(compact);
+  for (const keeperInputMode of [null, "", "standard", "Compact", "compact ", 1, true, ["compact"], {}]) {
+    expect(() => validateKeeperTurnRequest({ ...legacy, context: JSON.stringify({ ...context, keeperInputMode }) })).toThrow();
+  }
+  expect(() => validateKeeperTurnRequest({ ...legacy, keeperInputMode: "compact" })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "compact", tools: [] }) })).toThrow();
+});
+
 it("treats keeper preparation as a fixed AI operation and redacts its provider error", () => {
   expect(sanitizeSidecarMessage({ protocol_version: "1.0", request_id: "keeper", type: "error", message: "private source text", error: { code: "INVALID_STRUCTURE", message: "private source text" } }, "generate_keeper_guide"))
     .toMatchObject({ message: "主持引导生成失败，已整理资料仍保留", error: { code: "INVALID_STRUCTURE" } });
