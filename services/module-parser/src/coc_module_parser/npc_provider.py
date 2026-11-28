@@ -142,6 +142,32 @@ class NpcReplyRunResultV1(StrictModel):
     reply: NpcReplyOutputV1
 
 
+class TableInvestigatorReplyOutputV1(NpcReplyOutputV1):
+    """Only the reserved table-investigator role permits a silent attempted action.
+
+    Keep the ordinary NPC result contract unchanged. The subtype has the same
+    fields and remains serializable through NpcReplyRunResultV1.
+    """
+
+    spoken_text: str = Field(
+        max_length=4_000,
+        validation_alias=AliasChoices("spokenText", "spoken_text"),
+        serialization_alias="spokenText",
+    )
+    stage_direction: str | None = Field(
+        default=None,
+        max_length=2_000,
+        validation_alias=AliasChoices("stageDirection", "stage_direction"),
+        serialization_alias="stageDirection",
+    )
+
+    @model_validator(mode="after")
+    def require_action_or_speech(self) -> TableInvestigatorReplyOutputV1:
+        if not self.spoken_text.strip() and not (self.stage_direction or "").strip():
+            raise ValueError("investigator reply requires speech or a visible action")
+        return self
+
+
 def build_npc_provider_input(context: NpcContextWindowV1) -> NpcProviderInputV1:
     """Drop selection metadata before inference and retain only the approved context fields."""
 
@@ -152,15 +178,15 @@ def build_npc_provider_input(context: NpcContextWindowV1) -> NpcProviderInputV1:
     )
 
 
-def npc_provider_output_schema() -> dict[str, Any]:
+def npc_provider_output_schema(*, investigator: bool = False) -> dict[str, Any]:
     """Return a Structured Outputs-compatible strict schema for the fixed reply object."""
 
-    schema = deepcopy(npc_reply_output_schema())
+    schema = deepcopy(TableInvestigatorReplyOutputV1.model_json_schema(by_alias=True) if investigator else npc_reply_output_schema())
     _strictify_codex_schema(schema)
     return schema
 
 
-def _parse_npc_reply_output(raw: str, provider: str) -> NpcReplyOutputV1:
+def _parse_npc_reply_output(raw: str, provider: str, *, investigator: bool = False) -> NpcReplyOutputV1:
     raw = raw.strip()
     if not raw:
         raise EmptyResponseError(f"{provider} returned empty output")
@@ -180,7 +206,7 @@ def _parse_npc_reply_output(raw: str, provider: str) -> NpcReplyOutputV1:
             raise TruncatedResponseError(f"{provider} returned truncated JSON") from exc
         raise InvalidStructureError(f"{provider} returned invalid JSON") from exc
     try:
-        return NpcReplyOutputV1.model_validate(decoded)
+        return (TableInvestigatorReplyOutputV1 if investigator else NpcReplyOutputV1).model_validate(decoded)
     except ValidationError as exc:
         errors = "; ".join(
             f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}"
@@ -221,7 +247,7 @@ class DeepSeekNpcReplyProvider:
                 "format": {
                     "type": "json_schema",
                     "name": "npc_reply_v1",
-                    "schema": npc_provider_output_schema(),
+                    "schema": npc_provider_output_schema(investigator=context.npc_card.id == "table-investigator"),
                 }
             },
         }
@@ -275,7 +301,7 @@ class DeepSeekNpcReplyProvider:
                     and isinstance(content.get("text"), str)
                 ):
                     output_texts.append(content["text"])
-        return _parse_npc_reply_output("".join(output_texts), "DeepSeek")
+        return _parse_npc_reply_output("".join(output_texts), "DeepSeek", investigator=context.npc_card.id == "table-investigator")
 
 
 CodexRunner = Callable[..., subprocess.CompletedProcess[str]]
@@ -447,7 +473,7 @@ class CodexNpcReplyProvider:
             result_path = workdir / "npc-reply.result.json"
             schema_path.write_text(
                 json.dumps(
-                    npc_provider_output_schema(),
+                    npc_provider_output_schema(investigator=context.npc_card.id == "table-investigator"),
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ),
@@ -503,7 +529,7 @@ class CodexNpcReplyProvider:
                 raw = result_path.read_text(encoding="utf-8")
             except OSError as exc:
                 raise EmptyResponseError("Codex CLI final result could not be read") from exc
-        return _parse_npc_reply_output(raw, "Codex CLI")
+        return _parse_npc_reply_output(raw, "Codex CLI", investigator=context.npc_card.id == "table-investigator")
 
 
 def _build_context(task: GenerateNpcReplyTaskV1) -> NpcContextWindowV1:

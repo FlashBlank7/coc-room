@@ -5,6 +5,8 @@ import {
   audienceV2Schema,
   isAudienceMemberV2,
   isKeeperV2,
+  isHumanKeeperV2,
+  isHumanKeeperWorkbenchArtifactV2,
   isSameAudienceV2,
   projectRoomEventV2,
   roomCommandV2Schema,
@@ -188,9 +190,11 @@ export class HostEventSequencerV2 {
   }
 
   viewsAfter(member: AudienceMemberV2, lastSequence: number, limit = Number.POSITIVE_INFINITY): RoomEventViewV2[] {
+    const ai = [...this.state.tableSeats.values()].some(seat => seat.occupantKind === "ai" && seat.occupantSeatId === member.seatId);
+    const recipient = ai ? { ...member, controller: "ai" as const } : member;
     return this.eventsAfter(lastSequence, limit).map((event) => projectRoomEventV2(
       event,
-      member,
+      recipient,
       this.state.eventAudiences.get(event.eventId),
     ));
   }
@@ -395,6 +399,20 @@ function normalizeProposal(
 }
 
 function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
+  if (event.type === "artifact.upserted") {
+    const artifact = event.payload.artifact;
+    const current = state.artifacts.get(artifact.artifactId);
+    const protectedNote = isHumanKeeperWorkbenchArtifactV2(artifact) || Boolean(current && isHumanKeeperWorkbenchArtifactV2(current));
+    if (protectedNote) {
+      const ai = [...state.tableSeats.values()].some(seat => seat.occupantKind === "ai" && seat.occupantSeatId === event.sender.seatId);
+      if (!isHumanKeeperV2({ ...event.sender, ...(ai ? { controller: "ai" as const } : {}) })) throw new Error("Only a human Keeper may create or edit scene workbench notes");
+      if (!isHumanKeeperWorkbenchArtifactV2(artifact) || artifact.audience.kind !== "host" || event.audience.kind !== "host") throw new Error("Scene workbench notes must retain their private human-Keeper marker and audience");
+    }
+  }
+  if (event.type === "audience.expanded" && event.payload.target.kind === "artifact") {
+    const artifact = state.artifacts.get(event.payload.target.artifactId);
+    if (artifact && isHumanKeeperWorkbenchArtifactV2(artifact)) throw new Error("Scene workbench notes cannot be published");
+  }
   if (event.type === "module.switched" && event.sender.role === "host") return;
   if (event.sender.role === "host" && (event.type === "table.seat.released" || event.type === "table.seat.character.assigned")) return;
   if (["table.opened", "table.member.joined", "table.member.updated", "table.seat.ai.assigned", "table.seat.updated", "table.seat.image.updated"].includes(event.type)) return; // reducer validates identity and capabilities

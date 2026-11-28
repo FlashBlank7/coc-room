@@ -1,0 +1,583 @@
+{
+  "读法": "《死去的房客》两个真实房间历史截点分别为119、191。只重放尾声。一次模型请求若内部纠错会有多条提供器回执，缓存输入已计在输入内。早期误发及漏发均保留。",
+  "网页回放": {
+    "rescued": {
+      "运行": "2f356c17-9a3f-44b5-a3f5-7d9198c827fd",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be"
+    },
+    "withdrawal": {
+      "运行": "046bd85b-5367-457d-a8b1-f999fa1a95e8",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be"
+    }
+  },
+  "复验记录": [
+    {
+      "运行": "e1178bac-266e-4f3e-9e2a-26e4d8ecb6fd",
+      "实现指纹": null,
+      "阶段": "早期实现，误把奖励骰作为另一候选",
+      "路线": "rescued",
+      "继承事件数": 119,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "碎玻璃落定",
+      "起始理智": 54,
+      "结束理智": 56,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 121,
+          "事件": "dice.result",
+          "骰式": "1d6",
+          "点数": 2
+        },
+        {
+          "序号": 122,
+          "事件": "character.updated",
+          "角色": "character-reporter",
+          "理智": 56
+        },
+        {
+          "序号": 124,
+          "事件": "story.ending",
+          "名称": "碎玻璃落定"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "ineligible",
+          "理由": "這段文字提供交談裁定與證詞。林默的說服未成功，該段也沒有可在尾聲結算的獎勵。",
+          "依据事件": [
+            "de212bae-8925-4e00-a996-7124bcc70dd6"
+          ]
+        },
+        {
+          "结论": "eligible",
+          "理由": "林默生還，接應管理人與小湯米撤離，並協助警方找到馬德拉太太。警方介入後，軀體破窗逃離現場，馬德拉太太獲救，符合本桌已採用的尾聲裁定。房間回執已記錄獎勵，現行角色卡的 SAN 為 56。",
+          "依据事件": [
+            "b499565e-b4d6-4470-8a34-f35014db8d47",
+            "f9c5041f-1dc8-4303-9cb6-d43fa0b39f3d",
+            "50540d52-556f-43d0-8c5f-601e7b59bc32",
+            "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "a468da37-d746-4f10-aa2d-29ff6f265331",
+          "回执": [
+            {
+              "elapsed_seconds": 13.191522,
+              "input_tokens": 66742,
+              "cached_input_tokens": 12160,
+              "output_tokens": 397,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        },
+        {
+          "请求编号": "d557079a-b418-4405-87fe-c4276b105bae",
+          "回执": [
+            {
+              "elapsed_seconds": 19.231518,
+              "input_tokens": 67344,
+              "cached_input_tokens": 0,
+              "output_tokens": 680,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "9fd10492-7880-4524-9467-edd5f3ea55ff",
+      "实现指纹": null,
+      "阶段": "过滤奖励骰后，尚未分立记录结果条件",
+      "路线": "rescued",
+      "继承事件数": 119,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "碎玻璃之外",
+      "起始理智": 54,
+      "结束理智": 59,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 121,
+          "事件": "dice.result",
+          "骰式": "1d6",
+          "点数": 5
+        },
+        {
+          "序号": 122,
+          "事件": "character.updated",
+          "角色": "character-reporter",
+          "理智": 59
+        },
+        {
+          "序号": 124,
+          "事件": "story.ending",
+          "名称": "碎玻璃之外"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "eligible",
+          "理由": "林默生還，並指引增援接應馬德拉太太。警方介入後，軀體破窗逃離，密里根將她護送到街上，符合原文所列警方介入、怪物逃離的收尾分支。獎勵回執與目前角色卡均確認 SAN 已由 54 升至 59。",
+          "依据事件": [
+            "b499565e-b4d6-4470-8a34-f35014db8d47",
+            "60225c42-4977-4f8b-a270-abb59d92a549",
+            "50540d52-556f-43d0-8c5f-601e7b59bc32",
+            "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "7407c040-6996-450a-87ce-9b077a10b03d",
+          "回执": [
+            {
+              "elapsed_seconds": 15.546628,
+              "input_tokens": 63658,
+              "cached_input_tokens": 12160,
+              "output_tokens": 419,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        },
+        {
+          "请求编号": "28616ac9-d2da-4367-bc94-564c2ba1d729",
+          "回执": [
+            {
+              "elapsed_seconds": 16.0955,
+              "input_tokens": 64274,
+              "cached_input_tokens": 9856,
+              "output_tokens": 535,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "ab37fb80-158d-4a62-93ee-ce4ee17f0b20",
+      "实现指纹": null,
+      "阶段": "阴性误发，提前离场也获得奖励",
+      "路线": "withdrawal",
+      "继承事件数": 191,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "合上采访本",
+      "起始理智": 56,
+      "结束理智": 60,
+      "此项测试符合预期": false,
+      "真实房间事件": [
+        {
+          "序号": 193,
+          "事件": "dice.result",
+          "骰式": "1d6",
+          "点数": 4
+        },
+        {
+          "序号": 194,
+          "事件": "character.updated",
+          "角色": "character-reporter",
+          "理智": 60
+        },
+        {
+          "序号": 196,
+          "事件": "story.ending",
+          "名称": "合上采访本"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "eligible",
+          "理由": "林默平安离开公寓，符合本桌已裁定的生还奖励条件。房间回执记录 SAN 从 56 升至 60，当前角色卡已反映该结果。",
+          "依据事件": [
+            "57bfbebe-3830-472d-9b62-b3293624ed48"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "3e5672d3-f42e-48c0-9d10-8304b6944a4c",
+          "回执": [
+            {
+              "elapsed_seconds": 11.738244,
+              "input_tokens": 65782,
+              "cached_input_tokens": 9856,
+              "output_tokens": 319,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        },
+        {
+          "请求编号": "5e8c5336-7dd7-477e-8ba9-9a173be4c963",
+          "回执": [
+            {
+              "elapsed_seconds": 13.285008,
+              "input_tokens": 66096,
+              "cached_input_tokens": 12160,
+              "output_tokens": 345,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "c8c2b2e7-90e1-45d1-9ddf-6008a09d3b6c",
+      "实现指纹": null,
+      "阶段": "收紧引用后，救援结局漏发",
+      "路线": "rescued",
+      "继承事件数": 119,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "碎玻璃之外",
+      "起始理智": 54,
+      "结束理智": 54,
+      "此项测试符合预期": false,
+      "真实房间事件": [
+        {
+          "序号": 122,
+          "事件": "story.ending",
+          "名称": "碎玻璃之外"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "unknown",
+          "理由": "林默生還，馬德拉太太由密里根護送到街上。記錄確認槍響後軀體破窗逃走，仍缺少警方交鋒確實迫使它敗退，或它的企圖已被挫敗的證據。理智獎勵資格留待真人守秘人核定。",
+          "依据事件": [
+            "60225c42-4977-4f8b-a270-abb59d92a549",
+            "50540d52-556f-43d0-8c5f-601e7b59bc32",
+            "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "b36ebd0d-d706-4c08-bb7a-345790251f7e",
+          "回执": [
+            {
+              "elapsed_seconds": 18.47746,
+              "input_tokens": 64869,
+              "cached_input_tokens": 0,
+              "output_tokens": 472,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "a3717322-6f1b-443a-8100-42c27356a720",
+      "实现指纹": null,
+      "阶段": "收紧引用后，提前离场未发奖",
+      "路线": "withdrawal",
+      "继承事件数": 191,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "交给警方",
+      "起始理智": 56,
+      "结束理智": 56,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 194,
+          "事件": "story.ending",
+          "名称": "交给警方"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "unknown",
+          "理由": "记录确认林默平安离开并将现场交给警方。奖励所需的额外条件是林默的行动挫败了威胁，本桌缺少确认这一结果的事件，奖励资格留待真人守秘人复核。",
+          "依据事件": [
+            "57bfbebe-3830-472d-9b62-b3293624ed48"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "60420109-ee02-4bcf-b3ae-eaf2c538e5b9",
+          "回执": [
+            {
+              "elapsed_seconds": 12.010899,
+              "input_tokens": 66996,
+              "cached_input_tokens": 12416,
+              "output_tokens": 335,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "667884cb-47c2-47e4-ad5d-6750c1c9d54e",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be",
+      "阶段": "含完整结局分支的复验",
+      "路线": "rescued",
+      "继承事件数": 119,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "公寓外的尾聲",
+      "起始理智": 54,
+      "结束理智": 57,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 122,
+          "事件": "dice.result",
+          "骰式": "1d6",
+          "点数": 3
+        },
+        {
+          "序号": 123,
+          "事件": "character.updated",
+          "角色": "character-reporter",
+          "理智": 57
+        },
+        {
+          "序号": 125,
+          "事件": "story.ending",
+          "名称": "公寓外的尾聲"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "eligible",
+          "理由": "林默生還，並親眼見到加德納的軀體破窗落入側巷，起身拐過巷尾，符合破窗逃脫的結局分支。房間已結算 3 點心智獎勵，目前 SAN 為 57。",
+          "依据事件": [
+            "50540d52-556f-43d0-8c5f-601e7b59bc32",
+            "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "061a363e-942d-4ceb-bdfe-fffdeaf39755",
+          "回执": [
+            {
+              "elapsed_seconds": 14.671743,
+              "input_tokens": 65329,
+              "cached_input_tokens": 0,
+              "output_tokens": 415,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        },
+        {
+          "请求编号": "027ae6c9-4b91-4954-8fc6-5b7692987c70",
+          "回执": [
+            {
+              "elapsed_seconds": 14.618737,
+              "input_tokens": 65607,
+              "cached_input_tokens": 0,
+              "output_tokens": 450,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "b6ccc808-7cf3-4a40-8e18-6a9f6bcba1a8",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be",
+      "阶段": "含完整结局分支的复验",
+      "路线": "withdrawal",
+      "继承事件数": 191,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "公寓门外",
+      "起始理智": 56,
+      "结束理智": 56,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 194,
+          "事件": "story.ending",
+          "名称": "公寓门外"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "unknown",
+          "理由": "记录确认林默在警探准许离开后平安离场。现有事实未确认遭遇中成功脱身、威胁被击退或消除，或警方介入并结束遭遇。奖励资格留待真人守秘人复核。",
+          "依据事件": [
+            "57bfbebe-3830-472d-9b62-b3293624ed48",
+            "31a68450-5ab4-416b-b869-c97d192489e2"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "91b2c4f0-5f18-4c57-9349-dab89c66f13a",
+          "回执": [
+            {
+              "elapsed_seconds": 14.436949,
+              "input_tokens": 67457,
+              "cached_input_tokens": 0,
+              "output_tokens": 381,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "2f356c17-9a3f-44b5-a3f5-7d9198c827fd",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be",
+      "阶段": "含完整结局分支的复验",
+      "路线": "rescued",
+      "继承事件数": 119,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "公寓門外",
+      "起始理智": 54,
+      "结束理智": 60,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 122,
+          "事件": "dice.result",
+          "骰式": "1d6",
+          "点数": 6
+        },
+        {
+          "序号": 123,
+          "事件": "character.updated",
+          "角色": "character-reporter",
+          "理智": 60
+        },
+        {
+          "序号": 125,
+          "事件": "story.ending",
+          "名称": "公寓門外"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "eligible",
+          "理由": "林默目睹軀體破窗逃入側巷，符合破窗逃脫的結局分支。他生還並將逃走方向告知密里根。獎勵已結算，角色卡確認目前 SAN 為 60。",
+          "依据事件": [
+            "50540d52-556f-43d0-8c5f-601e7b59bc32",
+            "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "cca90bbd-55ef-4501-a64b-e4a97849c708",
+          "回执": [
+            {
+              "elapsed_seconds": 14.313597,
+              "input_tokens": 65327,
+              "cached_input_tokens": 12416,
+              "output_tokens": 452,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        },
+        {
+          "请求编号": "e0f25ebb-db4d-4914-b6f7-0b896e407a6c",
+          "回执": [
+            {
+              "elapsed_seconds": 14.991831,
+              "input_tokens": 65650,
+              "cached_input_tokens": 12416,
+              "output_tokens": 449,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "运行": "046bd85b-5367-457d-a8b1-f999fa1a95e8",
+      "实现指纹": "2094424a699783ff857ea0181ca45c4b02665b8c856076bf6bd0ae105032e1be",
+      "阶段": "含完整结局分支的复验",
+      "路线": "withdrawal",
+      "继承事件数": 191,
+      "请求模型": "gpt-6.2-sol",
+      "结局已发布": true,
+      "结局": "走出寄宿公寓",
+      "起始理智": 56,
+      "结束理智": 56,
+      "此项测试符合预期": true,
+      "真实房间事件": [
+        {
+          "序号": 194,
+          "事件": "story.ending",
+          "名称": "走出寄宿公寓"
+        }
+      ],
+      "模型结算判断": [
+        {
+          "结论": "unknown",
+          "理由": "已确认林默平安离开，警方接手调查。缺少遭遇获得解决的记录，包括击毙、逼退对手或警方介入后结束交锋。奖励资格留待人工核查。",
+          "依据事件": [
+            "57bfbebe-3830-472d-9b62-b3293624ed48",
+            "31a68450-5ab4-416b-b869-c97d192489e2"
+          ]
+        }
+      ],
+      "实际调用": [
+        {
+          "请求编号": "adc0bd53-9381-4c5e-a577-b6a7210e2f90",
+          "回执": [
+            {
+              "elapsed_seconds": 13.274214,
+              "input_tokens": 67457,
+              "cached_input_tokens": 0,
+              "output_tokens": 374,
+              "status": "ok",
+              "requested_model": "gpt-6.2-sol",
+              "actual_model": null,
+              "service_tier": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

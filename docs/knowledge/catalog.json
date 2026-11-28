@@ -3,6 +3,16 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "keeper-table-adoption-20261128",
+      "path": "../../qa/keeper-table-adoption-20261128/README.md",
+      "kind": "keeper-evidence-and-ai-party",
+      "status": "local-tested",
+      "scope": "真人工作台与模型隔离、按场景主持、奖励正反例、公开视野内两名 AI 同伴的短现场",
+      "serviceTier": null,
+      "agentTokens": null,
+      "agentCost": null
+    },
+    {
       "id": "keeper-scene-comparison-and-records-20261128",
       "path": "../../qa/keeper-scene-study/README.md",
       "kind": "keeper-scene-comparison",

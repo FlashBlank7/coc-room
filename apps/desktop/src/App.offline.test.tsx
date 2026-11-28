@@ -173,9 +173,10 @@ describe("App startup hydration", () => {
   });
 
   it("shows a readable failure and retries repository hydration", async () => {
+    const repository = createRepository([]);
     mocks.getRepository
       .mockRejectedValueOnce(new Error("indexeddb temporarily unavailable"))
-      .mockResolvedValueOnce(createRepository([]));
+      .mockResolvedValue(repository);
 
     render(<App />);
 
@@ -183,11 +184,19 @@ describe("App startup hydration", () => {
     expect(alert.textContent).toContain("暂时打不开本机调查资料");
     expect(screen.queryByRole("button", { name: /创建房间/ })).toBeNull();
     expect(screen.getByRole("button", { name: "重新加载应用" })).toBeTruthy();
+    expect(mocks.getRepository).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
 
     expect(await screen.findByRole("heading", { name: "今晚，开始一次调查。" })).toBeTruthy();
-    expect(mocks.getRepository).toHaveBeenCalledTimes(2);
+    // The mounted archive panel also obtains the singleton repository to read
+    // its own index. Assert hydration reads rather than unrelated acquisitions.
+    expect(repository.listRooms).toHaveBeenCalledOnce();
+    expect(repository.listModules).toHaveBeenCalledOnce();
+    for (const key of ["relayUrl", "moduleParserProvider", "codexModel", "deepseekModel"]) {
+      expect(vi.mocked(repository.getSetting).mock.calls.filter(([requested]) => requested === key)).toHaveLength(1);
+    }
+    await waitFor(() => expect(repository.getSetting).toHaveBeenCalledWith("coc-room:record-archives:v1"));
   });
 });
 

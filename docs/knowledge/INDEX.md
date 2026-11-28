@@ -2,6 +2,8 @@
 
 ## 先读
 
+- [真人地点工作台、AI KP 裁定和 AI 调查员队友](../../qa/keeper-table-adoption-20261128/README.md) 记录工作台隔离、相同现场的检索与裁定复验、实际奖励骰及一人带两位 AI 队友的试团。包括网页入口接入及实验中观察到的失败。
+
 - [按地点主持《死去的房客》的两种实验](../../qa/keeper-scene-study/README.md) 包含两个独立房间、三个相同历史截点的真实模型回应，以及可回看的席位记录。[记录页的导出和大厅归档](../../qa/record-archives-20261128/README.md) 有实际浏览器操作证据。
 
 - [用《死去的房客》检验 AI KP](../../qa/keeper-real-module-20261128/README.md) 记录了提交 `5234d55` 的整局表现。后续[主持手册](../../services/module-parser/src/coc_module_parser/skills/coc-room-keeper/SKILL.md)的两次[问话回放](../../qa/keeper-skill-wording-review-20261128/README.md)独立记录。两份实验均含模组剧透。

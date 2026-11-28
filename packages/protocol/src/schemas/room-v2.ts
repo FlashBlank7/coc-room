@@ -1082,7 +1082,16 @@ export type RoomEventProposalV2 = RoomEventV2 extends infer Event
     : never
   : never;
 
-export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role" | "gameRole">>;
+export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role" | "gameRole"> & { controller?: "human" | "ai" }>;
+
+/** A durable marker, including legacy A notes. Malformed markers remain private. */
+export const HUMAN_KEEPER_WORKBENCH_KEY_V2 = "coc-room.scene-judgment";
+export function isHumanKeeperWorkbenchArtifactV2(artifact: Pick<RoomArtifactV2, "extensions">): boolean {
+  return Object.prototype.hasOwnProperty.call(artifact.extensions, HUMAN_KEEPER_WORKBENCH_KEY_V2);
+}
+export function isHumanKeeperV2(member: AudienceMemberV2): boolean {
+  return isKeeperV2(member) && member.controller !== "ai" && !member.seatId.startsWith("ai:");
+}
 
 /** Explicit demotion takes precedence over legacy host defaults. */
 export function isKeeperV2(member: Pick<SeatV2, "role" | "gameRole">): boolean {
@@ -1149,7 +1158,8 @@ export function projectRoomEventV2(
   const audience = effectiveAudience === undefined
     ? event.audience
     : expandAudienceV2(event.audience, effectiveAudience);
-  if (isAudienceMemberV2(audience, member)) {
+  const humanWorkbench = event.type === "artifact.upserted" && isHumanKeeperWorkbenchArtifactV2(event.payload.artifact);
+  if (isAudienceMemberV2(audience, member) && (!humanWorkbench || isHumanKeeperV2(member))) {
     return fullRoomEventViewV2Schema.parse({ view: "full", event });
   }
   return redactedRoomEventViewV2Schema.parse({

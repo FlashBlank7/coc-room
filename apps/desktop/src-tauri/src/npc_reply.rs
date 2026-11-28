@@ -808,8 +808,21 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
     validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
     let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
     let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
-    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
+    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
         return Err("主持上下文结构无效".to_string());
+    }
+    if let Some(value) = object.get("retrieval") {
+        let retrieval = value.as_object().ok_or_else(|| "主持场景检索资料无效".to_string())?;
+        let lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
+        if retrieval.len() != 4 + lists.len()
+            || retrieval.get("version").and_then(Value::as_u64) != Some(1)
+            || retrieval.get("mode").and_then(Value::as_str) != Some("scene-retrieval")
+            || retrieval.get("visibility").and_then(Value::as_str) != Some("keeper-only")
+            || retrieval.get("omittedRecentEvents").and_then(Value::as_u64).is_none()
+            || lists.iter().any(|key| !retrieval.get(*key).is_some_and(Value::is_array))
+        {
+            return Err("主持场景检索资料无效".to_string());
+        }
     }
     if let Some(role) = object.get("tableRole") {
         let role = role.as_object().ok_or_else(|| "AI 席位无效".to_string())?;
@@ -1321,6 +1334,18 @@ mod tests {
         let mut multiplayer: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
         multiplayer.context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"},"tableRole":{"seatId":"ai:keeper","displayName":"AI KP","mode":"multiplayer"}}).to_string();
         assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        let mut scene: Value = serde_json::from_str(&multiplayer.context).unwrap();
+        scene["retrieval"] = serde_json::json!({"version":1,"mode":"scene-retrieval","visibility":"keeper-only","omittedRecentEvents":0,
+            "selectedSceneIds":[],"catalog":[],"evidence":[],"warnings":[],"record":[]});
+        multiplayer.context = scene.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        for (field, invalid) in [("visibility", serde_json::json!("room")), ("tools", serde_json::json!([])), ("evidence", Value::Null)] {
+            let mut test = scene.clone();
+            test["retrieval"][field] = invalid;
+            multiplayer.context = test.to_string();
+            assert!(validate_keeper_turn_request(&multiplayer).is_err());
+        }
+        multiplayer.context = scene.to_string();
         multiplayer.context = multiplayer.context.replace("multiplayer", "investigator");
         assert!(validate_keeper_turn_request(&multiplayer).is_err());
         for field in ["command", "source_path", "api_key", "tools", "action", "base_url"] {

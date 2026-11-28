@@ -5,10 +5,11 @@ import { buildSoloKeeperTurnRequest, planSoloKeeperActions, validateSoloKeeperOp
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 import type { SoloKeeperTrigger, SoloKeeperTurnOutput, SoloKeeperTurnRequest } from "./solo-keeper-contract";
 import { buildTableInvestigatorContext, draftTableInvestigatorAction, type TableInvestigatorRequest } from "./table-investigator-provider";
+import { rewardCardProposal, type KeeperRewardWrite } from "./keeper-settlement";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
 type DicePayload = Extract<RoomCommandV2, { type: "dice.roll" }>["payload"];
-type Action = { commandId: ReturnType<Crypto["randomUUID"]> } & ({ kind: "event"; proposal: RoomEventProposalV2 } | { kind: "roll"; payload: DicePayload });
+type Action = { commandId: ReturnType<Crypto["randomUUID"]> } & ({ kind: "event"; proposal: RoomEventProposalV2; rewardWrite?: KeeperRewardWrite } | { kind: "roll"; payload: DicePayload });
 interface Turn { tableSeatId: string; assignmentId?: string; role: "keeper" | "investigator" | "roll"; trigger: SoloKeeperTrigger; phase: "pending" | "applying" | "done" | "error"; requestId: string; baseline?: number; actions?: Action[]; error?: string; afterSequence?: number }
 interface Journal { version: 1; paused: boolean; watermark: number; turns: Turn[]; completed: boolean }
 const activeRunners = new Set<string>();
@@ -231,7 +232,7 @@ export class TableAiEngine {
         const own = new Set(turn.actions.map(item => item.commandId));
         if (events.some(event => event.sequence > turn.baseline! && !own.has(event.causedByCommandId as ReturnType<Crypto["randomUUID"]>))) throw new Error("现场变化后已停止未执行的旧 AI 行动；请取消后继续");
         if (action.kind === "roll") await this.options.host.rollAsAiSeat(turn.tableSeatId, action.payload, action.commandId);
-        else await this.options.host.submitAsAiSeat(turn.tableSeatId, action.proposal, action.commandId);
+        else await this.options.host.submitAsAiSeat(turn.tableSeatId, action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.world(), events) : action.proposal, action.commandId);
         await this.save();
       }
       turn.phase = "done"; this.state = "idle"; this.error = undefined;
@@ -262,9 +263,21 @@ export class TableAiEngine {
       const trigger = turn.afterSequence === undefined ? turn.trigger : { ...turn.trigger, kind: "continue" as const };
       const request = buildSoloKeeperTurnRequest({ module, provider: this.options.provider, model: this.options.model, sourceText: this.options.sourceText }, turn.requestId, trigger, this.world(), events);
       request.context.tableRole = { seatId: actor.seatId, displayName: actor.displayName, mode: "multiplayer" };
-      const output = await (this.options.runKeeper ?? draftSoloKeeperTurn)(request, signal);
-      validateSoloKeeperOpening(output, module, trigger);
-      return (await planSoloKeeperActions(output, module, this.world(), actor)).map(action => ({ ...action, kind: "event" as const }));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const output = await (this.options.runKeeper ?? draftSoloKeeperTurn)(request, signal);
+        try {
+          validateSoloKeeperOpening(output, module, trigger);
+          return (await planSoloKeeperActions(output, module, this.world(), actor, { sourceText: this.options.sourceText, events })).map(action => action.roll
+            ? { commandId: action.commandId, kind: "roll" as const, payload: action.roll }
+            : { ...action, kind: "event" as const });
+        } catch (cause) {
+          if (attempt || signal.aborted || this.world().lastSequence !== turn.baseline) throw cause;
+          request.requestId = crypto.randomUUID(); turn.requestId = request.requestId;
+          request.context.correction = { reason: (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000), previousOutput: output };
+          await this.save();
+        }
+      }
+      throw new Error("AI KP没有返回可执行的裁定");
     }
     const projected = host.projectForSeat(actor.seatId);
     const world = projected.world;

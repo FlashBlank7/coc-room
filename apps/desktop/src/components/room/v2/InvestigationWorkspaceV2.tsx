@@ -1,4 +1,4 @@
-import { sessionCanKeep } from "./table-authority-ui";
+import { sessionCanKeep, sessionCanUseHumanKeeperWorkbench } from "./table-authority-ui";
 import { characteristicBandSuffix } from "../../../lib/characteristic-bands";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
@@ -25,6 +25,7 @@ import { Button } from "../../ui/Button";
 import { Field, Input, Textarea } from "../../ui/Field";
 import { Panel } from "../../ui/Panel";
 import { ModuleAssociationExplorer } from "../../module/ModuleAssociationExplorer";
+import { KeeperSceneReconstructionV2 } from "./KeeperSceneReconstructionV2";
 import { GuideNote } from "../../modules/KeeperPreparationReader";
 import { ClueDiscoveryGuidance } from "../../modules/ClueDiscoveryGuidance";
 import { SceneEntityGuidance } from "../../modules/SceneEntityGuidance";
@@ -98,7 +99,7 @@ export function KeeperModuleWorkbenchV2({
   const operationRef = useRef(false);
   const [clueQuery, setClueQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const publicationDrafts = usePublicationDrafts(`room-publication:${JSON.stringify([world.roomId, modulePackage.moduleId, modulePackage.revision])}`, sessionCanKeep(session));
+  const publicationDrafts = usePublicationDrafts(`room-publication:${JSON.stringify([world.roomId, modulePackage.moduleId, modulePackage.revision])}`, sessionCanUseHumanKeeperWorkbench(session, world));
   const scenePublications = useScenePublications(modulePackage, publicationDrafts.setText);
   const entries = useMemo(() => detectSceneEntriesV2(world, board), [board, world]);
   const pendingSceneEntries = useMemo(
@@ -228,7 +229,7 @@ export function KeeperModuleWorkbenchV2({
   // Keeper-only notes. RoomView only mounts it for the host; keep the same
   // boundary here as defence in depth so a future caller cannot expose those
   // notes by accidentally reusing the workbench in a player view.
-  if (!sessionCanKeep(session)) return null;
+  if (!sessionCanUseHumanKeeperWorkbench(session, world)) return null;
 
   return (
     <Panel id="keeper-scene-workbench" className="mb-4 grid gap-3 p-4" aria-label="推进当前场景">
@@ -243,6 +244,8 @@ export function KeeperModuleWorkbenchV2({
         <summary className="cursor-pointer text-sm text-brass">查询模组关联</summary>
         <ModuleAssociationExplorer key={modulePackage.moduleId + ":" + modulePackage.revision} modulePackage={modulePackage} />
       </details>
+
+      <KeeperSceneReconstructionV2 modulePackage={modulePackage} world={world} session={session} selectedSourceId={selectedScene?.id} readOnly={readOnly} />
 
       <p className="rounded border border-zinc-800 bg-zinc-950 p-2 text-[11px] leading-4 text-zinc-500">
         先向玩家呈现当前情境，再根据行动公开地点、NPC 与线索。地图只是可选的视觉辅助；拖入地图只会建立不含剧情正文的标记。

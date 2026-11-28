@@ -17,6 +17,21 @@ CONTEXT = json.dumps({"module": {"sources": [{"text": "门开着，室内无人�
 OUTPUT = {"narration": "门开着，里面安静得听得见你的脚步。你准备怎么办？", "operations": []}
 
 
+def test_reward_intent_and_ending_review_cannot_supply_model_dice_or_card_values():
+    fact = "11111111-1111-4111-8111-111111111111"
+    reward = {"kind": "sanityReward", "ruleId": "reward:opaque", "characterId": "investigator",
+              "quote": "满足条件后获得1d6 SAN奖励。", "basisEventIds": [fact], "expression": "1d6", "reason": "本桌事实与条件核对。"}
+    parsed = parse_keeper_turn_output(json.dumps({"narration": "", "operations": [reward]}))
+    assert parsed.operations[0].expression == "1d6"
+    for changed in ({"result": 6}, {"sanity": 99}, {"expression": "6"}, {"basisEventIds": ["unrecorded"]}):
+        with pytest.raises(InvalidStructureError):
+            parse_keeper_turn_output(json.dumps({"narration": "", "operations": [{**reward, **changed}]}))
+    review = {key: value for key, value in reward.items() if key not in ("kind", "expression")}
+    review["status"] = "unknown"
+    ending = {"kind": "ending", "causeEventId": fact, "title": "离开", "text": "本次调查结束。", "rewardReview": [review]}
+    assert parse_keeper_turn_output(json.dumps({"narration": "", "operations": [ending]})).operations[0].rewardReview[0].status == "unknown"
+
+
 def test_closed_task_and_game_operation_allowlist():
     assert GenerateKeeperTurnTask(context=CONTEXT).provider == "codex"
     for field in ("command", "source_path", "tools", "base_url", "codex_executable"):

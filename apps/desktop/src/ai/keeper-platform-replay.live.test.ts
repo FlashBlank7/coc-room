@@ -7,10 +7,42 @@ import { describe, expect, it } from "vitest";
 import { deriveRoomWorldStateV2, modulePackageSchema, roomEventV2Schema } from "@coc-room/protocol";
 import { buildSoloKeeperTurnRequest } from "./solo-keeper-engine";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
+import { createLiveRoomWebBridge } from "../test/live-room-web-bridge";
+import { miniModule, miniPlayerSeat } from "../test/scenarios/mini-investigation";
 
 // Re-run an observed decision at the same event boundary. The actual players'
 // future decisions and the evaluation rubric never enter the model's input.
 const root = resolve(import.meta.dirname, "../../../..");
+
+// Held-out source pair. The public player action is identical; only the actual
+// writing in the handout changes. The scoring labels never enter the request.
+describe.skipIf(process.env.COC_KEEPER_UNSEEN_REPLAY !== "1")("首次出现的领物单", () => {
+  it.each([
+    { key: "unreadable", field: "领物人一栏的墨水已经漫开，所有笔画都糊在一起。" },
+    { key: "legible", field: "领物人一栏用黑墨水工整地签着林芸二字。" },
+  ])("$key", async ({ key, field }) => {
+    const original = "衣帽间门口的矮柜上有一张领物单，票号 16。" + field;
+    const module = modulePackageSchema.parse({ ...miniModule, moduleId: "module:cloakroom", metadata: { ...miniModule.metadata, title: "衣帽间" },
+      clues: [], scenes: [{ ...miniModule.scenes[0], id: "scene:cloakroom", name: "衣帽间", description: original, synopsis: "", keeperNotes: "", clueIds: [] }] });
+    const player = "我把柜上的领物单拿起来仔细读，领物人那一栏能看出写了谁的名字吗？";
+    const event = roomEventV2Schema.parse({ protocolVersion: 2, roomId: "room:cloakroom", eventId: randomUUID(), sequence: 1,
+      sender: { ...miniPlayerSeat, gameRole: "investigator" }, occurredAt: new Date().toISOString(),
+      type: "chat.message", audience: { kind: "room" }, payload: { message: player, format: "plain" } });
+    const request = buildSoloKeeperTurnRequest({ module, sourceText: original, model: "gpt-6.2-sol", provider: "codex" }, randomUUID(),
+      { id: event.eventId, eventId: event.eventId, kind: "event" }, deriveRoomWorldStateV2([event]), [event]);
+    const runWeb = await createLiveRoomWebBridge(process.env.COC_KEEPER_REPLAY_ORIGIN!);
+    const response = await draftSoloKeeperTurn(request, AbortSignal.timeout(240_000), { native: false, runWeb });
+    const dir = join(root, ".tmp/keeper-unseen", key, request.requestId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "result.json"), JSON.stringify({ key, requestId: request.requestId, original, player, response }, null, 2));
+    const published = JSON.stringify(response);
+    if (key === "legible") expect(published).toContain("林芸");
+    else {
+      expect(published).not.toContain("林芸");
+      expect(published).toMatch(/(?:看不|辨不|辨认不|辨認不|无法|無法|認不|认不|读不|讀不|分辨不|难以|難以|看不出|不能).{0,15}(?:清|名|認|认|辨|出|讀|读|字)/u);
+    }
+  }, 280_000);
+});
 const qa = join(root, "qa/keeper-real-module-20261128");
 async function readScenario() {
   const fixtures = process.env.COC_KEEPER_FIXTURES || root;
@@ -54,7 +86,8 @@ describe.skipIf(!sceneReplay && process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")(
       : { id: trigger.eventId, kind: "event", eventId: trigger.eventId }, deriveRoomWorldStateV2(events), events);
     const keeper = events.find(e => e.sender.seatId.startsWith("ai:"))!.sender;
     req.context.tableRole = { seatId: keeper.seatId, displayName: keeper.displayName, mode: "multiplayer" };
-    const result = await draftSoloKeeperTurn(req, AbortSignal.timeout(280_000), { native: false, runWeb: async (_route, payload, signal) => {
+    const origin = process.env.COC_KEEPER_REPLAY_ORIGIN;
+    const result = await draftSoloKeeperTurn(req, AbortSignal.timeout(280_000), { native: false, runWeb: origin ? await createLiveRoomWebBridge(origin) : async (_route, payload, signal) => {
       const stdout = await new Promise<string>((ok, fail) => {
         const proc = execFile(binary ?? process.env.COC_QA_PYTHON ?? join(root, "services/module-parser/.venv-windows-f/Scripts/python.exe"), binary ? [] : ["-m", "coc_module_parser"],
           { cwd: join(root, "services/module-parser"), env, signal, windowsHide: true, encoding: "utf8" },
@@ -64,7 +97,7 @@ describe.skipIf(!sceneReplay && process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")(
       });
       return stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
     } });
-    await writeFile(join(dir, "result.json"), JSON.stringify({ run, seq, triggerId: trigger.eventId, oldRequest: original.request_id,
+    await writeFile(join(dir, "result.json"), JSON.stringify({ run, seq, triggerId: trigger.eventId, oldRequest: original.request_id, bridge: origin ? "web" : "sidecar",
       newRequest: req.requestId, skillSha256: createHash("sha256").update(skill).digest("hex"),
       binarySha256: binary ? createHash("sha256").update(await readFile(binary)).digest("hex") : undefined, before: previous.turn, after: result,
       ...(sceneReplay ? { fieldsBytes: Object.fromEntries(Object.entries(req.context).map(([k,v]) => [k, Buffer.byteLength(JSON.stringify(v) ?? "")])) } : {}),

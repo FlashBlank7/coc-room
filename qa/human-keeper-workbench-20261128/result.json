@@ -1,0 +1,20 @@
+{
+  "at": "2026-11-28T09:26:25.820Z",
+  "origin": "http://127.0.0.1:19851",
+  "browser": "Edge headless",
+  "viewport": {
+    "width": 1440,
+    "height": 1100
+  },
+  "checks": [
+    "Recent KP chat appears as exact quote with actual event ID without moving a token or retyping the change",
+    "Location tool navigation contains the selected room, and no unrelated foyer option or text",
+    "KP saves a persistent private condition with location and the original chat event ID",
+    "Independent full reference contains the other location while the dedicated tool remains restricted",
+    "Reload and resume preserve the private condition in the room record",
+    "Transport owner switches to investigator and loses the private workbench entry and content",
+    "Returning to human Keeper restores the persisted private judgment"
+  ],
+  "modelCalls": 0,
+  "errors": []
+}

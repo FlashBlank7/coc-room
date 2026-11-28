@@ -345,7 +345,9 @@ describe("RoomViewV2 board creation", () => {
 
     await waitFor(() => expect(drawer.scrollTop).toBe(280));
     expect(screen.getByRole("dialog", { name: "导演台" })).toBeTruthy();
-    expect(within(workbench).getByText("这是 KP 才能看的场景摘要")).toBeTruthy();
+    // The existing summary and the human-only original-reference card may both
+    // show this text; the private workbench must still make it reachable.
+    expect(within(workbench).getAllByText("这是 KP 才能看的场景摘要").length).toBeGreaterThan(0);
   });
 
   it.each([undefined, "雨水顺着剧院后门流下。"])("previews only public opening copy and never falls back to keeper summaries (%s)", async (publicCopy) => {

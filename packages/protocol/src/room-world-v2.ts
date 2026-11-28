@@ -814,7 +814,8 @@ export function projectRoomEventFromWorldV2(
   member: AudienceMemberV2,
 ): RoomEventViewV2 {
   const effectiveAudience = state.eventAudiences.get(event.eventId);
-  return projectRoomEventV2(event, member, effectiveAudience);
+  const ai = [...state.tableSeats.values()].some(seat => seat.occupantKind === "ai" && seat.occupantSeatId === member.seatId);
+  return projectRoomEventV2(event, ai ? { ...member, controller: "ai" } : member, effectiveAudience);
 }
 
 /** Reopens a local archive with the member's last selected gameplay role. */
@@ -824,7 +825,7 @@ export function projectRoomViewsForSeatV2(
   const raw = deriveRoomWorldStateFromViewsV2(views);
   const ai = [...raw.tableSeats.values()].find(seat => seat.occupantKind === "ai" && seat.occupantSeatId === member.seatId);
   const effective = raw.sharedTable
-    ? { ...member, gameRole: raw.members.get(member.seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" as const }
+    ? { ...member, gameRole: raw.members.get(member.seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" as const, ...(ai ? { controller: "ai" as const } : {}) }
     : member;
   return views.map(view => view.view === "full" ? projectRoomEventV2(view.event, effective, raw.eventAudiences.get(view.event.eventId)) : view);
 }

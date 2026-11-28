@@ -1,5 +1,7 @@
 import {
   isKeeperV2,
+  parseDiceExpression,
+  isHumanKeeperWorkbenchArtifactV2,
   reduceRoomWorldStateV2,
   type Coc7Character,
   type ModulePackageV1,
@@ -19,9 +21,10 @@ import {
 } from "./solo-keeper-contract";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 import { buildKeeperSceneContext } from "./keeper-scene-context";
+import { keeperRewardRules, keeperRewardReceipts, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
-interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2 }
+interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2; roll?: KeeperDicePayload; rewardWrite?: KeeperRewardWrite }
 interface TurnRecord {
   trigger: SoloKeeperTrigger;
   requestId: string;
@@ -216,7 +219,7 @@ export class SoloKeeperEngine {
             if (abort.signal.aborted || this.disposed || this.journal!.paused) return;
             if (this.options.host.world.lastSequence !== turn.baseline) throw new Error("调查状态已经变化；请继续以当前现场重新裁定");
             validateSoloKeeperOpening(output, this.options.module, turn.trigger);
-            turn.actions = await planSoloKeeperActions(output, this.options.module, this.currentWorld(), this.options.host.localSeat);
+            turn.actions = await planSoloKeeperActions(output, this.options.module, this.currentWorld(), this.options.host.localSeat, { sourceText: this.options.sourceText, events });
             break;
           } catch (cause) {
             if (abort.signal.aborted || this.disposed || this.journal!.paused) return;
@@ -242,8 +245,12 @@ export class SoloKeeperEngine {
         if (events.some(event => event.sequence > turn.baseline! && !plannedIds.has(event.causedByCommandId ?? ""))) {
           throw new Error("现场已出现新行动，未执行的旧裁定已停止；请取消后继续");
         }
-        validateProposal(this.currentWorld(), action.proposal, this.options.host.localSeat, action.commandId);
-        await this.options.host.submitConfirmed(action.proposal, action.commandId);
+        if (action.roll) await this.options.host.rollDiceConfirmed(action.roll, { kind: "room" }, action.commandId);
+        else {
+          const proposal = action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.currentWorld(), events) : action.proposal;
+          validateProposal(this.currentWorld(), proposal, this.options.host.localSeat, action.commandId);
+          await this.options.host.submitConfirmed(proposal, action.commandId);
+        }
         // A crash between commit and journal write is recovered by causedByCommandId above.
         await this.serialize(() => this.save());
       }
@@ -288,6 +295,7 @@ export function buildSoloKeeperTurnRequest(
       sourceCoverage: selected.retrieval.evidence.length ? "original-excerpt" : "structured-only",
       retrieval: selected.retrieval,
       world: {
+        settlement: { rules: keeperRewardRules(options.module, options.sourceText), receipts: [...world.latestCharacters.values()].flatMap(keeperRewardReceipts).filter(receipt => receipt.roomId === world.roomId) },
         lastSequence: world.lastSequence,
         ...(world.activeModule ? { activeModule: world.activeModule } : {}),
         ...(world.activeSceneEntityId ? { activeSceneEntityId: world.activeSceneEntityId } : {}),
@@ -296,7 +304,7 @@ export function buildSoloKeeperTurnRequest(
           description: entity.description, audience: entity.audience, artifactIds: entity.artifactIds,
           data: { sourceRef: entity.data.sourceRef, soloModuleSceneId: entity.data.soloModuleSceneId, soloModuleNpcId: entity.data.soloModuleNpcId },
         })),
-        artifacts: [...world.artifacts.values()].map(artifact => ({
+        artifacts: [...world.artifacts.values()].filter(artifact => !isHumanKeeperWorkbenchArtifactV2(artifact)).map(artifact => ({
           artifactId: artifact.artifactId, revision: artifact.revision, kind: artifact.kind, title: artifact.title,
           description: artifact.description, body: artifact.body, audience: artifact.audience,
           archived: artifact.archived, locked: artifact.locked,
@@ -370,6 +378,7 @@ export async function planSoloKeeperActions(
   module: ModulePackageV1,
   initialWorld: RoomWorldStateV2,
   sender: HostSeat,
+  evidence: { sourceText?: string; events?: readonly RoomEventV2[] } = {},
 ): Promise<PlannedAction[]> {
   const output = soloKeeperTurnOutputSchema.parse(candidate);
   if (!isKeeperV2(sender)) throw new Error("只有 KP 能主持游戏");
@@ -382,6 +391,8 @@ export async function planSoloKeeperActions(
     actions.push({ commandId, proposal });
   };
   const room = { kind: "room" } as const;
+  const rewardRules = keeperRewardRules(module, evidence.sourceText);
+  const rewardPairs = new Set<string>();
   const spoken = new Set<string>();
   const say = (message: string, persona?: { name: string; entityId: string }) => {
     const key = `${persona?.entityId ?? "keeper"}:${message}`;
@@ -481,9 +492,56 @@ export async function planSoloKeeperActions(
         if ([...world.tableStory.facts.values()].includes(op.text)) throw new Error("该剧情事实已经记录");
         add({ type: "table.action", audience: room, payload: { action: { kind: "story.incident", text: op.text } } });
         break;
-      case "ending":
+      case "sanityReward": {
+        if (output.operations.some(item => item.kind === "ending")) throw new Error("先真实掷奖励骰并写卡，下一回合读回后再发布结局");
+        const rule = rewardRules.find(rule => rule.id === op.ruleId);
+        validateRewardEvidence(rule, op.quote, op.basisEventIds, initialWorld);
+        validateRewardOutcome(rule, op.outcomeEvidence, initialWorld);
+        parseDiceExpression(op.expression);
+        const character = world.latestCharacters.get(op.characterId);
+        if (!character) throw new Error("奖励角色不在当前房间");
+        if (!/(?:SAN|理智|心智)/iu.test(rule.clause) || !rule.clause.replace(/\s+/gu, "").toLowerCase().includes(op.expression.toLowerCase())
+          || !op.quote.replace(/\s+/gu, "").toLowerCase().includes(op.expression.toLowerCase())) throw new Error("SAN奖励骰式必须在这项候选条款及所引用的原句中出现，其他奖励请交真人KP裁定");
+        const pair = `${op.ruleId}:${character.id}`;
+        if (rewardPairs.has(pair) || keeperRewardReceipts(character).some(receipt => receipt.roomId === world.roomId && receipt.ruleId === rule.id)) throw new Error("该角色的这项奖励已结算，不能重复");
+        rewardPairs.add(pair);
+        const auditAudience = { kind: "host" } as const;
+        add({ type: "artifact.upserted", audience: auditAudience, payload: { artifact: { schemaVersion: 2, artifactId: crypto.randomUUID(), revision: 1,
+          kind: "note", title: "SAN奖励资格核对（KP）", description: "奖励前提与本桌达成证据，供真人KP复查。", body: JSON.stringify(op, null, 2),
+          attachments: [], audience: auditAudience, locked: true, archived: false, extensions: {} } } });
+        const reason = rewardRollReason(rule, character.id);
+        const existingRoll = evidence.events?.find(event => event.type === "dice.result" && event.payload.reason === reason);
+        const rollCommandId = existingRoll?.causedByCommandId ?? crypto.randomUUID();
+        if (existingRoll && !existingRoll.causedByCommandId) throw new Error("奖励骰缺少可恢复的命令标识，请真人KP核对");
+        // Placeholder proposals retain the journal's existing shape. These are
+        // never published: the roll uses a real command and the card is built
+        // from the actual resulting event immediately before its commit.
+        if (!existingRoll) actions.push({ commandId: rollCommandId as ReturnType<Crypto["randomUUID"]>,
+          proposal: { type: "chat.message", audience: room, payload: { message: "结算SAN奖励", format: "plain" } }, roll: { expression: op.expression, reason, bonusDice: 0, penaltyDice: 0 } });
+        actions.push({ commandId: crypto.randomUUID(), proposal: { type: "character.updated", audience: room, payload: { character } },
+          rewardWrite: { ruleId: rule.id, characterId: character.id, rollCommandId, expression: op.expression } });
+        break;
+      }
+      case "ending": {
+        for (const rule of rewardRules) for (const character of initialWorld.latestCharacters.values()) {
+          const reviews = op.rewardReview?.filter(review => review.ruleId === rule.id && review.characterId === character.id) ?? [];
+          if (reviews.length !== 1) throw new Error("正式结局前必须逐一核对 settlement.rules 对每位调查员的奖励资格，通过 ending.rewardReview 引用原句和本桌事实；不确定可明确留待真人KP裁定");
+          const review = reviews[0]!;
+          validateRewardEvidence(rule, review.quote, review.basisEventIds, initialWorld);
+          if (review.status !== "eligible" && rule.requiresOutcomeEvidence) validateRewardConditionQuote(rule, review.outcomeConditionQuote);
+          if (review.status === "eligible" && !keeperRewardReceipts(character).some(receipt => receipt.roomId === initialWorld.roomId && receipt.ruleId === rule.id)) throw new Error("适用的SAN奖励尚未掷骰写卡；先用 sanityReward，下一回合读回真实角色卡再结束");
+          if (review.status === "unknown") say(`${character.name}：有一项奖励资格尚未确认，保留给真人KP核对，本次未发放。`);
+        }
+        if (rewardRules.length) {
+          const audience = { kind: "host" } as const;
+          add({ type: "artifact.upserted", audience, payload: { artifact: { schemaVersion: 2, artifactId: crypto.randomUUID(), revision: 1,
+            kind: "note", title: "结局奖励核对（KP）", description: "原文条件、本桌依据与未决资格供真人KP回查。",
+            body: JSON.stringify({ moduleId: module.moduleId, revision: module.revision, causeEventId: op.causeEventId, decisions: op.rewardReview }, null, 2),
+            attachments: [], audience, locked: true, archived: false, extensions: {} } } });
+        }
         add({ type: "table.action", audience: room, payload: { action: { kind: "story.ending", causeEventId: op.causeEventId, title: op.title, text: op.text } } });
         break;
+      }
     }
   }
   return actions;

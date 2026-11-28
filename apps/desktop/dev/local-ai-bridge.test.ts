@@ -37,6 +37,19 @@ it("allows only bounded JSON keeper context and fixed providers, never commands 
   expect(sanitizeSidecarMessage({ type: "error", error: { code: "INVALID_STRUCTURE", message: "secret" } }, "generate_keeper_turn")).toMatchObject({ message: "AI 主持回合失败，当前游戏进度已保留" });
 });
 
+it("accepts the private scene retrieval envelope on the real Keeper route", () => {
+  const retrieval = { version: 1, mode: "scene-retrieval", visibility: "keeper-only", selectedSceneIds: ["hall"],
+    catalog: [], evidence: [], warnings: [], record: [], omittedRecentEvents: 0 };
+  const submit = (selection: object) => validateKeeperTurnRequest({
+    id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "",
+    context: JSON.stringify({ module: {}, world: {}, trigger: { kind: "start" }, recentPublicEvents: [], retrieval: selection }),
+  });
+  expect(submit(retrieval).context).toContain("scene-retrieval");
+  for (const change of [{ visibility: "room" }, { evidence: null }, { version: 2 }, { omittedRecentEvents: -1 }, { tools: [] }]) {
+    expect(() => submit({ ...retrieval, ...change })).toThrow();
+  }
+});
+
 it("treats keeper preparation as a fixed AI operation and redacts its provider error", () => {
   expect(sanitizeSidecarMessage({ protocol_version: "1.0", request_id: "keeper", type: "error", message: "private source text", error: { code: "INVALID_STRUCTURE", message: "private source text" } }, "generate_keeper_guide"))
     .toMatchObject({ message: "主持引导生成失败，已整理资料仍保留", error: { code: "INVALID_STRUCTURE" } });

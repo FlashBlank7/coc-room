@@ -711,9 +711,19 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
   let decoded: unknown;
   try { decoded = JSON.parse(context); } catch { throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持上下文无效"); }
   const data = requireRecord(decoded);
-  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole"]);
+  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval"]);
   requireRecord(data.module); requireRecord(data.world); requireRecord(data.trigger);
   if (!Array.isArray(data.recentPublicEvents)) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持事件无效");
+  if (data.retrieval !== undefined) {
+    const retrieval = requireRecord(data.retrieval);
+    const lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
+    assertExactKeys(retrieval, ["version", "mode", "visibility", "omittedRecentEvents", ...lists]);
+    if (retrieval.version !== 1 || retrieval.mode !== "scene-retrieval" || retrieval.visibility !== "keeper-only"
+      || lists.some(key => !Array.isArray(retrieval[key])) || typeof retrieval.omittedRecentEvents !== "number"
+      || !Number.isSafeInteger(retrieval.omittedRecentEvents) || retrieval.omittedRecentEvents < 0) {
+      throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持场景检索资料无效");
+    }
+  }
   if (data.tableRole !== undefined) {
     const role = requireRecord(data.tableRole);
     assertExactKeys(role, ["seatId", "displayName", "mode"]);
