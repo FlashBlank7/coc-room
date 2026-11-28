@@ -3,6 +3,16 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "keeper-scene-retrieval-20261128",
+      "path": "../../qa/keeper-scene-retrieval-20261128/README.md",
+      "kind": "keeper-scene-evidence-and-rolling-context",
+      "status": "local-targeted-tests-and-historical-byte-reconstruction",
+      "scope": "B product boundary automatically selects scene evidence while pinning global exit/revival/endings/reward originals; preserves recorded long-term facts and real dice. Historical byte reduction only, not live quality or latency acceptance.",
+      "serviceTier": null,
+      "agentTokens": null,
+      "agentCost": null
+    },
+    {
       "id": "keeper-real-module-20261128",
       "path": "../../qa/keeper-real-module-20261128/README.md",
       "kind": "keeper-live-campaign",

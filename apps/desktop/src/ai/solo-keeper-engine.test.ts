@@ -94,12 +94,13 @@ describe("solo keeper operations", () => {
     const plans = await planSoloKeeperActions({ narration: "", operations: [{ kind: "checkOutcome", requestId: "check-real", text: "看到了细小刻字。" }, reveal] }, miniModule, rolled, miniHostSeat);
     expect(plans.map(plan => plan.proposal.type)).toEqual(["check.outcome.described", "artifact.upserted"]);
   });
-  it("passes intact private module and real current state while excluding private chat from recent public activity", () => {
+  it("passes supported private scene material and real current state while excluding private chat from recent public activity", () => {
     const privateEvent = { ...event(2, "别处的私聊"), audience: { kind: "host" as const } };
     const publicEvent = event(3, "我去原稿里没有提到的花园看看。");
     const world = { ...worldWithCharacter(), lastSequence: 3 };
     const request = buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "turn", { id: publicEvent.eventId, kind: "event", eventId: publicEvent.eventId }, world, [privateEvent, publicEvent]);
-    expect(request.context.module).toEqual(miniModule);
+    expect(request.context.module.moduleId).toEqual(miniModule.moduleId);
+    expect(request.context.module.scenes[0]?.description).toBe(miniModule.scenes[0]?.description);
     expect(request.context.world.investigators).toMatchObject([{ id: miniInvestigator.id, name: miniInvestigator.name, characteristics: miniInvestigator.characteristics, derived: miniInvestigator.derived }]);
     expect(request.context.recentPublicEvents).toEqual([publicEvent]);
     expect(JSON.stringify(request.context)).toContain(miniInvestigation.secrets.sceneSynopsis);
@@ -147,8 +148,9 @@ describe("solo keeper operations", () => {
     expect(without.context.originalSourceText).toBeUndefined();
     expect(JSON.stringify(without)).not.toContain("INLINE_SECRET"); expect(JSON.stringify(without)).not.toContain("F:/private");
     const withText = buildSoloKeeperTurnRequest({ ...base, sourceText: "已保存的同版本原文。" }, "turn", { kind: "start", id: "start" }, worldWithCharacter(), []);
-    expect(withText.context.originalSourceText).toBe("已保存的同版本原文。");
-    expect(withText.context.sourceCoverage).toBe("full-original");
+    expect(withText.context.originalSourceText).toBeUndefined();
+    expect(withText.context.retrieval?.evidence).toContainEqual(expect.objectContaining({ text: "已保存的同版本原文。", sourceId: null, start: 0 }));
+    expect(withText.context.sourceCoverage).toBe("original-excerpt");
   });
   it("keeps conflicting previous-campaign hooks out of the selected scenario context and rejects a mismatched active module before provider work", () => {
     const character = { ...miniInvestigator, notes: "previous room: TIDE_HALL_SECRET", background: { ...miniInvestigator.background, personalDescription: "负责修理港口的潮汐仪和雾钟。今早来过潮汐馆。" }, extensions: { oldAdventure: "TIDE_HALL_EXTENSION" } };

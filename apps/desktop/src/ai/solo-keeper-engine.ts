@@ -18,6 +18,7 @@ import {
   type SoloKeeperTurnRequest,
 } from "./solo-keeper-contract";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
+import { buildKeeperSceneContext } from "./keeper-scene-context";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
 interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2 }
@@ -277,31 +278,15 @@ export function buildSoloKeeperTurnRequest(
   events: readonly RoomEventV2[],
 ): SoloKeeperTurnRequest {
   assertSoloKeeperModuleIdentity(options.module, world);
-  // Only public events enter the transcript. Private module/world stays in this dedicated KP boundary.
-  const publicEvents = events.filter(event => event.audience.kind === "room" && (
-    ["chat.message", "dice.result", "check.requested", "check.authorized", "check.closed", "check.outcome.described", "scene.focused"].includes(event.type)
-    || event.type === "table.action" && !event.payload.action.kind.startsWith("activity.canvas.")
-  )).map(event => ({ ...event, sender: { ...event.sender, extensions: {} } }));
-  let budget = 100_000;
-  const recent: RoomEventV2[] = [];
-  for (const event of publicEvents.slice(-120).reverse()) {
-    const size = JSON.stringify(event).length;
-    if (size > budget) { if (recent.length) break; continue; }
-    recent.push(event); budget -= size;
-  }
-  // Preserve the actual trigger even when it fell outside the recent suffix.
-  const source = trigger.eventId && publicEvents.find(event => event.eventId === trigger.eventId);
-  if (source && !recent.some(event => event.eventId === source.eventId)) recent.push(source);
-  const original = options.sourceText?.trim();
-  const originalSourceText = original?.slice(0, 120_000);
+  const selected = buildKeeperSceneContext(options.module, options.sourceText, world, events, trigger);
   return {
     requestId, provider: options.provider, model: options.model,
     context: {
       // Extension namespaces can contain attachment storage records, inline images,
       // and local import metadata. None of those are scenario evidence.
-      module: { ...options.module, extensions: {} },
-      sourceCoverage: !original ? "structured-only" : original.length > 120_000 ? "original-excerpt" : "full-original",
-      ...(originalSourceText ? { originalSourceText } : {}),
+      module: selected.module,
+      sourceCoverage: selected.retrieval.evidence.length ? "original-excerpt" : "structured-only",
+      retrieval: selected.retrieval,
       world: {
         lastSequence: world.lastSequence,
         ...(world.activeModule ? { activeModule: world.activeModule } : {}),
@@ -332,7 +317,7 @@ export function buildSoloKeeperTurnRequest(
         endings: [...world.tableStory.endings].map(([causeEventId, title]) => ({ causeEventId, title })),
         tableActivities: { ...world.tableActivities, strokes: {} },
       },
-      trigger, recentPublicEvents: recent.sort((a, b) => a.sequence - b.sequence),
+      trigger, recentPublicEvents: selected.recentPublicEvents,
     },
   };
 }

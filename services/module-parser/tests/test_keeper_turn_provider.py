@@ -40,6 +40,20 @@ def test_multiplayer_keeper_identity_is_a_closed_context_field():
             GenerateKeeperTurnTask(context=json.dumps(context))
 
 
+def test_scene_retrieval_context_is_keeper_only_and_closed():
+    context = json.loads(CONTEXT)
+    retrieval = {"version": 1, "mode": "scene-retrieval", "visibility": "keeper-only",
+                 "selectedSceneIds": [], "catalog": [], "evidence": [], "warnings": [],
+                 "record": [], "omittedRecentEvents": 0}
+    context["retrieval"] = retrieval
+    assert GenerateKeeperTurnTask(context=json.dumps(context)).context
+    for change in ({"command": "shell"}, {"visibility": "room"}, {"mode": "full-module"},
+                   {"evidence": "not a list"}, {"version": 2}):
+        context["retrieval"] = {**retrieval, **change}
+        with pytest.raises(ValidationError):
+            GenerateKeeperTurnTask(context=json.dumps(context))
+
+
 def test_browser_schema_limits_match_python_and_prompt():
     root = Path(__file__).resolve().parents[3]
     frontend = (root / "apps/desktop/src/ai/solo-keeper-contract.ts").read_text(encoding="utf-8")
