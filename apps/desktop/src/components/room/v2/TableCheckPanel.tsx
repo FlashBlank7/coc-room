@@ -94,7 +94,7 @@ export function TableCheckPanel(props: CheckProps & { showQueue?: boolean }) {
   const legacy = [...world.checkRequests.values()].filter((request) => !world.checkClosures.has(request.requestId) && !world.checkAuthorizations.get(request.requestId)?.resolvedByEventId);
   return <section aria-label="检定队列" className="grid gap-2">{legacy.map((request) => <TableCheckRequestCard key={request.requestId} {...props} requestId={request.requestId} />)}{active.map((check) => <TableCheckCard key={check.id} {...props} checkId={check.id} />)}</section>;
 }
-export function TableCheckRequestCard({ session, world, requestId, disabled, onError, onReturnToChat }: CheckProps & { requestId: string }) {
+export function TableCheckRequestCard({ session, world, requestId, disabled, onError, onReturnToChat, compactApproval = false }: CheckProps & { requestId: string; compactApproval?: boolean }) {
   const request = world.checkRequests.get(requestId);
   const [skill, setSkill] = useState(request?.suggestedSkillName ?? request?.skillName ?? "");
   const [target, setTarget] = useState(request?.proposedTarget ?? (request ? tableCheckTarget(world, request.characterId, skill) : undefined) ?? 0);
@@ -108,19 +108,23 @@ export function TableCheckRequestCard({ session, world, requestId, disabled, onE
   const own = request.requesterSeatId === session.localSeat.seatId;
   const run = async (work: () => Promise<unknown>) => { if (disabled || flight.current) return; flight.current = true; setBusy(true);
     try { await work(); } catch (error) { onError?.(error instanceof Error ? error.message : String(error)); } finally { flight.current = false; setBusy(false); } };
+  const ApprovalSection = compactApproval ? "details" : "div";
   return <article aria-label={`检定申请：${request.skillName}`} className="rounded-xl border border-zinc-700 bg-zinc-950/70 p-3">
     <b className="text-sm text-brass">{request.characterName} · {authorization?.skillName ?? request.skillName} · {closure ? "已结束" : authorization?.resolvedByEventId ? "已掷骰" : authorization ? "已批准，等待本人掷骰" : "等待 KP 批准"}</b>
     {request.goal && request.goal !== (request.approach ?? request.reason) && <p className="mt-2 text-sm text-zinc-400">{request.goal}</p>}
     <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{request.approach ?? request.reason}</p>
     {authorization && <p className="mt-1 text-xs text-zinc-400">检定值 {authorization.target} · {{ regular: "常规", hard: "困难", extreme: "极难" }[authorization.requiredDifficulty]}{authorization.note && ` · ${authorization.note}`}</p>}
     {closure && <p className="mt-1 text-xs text-zinc-400">{closure.note}</p>}
-    {!authorization && !closure && sessionCanKeep(session) && <div className="mt-2 grid gap-2">
+    {!authorization && !closure && sessionCanKeep(session) && <ApprovalSection className="mt-2">
+      {compactApproval && <summary className="cursor-pointer text-xs text-brass">处理检定</summary>}
+      <div className="mt-2 grid gap-2">
       <label className="text-xs">检定项目<input aria-label="批准检定项目" className="ml-2 rounded bg-zinc-900 p-1" value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setTarget(tableCheckTarget(world, request.characterId, event.target.value) ?? 0); }} /></label>
       <div className="flex gap-2"><label className="text-xs">检定值 <input aria-label="批准检定值" className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} value={target || ""} onChange={(event) => setTarget(Number(event.target.value))} /></label><select aria-label="批准检定难度" className="rounded bg-zinc-900 p-1 text-xs" value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></div>
       <div className="flex gap-2 text-xs"><label>奖励骰 <input aria-label="批准奖励骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={bonus} onChange={(event) => { setBonus(Math.min(2, Math.max(0, Number(event.target.value)))); setPenalty(0); }} /></label><label>惩罚骰 <input aria-label="批准惩罚骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={penalty} onChange={(event) => { setPenalty(Math.min(2, Math.max(0, Number(event.target.value)))); setBonus(0); }} /></label></div>
       <input aria-label="检定裁定说明" maxLength={1000} className="rounded bg-zinc-900 p-2 text-xs" placeholder={request.pushOfRequestId ? "强推再次失败的严重代价（必填）" : "裁定说明或无需检定的直接结果"} value={note} onChange={(event) => setNote(event.target.value)} />
       <div className="flex flex-wrap gap-2"><Button disabled={disabled || busy || target < 1 || target > 100 || !skill.trim() || !!request.pushOfRequestId && !note.trim()} onClick={() => void run(() => session.submitConfirmed({ type: "check.authorized", audience: request.audience, payload: { requestId, skillName: skill.trim(), target, requiredDifficulty: difficulty, bonusDice: bonus, penaltyDice: penalty, note: note.trim() || "KP 批准检定", ...(request.pushOfRequestId ? { failureConsequence: note.trim() } : {}) } }))}>批准检定</Button><Button variant="secondary" disabled={disabled || busy || !note.trim()} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "no-roll", note: note.trim() } }))}>无需掷骰，直接裁定</Button><Button variant="secondary" disabled={disabled || busy} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "declined", note: note.trim() || "KP 未批准此检定" } }))}>不批准</Button></div>
-    </div>}
+      </div>
+    </ApprovalSection>}
     {own && !closure && !authorization?.resolvedByEventId && <div className="mt-2 flex flex-wrap gap-2">{authorization && <><p className="text-xs text-amber-200">{authorization.failureConsequence}</p><Button disabled={disabled || busy || rollPending} onClick={() => void run(async () => { await confirmedCheckRoll(session, requestId, { expression: "1d100", reason: request.reason.slice(0, 500), target: authorization.target, requiredDifficulty: authorization.requiredDifficulty, bonusDice: authorization.bonusDice, penaltyDice: authorization.penaltyDice, checkRequestId: requestId }, request.audience); onReturnToChat?.(requestId); })}>{request.pushOfRequestId ? "接受强推代价并掷骰" : session.room?.relayUrl === "local://solo" ? "准备好了，掷骰" : "重试本人掷骰"}</Button></>}<Button variant="secondary" disabled={disabled || busy} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "cancelled", note: "调查员撤回检定申请" } }))}>撤回</Button></div>}
   </article>;
 }

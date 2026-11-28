@@ -7,7 +7,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Field";
 import { tableCharacters } from "../../../lib/table-seating";
 
-export interface TableCheckComposerHandle { submitAttached(): Promise<boolean> }
+export interface TableCheckComposerHandle { submitAttached(): Promise<boolean>; attach(): void }
 export interface TableCheckPreset { skill: string; difficulty: CheckDifficulty }
 interface CheckDraft { skill: string; difficulty: CheckDifficulty; message: string }
 export const TABLE_SKILL_DRAG_MIME = "application/x-coc-room-table-check";
@@ -18,9 +18,10 @@ export function parseTableCheckDrop(transfer: Pick<DataTransfer, "getData">): Ta
 }
 export interface TableCheckComposerProps {
   session: RoomSessionV2; world: RoomWorldStateV2; disabled?: boolean; preset?: TableCheckPreset;
-  message: string; setMessage?(text: string): void; onConsumed?(): void; onAttachmentChange?(attached: boolean): void; onError?(message?: string): void;
+  compact?: boolean;
+  message: string; setMessage?(text: string): void; onConsumed?(): void; onAttachmentChange?(attached: boolean): void; onDetach?(): void; onError?(message?: string): void;
 }
-export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableCheckComposerProps>(function TableCheckComposer({ session, world, disabled, preset, message, onConsumed, onAttachmentChange, onError }, ref) {
+export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableCheckComposerProps>(function TableCheckComposer({ session, world, disabled, preset, compact, message, onConsumed, onAttachmentChange, onDetach, onError }, ref) {
   const [attached, setAttached] = useState(false);
   const [skill, setSkill] = useState("");
   const [difficulty, setDifficulty] = useState<CheckDifficulty>("regular");
@@ -30,11 +31,13 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
   const [pending, setPending] = useState<CheckDraft>();
   const [error, setError] = useState<string>();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const skillInputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const inFlight = useRef(false);
   const allowed = true;
   const characters = tableCharacters(world).filter((character) => sessionCanKeep(session) || character.ownerPeerId === session.localSeat.seatId);
   useEffect(() => { onAttachmentChange?.(attached); }, [attached, onAttachmentChange]);
+  useEffect(() => { if (compact && attached) skillInputRef.current?.focus({ preventScroll: true }); }, [compact, attached]);
   useEffect(() => { if (preset) { setAttached(true); setSkill(preset.skill); setDifficulty(preset.difficulty); } }, [preset]);
   const participantsFor = (draft: Pick<CheckDraft, "skill" | "difficulty">): TableCheckParticipant[] => characters.filter((character) => selected.includes(character.id) || (!sessionCanKeep(session) && characters.length === 1 && selected.length === 0)).map((character) => {
     const seat = [...world.tableSeats.values()].find((entry) => entry.characterId === character.id);
@@ -88,15 +91,15 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
       </div>;
     })}</div>;
   };
-  useImperativeHandle(ref, () => ({ submitAttached: submit }));
-  if (!allowed) return null;
+  useImperativeHandle(ref, () => ({ submitAttached: submit, attach: () => setAttached(true) }));
+  if (!allowed || compact && !attached) return null;
   return <section aria-label="聊天附加检定" className="rounded-lg border border-zinc-700 p-2">
-    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="secondary" disabled={disabled || busy} aria-label={attached ? "取消附加检定" : "加号展开检定栏目"} aria-expanded={attached} onClick={() => setAttached(!attached)}>{attached ? "− 取消附加检定" : "+ 检定"}</Button><span className="text-xs text-zinc-400">{attached ? "发送聊天时一并发起；说明对全员可见。" : "可从技能卡或这里发起检定。"}</span></div>
+    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="secondary" className={compact ? "h-7 px-2 text-xs" : undefined} disabled={disabled || busy} aria-label={attached ? "取消附加检定" : "加号展开检定栏目"} aria-expanded={attached} onClick={() => {setAttached(!attached);if(attached) onDetach?.();}}>{attached ? "− 取消附加检定" : "+ 检定"}</Button>{!compact && <span className="text-xs text-zinc-400">{attached ? "发送聊天时一并发起；说明对全员可见。" : "可从技能卡或这里发起检定。"}</span>}</div>
     {attached && !pending && <div className="mt-2 grid gap-2">
-      <Input aria-label="附加检定项目" list="table-check-skills" disabled={disabled || busy} value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setOverrides({}); }} placeholder="技能或属性" />
+      <Input ref={skillInputRef} aria-label="附加检定项目" list="table-check-skills" disabled={disabled || busy} value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setOverrides({}); }} placeholder="技能或属性" />
       <datalist id="table-check-skills">{[...new Set(characters.flatMap((character) => character.skills.map((entry) => entry.name)))].map((name) => <option key={name} value={name} />)}</datalist>
       <label className="text-xs">{sessionCanKeep(session) ? "统一难度" : "申请难度"} <select aria-label="附加检定难度" className="rounded bg-zinc-900 p-1" disabled={disabled || busy} value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></label>
-      <div aria-label="可拖动检定技能" className="flex flex-wrap gap-1">{[...new Set(characters.flatMap((character) => character.skills.map((entry) => entry.name)))].map((name) => <button type="button" draggable key={name} className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300" onDragStart={(event) => { event.dataTransfer.setData(TABLE_SKILL_DRAG_MIME, JSON.stringify({ skill: name, difficulty })); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => { setSkill(name); setOverrides({}); }}>{name}</button>)}</div>
+      {!compact && <div aria-label="可拖动检定技能" className="flex flex-wrap gap-1">{[...new Set(characters.flatMap((character) => character.skills.map((entry) => entry.name)))].map((name) => <button type="button" draggable key={name} className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300" onDragStart={(event) => { event.dataTransfer.setData(TABLE_SKILL_DRAG_MIME, JSON.stringify({ skill: name, difficulty })); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => { setSkill(name); setOverrides({}); }}>{name}</button>)}</div>}
       {participantFields({ skill, difficulty })}
     </div>}
     {error && !pending && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}

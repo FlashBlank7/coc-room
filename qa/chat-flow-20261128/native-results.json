@@ -1,0 +1,105 @@
+{
+  "ok": true,
+  "startedAt": "2026-11-28T02:25:45.824Z",
+  "completedAt": "2026-11-28T02:25:53.065Z",
+  "binarySha256": "191EA98BC6BD75A69CEE6929D49F61394AEA9DB3D30046B3336EAFC8EB6474BD",
+  "runId": "qa-chat-20261128-ddc5f43bf4",
+  "nativeOrigin": "http://tauri.localhost/",
+  "checks": [
+    "Final native EXE opens Tauri product lobby, creates a fresh isolated room, and selects KP through UI.",
+    "Native typing, action menu, attached skill editing/cancel, book Escape, and send preserve the visible reading anchor; explicit latest scrolls down.",
+    "The same final native EXE switches to investigator and preserves the investigator draft after local attached-check editing/cancel."
+  ],
+  "observations": [
+    {
+      "label": "native-typing",
+      "before": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      },
+      "after": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      }
+    },
+    {
+      "label": "native-action-menu-escape",
+      "before": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      },
+      "after": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      }
+    },
+    {
+      "label": "native-attach-select-cancel",
+      "before": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      },
+      "after": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      }
+    },
+    {
+      "label": "native-book-escape",
+      "before": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      },
+      "after": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      }
+    },
+    {
+      "label": "native-own-send-while-reading",
+      "before": {
+        "top": 471.3333435058594,
+        "height": 1516,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      },
+      "after": {
+        "top": 471.3333435058594,
+        "height": 1575,
+        "client": 469,
+        "firstId": "table-event-672ff9f8-b762-44e6-959e-826ef042ad4e",
+        "offset": -23.333328247070312
+      }
+    }
+  ],
+  "errors": [],
+  "limits": [
+    "Local isolated native release EXE only; no installer execution, public deployment, cross-machine or model calls.",
+    "No ordinary-close/restart claim."
+  ]
+}

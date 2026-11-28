@@ -1,0 +1,157 @@
+{
+  "time": "2026-11-28T02:08:24.202Z",
+  "phase": "baseline",
+  "origin": "http://127.0.0.1:19803",
+  "relay": "http://127.0.0.1:8787",
+  "observations": [
+    {
+      "label": "typing",
+      "before": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "attach-check",
+      "before": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 990,
+        "height": 2796,
+        "client": 483,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "select-check",
+      "before": {
+        "top": 1041,
+        "height": 2796,
+        "client": 483,
+        "first": "阿遥调查员11:08我看看脚印通向哪里。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 1041,
+        "height": 2796,
+        "client": 483,
+        "first": "阿遥调查员11:08我看看脚印通向哪里。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "open-director",
+      "before": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "room-task-dialog",
+      "before": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "incoming-while-reading",
+      "before": {
+        "top": 990,
+        "height": 2796,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 990,
+        "height": 2880,
+        "client": 597,
+        "first": "小林KP11:08木地板留着几道湿脚印。",
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "canvas-and-back",
+      "before": {
+        "top": 1027,
+        "height": 2880,
+        "client": 597,
+        "first": "阿遥调查员11:08我看看脚印通向哪里。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 2283,
+        "height": 2880,
+        "client": 597,
+        "first": "小林KP11:08他看向门口，声音放轻了。",
+        "windowY": 0
+      },
+      "delta": 1256
+    },
+    {
+      "label": "mobile-typing",
+      "before": {
+        "top": 1134,
+        "height": 2864,
+        "client": 345,
+        "first": "小林KP11:08脚印在楼梯口停住了。",
+        "windowY": 0
+      },
+      "after": {
+        "top": 1134,
+        "height": 2864,
+        "client": 345,
+        "first": "小林KP11:08脚印在楼梯口停住了。",
+        "windowY": 0
+      },
+      "delta": 0
+    }
+  ],
+  "errors": [],
+  "limits": [
+    "Two isolated local browser contexts; no model calls or public deployment claim.",
+    "All room messages submitted through visible UI; no injected room events."
+  ]
+}

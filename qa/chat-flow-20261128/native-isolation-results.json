@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "checkedAt": "2026-11-28T02:26:34.915Z",
+  "normalDatabaseHashEntries": 6,
+  "normalDatabaseHashesUnchanged": true,
+  "isolatedFolders": [
+    {
+      "physical": "F:\\code\\coc-room\\.tmp\\chat-flow-native-runtime\\qa-chat-20261128-ddc5f43bf4\\single\\roaming",
+      "databaseFiles": [
+        "coc-room.db",
+        "coc-room.db-shm",
+        "coc-room.db-wal"
+      ]
+    },
+    {
+      "physical": "F:\\code\\coc-room\\.tmp\\chat-flow-native-runtime\\qa-chat-20261128-ddc5f43bf4\\single\\local",
+      "databaseFiles": []
+    }
+  ],
+  "installerAndSmokeCopyHashesMatched": true,
+  "installerExecuted": false,
+  "ownedProcessStopReceiptValidated": true,
+  "actualEnvironment": {
+    "node": "v24.22.1",
+    "executable": "F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe",
+    "temp": "F:\\CodexData\\tmp"
+  },
+  "ignoredTemporaryArtifactsVerified": [
+    "native-tool-bin/pnpm.cmd",
+    "native-build.cmd",
+    "native-build-environment-probe.cjs",
+    "native-build-environment.json",
+    "native-build-final.log",
+    "native-receipt.json",
+    "native-coc-room.exe",
+    ".tmp/chat-flow-native-runtime",
+    ".tmp/releases/20261128-chat-flow"
+  ]
+}

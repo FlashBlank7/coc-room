@@ -1,0 +1,71 @@
+{
+  "installer": {
+    "bytes": 45029990,
+    "sha256": "F32800867579BE33C089F5A68B9B15BB112B55A908A2720CBA704D34CDB29409",
+    "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-chat-flow\\密斯卡托尼克终端_0.1.0_x64-setup.exe"
+  },
+  "installerExecuted": false,
+  "native": {
+    "bytes": 19988480,
+    "smokeCopy": "F:\\CodeField\\coc-room\\qa\\chat-flow-20261128\\native-coc-room.exe",
+    "sha256": "191EA98BC6BD75A69CEE6929D49F61394AEA9DB3D30046B3336EAFC8EB6474BD",
+    "path": "F:\\CodeField\\coc-room\\apps\\desktop\\src-tauri\\target\\x86_64-pc-windows-msvc\\release\\coc-room.exe"
+  },
+  "completedUtc": "2026-11-28T02:25:26.3493643Z",
+  "buildCompletedUtc": "2026-11-28T02:25:14.7815594Z",
+  "assets": {
+    "name": "RoomViewV2-Bldco7jK.js",
+    "bytes": 453039,
+    "sha256": "1AA53E17B7BFD81837780AC2C6A007636555EE247FD70C9E8B0609172D9540AE"
+  },
+  "sources": [
+    {
+      "path": "apps/desktop/src/views/RoomViewV2.tsx",
+      "sha256": "4387B17EEA22007AFBF4EE7B33E7F3646E0CEEA6CD72EA40C9AAED1EA2F1B46E",
+      "bytes": 206403,
+      "lastWriteUtc": "2026-11-28T02:18:53.7383406Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/TableSageV2.tsx",
+      "sha256": "A810CCC3D5C744CE92BD9625371BA62D64B4D6111EA4F138BB8DC95B315676E4",
+      "bytes": 10654,
+      "lastWriteUtc": "2026-11-28T02:16:51.9287784Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/TableCheckComposer.tsx",
+      "sha256": "B566620534B84250A70D39F53938E0927A41DD953E54F0AE2E4A9696392A9E3F",
+      "bytes": 13876,
+      "lastWriteUtc": "2026-11-28T02:16:51.9297855Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/TableCheckPanel.tsx",
+      "sha256": "49CF138D198DF8B0866B71C343D8965E68DEEA1EA32B13313D1BF93937E40A16",
+      "bytes": 30659,
+      "lastWriteUtc": "2026-11-28T02:18:04.199126Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/TableStoryTools.tsx",
+      "sha256": "00C5E8CD54E4C6FE2B334FF95473FA6542E046F4CDB8E7C970A0D26167472D7B",
+      "bytes": 18491,
+      "lastWriteUtc": "2026-11-28T02:10:44.3256204Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/DirectCheckComposer.tsx",
+      "sha256": "8D1A53C30025D6DDBEBABF514E56C034D7C1D4C690A1A4D63F16839B4B56733A",
+      "bytes": 6323,
+      "lastWriteUtc": "2026-11-28T02:15:30.2184465Z"
+    },
+    {
+      "path": "apps/desktop/src/components/room/v2/MessageContextActions.tsx",
+      "sha256": "465C6D7F8E65B8067A7A104DF6C4DF723ABCF9416A62073B29E8FADE4F7DAC02",
+      "bytes": 2061,
+      "lastWriteUtc": "2026-11-28T02:20:00.0492621Z"
+    },
+    {
+      "path": "apps/desktop/src/lib/use-room-reading-position.ts",
+      "sha256": "E15EE269CFE620D7C676619286F2D6700AD5ED243470DB2EAF4F78F84138382F",
+      "bytes": 4702,
+      "lastWriteUtc": "2026-11-28T02:15:29.5258823Z"
+    }
+  ]
+}

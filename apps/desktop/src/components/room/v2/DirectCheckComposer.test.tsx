@@ -9,6 +9,18 @@ import { CheckNegotiationV2 } from "./InvestigationWorkspaceV2";
 
 afterEach(cleanup);
 
+it("does not move focus when a character card arrives after the check form opened", () => {
+  const session = { isHost: true, localSeat: miniHostSeat } as RoomSessionV2;
+  const preset = { skill: "知识", difficulty: "regular" as const };
+  const world = createMiniInvestigationWorld();
+  const view = render(<><button>继续阅读</button><DirectCheckComposer session={session} world={world} preset={preset}/></>);
+  const reading = screen.getByRole("button", { name: "继续阅读" });
+  reading.focus();
+  const updatedWorld = commitMiniInvestigationProposal(world, miniPlayerSeat, { type: "character.updated", audience: { kind: "room" }, payload: { character: miniInvestigator } });
+  view.rerender(<><button>继续阅读</button><DirectCheckComposer session={session} world={updatedWorld} preset={preset}/></>);
+  expect(document.activeElement).toBe(reading);
+});
+
 it("points to table setup instead of showing an empty investigator and missing-stat form", () => {
   const session = { isHost: true, localSeat: miniHostSeat } as RoomSessionV2;
   render(<DirectCheckComposer session={session} world={createMiniInvestigationWorld()} preset={{ skill: "知识", difficulty: "regular" }} />);

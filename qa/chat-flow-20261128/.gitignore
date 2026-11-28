@@ -1,0 +1,13 @@
+/native-runtime/
+/native-coc-room.exe
+/native-receipt.json
+/native-user-database-*.json
+/native*.log
+/native-failure*
+/native-tool-bin/
+/native*.cmd
+/native-build-environment-probe.cjs
+/native-build-environment.json
+/native-build-source.json
+/native-build-exit.json
+/native-build-superseded-exit.json

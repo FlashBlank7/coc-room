@@ -29,6 +29,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   const [locationReferenceIds, setLocationReferenceIds] = useState<ReadonlyMap<string, string>>(new Map());
   const tools = useRef<HTMLDetailsElement>(null);
   const eventTools = useRef<HTMLDetailsElement>(null);
+  const causeSelect = useRef<HTMLSelectElement>(null);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setDraft(undefined); setCause(""); setEnding(""); setEndingTitle(""); setStatus(""); }, [world.roomId, modulePackage?.moduleId, modulePackage?.revision]);
@@ -46,7 +47,17 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
     setCause(focusCause.eventId); setEnding(""); setEndingTitle("");
     if (tools.current) tools.current.open = true;
     if (eventTools.current) eventTools.current.open = true;
-    requestAnimationFrame(() => eventTools.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
+    const frame = requestAnimationFrame(() => {
+      const target = causeSelect.current;
+      target?.focus({ preventScroll: true });
+      // Only the tool drawer may move; scrollIntoView would also move the chat.
+      const drawer = target?.closest<HTMLElement>("[data-room-tools-scroll]");
+      if (drawer && target) {
+        const offset = target.getBoundingClientRect().top - drawer.getBoundingClientRect().top;
+        drawer.scrollTop += offset - 100;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [focusCause?.eventId, focusCause?.request, sessionCanKeep(session)]);
   const locked = disabled || busy;
   const run = async (doWork: () => Promise<void>) => {
@@ -106,7 +117,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
       </div></details>
       <details ref={eventTools}><summary className="cursor-pointer">事件与结局</summary><div className="mt-2 grid gap-2">
         <div className="flex gap-2"><input aria-label="桌上发生的事件" className={field+" min-w-0 flex-1"} placeholder="记录刚发生的事，例如击退了守卫" value={incident} maxLength={4000} onChange={e=>setIncident(e.target.value)}/><Button disabled={locked||!incident.trim()} onClick={()=>void run(async()=>{await send({kind:"story.incident",text:incident});setIncident("");})}>记录事件</Button></div>
-        <select className={field} aria-label="触发剧情的事件" value={cause} onChange={e=>{setCause(e.target.value);setEnding("");setEndingTitle("");}}><option value="">从本团已发生的事件裁定后果…</option>{[...world.tableStory.facts].reverse().map(([id,text])=><option key={id} value={id}>{text.slice(0,100)}</option>)}</select>
+        <select ref={causeSelect} className={field} aria-label="触发剧情的事件" value={cause} onChange={e=>{setCause(e.target.value);setEnding("");setEndingTitle("");}}><option value="">从本团已发生的事件裁定后果…</option>{[...world.tableStory.facts].reverse().map(([id,text])=><option key={id} value={id}>{text.slice(0,100)}</option>)}</select>
         {fact && <><p className="text-xs text-zinc-400">第 {world.tableActivities.day} 天 · {fact}</p>
           <div className="flex flex-wrap items-center gap-2 rounded border border-zinc-700 p-2"><label className="text-xs">由这件事推进到第 <input aria-label="事件后天数" type="number" min={1} max={100000} className={field+" w-24"} disabled={locked} value={nextDay} onChange={e=>setNextDay(e.target.value)}/> 天</label><Button variant="secondary" disabled={locked || !dayValid} onClick={()=>void run(async()=>{await session.submitConfirmed({type:"table.action",audience:{kind:"host"},payload:{action:{kind:"activity.day.set",day:requestedDay,causeEventId:cause}}});setStatus(`已因“${fact}”调整到第 ${requestedDay} 天（KP 时间条件）`);})}>确认调整天数</Button></div>
           <details><summary className="cursor-pointer text-brass">模组依据与可选后果 · 仅 KP 可见</summary>

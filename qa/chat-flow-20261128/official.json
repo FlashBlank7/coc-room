@@ -1,0 +1,700 @@
+{
+  "time": "2026-11-28T02:20:40.032Z",
+  "phase": "official",
+  "origin": "http://127.0.0.1:19803",
+  "relay": "http://127.0.0.1:8787",
+  "environment": {
+    "node": "v24.22.1",
+    "executable": "F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe",
+    "temp": "F:\\CodexData\\tmp",
+    "repo": "F:\\code\\coc-room"
+  },
+  "observations": [
+    {
+      "label": "desktop-compact-check-expand-close",
+      "before": {
+        "top": 2041,
+        "height": 2938,
+        "client": 708,
+        "first": "阿遥11:20我回头确认街上还有没有人。",
+        "firstId": "table-event-5acfc7f7-5f18-41aa-bb42-4fe615d0131f",
+        "firstOffset": 8,
+        "windowY": 0
+      },
+      "after": {
+        "top": 2041,
+        "height": 3116,
+        "client": 708,
+        "first": "阿遥11:20我回头确认街上还有没有人。",
+        "firstId": "table-event-5acfc7f7-5f18-41aa-bb42-4fe615d0131f",
+        "firstOffset": 8,
+        "windowY": 0
+      },
+      "closed": {
+        "top": 2041,
+        "height": 2938,
+        "client": 708,
+        "first": "阿遥11:20我回头确认街上还有没有人。",
+        "firstId": "table-event-5acfc7f7-5f18-41aa-bb42-4fe615d0131f",
+        "firstOffset": 8,
+        "windowY": 0
+      }
+    },
+    {
+      "label": "mobile-compact-check-expand-close",
+      "before": {
+        "top": 2179,
+        "height": 2946,
+        "client": 464,
+        "first": "阿遥11:20我示意同伴先别出声。",
+        "firstId": "table-event-07dc85a8-abd5-4240-b33f-28a088a01f3a",
+        "firstOffset": 4,
+        "windowY": 0
+      },
+      "after": {
+        "top": 2179,
+        "height": 3124,
+        "client": 464,
+        "first": "阿遥11:20我示意同伴先别出声。",
+        "firstId": "table-event-07dc85a8-abd5-4240-b33f-28a088a01f3a",
+        "firstOffset": 4,
+        "windowY": 0
+      },
+      "closed": {
+        "top": 2179,
+        "height": 2946,
+        "client": 464,
+        "first": "阿遥11:20我示意同伴先别出声。",
+        "firstId": "table-event-07dc85a8-abd5-4240-b33f-28a088a01f3a",
+        "firstOffset": 4,
+        "windowY": 0
+      }
+    },
+    {
+      "label": "desktop-current-action-task",
+      "before": {
+        "top": 998,
+        "height": 2926,
+        "client": 708,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -7,
+        "windowY": 0
+      },
+      "after": {
+        "top": 998,
+        "height": 2926,
+        "client": 708,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -7,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-direct-check-dialog",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-select-existing-check",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "message-consequence-context-without-chat-jump",
+      "before": {
+        "top": 1003,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -35,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1003,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -35,
+        "windowY": 0
+      }
+    },
+    {
+      "label": "explicit-jump-to-check",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 2108,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:20街灯下面只剩下一把黑伞。",
+        "firstId": "table-event-ef65bdab-ef50-46a5-ab46-27a292223dc3",
+        "firstOffset": 0,
+        "windowY": 0
+      }
+    },
+    {
+      "label": "desktop-action-menu-escape",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-attach-check",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 548,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-choose-check-without-navigation",
+      "before": {
+        "top": 1076,
+        "height": 2938,
+        "client": 548,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -49,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1076,
+        "height": 2938,
+        "client": 548,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -49,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-cancel-check",
+      "before": {
+        "top": 1076,
+        "height": 2938,
+        "client": 548,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -49,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1076,
+        "height": 2938,
+        "client": 708,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -49,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-book-open-close",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-typing",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-peer-incoming",
+      "before": {
+        "top": 1004,
+        "height": 2938,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1004,
+        "height": 2997,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-return-latest",
+      "before": {
+        "top": 1004,
+        "height": 2997,
+        "client": 708,
+        "first": "小林KP11:19木地板留着几道湿脚印。",
+        "firstId": "table-event-0674068b-ab2b-42a3-9f94-77584ef9985b",
+        "firstOffset": -36,
+        "windowY": 0
+      },
+      "after": {
+        "top": 2289,
+        "height": 2997,
+        "client": 708,
+        "first": "阿遥11:20我们先把信封收好。",
+        "firstId": "table-event-4b4e2a14-60c1-4dfc-9ec5-b99e6db4735e",
+        "firstOffset": -4,
+        "windowY": 0
+      }
+    },
+    {
+      "label": "desktop-peer-bottom-follow",
+      "top": 2348,
+      "height": 3056,
+      "client": 708,
+      "first": "陆宁 · 侦查 · 等待 KP 批准我仔细检查信封上的封蜡。处理检定检定项目检定值 常规困难极难奖励骰 惩罚骰 批准检定无需掷骰，直接裁定不批准",
+      "firstId": "table-event-2762ee3c-b68d-4891-9bce-abcace25d7e4",
+      "firstOffset": -4,
+      "windowY": 0
+    },
+    {
+      "label": "desktop-own-send-while-reading",
+      "before": {
+        "top": 1057,
+        "height": 3056,
+        "client": 708,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -30,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1057,
+        "height": 3115,
+        "client": 708,
+        "first": "阿遥11:19我看看脚印通向哪里。",
+        "firstId": "table-event-203a4192-278d-4ada-9066-bc5d2a08eed9",
+        "firstOffset": -30,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-director-open-close",
+      "before": {
+        "top": 1083,
+        "height": 3115,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1083,
+        "height": 3115,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-task-open-close",
+      "before": {
+        "top": 1083,
+        "height": 3115,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1083,
+        "height": 3115,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-canvas-roundtrip-with-arrival",
+      "before": {
+        "top": 1083,
+        "height": 3115,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1083,
+        "height": 3174,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": 3,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-record-roundtrip",
+      "before": {
+        "top": 1110,
+        "height": 3174,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": -24,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1110,
+        "height": 3174,
+        "client": 708,
+        "first": "小林KP11:19脚印在楼梯口停住了。",
+        "firstId": "table-event-2d9a8af2-4405-4a58-81c6-e300b310c8b8",
+        "firstOffset": -24,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "desktop-own-bottom-follow",
+      "top": 2525,
+      "height": 3233,
+      "client": 708,
+      "first": "阿遥11:20先别急着拆开。",
+      "firstId": "table-event-597f5dc7-f951-4f56-915d-b7bd90390577",
+      "firstOffset": -12,
+      "windowY": 0
+    },
+    {
+      "label": "mobile-current-action-task",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-action-menu-escape",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-attach-check",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3229,
+        "client": 296,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-choose-check-without-navigation",
+      "before": {
+        "top": 1320,
+        "height": 3229,
+        "client": 296,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": -18,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1320,
+        "height": 3229,
+        "client": 296,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": -18,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-cancel-check",
+      "before": {
+        "top": 1320,
+        "height": 3229,
+        "client": 296,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": -18,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1320,
+        "height": 3229,
+        "client": 464,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": -18,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-book-open-close",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-typing",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-incoming",
+      "before": {
+        "top": 1244,
+        "height": 3229,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1244,
+        "height": 3288,
+        "client": 464,
+        "first": "阿遥11:19我耐心等他开口。",
+        "firstId": "table-event-d9edff1a-9b84-4fb4-8b46-6f080c72ca64",
+        "firstOffset": -1,
+        "windowY": 0
+      },
+      "delta": 0
+    },
+    {
+      "label": "mobile-bottom-follow",
+      "top": 2883,
+      "height": 3347,
+      "client": 464,
+      "first": "阿遥11:20我们再看看信封背面。",
+      "firstId": "table-event-351623b9-7cdd-44f7-acfc-3c9bd8dd6fd6",
+      "firstOffset": -12,
+      "windowY": 0
+    },
+    {
+      "label": "mobile-canvas-roundtrip",
+      "before": {
+        "top": 1297,
+        "height": 3347,
+        "client": 464,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": 5,
+        "windowY": 0
+      },
+      "after": {
+        "top": 1297,
+        "height": 3347,
+        "client": 464,
+        "first": "小林楼上传来一声关门响。",
+        "firstId": "table-event-6fd9050e-15e7-4e37-b0c4-1867be13bff3",
+        "firstOffset": 5,
+        "windowY": 0
+      },
+      "delta": 0
+    }
+  ],
+  "errors": [],
+  "limits": [
+    "Two isolated local browser contexts; no model calls or public deployment claim.",
+    "All room messages submitted through visible UI; no injected room events."
+  ]
+}
