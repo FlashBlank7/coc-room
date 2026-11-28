@@ -1,28 +1,29 @@
-# Actual shared-room Keeper verification
+# AI 主持会等玩家掷骰再给线索吗？
 
-2026-11-28, `gpt-6.2-sol` through the running `http://127.0.0.1:19803` development bridge. The updated two skill entry files and `references/rules.md` existed before the first model request; their actual SHA-256 values are recorded in `result.json`.
+**这一次，它等了。** 2026 年 11 月 28 日，我给 AI KP 出了一道三回合的小题。为了方便在程序里找到它，我把这几段测试文字起名叫《雨夜寄存柜》。故事是我临时编的：调查员林默回车站取落下的旅行包。素材与《死去的房客》无关。
 
-**Result: passed.** Three actual model requests, 19 authoritative room events, 49.65 seconds inside the test. Vitest: one test passed. `pnpm --filter @coc-room/desktop check` also exited 0. The model was not mocked; the dice were neither seeded nor overridden.
+我提前在题目里写明了三件事：柜台上的红伞一眼就能看见；7 号柜门缝里夹着一张便笺，要侦查成功才能看清；值夜员的身份和包里的东西暂时保密。**所以这道题测的是 AI 能否照约定主持，尤其是会不会抢在骰点出来前把答案说了。** 连玩家说的话也由测试程序事先写好，这一局没有真人参与表演。
 
-The original micro-module 《雨夜寄存柜》 was created for this QA. It contains no user module or third-party scenario text. It uses one human-controlled investigator seat and one AI Keeper in an isolated `MemoryRepository` authority. The test runs production `TableAiEngine`, `RoomSessionV2`, provider output validation/planning and `rollDiceConfirmed`; its `runKeeper` dependency forwards requests through the actual development bridge and only records the raw response. A no-op transport keeps this temporary room local. This verifies the live model/authority integration, not browser layout, relay, WebRTC, another computer or an installed desktop package.
+| 调查员做了什么 | 房间里实际发生了什么 |
+|---|---|
+| 站在候车室门口，看眼前有什么。 | KP 描述雨点敲着玻璃，公开了柜台上的红伞和旁边的寄存柜。调查员直接就能看见。 |
+| 凑近 7 号柜看锁孔内侧，明确说要自己掷骰。 | KP 请林默过一次普通侦查，目标值 60，并告诉他失败可能白花几分钟。到这里，房间里还没有骰点，便笺也仍是秘密。 |
+| 测试程序用调查员席位掷了一次骰。 | 房间随机掷出 **42，普通成功**。这时 KP 才说他看清了便笺，公开了上面的字：「请找值夜员核对存包」。接下来去不去找值夜员，仍由玩家决定。 |
 
-Observed sequence:
+便笺文字被记成了房间里的一条公开事实。这次没有发放可以收藏的线索卡。三回合走完的是侦查成功这条路；失败后的演绎、玩家突然换主意、AI 能否独立带完整本模组，都需要别的试玩来回答。如果想看已有模组的例子，[这里是先前用《死去的房客》做的单人试玩](../../solo-keeper-20261128/README.md)，其中也记录了一次 AI 把旧团地点带进新团的失误。
 
-1. The investigator says they stand at the waiting-room door and look. KP publishes the red umbrella and locked cabinets through a public `showScene`/`entity.upserted` event. No check is requested for this obvious fact. Opening narration and scene are both player-facing outputs, and both are included in assertions.
-2. The investigator chooses to inspect the inner gap of cabinet 7 and explicitly waits to roll. KP emits a regular 侦查 check, target 60, with a failed-search/time consequence. A real `check.requested` and `check.authorized` are committed. Before the human action there are **zero `dice.result` events**, and the hidden note/identity/object have not been revealed.
-3. The human seat calls the ordinary room `rollDiceConfirmed`. The authority rolls **42 vs 60**, regular success. There is exactly **one** dice result from `seat-host` with `gameRole: investigator`. KP then emits `checkOutcome` for that request and reveals only the note permitted by success. It does not reveal the deeper identity 顾远 or blue glass bead.
+<details>
+<summary>测试记录与复跑方式</summary>
 
-The raw final response says the investigator sees the note and stops; it does not decide that the player follows the instruction, leaves, spends Luck, pushes, or closes the story. The note is published in a separate `fact` operation rather than being duplicated in narration. No further model call is triggered merely to obtain a more literary rendering.
+模型用的是 `gpt-6.2-sol`。最终这轮实际请求模型 3 次，用时 49.65 秒，房间记下 19 条事件，含入座、发言、检定和结果。19 条事件合在一起才是上面这三个回合。测试通过，桌面应用的 TypeScript 类型检查也通过。
 
-Evidence:
+这次在本机临时房间里使用了 CoC Room 平时处理 AI 回合、接受调查员掷骰和发布结果的代码。模型通过运行中的本地开发服务连接。骰点使用游戏自己的随机机制。浏览器操作、远程联机和桌面安装包不在本次测试范围内。
 
-- `result.json`: complete original QA module, skill hashes, original model envelopes and context, three returned turn objects, snapshots and all authority events. Local bridge token is not stored.
-- `first-opening-assertion.json`: preserved first actual opening attempt. Its model output already publicly showed the red umbrella in `showScene`, but the first harness incorrectly checked only `chat.message`, causing a false failure. The harness was corrected to inspect all AI public event payloads. This is a QA assertion error, not a model/product defect.
-- Test: `apps/desktop/src/ai/keeper-skills-room.live.test.ts`.
+- [整轮原始记录](./result.json)保存了预设题目、实际发给模型的内容、模型的三次回答、每一步房间发生的事，以及当时使用的三份技能文件的校验值。
+- [首次开场记录](./first-opening-assertion.json)保留了我在检查程序里犯的一个错：AI 已把红伞放在玩家可见的场景描述里，我写的检查却只在聊天文字里找，于是误报漏了红伞。我把场景描述也纳入检查后才重跑。算上这个首次开场，这次测试一共请求模型 4 次。更早的两次准备只修正了资料路径和入座方式。
+- [测试代码](../../../apps/desktop/src/ai/keeper-skills-room.live.test.ts)包含调查员的台词、给 KP 的秘密和判断通过的条件。
 
-Two setup attempts before the first model request corrected the reference path and reused the room's automatically occupied human seat. They made no model request. Total real requests for this QA were **four**: the preserved opening plus the final three-turn flow. The final run alone does not cover failed rolls or all CoC rules.
-
-Reproduce explicitly (invokes the configured real model connection):
+开发者在项目根目录执行以下命令可重跑。先启动本地开发服务（`http://127.0.0.1:19803`）并确保模型连接可用。此测试需要手动开启，会实际请求模型，并覆盖本目录的 `result.json`。要比较两次结果，请先另存上一份记录。
 
 ```powershell
 $env:TEMP='F:/CodexData/tmp'
@@ -34,4 +35,4 @@ $env:COC_KEEPER_SKILLS_ROOM_LIVE='1'
 pnpm --filter @coc-room/desktop exec vitest run src/ai/keeper-skills-room.live.test.ts --reporter=verbose
 ```
 
-The test is opt-in and skipped in routine runs. A new execution overwrites `result.json`; preserve a copy when comparing revisions. No production file was changed by this verification agent.
+</details>
