@@ -1,0 +1,1 @@
+{"at":"2026-11-28T10:13:58.7496199Z","kind":"transport-validation-recovery","failedCallIndexes":[1,2,3,4,5,6,7,8,9],"modelEntered":false,"reason":"web bridge tableRole strict schema rejected newly added agent identity fields","recovery":"same room and persisted engine journal, bridge schema fixed by root"}

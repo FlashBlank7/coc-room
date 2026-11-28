@@ -42,6 +42,10 @@ describe("ordinary shared table AI runtime", () => {
     expect(runInvestigator).toHaveBeenCalledOnce(); expect(runKeeper).not.toHaveBeenCalled();
     const json = JSON.stringify(received);
     expect(json).toContain("你来到剧院后门"); expect(json).not.toContain("KP_SECRET"); expect(json).not.toContain('"module"');
+    const identity = received!.context.identity!;
+    expect(identity).toMatchObject({ roomId: f.host.room.id, seatId: f.actor.seatId,
+      tableSeatId: f.investigatorSeat, assignmentId: f.actor.extensions.tableAiAssignmentId });
+    expect(identity.agentId).toBe(JSON.stringify([f.host.room.id, f.actor.seatId, f.actor.extensions.tableAiAssignmentId]));
     const events = await f.repository.listAuthorityEventsV2(f.host.room.id);
     const aiMessage = events.find(event => event.type === "chat.message" && event.sender.seatId === f.actor.seatId)!;
     expect(aiMessage.sender).toMatchObject({ role: "player", gameRole: "investigator" });
@@ -52,6 +56,7 @@ describe("ordinary shared table AI runtime", () => {
     const restarted = track(new TableAiEngine({ ...f.options, runInvestigator, runKeeper }));
     await restarted.start(); await idle(restarted); expect(runInvestigator).toHaveBeenCalledOnce();
     await restarted.continue(); await idle(restarted); expect(runInvestigator).toHaveBeenCalledTimes(2);
+    expect(received!.context.identity).toEqual(identity);
   });
   it("rolls a real human-KP authorization from the live card once, including after journal/commit crash", async () => {
     const f = await fixture();
@@ -88,6 +93,8 @@ describe("ordinary shared table AI runtime", () => {
     expect(runKeeper).toHaveBeenCalledTimes(3); expect(runInvestigator).toHaveBeenCalledOnce();
     expect(keeperRequests[0]!.context.module.moduleId).toBe(miniModule.moduleId);
     expect(new Set(keeperRequests.map(request => request.context.tableRole!.seatId)).size).toBe(1);
+    expect(keeperRequests[0]!.context.tableRole).toMatchObject({ roomId: f.host.room.id,
+      agentId: expect.any(String), tableSeatId: expect.any(String), assignmentId: expect.any(String) });
     expect(JSON.stringify(keeperRequests[1])).toContain("我凑近检查门锁");
     expect(keeperRequests[2]!.context.recentPublicEvents.some(event => event.type === "dice.result")).toBe(true);
     await engine.observe(); await idle(engine); expect(runKeeper).toHaveBeenCalledTimes(3);

@@ -30,6 +30,11 @@ it("allows only bounded JSON keeper context and fixed providers, never commands 
   expect(validateKeeperTurnRequest(valid)).toEqual(valid);
   const multiplayer = { ...JSON.parse(valid.context), tableRole: { seatId: "ai:keeper", displayName: "AI KP", mode: "multiplayer" } };
   expect(validateKeeperTurnRequest({ ...valid, context: JSON.stringify(multiplayer) }).context).toContain("multiplayer");
+  const assigned = { ...multiplayer.tableRole, roomId: "room", tableSeatId: "table-seat", assignmentId: "assignment", agentId: "agent" };
+  expect(validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: assigned }) }).context).toContain("agentId");
+  for (const invalid of [null, "", 33, "a".repeat(501)]) {
+    expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: { ...assigned, agentId: invalid } }) })).toThrow();
+  }
   expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: { ...multiplayer.tableRole, command: "forbidden" } }) })).toThrow();
   for (const field of ["api_key", "base_url", "command", "tools", "source_path"]) expect(() => validateKeeperTurnRequest({ ...valid, [field]: "forbidden" })).toThrow();
   expect(() => validateKeeperTurnRequest({ ...valid, context: "x".repeat(4_000_001) })).toThrow();

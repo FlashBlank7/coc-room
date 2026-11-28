@@ -41,7 +41,7 @@ export interface SoloKeeperTurnRequest {
     retrieval?: KeeperRetrieval;
     correction?: { reason: string; previousOutput?: SoloKeeperTurnOutput };
     /** Identifies this AI KP in an ordinary multiplayer room. */
-    tableRole?: { seatId: string; displayName: string; mode: "multiplayer" };
+    tableRole?: { seatId: string; displayName: string; mode: "multiplayer"; roomId?: string; tableSeatId?: string; assignmentId?: string; agentId?: string };
     world: {
       settlement?: { rules: RewardRule[]; receipts: RewardReceipt[] };
       lastSequence: number;

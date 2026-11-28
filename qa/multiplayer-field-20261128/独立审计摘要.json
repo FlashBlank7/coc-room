@@ -1,0 +1,268 @@
+{
+  "roomIds": [
+    "8a03c3b5-5d09-49dc-aabf-3323c0e9678e"
+  ],
+  "eventCount": 283,
+  "sequenceContiguousFromOne": true,
+  "endings": [
+    {
+      "seq": 283,
+      "eventId": "42b084c9-ee37-4a7d-98cc-bbccc5982c24",
+      "title": "公寓门外",
+      "causeSequence": 277
+    }
+  ],
+  "projections": [
+    {
+      "name": "林默",
+      "fullEvents": 281,
+      "endingEventIds": [
+        "42b084c9-ee37-4a7d-98cc-bbccc5982c24"
+      ]
+    },
+    {
+      "name": "陈雨",
+      "fullEvents": 281,
+      "endingEventIds": [
+        "42b084c9-ee37-4a7d-98cc-bbccc5982c24"
+      ]
+    }
+  ],
+  "investigatorContextCounts": {
+    "林默": 27,
+    "陈雨": 27
+  },
+  "wirePinsChecked": 54,
+  "allWirePinsExact": true,
+  "checks": 14,
+  "unrolledRequestIds": [],
+  "requestsWithoutClosedOrDescribedOutcome": [],
+  "dice": [
+    {
+      "seq": 34,
+      "sender": "陈雨",
+      "expression": "1d100",
+      "total": 20,
+      "requestId": "2a8ab660-e572-4d15-920e-a19c3a08395c",
+      "outcome": "hard"
+    },
+    {
+      "seq": 38,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 56,
+      "requestId": "dd115bbe-2ab8-4583-b88f-ff0c9710e436",
+      "outcome": "regular"
+    },
+    {
+      "seq": 55,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 18,
+      "requestId": "1c886cb8-2ff1-49ab-b1d4-5a42b4c3acb7",
+      "outcome": "hard"
+    },
+    {
+      "seq": 91,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 53,
+      "requestId": "b5812dec-99e6-4fd7-bdaa-61366480f956",
+      "outcome": "regular"
+    },
+    {
+      "seq": 109,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 12,
+      "requestId": "c6528c88-c1ea-40a1-a14d-68f5be5bf396",
+      "outcome": "extreme"
+    },
+    {
+      "seq": 147,
+      "sender": "林默",
+      "expression": "1d100",
+      "total": 71,
+      "requestId": "0000dbb5-671b-466e-afdd-97f11847af51",
+      "outcome": "failure"
+    },
+    {
+      "seq": 157,
+      "sender": "陈雨",
+      "expression": "1d100",
+      "total": 26,
+      "requestId": "bac25dbd-5bf0-4959-8357-3cc8ef149feb",
+      "outcome": "hard"
+    },
+    {
+      "seq": 178,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 69,
+      "requestId": "fefa7a0e-c55d-4a74-88d5-c5c8c7cf2428",
+      "outcome": "failure"
+    },
+    {
+      "seq": 187,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d6",
+      "total": 3,
+      "requestId": null,
+      "outcome": null
+    },
+    {
+      "seq": 197,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 87,
+      "requestId": null,
+      "outcome": null
+    },
+    {
+      "seq": 198,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 92,
+      "requestId": "22249da0-310e-4d4e-85c1-23813ab5db9e",
+      "outcome": "failure"
+    },
+    {
+      "seq": 213,
+      "sender": "林默",
+      "expression": "1d100",
+      "total": 6,
+      "requestId": "cb1a62cd-d1d6-4cab-a61b-08d60d2dbabc",
+      "outcome": "extreme"
+    },
+    {
+      "seq": 214,
+      "sender": "陈雨",
+      "expression": "1d100",
+      "total": 54,
+      "requestId": "b96f1c1a-f87a-4a77-9add-fdc7815337df",
+      "outcome": "regular"
+    },
+    {
+      "seq": 216,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 73,
+      "requestId": null,
+      "outcome": null
+    },
+    {
+      "seq": 217,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 92,
+      "requestId": "0f48098a-7d6d-4d8e-a5d8-741cf20c0c2f",
+      "outcome": "failure"
+    },
+    {
+      "seq": 228,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d3",
+      "total": 3,
+      "requestId": null,
+      "outcome": null
+    },
+    {
+      "seq": 229,
+      "sender": "陈雨",
+      "expression": "1d3",
+      "total": 3,
+      "requestId": null,
+      "outcome": null
+    },
+    {
+      "seq": 255,
+      "sender": "陈雨",
+      "expression": "1d100",
+      "total": 1,
+      "requestId": "90444a34-a387-4bde-bbae-1a2e75e03ee7",
+      "outcome": "critical"
+    },
+    {
+      "seq": 259,
+      "sender": "周文（真人脚本席）",
+      "expression": "1d100",
+      "total": 16,
+      "requestId": "1951e1b9-2288-411e-a688-abe205c6463d",
+      "outcome": "hard"
+    }
+  ],
+  "characterUpdates": [
+    {
+      "seq": 37,
+      "name": "陈雨",
+      "sanity": 59,
+      "hitPoints": 10
+    },
+    {
+      "seq": 47,
+      "name": "周文",
+      "sanity": 59,
+      "hitPoints": 10
+    },
+    {
+      "seq": 196,
+      "name": "周文",
+      "sanity": 56,
+      "hitPoints": 10
+    },
+    {
+      "seq": 268,
+      "name": "周文",
+      "sanity": 55,
+      "hitPoints": 10
+    },
+    {
+      "seq": 269,
+      "name": "陈雨",
+      "sanity": 58,
+      "hitPoints": 10
+    }
+  ],
+  "finalCharacters": [
+    {
+      "name": "林默",
+      "sanity": 60,
+      "hitPoints": 10,
+      "status": {
+        "temporaryInsanity": false,
+        "indefiniteInsanity": false,
+        "majorWound": false,
+        "dying": false,
+        "unconscious": false
+      }
+    },
+    {
+      "name": "陈雨",
+      "sanity": 58,
+      "hitPoints": 10,
+      "status": {
+        "temporaryInsanity": false,
+        "indefiniteInsanity": false,
+        "majorWound": false,
+        "dying": false,
+        "unconscious": false
+      }
+    },
+    {
+      "name": "周文",
+      "sanity": 55,
+      "hitPoints": 10,
+      "status": {
+        "temporaryInsanity": false,
+        "indefiniteInsanity": false,
+        "majorWound": false,
+        "dying": false,
+        "unconscious": false
+      }
+    }
+  ],
+  "tableActionKinds": {
+    "story.incident": 46,
+    "story.ending": 1
+  }
+}

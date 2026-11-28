@@ -262,7 +262,9 @@ export class TableAiEngine {
         && event.audience.kind === "room" && ["chat.message", "dice.result", "check.requested"].includes(event.type) && event.sender.gameRole !== "keeper")) return [];
       const trigger = turn.afterSequence === undefined ? turn.trigger : { ...turn.trigger, kind: "continue" as const };
       const request = buildSoloKeeperTurnRequest({ module, provider: this.options.provider, model: this.options.model, sourceText: this.options.sourceText }, turn.requestId, trigger, this.world(), events);
-      request.context.tableRole = { seatId: actor.seatId, displayName: actor.displayName, mode: "multiplayer" };
+      request.context.tableRole = { seatId: actor.seatId, displayName: actor.displayName, mode: "multiplayer",
+        roomId: host.room.id, tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
+        agentId: JSON.stringify([host.room.id, actor.seatId, turn.assignmentId ?? turn.tableSeatId]) };
       for (let attempt = 0; attempt < 2; attempt++) {
         const output = await (this.options.runKeeper ?? draftSoloKeeperTurn)(request, signal);
         try {
@@ -297,7 +299,10 @@ export class TableAiEngine {
       || !world.checkOutcomes.has(request.requestId))) return [];
     // Exact visible event stream, including only this seat's private knowledge.
     const events = projected.views.flatMap(view => view.view === "full" ? [view.event] : []);
-    const context = buildTableInvestigatorContext(world, events, actor, character);
+    const context = buildTableInvestigatorContext(world, events, actor, character, {
+      roomId: host.room.id, seatId: actor.seatId, tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
+      agentId: JSON.stringify([host.room.id, actor.seatId, turn.assignmentId ?? turn.tableSeatId]),
+    });
     const message = await (this.options.runInvestigator ?? draftTableInvestigatorAction)({ requestId: turn.requestId,
       provider: this.options.provider, model: this.options.model, context }, signal);
     if (!message.trim() || message.length > 8_000) throw new Error("AI 调查员返回的行动格式无效");

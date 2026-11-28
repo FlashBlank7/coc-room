@@ -3,6 +3,15 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "multiplayer-field-20261128",
+      "path": "../../qa/multiplayer-field-20261128/README.md",
+      "kind": "multiplayer-keeper-and-investigator-study",
+      "status": "local-tested",
+      "scope": "一名操作者代真人席的三调查员完整桌，三个独立agent，角色可见性、战斗与分歧，117次原生用量回执",
+      "serviceTier": null,
+      "agentCost": null
+    },
+    {
       "id": "keeper-table-adoption-20261128",
       "path": "../../qa/keeper-table-adoption-20261128/README.md",
       "kind": "keeper-evidence-and-ai-party",

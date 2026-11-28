@@ -1,0 +1,34 @@
+{
+  "at": "2026-11-28T10:11:53.086506+00:00",
+  "baseCommit": "044abc8b929ba8260078bb7cec6dc6683402b12a",
+  "sha256": {
+    "services/module-parser/src/coc_module_parser/skills/coc-room-keeper/SKILL.md": "71b8ab91cbd5cc1bbbde2313cfdca9868d87bcc0ac01d4c18b7de9c401f37504",
+    "services/module-parser/src/coc_module_parser/skills/coc7-keeper-play/SKILL.md": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a",
+    "services/module-parser/src/coc_module_parser/skills/coc7-table-rules/SKILL.md": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0",
+    "services/module-parser/src/coc_module_parser/skills/coc7-table-rules/references/rules.md": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c",
+    "services/module-parser/src/coc_module_parser/keeper_skills.py": "15f982f7866122b7247063387231b3e45d505f992d1ec89bf0bb98dcd699ac08",
+    "services/module-parser/src/coc_module_parser/keeper_turn_provider.py": "374948268c54665ee4a235fc94763d098adfe44623aaefebca885abf5705c1eb",
+    "services/module-parser/src/coc_module_parser/npc_provider.py": "c327c14e3f8cb6ff4174e030179972e9c1a429a0d1715eec182bba38341593b4",
+    "services/module-parser/src/coc_module_parser/table_ai_usage.py": "8296ea1de0e04516c2b7517e3ee2759ecaa63ee5e6aadf51462a3590c25ad11d",
+    "apps/desktop/src/ai/table-ai-engine.ts": "e5ec6bf37d69b1d4a101f79270ad581392e618583604480ed0f44c007ac5e457",
+    "apps/desktop/src/ai/table-investigator-provider.ts": "60658e606071561b2e251d91c5d7ced53fba2339b538e98d4b0b867dbadff3e3",
+    "apps/desktop/src/ai/multiplayer-field.live.test.ts": "d11bbe03d85e1367ddc89e2c10e9eeb6395210c0ef0365e71e427c79ff599217",
+    "local-modules/死去的房客-繁體中文.pdf": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+    "local-modules/死去的房客-跑团辅助-待核对.cocmod": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+    ".tmp/keeper-real-20261128/source.txt": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2"
+  },
+  "scope": "实际工作树文件与本地模组的开局指纹。主持技能清单由 keeper_skills.py 指定。只有源文件指纹，不含密钥和指令正文。",
+  "实跑中变更": {
+    "记录时间UTC": "2026-11-28T10:25:32.130771+00:00",
+    "桥接修订": "开场9次收到网页桥HTTP 400，无提供器请求。开发网页和Windows原生校验器增加兼容的席位身份字段；原桌、模组、三名agent分配、原有技能保持。",
+    "测试壳修订": "第一、二个操作回合在无模型请求进行时重启测试进程，从同一个房间事件与队列记录恢复，以便对照房间请求代为操作自由骰或卡片。具体每一笔人工操作另有记录。",
+    "修桥后的sha256": {
+      "apps/desktop/dev/local-ai-bridge.ts": "0a40667878a0230e6b04d5a66dc22151d77b57719720f436b782b086e9fd9ae9",
+      "apps/desktop/src-tauri/src/npc_reply.rs": "2d549338035edfd2c71786e06b12e050923420b4447367c7da78aa200cc93c14"
+    },
+    "和开局指纹不同的文件及新sha256": {
+      "services/module-parser/src/coc_module_parser/table_ai_usage.py": "840578f5b0f5fbb751641a3f169cd1e42b54734da6d35b1c7d4c23d8f5ba5205",
+      "apps/desktop/src/ai/multiplayer-field.live.test.ts": "d714e3d5291f474a98bd89b068bbb95b3212d62818cd37eb86aea55212845879"
+    }
+  }
+}

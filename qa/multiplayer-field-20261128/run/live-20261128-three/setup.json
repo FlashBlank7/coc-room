@@ -1,0 +1,26 @@
+{
+  "runId": "live-20261128-three",
+  "roomId": "8a03c3b5-5d09-49dc-aabf-3323c0e9678e",
+  "startedAt": "2026-11-28T10:09:59.422Z",
+  "module": {
+    "title": "死去的房客",
+    "moduleId": "module:58ee4dab19d1a43d",
+    "revision": 1,
+    "sha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b"
+  },
+  "sourceBasis": "官方多人扩充版原文允许最多六名玩家；本桌三名调查员。",
+  "seats": [
+    "周文：真人脚本选择",
+    "林默：AI 调查记者，主动寻证",
+    "陈雨：AI 医生，谨慎救护",
+    "AI KP"
+  ],
+  "observationSetup": [
+    "拟观测分头调查时是否按席位隔离与广播；不预设模组秘密",
+    "拟观测基于公开风险的意见分歧",
+    "自然遭遇危险时争取两位队友各自行使行动机会；不改骰、不预写回应"
+  ],
+  "origin": "http://127.0.0.1:19854",
+  "model": "gpt-6.2-sol",
+  "humanOperation": "operator reads only human-visible exports and writes control.json attempted actions with visible event basis"
+}

@@ -5,9 +5,12 @@ import { soloKeeperAllowedChecks } from "./solo-keeper-engine";
 import { runWebDevelopmentAiTask, type WebDevelopmentAiBridgeRunner } from "./web-development-ai-bridge";
 
 /** Deliberately takes the already projected world, never a module or repository. */
-export function buildTableInvestigatorContext(world: RoomWorldStateV2, events: readonly RoomEventV2[], actor: SeatV2, character: Coc7Character) {
+export interface TableAgentIdentity { roomId: string; seatId: string; tableSeatId: string; assignmentId?: string; agentId: string }
+export function buildTableInvestigatorContext(world: RoomWorldStateV2, events: readonly RoomEventV2[], actor: SeatV2, character: Coc7Character, identity?: TableAgentIdentity) {
   return {
+    identity,
     actor: { seatId: actor.seatId, name: character.name, occupation: character.occupation,
+      personality: { traits: character.background.traits, personalDescription: character.background.personalDescription },
       characteristics: { ...character.characteristics }, derived: { ...character.derived }, status: { ...character.status },
       allowedChecks: soloKeeperAllowedChecks(character) },
     // Seat labels are public; teammates' cards, notes and numerical values are not needed.

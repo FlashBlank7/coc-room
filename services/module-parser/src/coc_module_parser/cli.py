@@ -433,7 +433,7 @@ def process_request(raw: Any, emit: Emit) -> None:
                 key: value for key, value in payload.items() if key not in transport_fields
             }
             task = GenerateNpcReplyTaskV1.model_validate(task_payload)
-            generated = generate_npc_reply(task)
+            generated = generate_npc_reply(task, request_id=request_id)
             emit(
                 {
                     "protocol_version": PROTOCOL_VERSION,

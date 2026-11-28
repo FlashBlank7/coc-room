@@ -1,0 +1,14 @@
+{
+  "runId": "live-20261128-three",
+  "roomId": "8a03c3b5-5d09-49dc-aabf-3323c0e9678e",
+  "round": 27,
+  "callCount": 126,
+  "status": "completed",
+  "snapshot": {
+    "status": "completed",
+    "pendingCount": 0,
+    "completedCount": 196
+  },
+  "at": "2026-11-28T10:54:20.077Z",
+  "scope": "in-process authority and actual localhost provider routes; not browser UI, network or human usability acceptance"
+}

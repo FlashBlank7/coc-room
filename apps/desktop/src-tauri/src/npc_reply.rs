@@ -826,8 +826,15 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
     }
     if let Some(role) = object.get("tableRole") {
         let role = role.as_object().ok_or_else(|| "AI 席位无效".to_string())?;
-        if role.len() != 3 || role.get("mode").and_then(Value::as_str) != Some("multiplayer") {
+        let identity_fields = ["roomId", "tableSeatId", "assignmentId", "agentId"];
+        if role.keys().any(|key| !["seatId", "displayName", "mode"].contains(&key.as_str()) && !identity_fields.contains(&key.as_str()))
+            || role.get("mode").and_then(Value::as_str) != Some("multiplayer") {
             return Err("AI 席位模式无效".to_string());
+        }
+        for key in identity_fields {
+            if let Some(value) = role.get(key) {
+                validate_text(value.as_str().ok_or_else(|| "AI 身份无效".to_string())?, 1, 500, "AI 身份")?;
+            }
         }
         validate_text(role.get("seatId").and_then(Value::as_str).ok_or_else(|| "AI 席位无效".to_string())?, 1, 120, "AI 席位")?;
         validate_text(role.get("displayName").and_then(Value::as_str).ok_or_else(|| "AI 名称无效".to_string())?, 1, 80, "AI 名称")?;
@@ -1335,6 +1342,15 @@ mod tests {
         multiplayer.context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"},"tableRole":{"seatId":"ai:keeper","displayName":"AI KP","mode":"multiplayer"}}).to_string();
         assert!(validate_keeper_turn_request(&multiplayer).is_ok());
         let mut scene: Value = serde_json::from_str(&multiplayer.context).unwrap();
+        for field in ["roomId", "tableSeatId", "assignmentId", "agentId"] {
+            scene["tableRole"][field] = serde_json::json!("sample");
+        }
+        multiplayer.context = scene.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        let mut invalid = scene.clone();
+        invalid["tableRole"]["agentId"] = Value::Null;
+        multiplayer.context = invalid.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_err());
         scene["retrieval"] = serde_json::json!({"version":1,"mode":"scene-retrieval","visibility":"keeper-only","omittedRecentEvents":0,
             "selectedSceneIds":[],"catalog":[],"evidence":[],"warnings":[],"record":[]});
         multiplayer.context = scene.to_string();

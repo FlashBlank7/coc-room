@@ -222,6 +222,9 @@ def test_codex_uses_dedicated_ephemeral_toolless_command_and_only_panel_input(
         "apps",
         "plugins",
         "multi_agent",
+        "multi_agent_v2",
+        "memories",
+        "hooks",
         "goals",
         "view_image",
         "image_generation",
@@ -271,7 +274,8 @@ def test_generate_npc_reply_jsonl_contract_does_not_echo_credentials(
 ) -> None:
     secret = "JSONL-DO-NOT-ECHO-SECRET"
 
-    def fake_generate(task: GenerateNpcReplyTaskV1) -> NpcReplyRunResultV1:
+    def fake_generate(task: GenerateNpcReplyTaskV1, *, request_id: str | None = None) -> NpcReplyRunResultV1:
+        assert request_id == "npc-generate"
         assert task.api_key is not None
         assert task.api_key.get_secret_value() == secret
         return NpcReplyRunResultV1(

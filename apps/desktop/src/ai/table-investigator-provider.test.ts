@@ -16,10 +16,11 @@ describe("AI investigator provider boundary", () => {
     await expect(draftTableInvestigatorAction(input, signal, { native: false, runWeb: vi.fn(async () => [{ protocol_version: "1.0", request_id: "another", type: "result", result: { reply: { spokenText: "PROVIDER_SECRET" } } }]) })).rejects.toThrow("当前进度已保留");
   });
   it("drops arbitrary character campaign notes and extension contents", () => {
-    const character = { ...miniInvestigator, notes: "PAST_ROOM_SECRET", extensions: { module: "PRIVATE_MODULE" }, background: { ...miniInvestigator.background, meaningfulLocations: "OLD_LOCATION" } };
+    const character = { ...miniInvestigator, notes: "PAST_ROOM_SECRET", extensions: { module: "PRIVATE_MODULE" }, background: { ...miniInvestigator.background, meaningfulLocations: "OLD_LOCATION", traits: "谨慎而关心队友", personalDescription: "遇到伤者先确认呼吸" } };
     const context = buildTableInvestigatorContext(createRoomWorldStateV2(), [], miniPlayerSeat, character);
     expect(JSON.stringify(context)).not.toMatch(/PAST_ROOM_SECRET|PRIVATE_MODULE|OLD_LOCATION/);
     expect(context.actor.allowedChecks).toContainEqual({ skill: "侦查", target: 60 });
+    expect(context.actor.personality).toEqual({ traits: "谨慎而关心队友", personalDescription: "遇到伤者先确认呼吸" });
   });
   it("preserves a silent visible action while rejecting empty or malformed investigator turns", async () => {
     const input = request();

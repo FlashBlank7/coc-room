@@ -726,7 +726,11 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
   }
   if (data.tableRole !== undefined) {
     const role = requireRecord(data.tableRole);
-    assertExactKeys(role, ["seatId", "displayName", "mode"]);
+    const identityFields = ["roomId", "tableSeatId", "assignmentId", "agentId"];
+    assertExactKeys(role, ["seatId", "displayName", "mode", ...identityFields]);
+    for (const key of identityFields) {
+      if (role[key] !== undefined) requireBoundedText(role[key], 1, 500, "AI 身份");
+    }
     requireBoundedText(role.seatId, 1, 120, "AI 席位");
     requireBoundedText(role.displayName, 1, 80, "AI 名称");
     if (role.mode !== "multiplayer") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "AI 席位模式无效");

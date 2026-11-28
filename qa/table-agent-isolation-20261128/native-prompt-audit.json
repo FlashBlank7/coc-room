@@ -1,0 +1,40 @@
+{
+  "checked_at": "2026-11-28T10:13:24.297782+00:00",
+  "cli_version": "codex-cli 0.169.0-alpha.11.1",
+  "method": "local debug prompt-input with executor config/disable overrides, empty temporary CODEX_HOME (no login or server inference); debug command itself has no ignore-user-config flag",
+  "temp_real_path": "F:\\CodexData\\tmp\\coc-room-prompt-audit-ju2y5z4m",
+  "tools_declared": [
+    {
+      "namespace": "functions",
+      "tools": [
+        "exec",
+        "wait"
+      ]
+    },
+    {
+      "namespace": "clock",
+      "tools": [
+        "sleep"
+      ]
+    },
+    {
+      "namespace": "collaboration",
+      "tools": [
+        "followup_task",
+        "interrupt_agent",
+        "list_agents",
+        "send_message",
+        "spawn_agent",
+        "wait_agent"
+      ]
+    }
+  ],
+  "investigator_system_role_present": true,
+  "generic_codex_base_present": true,
+  "actual_skill_catalog_marker_present": false,
+  "workspace_instructions_present": false,
+  "memory_instructions_present": false,
+  "keeper_guide_present": false,
+  "server_trace": null,
+  "native_usage": null
+}

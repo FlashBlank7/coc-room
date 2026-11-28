@@ -1,0 +1,75 @@
+{
+  "runId": "live-20261128-three",
+  "roomId": "8a03c3b5-5d09-49dc-aabf-3323c0e9678e",
+  "actualEndingSequence": 283,
+  "actualEndingTitle": "公寓门外",
+  "humanActionRounds": 27,
+  "openingRound": 0,
+  "authorityEvents": 283,
+  "routeAttempts": 126,
+  "preModelHttp400Rejections": 9,
+  "nativeProviderCalls": 117,
+  "routeCounts": {
+    "keeper-turn": 72,
+    "npc-reply": 54
+  },
+  "providerMetricsByRole": {
+    "keeper": 63,
+    "investigator": 54
+  },
+  "requestIdsMatchProviderMetrics": true,
+  "stableAgentCount": 3,
+  "actualDiceEvents": 19,
+  "manualRoomOperations": 10,
+  "projectionChecks": [
+    {
+      "seat": "林默",
+      "fullEvents": 281,
+      "redactedPlaceholders": 2,
+      "directedSetupMessageBoundary": "passed"
+    },
+    {
+      "seat": "陈雨",
+      "fullEvents": 281,
+      "redactedPlaceholders": 2,
+      "directedSetupMessageBoundary": "passed"
+    }
+  ],
+  "htmlChecks": [
+    {
+      "file": "回放.html",
+      "bytes": 175994,
+      "sha256": "6a87a50fed18a0f3ee505805956f9db5ac67bcfdd3628c894b5882b2bcda3bba",
+      "parse": "passed",
+      "containsActualEnding": true
+    },
+    {
+      "file": "林默-席位回放.html",
+      "bytes": 176360,
+      "sha256": "0fefddf0e95b789b792fa66dfba504be1b6a9ab569d4955bd0b5f317a390374b",
+      "parse": "passed",
+      "containsActualEnding": true
+    },
+    {
+      "file": "陈雨-席位回放.html",
+      "bytes": 176366,
+      "sha256": "fa68883de30ff51e170c4f0e36cb63b464da1446fef39d0a05e60671055237a9",
+      "parse": "passed",
+      "containsActualEnding": true
+    }
+  ],
+  "coverage": {
+    "splitInvestigation": "observed local NPC statement broadcast to all seats; exact inputs retained",
+    "differentOpinions": "human proposed turning body; both AI investigators opposed; human accepted",
+    "combat": "actual failed opposed melee and shared NPC willpower contest; all three investigators rolled",
+    "cooperation": "reporter independently aided retreat of two stunned companions",
+    "ending": "all three escaped and handed information to police; threat and resident outcomes unresolved",
+    "rewardSettlement": "one unknown eligibility per investigator, no reward issued"
+  },
+  "limitations": [
+    "in-process authority, actual local provider routes; no browser or remote transport acceptance",
+    "human seat was explicitly operated from visible event exports",
+    "ordinary SAN card changes, NPC opposed dice, and stun duration dice needed logged operator assistance",
+    "HTML was parsed and checked for final event; no visual browser rendering claimed"
+  ]
+}
