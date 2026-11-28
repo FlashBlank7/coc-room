@@ -1,0 +1,25 @@
+{
+  "checks": {
+    "thirtyFinishedCells": true,
+    "twoRepetitionsFiveCasesEachArm": true,
+    "maxTwoCallsEachCell": true,
+    "sameCanonicalContextAcrossArmsAndRepetitions": true,
+    "explicitSameModelAndEffort": true,
+    "nativeCountsComplete": true,
+    "cachedCountsWithinInput": true,
+    "oneNativeCompletedTurnPerCall": true,
+    "nativeNoCompletedTools": true,
+    "nativeNoStartedTools": true,
+    "equivalentCostArithmetic": true,
+    "frozenSourcesUnchanged": true,
+    "receiptCountMatchesCalls": true,
+    "maxObservedConcurrentCallsAtMostTwo": true
+  },
+  "passed": true,
+  "cells": 30,
+  "cliRequests": 45,
+  "nativeCompletedTurns": 45,
+  "maxObservedConcurrentCalls": 2,
+  "actualModelCallsByThisAudit": 0,
+  "qualitativeQualityCertifiedByThisAudit": false
+}

@@ -1,0 +1,8 @@
+{
+  "qa/keeper-radical-study/dossier.py": "163e84dfe978a71409a7dac87f21fa2233006d1b31dd0246eeb0f7f76d880810",
+  "qa/keeper-radical-study/dialogue.py": "62b815acc2d1d267f34b9b89183dc447d08edcb927d74e22c899b14288c7b915",
+  "qa/keeper-radical-study/strategies.py": "767e66029783311149de92d3a71d7e1530bc71f978cfab6a7a457710a5e4c085",
+  "qa/keeper-radical-study/run.py": "e97b0f5255624fa4ad15255f26c0719690ab42c84c1112af878ce5f8a618c997",
+  "services/module-parser/src/coc_module_parser/keeper_turn_provider.py": "9e65b9a1af7dd18d42564522117716356b07c359ef589be02a469f26a1d70264",
+  "services/module-parser/src/coc_module_parser/keeper_skills.py": "7244c9f9178477125eae01aeb165c04f5fd70f2fb434e77c6a0693a2dcdea70d"
+}

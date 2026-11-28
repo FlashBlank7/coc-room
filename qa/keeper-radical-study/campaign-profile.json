@@ -1,0 +1,35 @@
+{
+  "historicalMeasuredCalls": 63,
+  "byRoute": {
+    "non-dialogue-event": 23,
+    "open-check": 18,
+    "dialogue": 5,
+    "stateful-or-unknown-intent": 14,
+    "correction": 3
+  },
+  "actualModelCallsInOfflineReplay": 0,
+  "byTriggerKind": {
+    "start": 1,
+    "event": 29,
+    "continue": 33
+  },
+  "historicalEquivalentUSDByTriggerKind": {
+    "start": 0.0794396,
+    "event": 3.4237139999999995,
+    "continue": 4.0095464
+  },
+  "continueRequestsReferencingAnEarlierChargedTrigger": 32,
+  "historicalSolStandardEquivalentByRouteUSD": {
+    "non-dialogue-event": 2.7951680000000003,
+    "open-check": 2.1470016,
+    "dialogue": 0.5724940000000001,
+    "stateful-or-unknown-intent": 1.7546688000000004,
+    "correction": 0.24336760000000002
+  },
+  "maxHistoricalFractionIfDialogueBecameFree": 0.07620349541443157,
+  "userPromptBytesExcludingSystemAndSchema": {
+    "standard": 10101866,
+    "a": 2591667,
+    "b": 9429762
+  }
+}
