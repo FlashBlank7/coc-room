@@ -40,7 +40,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     const oneShotPlayer = !!trial || process.env.COC_KEEPER_ONE_SHOT_PLAYER === "1";
     const pacedFollowup = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_FOLLOWUP === "1";
     const extendActiveScene = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_EXTEND === "1";
-    const actionLimit = pacedFollowup || extendActiveScene ? 120 : 70;
+    const operatorWrap = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_OPERATOR_WRAP === "1";
+    const actionLimit = operatorWrap ? 140 : pacedFollowup || extendActiveScene ? 120 : 70;
     const manualChannels = correctedBranch || oneShotPlayer;
     const playerGuidance = oneShotPlayer ? [
       "这是一次短团。我会依据已经公开的信息主动调查，并亲自处理或应对眼前的危险，不预知未发现的线索。",
@@ -68,6 +69,9 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     }
     const log = (name: string, entry: unknown) => appendFile(join(output, name + ".jsonl"), JSON.stringify(entry) + "\n");
     const previous = resumeId ? JSON.parse(await readFile(join(output, "run.json"), "utf8")) : undefined;
+    if (operatorWrap && !(previous?.actions >= 120 && previous?.status === "interrupted")) {
+      throw new Error("场外收桌补跑限于已有至少120次行动且保留了中断记录的现场");
+    }
     const restoredEvents = resumeId ? roomEventV2Schema.array().parse((await readFile(join(output, "events.jsonl"), "utf8")).trim().split(/\r?\n/).map(line => JSON.parse(line))) : [];
     if (previous) {
       if (trial) {
@@ -246,11 +250,12 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
         const command = commands.find(item => typeof item.id === "string" && !appliedManual.has(item.id));
         if (!command) return false;
         const history = await events();
-        if (correctedBranch && command.kind === "player-wrapup") {
+        if ((correctedBranch || operatorWrap) && command.kind === "player-wrapup") {
           if (!/^[0-9a-f-]{36}$/iu.test(String(command.id))) throw new Error("收桌意愿需要独立UUID");
           if (actor.gameRole !== "investigator" || command.expectedSequence !== host.authorityWorld.lastSequence) throw new Error("收桌发言的调查员身份或现场阶段已变化");
           const message = String(command.message ?? "");
           if (!message.trim() || message.length > 2000) throw new Error("收桌意愿发言无效");
+          if (operatorWrap && !/场外|場外/u.test(message)) throw new Error("补跑发言须从玩家视角标明场外介入");
           const basis = command.publicBasisEventIds;
           if (!Array.isArray(basis) || !basis.length || basis.some(id => !history.some(event => event.eventId === id && event.audience.kind === "room"))) throw new Error("收桌发言缺少已经公开的现场依据");
           const endingBefore = history.some(event => event.type === "table.action" && event.payload.action.kind === "story.ending");
