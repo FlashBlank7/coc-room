@@ -80,7 +80,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     }
     const report = { runId, ...(trial ? { trial, commit: process.env.COC_KEEPER_TRIAL_COMMIT } : {}), scope: correctedBranch ? "selected checkpoint replay branch; not independent whole-module sample" : intentExample ? "generic player question" : oneShotPlayer ? "independent one-shot blind campaign from empty room" : "blind campaign", activePlayer, playerGuidance, providerSource,
       ...(oneShotPlayer ? { oneShotPlayer, guideHashes, preregisteredAt: previous?.preregisteredAt ?? stamp(), actionLimit,
-        ...(pacedFollowup ? { followupFrom: previous.followupFrom ?? { sequence: previous.lastSequence, actions: previous.actions, reason: "原场达到上限，调查员增加通用的快进等待和区分暂停与结团偏好" } } : {}) } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
+        ...(pacedFollowup ? { followupFrom: previous.followupFrom ?? { sequence: previous.lastSequence, actions: previous.actions, previousError: previous.error,
+          reason: "保留中断现场，仅给调查员增加通用的快进等待和区分暂停与结团偏好" } } : {}) } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
       sourceTextSha256: hash(sourceText), status: "running", actions: 0, lastSequence: 0, finishedAt: "", error: "" };
     if (previous) { report.actions = previous.actions; report.lastSequence = restoredEvents.at(-1)!.sequence; }
     const save = () => writeFile(join(output, "run.json"), JSON.stringify(report, null, 2));
