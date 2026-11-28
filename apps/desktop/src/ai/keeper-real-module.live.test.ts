@@ -4,7 +4,7 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { deriveRoomWorldStateFromViewsV2, deriveRoomWorldStateV2, modulePackageSchema, projectRoomEventFromWorldV2, roomEventV2Schema } from "@coc-room/protocol";
+import { deriveRoomWorldStateFromViewsV2, deriveRoomWorldStateV2, exportEventsV2ToHtml, exportEventsV2ToMarkdown, modulePackageSchema, projectRoomEventFromWorldV2, roomEventV2Schema } from "@coc-room/protocol";
 import { MemoryRepository } from "../data/repository";
 import { RoomSessionV2 } from "../network/RoomSessionV2";
 import { miniInvestigator, miniRoomRecord } from "../test/scenarios/mini-investigation";
@@ -25,16 +25,19 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     const pythonRoot = join(root, "services/module-parser");
     const providerSource = process.env.COC_QA_PROVIDER_SOURCE || join(pythonRoot, "src");
     const python = process.env.COC_QA_PYTHON || join(pythonRoot, ".venv-windows-f/Scripts/python.exe");
-    const file = join(root, "local-modules/死去的房客-跑团辅助-待核对.cocmod");
+    const trial = process.env.COC_KEEPER_SCENE_TRIAL;
+    if (trial && !["rebuild", "retrieval"].includes(trial)) throw new Error("未知实验分支");
+    const fixtures = process.env.COC_KEEPER_FIXTURES || root;
+    const file = join(fixtures, "local-modules/死去的房客-跑团辅助-待核对.cocmod");
     const bytes = await readFile(file);
     const module = modulePackageSchema.parse(JSON.parse(strFromU8(unzipSync(bytes)["module.json"]!)));
-    const sourceText = await readFile(join(root, ".tmp/keeper-real-20261128/source.txt"), "utf8");
+    const sourceText = await readFile(join(fixtures, ".tmp/keeper-real-20261128/source.txt"), "utf8");
     const resumeId = process.env.COC_KEEPER_RESUME_RUN;
     const runId = resumeId || crypto.randomUUID();
     const correctedBranch = process.env.COC_KEEPER_CORRECTED_BRANCH === "1";
     const intentExample = process.env.COC_KEEPER_INTENT_EXAMPLE === "1";
     const activePlayer = process.env.COC_KEEPER_ACTIVE_PLAYER === "1";
-    const oneShotPlayer = process.env.COC_KEEPER_ONE_SHOT_PLAYER === "1";
+    const oneShotPlayer = !!trial || process.env.COC_KEEPER_ONE_SHOT_PLAYER === "1";
     const manualChannels = correctedBranch || oneShotPlayer;
     const playerGuidance = oneShotPlayer ? [
       "这是一次短团。我会依据已经公开的信息主动调查，并亲自处理或应对眼前的危险，不预知未发现的线索。",
@@ -45,25 +48,31 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       "勇敢但会权衡风险；面对已知危险，独立决定靠近、尝试、求助或撤退，不等待KP替自己选。",
       "只依据本人实际可见的信息决定行动；若决定等待，明确等待到事情变化，不重复上一轮问题。",
     ] : [];
-    const output = join(root, "qa/keeper-real-module-20261128", correctedBranch ? "corrected-run" : intentExample ? "intent-checks" : "runs", runId);
+    const output = trial ? join(root, ".tmp/keeper-scene-trials", trial, runId)
+      : join(root, "qa/keeper-real-module-20261128", correctedBranch ? "corrected-run" : intentExample ? "intent-checks" : "runs", runId);
     await mkdir(output, { recursive: true });
     const guidePaths = ["coc7-keeper-play/SKILL.md", "coc7-table-rules/SKILL.md", "coc7-table-rules/references/rules.md", "coc-room-keeper/SKILL.md"];
     const guideHashes = oneShotPlayer ? await Promise.all(guidePaths.map(async path => ({ path,
       sha256: hash(await readFile(join(providerSource, "coc_module_parser/skills", path))) }))) : undefined;
     if (oneShotPlayer) {
-      expect(resumeId, "D必须从空房独立开局").toBeUndefined();
+      if (!trial) expect(resumeId, "D必须从空房独立开局").toBeUndefined();
       expect(correctedBranch || intentExample || activePlayer, "D不能混用其他场次开关").toBe(false);
-      expect(guideHashes!.at(-1)!.sha256).toBe("7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34");
+      if (!trial) expect(guideHashes!.at(-1)!.sha256).toBe("7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34");
     }
     const log = (name: string, entry: unknown) => appendFile(join(output, name + ".jsonl"), JSON.stringify(entry) + "\n");
     const previous = resumeId ? JSON.parse(await readFile(join(output, "run.json"), "utf8")) : undefined;
     const restoredEvents = resumeId ? roomEventV2Schema.array().parse((await readFile(join(output, "events.jsonl"), "utf8")).trim().split(/\r?\n/).map(line => JSON.parse(line))) : [];
     if (previous) {
+      if (trial) {
+        expect(previous.trial).toBe(trial);
+        expect(previous.guideHashes).toEqual(guideHashes);
+        expect(previous.commit).toBe(process.env.COC_KEEPER_TRIAL_COMMIT);
+      }
       expect(previous.moduleSha256).toBe(hash(bytes));
       expect(previous.sourceTextSha256).toBe(hash(sourceText));
       await writeFile(join(output, `before-resume-${Date.now()}.json`), JSON.stringify({ report: previous, eventsSha256: hash(await readFile(join(output, "events.jsonl"))), eventCount: restoredEvents.length }, null, 2));
     }
-    const report = { runId, scope: correctedBranch ? "selected checkpoint replay branch; not independent whole-module sample" : intentExample ? "generic player question" : oneShotPlayer ? "independent one-shot blind campaign from empty room" : "blind campaign", activePlayer, playerGuidance, providerSource,
+    const report = { runId, ...(trial ? { trial, commit: process.env.COC_KEEPER_TRIAL_COMMIT } : {}), scope: correctedBranch ? "selected checkpoint replay branch; not independent whole-module sample" : intentExample ? "generic player question" : oneShotPlayer ? "independent one-shot blind campaign from empty room" : "blind campaign", activePlayer, playerGuidance, providerSource,
       ...(oneShotPlayer ? { oneShotPlayer, guideHashes, preregisteredAt: stamp(), actionLimit: 70 } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
       sourceTextSha256: hash(sourceText), status: "running", actions: 0, lastSequence: 0, finishedAt: "", error: "" };
     if (previous) { report.actions = previous.actions; report.lastSequence = restoredEvents.at(-1)!.sequence; }
@@ -174,6 +183,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
               modelCallAlreadyCounted: true, runtimeCommitPending: true });
             return result;
           }
+          if (trial) await log("keeper-context-sizes", { id: req.requestId, sequence: req.context.world.lastSequence,
+            bytes: Object.fromEntries(Object.entries(req.context).map(([key, value]) => [key, Buffer.byteLength(JSON.stringify(value) ?? "")])) });
           return draftSoloKeeperTurn(req, signal, { native: false, runWeb: bridge });
         } });
       const settle = async () => {
@@ -337,10 +348,21 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       report.error = err instanceof Error ? err.message : String(err);
       throw err;
     } finally {
-      report.finishedAt = stamp();
-      await checkpoint();
-      engine?.dispose();
-      host.stop();
+      try {
+        report.finishedAt = stamp();
+        await checkpoint();
+        if (trial && host.localSeat) {
+          const seat = host.localSeat;
+          const views = host.projectForSeat(seat.seatId).views;
+          const options = { roomId: room.id, roomName: room.name, seatName: seat.displayName, seatId: seat.seatId,
+            title: "《死去的房客》· " + (trial === "rebuild" ? "地点重建桌" : "原文检索桌"), generatedAt: report.finishedAt };
+          await writeFile(join(output, "调查员回放.html"), exportEventsV2ToHtml(views, options));
+          await writeFile(join(output, "调查员回放.md"), exportEventsV2ToMarkdown(views, options));
+        }
+      } finally {
+        engine?.dispose();
+        host.stop();
+      }
     }
   }, 10_800_000);
 });
