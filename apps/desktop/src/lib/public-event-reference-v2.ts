@@ -131,6 +131,7 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
     case "table.seat.updated": content.title = "设置座位"; text(event.payload.name); break;
     case "table.seat.claimed": content.title = "入座"; text(`${event.sender.displayName} 已入座。`); break;
     case "table.seat.released": content.title = "离开座位"; text(`${event.sender.displayName} 已离座。`); break;
+    case "table.seat.image.updated": content.title = event.payload.slot === "avatar" ? "更新座位头像" : "更新座位封面"; text(event.payload.asset ? "已更新共享座位图片。" : "已移除共享座位图片。"); break;
     case "clue.claimed": case "clue.unclaimed": content.title = event.type === "clue.claimed" ? "标记线索重点" : "取消线索重点"; text(event.payload.characterName); break;
     case "module.switched": content.title = "更换模组"; text(event.payload.title); field("版本", event.payload.revision); break;
     case "room.settings.updated": content.title = "房间设置更新"; text(event.payload.characterBriefing?.text); field("新内容默认可见性", event.payload.defaultVisibility === "public" ? "公开" : "私密"); break;

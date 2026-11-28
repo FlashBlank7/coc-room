@@ -7,7 +7,7 @@ import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { miniHostSeat, miniPlayerSeat, miniInvestigator, miniModule } from "../../../test/scenarios/mini-investigation";
 import { TableActivityCanvas, TableActivityCard, TableActivityLauncher } from "./TableActivities";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function setup() {
   let world: RoomWorldStateV2 = { ...createRoomWorldStateV2(), latestCharacters: new Map([[miniInvestigator.id, miniInvestigator]]), tableSeats: new Map([["chair", { tableSeatId: "chair", name: "第一席", keeperSeatId: miniHostSeat.seatId, occupantSeatId: miniPlayerSeat.seatId, characterId: miniInvestigator.id }]]) };
   const session = (host: boolean) => {
@@ -24,6 +24,64 @@ function tableEvent(action: ActivityAction): RoomEventV2 {
   return roomEventV2Schema.parse({ protocolVersion: 2, roomId: "room-table-activity-test", eventId: crypto.randomUUID(), sequence: 1, sender: miniHostSeat, occurredAt: "2026-11-27T00:00:00.000Z", audience: { kind: "room" }, type: "table.action", payload: { action } });
 }
 function opening(kind: "activity.entry.open" | "activity.investigation.open", activityId: string): RoomEventV2 { return tableEvent(kind === "activity.entry.open" ? { kind, activityId, tableSeatIds: ["chair"] } : { kind, activityId, tableSeatIds: ["chair"], locationId: "loc" }); }
+
+function sharedSetup() {
+  const t = setup();
+  t.setWorld({ ...t.world, sharedTable: true });
+  Object.assign(t.host, { canKeep: true }); Object.assign(t.player, { canKeep: false });
+  return t;
+}
+
+it("opens an inline shared-table location palette and confirms a clicked central placement privately", async () => {
+  const t = sharedSetup();
+  render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  const toggle = screen.getByRole("button", { name: "地点素材" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("button", { name: "图书馆" })).toBeNull();
+  fireEvent.click(toggle);
+  const source = screen.getByRole("button", { name: "图书馆" });
+  expect(source).toHaveAttribute("draggable", "true");
+  source.focus(); expect(source).toHaveFocus();
+  fireEvent.click(source);
+  await screen.findByLabelText("公开地点名称");
+  expect(t.host.submitConfirmed).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledOnce());
+  expect(t.host.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ payload: { action: expect.objectContaining({ kind: "activity.location.publish", position: { x: 500, y: 250 } }) } }));
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("button", { name: "图书馆" })).toBeNull();
+});
+
+it("keeps genuine source drag/drop available and publishes the dropped coordinates only after confirmation", async () => {
+  const t = sharedSetup();
+  render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "地点素材" }));
+  const data = new Map<string, string>();
+  const dataTransfer = { setData: (key: string, value: string) => data.set(key, value), getData: (key: string) => data.get(key) ?? "", effectAllowed: "none" };
+  fireEvent.dragStart(screen.getByRole("button", { name: "图书馆" }), { dataTransfer });
+  expect(screen.queryByLabelText("地点私密确认")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const dropEvent = new MouseEvent("drop", { bubbles: true, clientX: 240, clientY: 180 });
+  Object.defineProperty(dropEvent, "dataTransfer", { value: dataTransfer });
+  fireEvent(screen.getByRole("img", { name: "无底图共享画布" }), dropEvent);
+  await screen.findByLabelText("公开地点名称");
+  expect(t.host.submitConfirmed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledOnce());
+  expect(t.host.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ payload: { action: expect.objectContaining({ position: { x: 240, y: 180 } }) } }));
+});
+
+it("keeps shared-table sources private from players and locks source publication in read-only mode", () => {
+  const t = sharedSetup();
+  const ui = render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} disabled />);
+  fireEvent.click(screen.getByRole("button", { name: "地点素材" }));
+  expect(screen.getByRole("button", { name: "图书馆" })).toBeDisabled();
+  ui.rerender(<TableActivityCanvas session={t.player} world={t.world} modulePackage={t.module} />);
+  expect(screen.queryByRole("button", { name: "地点素材" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "图书馆" })).toBeNull();
+  expect(screen.queryByText(/KEEPER_SECRET/)).toBeNull();
+});
 
 it("privately confirms module locations, creates distinct instances with the same parent and allows closing the canvas", async () => {
   const t = setup(); t.module.locations[0]!.id = "KEEPER_SECRET_SOURCE_ID";

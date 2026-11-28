@@ -261,7 +261,9 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
     case "table.seat.released":
       return { ...base, label: "空出桌上座位", paragraphs: [], fields: [["座位", event.payload.tableSeatId]] };
     case "table.seat.character.assigned":
-      return { ...base, label: event.payload.character ? "放置座位角色卡" : "取下座位角色卡", paragraphs: [], fields: event.payload.character ? characterFields(event.payload.character) : [] };
+      return { ...base, label: event.payload.character ? "放置座位角色卡" : "取下座位角色卡", paragraphs: [], fields: event.payload.character ? [...characterFields(event.payload.character), ...(event.payload.portrait ? [["角色立绘", assetSummary(event.payload.portrait)] as const] : [])] : [], ...(event.payload.character && event.payload.portrait ? { assets: [event.payload.portrait] } : {}) };
+    case "table.seat.image.updated":
+      return { ...base, label: event.payload.slot === "avatar" ? "更新座位头像" : "更新座位封面", paragraphs: [], fields: [["座位", event.payload.tableSeatId], ["图片", event.payload.asset ? assetSummary(event.payload.asset) : "已移除"]], ...(event.payload.asset ? { assets: [event.payload.asset] } : {}) };
     case "check.requested":
       return {
         ...base,

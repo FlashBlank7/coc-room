@@ -17,6 +17,23 @@ function fixture(host = false) {
   return { world, session, card, submitConfirmed, rollDiceConfirmed };
 }
 describe("table check chat flow", () => {
+  it("uses an external settings dialog without unmounting ongoing result notices", () => {
+    vi.useFakeTimers(); localStorage.setItem("coc-room.check-animation", "off");
+    const f = fixture(); const close = vi.fn();
+    const ui = render(<TableCheckOverlay world={f.world} onCloseSettings={close} />);
+    expect(screen.queryByText("检定演出设置")).toBeNull();
+    const views = [{ view: "full", event: { type: "dice.result", eventId: "settings-result", occurredAt: new Date().toISOString(), sender: { seatId: "player", displayName: "森川" }, payload: { reason: "仍在显示的结果", result: { kind: "standard", total: 4 } } } }] as unknown as RoomEventViewV2[];
+    ui.rerender(<TableCheckOverlay world={f.world} views={views} onCloseSettings={close} settingsOpen />);
+    expect(screen.getByRole("dialog", { name: "检定演出设置" })).toBeTruthy();
+    expect(screen.getByLabelText("选择掷骰演出素材")).toBeTruthy();
+    expect(ui.container.querySelector("details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" })); expect(close).toHaveBeenCalledOnce();
+    ui.rerender(<TableCheckOverlay world={f.world} views={views} onCloseSettings={close} settingsOpen={false} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("检定结果提示").textContent).toContain("仍在显示的结果");
+    act(() => vi.advanceTimersByTime(2100));
+    expect(screen.queryByLabelText("检定结果提示")).toBeNull();
+  });
   it("attaches a dragged hard skill to the shared message while autonomy is off", async () => {
     const f = fixture(); const consumed = vi.fn(); const changed = vi.fn(); const ref = createRef<TableCheckComposerHandle>();
     render(<TableCheckComposer ref={ref} session={f.session} world={f.world} message="我仔细比对古书上的文字。" preset={{ skill: "博学", difficulty: "hard" }} onConsumed={consumed} onAttachmentChange={changed} />);

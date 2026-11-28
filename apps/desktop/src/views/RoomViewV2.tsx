@@ -104,7 +104,8 @@ import {
 
 import { HostCharacterRequests, type HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
 import { DirectCheckComposer, type DirectCheckPreset } from "../components/room/v2/DirectCheckComposer";
-import { TableSeatingV2 } from "../components/room/v2/TableSeatingV2";
+import { SharedTableSeatsReadOnlyV2, SharedTableSeatsV2, TableModulePicker, TableSeatingV2 } from "../components/room/v2/TableSeatingV2";
+import { RoomTaskDialog } from "../components/room/v2/RoomTaskDialog";
 import { tableCharacters } from "../lib/table-seating";
 import { CharacterBriefingEditor } from "../components/characters/CharacterBriefingEditor";
 import { currentCharacterBriefing } from "../lib/character-creation-guidance";
@@ -135,6 +136,8 @@ export interface RoomViewV2Props {
   onAudioVolumeChange?(volume: number): void;
   onAudioMutedChange?(muted: boolean): void;
   onLeave(): void;
+  networkControls?: React.ReactNode;
+  aiControls?: React.ReactNode;
 }
 
 type ExportState =
@@ -179,13 +182,15 @@ export function RoomViewV2({
   onLeave,
   hostCharacterRequests = [],
   onApproveHostCharacterRequest,
+  networkControls,
+  aiControls,
   onRejectHostCharacterRequest,
   requestCharacterDraft,
   aiDraftStage,
 }: RoomViewV2Props) {
   const [directCheckPreset, setDirectCheckPreset] = useState<DirectCheckPreset>();
   const setActiveView = useAppStore((state) => state.setActiveView);
-  const [activeRoomTab, setActiveRoomTab] = useState<"scene" | "clues" | "record">("scene");
+  const [activeRoomTab, setActiveRoomTab] = useState<"scene" | "canvas" | "clues" | "record">("scene");
   // Keep the original storage key so existing players do not see old clues as
   // new again. It now covers every public case-file item, not just clues.
   const caseFileSeenStorageKey = `coc-room:v2:seen-public-clue:${room.id}:${session?.localSeat.seatId ?? room.localSeatId ?? room.localPeerId}`;
@@ -265,7 +270,18 @@ export function RoomViewV2({
   const [dice, setDice] = useState("1d100");
   const [reason, setReason] = useState("");
   const [newSeatName, setNewSeatName] = useState("");
-  const [mainInvitationOpen, setMainInvitationOpen] = useState(false);
+  const roomMenuRef = useRef<HTMLDetailsElement>(null);
+  const [roomDialog, setRoomDialog] = useState<"invite" | "module" | "rollSettings" | "ai">();
+  const sharedRoom = world.sharedTable && !readOnly && Boolean(session);
+  const storyToolsRef = useRef<HTMLDetailsElement>(null);
+  const sceneDetailsRef = useRef<HTMLDetailsElement>(null);
+  function openRoomTask(task: NonNullable<typeof roomDialog>) {
+    if (roomMenuRef.current) {
+      roomMenuRef.current.open = false;
+      roomMenuRef.current.querySelector("summary")?.focus();
+    }
+    setRoomDialog(task);
+  }
   const [latestInvitation, setLatestInvitation] = useState<string>();
   const [invitationCopied, setInvitationCopied] = useState(false);
   const [entityName, setEntityName] = useState("");
@@ -1557,6 +1573,7 @@ export function RoomViewV2({
   };
 
   const openActiveBoard = () => {
+    if (sceneDetailsRef.current) sceneDetailsRef.current.open = true;
     setBoardExpanded(true);
     globalThis.setTimeout(() => {
       activeBoardSectionRef.current?.scrollIntoView?.({ block: "start" });
@@ -1571,9 +1588,23 @@ export function RoomViewV2({
     }, 0);
   };
 
+  const invitationControls = session?.isHost && !readOnly && room.relayUrl !== "local://table" ? (
+        <Panel className="grid gap-3 p-4">
+          {!sharedRoom && <h2 className="text-sm font-semibold">邀请一位玩家</h2>}
+          <div className="flex gap-2"><Input aria-label={sharedRoom ? "要邀请的朋友称呼" : "玩家称呼"} maxLength={80} value={newSeatName} onChange={(event) => setNewSeatName(event.target.value)} placeholder="例如：小林" /><Button disabled={commandsDisabled || !newSeatName.trim()} onClick={() => void issueInvitation()}>{sharedRoom ? "生成专属邀请" : "生成邀请"}</Button></div>
+          {roomRelayIsLoopback && <p className="text-[11px] leading-4 text-amber-300">本机中继（{roomRelayHost}）：邀请只在这台电脑上有效，跨设备请换公网中继后重新建房。</p>}
+          {latestInvitation && <><p aria-label={sharedRoom ? "朋友邀请内容" : undefined} className="select-all break-all rounded bg-zinc-950 p-2 font-mono text-[10px] leading-4 text-zinc-500">{latestInvitation}</p><Button variant="secondary" onClick={() => void copyLatestInvitation()}>{invitationCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{invitationCopied ? world.sharedTable ? "已复制，可以发给这位朋友" : "已复制，可以发给这位玩家" : world.sharedTable ? "复制并发给这位朋友" : "复制并发给这位玩家"}</Button></>}
+          <p className="text-[11px] leading-4 text-zinc-600">每人使用自己的邀请。复制后请单独发给这位朋友。</p>
+          <div className="border-t border-zinc-800 pt-3"><h3 className="mb-2 text-xs font-semibold text-zinc-400">{world.sharedTable ? "朋友在线状态" : "玩家状态"}</h3><div className="grid gap-2 text-sm">{seats.map((seat) => <div key={seat.seatId} className="flex items-center justify-between gap-2"><span className="truncate">{seat.displayName}{world.sharedTable ? world.members.get(seat.seatId)?.gameRole === "keeper" ? "（KP）" : world.members.get(seat.seatId)?.gameRole === "unassigned" ? "（未分工）" : "（调查员）" : isKeeperV2(seat) ? "（KP）" : ""}</span><div className="flex items-center gap-2"><span className="text-xs text-zinc-500">{seat.peerId ? pathLabel(paths[seat.peerId]) : "离线"}</span>{session?.isHost && seat.role === "player" && <button type="button" aria-label={`为 ${seat.displayName} 换新邀请`} className="text-[11px] text-brass hover:underline" onClick={() => void rotateInvitation(seat.seatId)}>换新邀请</button>}</div></div>)}</div></div>
+        </Panel>
+  ) : null;
+  const roomMenuItem = "flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 focus-visible:outline-brass";
   return (
     <div style={{ "--room-tools-width": `${toolsWidth}px` } as CSSProperties} className="relative grid h-full min-h-0 grid-cols-1 grid-rows-1">
       <section aria-hidden={mobileToolsOpen ? true : undefined} className="flex min-h-0 flex-col lg:border-r lg:border-zinc-800">
+        {sharedRoom && session?.isHost && roomDialog === "invite" && <RoomTaskDialog title="邀请朋友" onClose={() => setRoomDialog(undefined)}>{networkControls ?? invitationControls}</RoomTaskDialog>}
+        {sharedRoom && session?.isHost && roomDialog === "module" && <RoomTaskDialog title="本桌模组" onClose={() => setRoomDialog(undefined)}><TableModulePicker session={session} world={world} disabled={commandsDisabled} onApplied={() => setRoomDialog(undefined)}/></RoomTaskDialog>}
+        {sharedRoom && aiControls && roomDialog === "ai" && <RoomTaskDialog title="AI 席位设置" onClose={() => setRoomDialog(undefined)}>{aiControls}</RoomTaskDialog>}
         <header className="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -1599,9 +1630,18 @@ export function RoomViewV2({
             relayIngress={relayIngress}
           />}
           <button type="button" aria-label={sessionCanKeep(session) ? "打开 KP 导演台" : "打开调查员工具"} onClick={() => setMobileToolsOpen(true)} className="grid h-9 w-9 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-ink"><Wrench className="h-4 w-4" /></button>
-          <details className="relative">
+          <details ref={roomMenuRef} className="relative" onKeyDown={event => {
+            if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); }
+          }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}>
             <summary aria-label="房间菜单" className="grid h-9 w-9 cursor-pointer list-none place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-ink"><MoreHorizontal className="h-5 w-5" /></summary>
             <div className="absolute right-0 z-30 mt-2 grid w-52 gap-1 rounded-xl border border-zinc-800 bg-zinc-950 p-2 shadow-2xl">
+              {sharedRoom && <>
+                {session?.isHost && <button className={roomMenuItem} onClick={() => openRoomTask("invite")}><UsersRound size={16}/>邀请朋友</button>}
+                {session?.isHost && <button className={roomMenuItem} onClick={() => openRoomTask("module")}><FolderKanban size={16}/>本桌模组</button>}
+                <button className={roomMenuItem} onClick={() => openRoomTask("rollSettings")}><Dices size={16}/>检定演出设置</button>
+                {aiControls && <button className={roomMenuItem} onClick={() => openRoomTask("ai")}><Sparkles size={16}/>AI 席位设置</button>}
+                <hr className="border-zinc-800"/>
+              </>}
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "md" ? "正在准备…" : "导出文字记录"}</button>
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("html")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "html" ? "正在准备…" : "导出网页记录"}</button>
               <button type="button" onClick={onLeave} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-950/40"><LogOut className="mr-2 h-4 w-4" />返回开始页</button>
@@ -1609,17 +1649,23 @@ export function RoomViewV2({
           </details>
           </div>
         </header>
+        {sharedRoom && session ? <SharedTableSeatsV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage}/> :
+        world.sharedTable ? <SharedTableSeatsReadOnlyV2 world={world} participants={seats} resolveAsset={resolveAsset} localSeatId={session?.localSeat.seatId}/> :
         <div aria-label="在桌调查员" className="flex shrink-0 justify-center gap-2 overflow-x-auto border-b border-zinc-800 px-3 py-2">
           {[...world.tableSeats.values()].map(seat => <span key={seat.tableSeatId} className="flex shrink-0 items-center gap-2 rounded-lg border border-zinc-700 bg-panel px-3 py-1.5 text-sm text-ink"><UserRound className="h-4 w-4 text-brass"/>{(seat.characterId && world.latestCharacters.get(seat.characterId)?.name) || seats.find(s=>s.seatId===seat.occupantSeatId)?.displayName || seat.name}</span>)}
           {!world.tableSeats.size && playerSeats.map(seat=><span key={seat.seatId} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm">{seat.displayName}</span>)}
-        </div>
-        <nav aria-label="现场视图" className="flex border-b border-zinc-800 bg-zinc-950/40 px-3 sm:px-5">
+        </div>}
+        <nav aria-label="现场视图" className="flex shrink-0 overflow-x-auto whitespace-nowrap border-b border-zinc-800 bg-zinc-950/40 px-1 sm:px-5">
           {([
             ["scene", "现场", Clapperboard, roomActionCount],
+            ...(sharedRoom ? [["canvas", "画布", Map, 0] as const] : []),
             ["clues", "调查案卷", FolderKanban, unseenPublicMaterialCount],
             ["record", "记录", FileText, 0],
           ] as const).map(([id, label, Icon, count]) => <button key={id} type="button" aria-label={label} aria-current={activeRoomTab === id ? "page" : undefined} onClick={() => setActiveRoomTab(id)} className={`flex h-11 items-center gap-2 border-b-2 px-3 text-sm transition ${activeRoomTab === id ? "border-brass text-brass" : "border-transparent text-zinc-500 hover:text-zinc-200"}`}><Icon className="h-4 w-4" />{label}{count > 0 && <span aria-hidden="true" className="min-w-5 rounded-full bg-brass/15 px-1.5 py-0.5 text-center text-[10px] text-brass">{count}</span>}</button>)}
         </nav>
+        {session && !readOnly && <div className="relative z-30 h-0 shrink-0">
+        <TableCheckFloatingDice session={session} world={world} views={views} onReference={attachMessageReference} disabled={commandsDisabled} onOpenChecks={()=>setOpenCheckQueue(open=>!open)} onReturnToChat={jumpToCheck} onError={setConnectionError}/>
+        </div>}
         {!readOnly && sessionCanKeep(session) && pendingModuleSceneEntries.length > 0 && <section role="status" aria-label="地图移动等待 KP 回应" className="flex flex-col gap-3 border-b border-amber-800/60 bg-amber-950/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-amber-100">有 {pendingModuleSceneEntries.length} 处地图移动需要你回应</p>
@@ -1641,10 +1687,9 @@ export function RoomViewV2({
         {exportState.status === "success" && <div role="status" className="flex items-center justify-between gap-3 border-b border-emerald-900 bg-emerald-950/25 px-5 py-2 text-xs text-emerald-200"><span>{exportState.message}</span><button type="button" className="rounded p-1 hover:bg-emerald-900/40" aria-label="关闭导出提示" onClick={() => setExportState({ status: "idle" })}><X className="h-3.5 w-3.5" /></button></div>}
         {exportState.status === "error" && <div role="alert" className="border-b border-red-900 bg-red-950/25 px-5 py-3 text-xs text-red-200"><div className="flex flex-wrap items-center justify-between gap-3"><div><b>导出没有完成，记录仍安全保存在本机。</b><p className="mt-1 text-red-200/80">请重试，或改用另一种格式。</p></div><Button variant="secondary" className="h-8 px-3 text-xs" onClick={() => void exportTranscript(exportState.format)}>重试导出</Button></div><details className="mt-2 text-red-200/70"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{exportState.detail}</p></details></div>}
 
-        {session && !readOnly && <div className="mx-auto w-full max-w-4xl shrink-0 px-3 sm:px-5"><TableCheckOverlay world={world} views={views} resolveAsset={resolveAsset}/></div>}
+        {session && !readOnly && <div className="mx-auto w-full max-w-4xl shrink-0 px-3 sm:px-5"><TableCheckOverlay world={world} views={views} resolveAsset={resolveAsset} settingsOpen={roomDialog === "rollSettings"} onCloseSettings={sharedRoom ? () => setRoomDialog(undefined) : undefined}/></div>}
         <div ref={historyScroll} onScroll={event => { const el = event.currentTarget; followChat.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96; }} className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
-          {!readOnly && world.sharedTable && session?.isHost && room.relayUrl !== "local://table" && <section aria-label="邀请朋友入桌" className="mx-auto mb-4 max-w-4xl rounded-xl border border-zinc-700 bg-zinc-950/40 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-zinc-400">朋友加入后自行选择 KP 或调查员。</p><Button variant="secondary" aria-expanded={mainInvitationOpen} onClick={() => setMainInvitationOpen(open => !open)}><UsersRound className="mr-2 h-4 w-4" />邀请朋友</Button></div>{mainInvitationOpen && <div className="mt-3 grid gap-3"><div className="flex flex-wrap gap-2"><Input className="min-w-0 flex-1" aria-label="要邀请的朋友称呼" value={newSeatName} maxLength={80} placeholder="朋友的称呼" onChange={event => setNewSeatName(event.target.value)} /><Button disabled={commandsDisabled || !newSeatName.trim()} onClick={() => void issueInvitation()}>生成专属邀请</Button></div>{latestInvitation && <><p aria-label="朋友邀请内容" className="select-all break-all rounded bg-zinc-950 p-2 font-mono text-[10px] text-zinc-400">{latestInvitation}</p><Button onClick={() => void copyLatestInvitation()}>{invitationCopied ? "已复制，可以发给朋友" : "复制朋友邀请"}</Button></>}</div>}</section>}
-          {!readOnly && session && <TableSeatingV2 session={session} world={world} participants={seats} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} />}
+          {!sharedRoom && !readOnly && session && <TableSeatingV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} />}
           {sessionCanKeep(session) && activeRoomTab !== "scene" && unresolvedCheckRolls.length > 0 && <section aria-label="待叙述检定提醒" className="mx-auto mb-4 max-w-4xl rounded-xl border border-amber-800/60 bg-amber-950/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs leading-5 text-amber-200">有 {unresolvedCheckRolls.length} 项检定等待你的叙述结果；对应玩家在收到结果前无法继续行动。</p>
@@ -1653,8 +1698,8 @@ export function RoomViewV2({
           </section>}
           {activeRoomTab === "scene" && <>
           {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId} className="mx-auto mb-3 max-w-4xl rounded-lg border border-brass/30 bg-brass/5 px-3 py-2 text-sm text-brass">当前场景：<b>{activeScene.name}</b></p>}
-          <details className="mx-auto mb-3 max-w-4xl rounded-xl border border-zinc-800 px-3 py-2">
-          <summary className="cursor-pointer text-sm text-zinc-400">场景、座位与房间管理</summary>
+          <details ref={sceneDetailsRef} className={sharedRoom ? "mx-auto mb-2 max-w-4xl" : "mx-auto mb-3 max-w-4xl rounded-xl border border-zinc-800 px-3 py-2"}>
+          <summary className="w-fit cursor-pointer py-1 text-sm text-zinc-400">{sharedRoom ? "场景详情" : "场景、座位与房间管理"}</summary>
           <section ref={sceneHeroRef} aria-label="当前情境" className={`mx-auto mb-5 max-w-6xl overflow-hidden rounded-2xl border ${activeScene ? "border-brass/30 bg-gradient-to-br from-brass/10 via-zinc-950 to-zinc-950" : "border-zinc-800 bg-zinc-950/50"}`}>
             {activeScene ? <div className="p-5 sm:p-7"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.2em] text-brass"><Clapperboard className="h-4 w-4" />当前情境</div><h2 className="mt-3 font-serif text-3xl text-ink">{activeScene.name}</h2>{activeScene.description ? <p className="mt-3 max-w-3xl whitespace-pre-wrap text-sm leading-7 text-zinc-300">{activeScene.description}</p> : <p className="mt-3 text-sm text-zinc-500">KP 已推进到这里，正在描述现场。</p>}{activeScenePresentations.length > 0 && <div className="mt-5 grid gap-3 border-t border-white/10 pt-4 md:grid-cols-2">{activeSceneLocations.length > 0 && <section aria-label="当前情境中的地点"><h3 className="flex items-center gap-2 text-xs font-semibold text-zinc-400"><Map className="h-3.5 w-3.5 text-brass" />眼前的地点</h3><div className="mt-2 grid gap-2">{activeSceneLocations.map((entity) => <article key={entity.entityId} className="rounded-lg bg-black/20 p-3"><b className="text-sm text-zinc-100">{entity.name}</b>{entity.description && <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-zinc-400">{entity.description}</p>}<VisibleEntityArtifactMediaV2 entity={entity} artifacts={world.artifacts} resolveAsset={resolveAsset} /></article>)}</div></section>}{activeSceneNpcs.length > 0 && <section aria-label="当前情境中的人物"><h3 className="flex items-center gap-2 text-xs font-semibold text-zinc-400"><UserRound className="h-3.5 w-3.5 text-brass" />已经登场</h3><div className="mt-2 grid gap-2">{activeSceneNpcs.map((entity) => <SceneNpcCard key={entity.entityId} entity={entity} artifacts={world.artifacts} resolveAsset={resolveAsset} isHost={sessionCanKeep(session) === true} readOnly={readOnly} speaking={speakAsEntityId === entity.entityId} drafting={npcDraftBusyEntityId === entity.entityId} onSpeakAs={() => beginSpeakAsNpc(entity)} onDraftReply={() => requestNpcDraft(entity)} onStopDraft={cancelNpcDraft} />)}</div></section>}</div>}</div> : <div className="p-5 sm:p-7">
               <p className="text-[10px] font-semibold uppercase tracking-[.2em] text-zinc-600">当前情境</p>
@@ -1816,6 +1861,7 @@ export function RoomViewV2({
             <DirectCheckComposer session={session} world={world} preset={directCheckPreset} disabled={commandsDisabled} onError={setConnectionError} />
           </div>}
           {!sessionCanKeep(session) && currentCharacterBriefing(world) && <section className="mx-auto mb-4 max-w-4xl rounded-lg border border-zinc-700 p-3" aria-label="本团公开车卡说明"><h2 className="text-sm font-semibold">本团车卡说明</h2><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-zinc-400">{currentCharacterBriefing(world)!.text}</p><Button variant="ghost" onClick={() => setActiveView("characters")}>按本团要求检查调查员</Button></section>}
+          </details>
           {!readOnly && session && (sessionCanKeep(session) ? pendingCheckRequests.length > 0 || ownReadyChecks.length > 0 : ownRoomCharacters.length > 0) && <section ref={currentActionSectionRef} aria-label="当前行动" className="mx-auto scroll-mt-4 max-w-4xl">
             <CheckNegotiationV2
               world={world}
@@ -1878,11 +1924,10 @@ export function RoomViewV2({
             </div>
           </section>}
           {sessionCanKeep(session) && <div className="mx-auto max-w-4xl"><HostCharacterRequests requests={hostCharacterRequests} disabled={commandsDisabled} onApprove={onApproveHostCharacterRequest} onReject={onRejectHostCharacterRequest} /></div>}
-          </details>
           <section ref={liveStorySectionRef} aria-labelledby="live-story" className="mx-auto max-w-4xl scroll-mt-12">
             <div className="mb-3 flex items-center justify-between"><h2 id="live-story" className="font-serif text-lg text-ink">房间聊天</h2></div>
-            {!readOnly && session && <div className="mb-3 grid gap-2">
-              {!Object.keys(world.tableActivities.entries).length && <details className="rounded-lg border border-zinc-800 px-3 py-2"><summary className="cursor-pointer text-sm text-brass">共享画布</summary><TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/></details>}
+            {!sharedRoom && !readOnly && session && <div className="mb-3 grid gap-2">
+              {!sharedRoom && !Object.keys(world.tableActivities.entries).length && <details className="rounded-lg border border-zinc-800 px-3 py-2"><summary className="cursor-pointer text-sm text-brass">共享画布</summary><TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/></details>}
               <TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} disabled={commandsDisabled}/>
               <TableStoryTools session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/>
             </div>}
@@ -1901,7 +1946,13 @@ export function RoomViewV2({
                 else if (!isTableCheckAction(action)) card = <StoryEventCard session={session} world={world} event={event} disabled={commandsDisabled}/>;
               }
               if (session && event.type === "check.requested" && world.checkRequests.has(event.payload.requestId)) card = <TableCheckRequestCard session={session} world={world} requestId={event.payload.requestId} disabled={commandsDisabled} onError={setConnectionError}/>;
-              return <div key={event.eventId} id={`table-event-${event.eventId}`} data-sequence={event.sequence}>{card}{sessionCanKeep(session) && !commandsDisabled && world.tableStory.facts.has(event.eventId) && !world.tableStory.endings.has(event.eventId) && <button type="button" className="ml-2 text-xs text-zinc-400 hover:text-brass" onClick={() => setFocusCause(current => ({eventId: event.eventId, request: (current?.request ?? 0) + 1}))}>裁定后果</button>}{session && event.type === "artifact.upserted" && <TableClueSharing session={session} world={world} artifact={event.payload.artifact} disabled={commandsDisabled}/>}</div>;
+              return <div key={event.eventId} id={`table-event-${event.eventId}`} data-sequence={event.sequence}>{card}{sessionCanKeep(session) && !commandsDisabled && world.tableStory.facts.has(event.eventId) && !world.tableStory.endings.has(event.eventId) && <button type="button" className="ml-2 text-xs text-zinc-400 hover:text-brass" onClick={() => {
+                if (sharedRoom) {
+                  setMobileToolsOpen(true);
+                  if (storyToolsRef.current) storyToolsRef.current.open = true;
+                }
+                setFocusCause(current => ({eventId: event.eventId, request: (current?.request ?? 0) + 1}));
+              }}>裁定后果</button>}{session && event.type === "artifact.upserted" && <TableClueSharing session={session} world={world} artifact={event.payload.artifact} disabled={commandsDisabled}/>}</div>;
             })}</div>
             {unseenPublicMaterialCount > 0 && <button
               type="button"
@@ -1912,6 +1963,9 @@ export function RoomViewV2({
           </section>
           </>}
 
+          {activeRoomTab === "canvas" && sharedRoom && session && <section aria-label="共享画布" className="mx-auto max-w-5xl">
+            <TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/>
+          </section>}
           {activeRoomTab === "clues" && <div className="mx-auto grid max-w-6xl gap-5">
             <PublicClueBoardV2
               world={world}
@@ -2050,7 +2104,6 @@ export function RoomViewV2({
       </section>
 
       {session && !readOnly && <>
-        <TableCheckFloatingDice session={session} world={world} views={views} onReference={attachMessageReference} disabled={commandsDisabled} onOpenChecks={()=>setOpenCheckQueue(open=>!open)} onReturnToChat={jumpToCheck} onError={setConnectionError}/>
         <div className={openCheckQueue ? "fixed right-4 top-24 z-40 max-h-[65vh] w-80 overflow-auto rounded-xl border border-brass/40 bg-panel p-3 shadow-2xl" : "hidden"}>
           {openCheckQueue && <button className="mb-2 text-xs text-brass" onClick={()=>setOpenCheckQueue(false)}>关闭检定请求列表</button>}
           <TableCheckPanel session={session} world={world} showQueue={openCheckQueue} disabled={commandsDisabled} onError={setConnectionError} onReturnToChat={id=>{setOpenCheckQueue(false);jumpToCheck(id);}}/>
@@ -2077,6 +2130,10 @@ export function RoomViewV2({
           <div><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-brass">{sessionCanKeep(session) ? "KP" : "调查员"}</p><h2 id="mobile-room-tools-title" className="font-serif text-lg">{sessionCanKeep(session) ? "导演台" : "我的工具"}</h2></div>
           <button ref={mobileToolsCloseRef} type="button" aria-label="关闭工具" onClick={() => setMobileToolsOpen(false)} className="grid h-11 w-11 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-ink"><X className="h-5 w-5" /></button>
         </div>
+        {sharedRoom && sessionCanKeep(session) && <>
+          <ToolDisclosure title="入场与调查" icon={Clapperboard}><TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} disabled={commandsDisabled}/></ToolDisclosure>
+          <ToolDisclosure title="线索与剧情裁定" icon={FileText} detailsRef={storyToolsRef}><TableStoryTools presentation="embedded" session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={activeModulePackage} disabled={commandsDisabled}/></ToolDisclosure>
+        </>}
         {mobileToolsOpen && !readOnly && session && !sessionCanKeep(session) && (primaryOwnReadyCheck && primaryOwnReadyRequest || playerClosureHandoff) && <PlayerCheckHandoffBanner
           readyAuthorization={primaryOwnReadyCheck}
           readyRequest={primaryOwnReadyRequest}
@@ -2101,21 +2158,14 @@ export function RoomViewV2({
             {world.activeModule && activeModuleLoading && <p role="status" className="rounded-lg bg-zinc-950 p-3 text-sm text-zinc-400"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />正在打开《{world.activeModule.title}》的备团资料…</p>}
             {world.activeModule && !activeModuleLoading && activeModuleHasScenes && <p className="rounded-lg bg-emerald-950/20 p-3 text-sm text-emerald-200">已打开《{world.activeModule.title}》。从下面选择当前场景，并只公开玩家此刻应该知道的内容。</p>}
             {world.activeModule && !activeModuleLoading && activeModuleLoadError && <div role="alert" className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-100">这局引用了《{world.activeModule.title}》，但本机暂时打不开对应的备团资料。</p><p className="mt-1 text-xs leading-5 text-zinc-400">玩家已经收到的内容和记录不受影响。可以重新读取，或去模组库重新导入/换用正确版本。</p><div className="mt-3 flex flex-wrap gap-2"><Button className="h-8 text-xs" variant="secondary" onClick={() => setActiveModuleLoadAttempt((attempt) => attempt + 1)}><RefreshCw className="mr-2 h-3.5 w-3.5" />重新读取</Button><Button className="h-8 text-xs" variant="ghost" onClick={() => setActiveView("modules")}><FolderKanban className="mr-2 h-3.5 w-3.5" />去模组库处理</Button></div><details className="mt-2 text-[11px] text-zinc-600"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{activeModuleLoadError}</p></details></div>}
-            {playerSeats.length === 0 && <p className="text-xs leading-5 text-amber-300">还没有邀请玩家。第一份专属邀请已经放在现场顶部，生成并复制后直接发给对方即可。</p>}
+            {playerSeats.length === 0 && <p className="text-xs leading-5 text-amber-300">{sharedRoom ? "从房间菜单可以邀请朋友入座。" : "还没有邀请玩家。第一份专属邀请已经放在现场顶部，生成并复制后直接发给对方即可。"}</p>}
             {pendingCheckRequests.length > 0 && <p className="rounded-lg bg-amber-950/25 p-3 text-sm text-amber-200">有 {pendingCheckRequests.length} 个行动等你裁定，已经放在现场情境下方。</p>}
             {playerSeats.length > 0 && <p className="text-xs text-zinc-500">{playerSeats.filter(({ peerId }) => peerId).length}/{playerSeats.length} 位{world.sharedTable ? "朋友" : "调查员"}在线 · {world.latestCharacters.size} 张房间角色卡</p>}
-          </> : world.sharedTable && session?.gameRole === "unassigned" ? <div className="rounded-lg bg-brass/10 p-3"><p className="text-sm">先选择本团分工</p><p className="mt-1 text-xs text-zinc-400">你已经有自己的座位。在现场选择 KP 或调查员后继续。</p><Button className="mt-3" variant="secondary" onClick={() => { setMobileToolsOpen(false); document.getElementById("room-table-seats")?.scrollIntoView?.({ block: "start" }); }}>选择我的分工</Button></div> : ownRoomCharacters.length === 0 ? <div className="rounded-lg bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-200">你还没有带入调查员</p><p className="mt-1 text-xs leading-5 text-zinc-500">可以先听 KP 开场，但检定和个人线索需要一张房间角色卡。</p><Button className="mt-3 h-8 text-xs" onClick={() => setActiveView("characters")}><UserRound className="mr-2 h-3.5 w-3.5" />创建或选择调查员</Button></div> : ownRoomCharacters.map((character) => <div key={character.id} className="rounded-lg bg-zinc-950 p-3"><div className="flex items-center justify-between"><b className="text-sm">{character.name}</b><button type="button" onClick={() => setActiveView("characters")} className="text-[11px] text-brass hover:underline">打开角色卡</button></div><div className="mt-2 grid grid-cols-3 gap-2 text-center text-[11px]"><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">HP <b className="text-ink">{character.derived.hitPoints}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">SAN <b className="text-ink">{character.derived.sanity}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">幸运 <b className="text-ink">{character.characteristics.luck}</b></span></div></div>)}
+          </> : world.sharedTable && session?.gameRole === "unassigned" ? <div className="rounded-lg bg-brass/10 p-3"><p className="text-sm">先选择本团分工</p><p className="mt-1 text-xs text-zinc-400">你已经有自己的座位。点屏幕顶部自己的席位选择身份。</p><Button className="mt-3" variant="secondary" onClick={() => { setMobileToolsOpen(false); requestAnimationFrame(() => document.getElementById("room-own-table-seat")?.click()); }}>选择我的分工</Button></div> : ownRoomCharacters.length === 0 ? <div className="rounded-lg bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-200">你还没有带入调查员</p><p className="mt-1 text-xs leading-5 text-zinc-500">可以先听 KP 开场，但检定和个人线索需要一张房间角色卡。</p><Button className="mt-3 h-8 text-xs" onClick={() => setActiveView("characters")}><UserRound className="mr-2 h-3.5 w-3.5" />创建或选择调查员</Button></div> : ownRoomCharacters.map((character) => <div key={character.id} className="rounded-lg bg-zinc-950 p-3"><div className="flex items-center justify-between"><b className="text-sm">{character.name}</b><button type="button" onClick={() => setActiveView("characters")} className="text-[11px] text-brass hover:underline">打开角色卡</button></div><div className="mt-2 grid grid-cols-3 gap-2 text-center text-[11px]"><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">HP <b className="text-ink">{character.derived.hitPoints}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">SAN <b className="text-ink">{character.derived.sanity}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">幸运 <b className="text-ink">{character.characteristics.luck}</b></span></div></div>)}
         </Panel>
 
-        {!showFirstInvitationCard && !readOnly && room.relayUrl !== "local://table" && session?.isHost && <ToolDisclosure title={world.sharedTable ? "朋友与邀请" : "玩家与邀请"} icon={UsersRound} hint={world.sharedTable ? `已邀请 ${playerSeats.length} 位朋友` : playerSeats.length === 0 ? "先邀请第一位调查员" : `已邀请 ${playerSeats.length} 位调查员`}>
-        <Panel className="grid gap-3 p-4">
-          <h2 className="text-sm font-semibold">邀请一位玩家</h2>
-          <div className="flex gap-2"><Input aria-label={world.sharedTable ? "朋友称呼" : "玩家称呼"} maxLength={80} value={newSeatName} onChange={(event) => setNewSeatName(event.target.value)} placeholder="例如：小林" /><Button disabled={commandsDisabled || !newSeatName.trim()} onClick={() => void issueInvitation()}>生成邀请</Button></div>
-          {roomRelayIsLoopback && <p className="text-[11px] leading-4 text-amber-300">本机中继（{roomRelayHost}）：邀请只在这台电脑上有效，跨设备请换公网中继后重新建房。</p>}
-          {latestInvitation && <><p className="select-all break-all rounded bg-zinc-950 p-2 font-mono text-[10px] leading-4 text-zinc-500">{latestInvitation}</p><Button variant="secondary" onClick={() => void copyLatestInvitation()}>{invitationCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{invitationCopied ? world.sharedTable ? "已复制，可以发给这位朋友" : "已复制，可以发给这位玩家" : world.sharedTable ? "复制并发给这位朋友" : "复制并发给这位玩家"}</Button></>}
-          <p className="text-[11px] leading-4 text-zinc-600">每位玩家都要使用自己的邀请。对方只需完整粘贴，不必理解其中的连接信息。</p>
-          <div className="border-t border-zinc-800 pt-3"><h3 className="mb-2 text-xs font-semibold text-zinc-400">{world.sharedTable ? "朋友在线状态" : "玩家状态"}</h3><div className="grid gap-2 text-sm">{seats.map((seat) => <div key={seat.seatId} className="flex items-center justify-between gap-2"><span className="truncate">{seat.displayName}{world.sharedTable ? world.members.get(seat.seatId)?.gameRole === "keeper" ? "（KP）" : world.members.get(seat.seatId)?.gameRole === "unassigned" ? "（未分工）" : "（调查员）" : isKeeperV2(seat) ? "（KP）" : ""}</span><div className="flex items-center gap-2"><span className="text-xs text-zinc-500">{seat.peerId ? pathLabel(paths[seat.peerId]) : "离线"}</span>{session?.isHost && seat.role === "player" && <button type="button" aria-label={`为 ${seat.displayName} 换新邀请`} className="text-[11px] text-brass hover:underline" onClick={() => void rotateInvitation(seat.seatId)}>换新邀请</button>}</div></div>)}</div></div>
-        </Panel></ToolDisclosure>}
+        {!sharedRoom && !showFirstInvitationCard && !readOnly && room.relayUrl !== "local://table" && session?.isHost &&
+          <ToolDisclosure title="玩家与邀请" icon={UsersRound} hint={playerSeats.length ? `已邀请 ${playerSeats.length} 位调查员` : "先邀请第一位调查员"}>{invitationControls}</ToolDisclosure>}
 
         {!readOnly && sessionCanKeep(session) && activeModulePackage && activeModuleHasScenes && <KeeperModuleWorkbenchV2
           modulePackage={activeModulePackage}
@@ -2465,6 +2515,7 @@ function isHumanRecordEvent(event: RoomEventV2): boolean {
     case "table.seat.claimed":
     case "table.seat.released":
     case "table.seat.character.assigned":
+    case "table.seat.image.updated":
       return false;
     case "room.settings.updated":
       return event.payload.characterBriefing !== undefined;
@@ -2739,6 +2790,7 @@ function eventBody(
     case "table.seat.updated": return <p>设置座位：{event.payload.name}</p>;
     case "table.seat.claimed": return <p>选择了调查员座位</p>;
     case "table.seat.released": return <p>腾出了调查员座位</p>;
+    case "table.seat.image.updated": return <p>{event.payload.asset ? "更新" : "移除"}席位{event.payload.slot === "avatar" ? "头像" : "封面"}</p>;
     case "table.seat.character.assigned": return <p>{event.payload.character ? `放置角色卡：${event.payload.character.name}` : "取下座位上的角色卡"}</p>;
     case "check.requested": return <div><p>{isKeeperV2(event.sender) ? "KP 为" : ""}<b>{event.payload.characterName}</b>{isKeeperV2(event.sender) ? "发起检定" : "提交行动"}：{event.payload.goal ?? event.payload.reason}</p><p className="mt-1 text-zinc-400">做法：{event.payload.approach ?? event.payload.reason}{event.payload.suggestedSkillName ? ` · 建议 ${event.payload.suggestedSkillName}${event.payload.proposedTarget ? ` ${event.payload.proposedTarget}` : ""}` : ""}</p></div>;
     case "check.authorized": return <p>KP 允许检定：{event.payload.skillName ? <><b>{event.payload.skillName}</b> · </> : null}目标 <b>{event.payload.target}</b> · {difficultyLabel(event.payload.requiredDifficulty)}</p>;

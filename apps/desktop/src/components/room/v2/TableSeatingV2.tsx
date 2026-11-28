@@ -10,8 +10,16 @@ import { cardForTable, prepareGeneratedCharacter } from "../../../lib/table-seat
 import type { ModulePackageV1 } from "@coc-room/protocol";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Field";
+import { SharedTableSeatsV2, type TableSeatingPropsV2 } from "./SharedTableSeatsV2";
 
-export function TableSeatingV2({ session, world, participants, disabled, requestCharacterDraft, aiDraftStage }: {
+export { SharedTableSeatsV2, SharedTableSeatsReadOnlyV2 } from "./SharedTableSeatsV2";
+export type { TableSeatingPropsV2 } from "./SharedTableSeatsV2";
+
+export function TableSeatingV2(props: TableSeatingPropsV2) {
+  return props.world.sharedTable ? <SharedTableSeatsV2 {...props} /> : <LegacyTableSeatingV2 {...props} />;
+}
+
+function LegacyTableSeatingV2({ session, world, participants, disabled, requestCharacterDraft, aiDraftStage }: {
   session: RoomSessionV2; world: RoomWorldStateV2; participants: readonly SeatV2[]; disabled?: boolean;
   requestCharacterDraft?: (prompt: string, playerName: string) => Promise<Coc7Character>; aiDraftStage?: string;
 }) {
@@ -131,7 +139,18 @@ function LibraryPicker({ cards, seat, disabled, onPlace }: { cards: PersonalChar
 }
 
 /** Only metadata is rendered here, including when the room creator plays an investigator. */
-function TableModulePicker({ session, world, disabled, run }: { session: RoomSessionV2; world: RoomWorldStateV2; disabled?: boolean; run(id: string, action: () => Promise<unknown>): Promise<void> }) {
+export function TableModulePicker({ session, world, disabled, run: externalRun, onApplied }: { session: RoomSessionV2; world: RoomWorldStateV2; disabled?: boolean; onApplied?(): void; run?(id: string, action: () => Promise<unknown>): Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const inFlight = useRef(false);
+  const run = async (id: string, action: () => Promise<unknown>) => {
+    if (disabled || inFlight.current) return;
+    if (externalRun) return externalRun(id, action);
+    inFlight.current = true; setBusy(true); setError(undefined);
+    try { await action(); } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { inFlight.current = false; setBusy(false); }
+  };
+  disabled = disabled || busy;
   const [modules, setModules] = useState<ModulePackageV1[]>([]);
   const pending = useAppStore((state) => state.pendingRoomModule);
   const [selection, setSelection] = useState("");
@@ -139,5 +158,5 @@ function TableModulePicker({ session, world, disabled, run }: { session: RoomSes
   useEffect(() => { let alive = true; void getRepository().then(repository => repository.listModules({ latestOnly: false })).then(stored => { if (alive) setModules(stored.map(item => item.package)); }).catch(cause => { if (alive) setLoadError(String(cause)); }); return () => { alive = false; }; }, []);
   const key = (item: { moduleId: string; revision: number }) => `${item.moduleId}:${item.revision}`;
   const selected = selection || (pending && modules.some(item => key(item) === key(pending)) ? key(pending) : world.activeModule ? key(world.activeModule) : "");
-  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", async () => { const item = modules.find(module => key(module) === selected); if (!item) return; await session.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: item.moduleId, revision: item.revision, title: item.metadata.title } }); const current = useAppStore.getState().pendingRoomModule; if (current && key(current) === selected) useAppStore.getState().setPendingRoomModule(undefined); })}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">模组列表读取失败：{loadError}</p>}</div>;
+  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", async () => { const item = modules.find(module => key(module) === selected); if (!item) return; await session.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: item.moduleId, revision: item.revision, title: item.metadata.title } }); const current = useAppStore.getState().pendingRoomModule; if (current && key(current) === selected) useAppStore.getState().setPendingRoomModule(undefined); onApplied?.(); })}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">模组列表读取失败：{loadError}</p>}{error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}{busy && <p role="status" className="mt-2 text-xs text-brass">正在更换本桌模组…</p>}</div>;
 }

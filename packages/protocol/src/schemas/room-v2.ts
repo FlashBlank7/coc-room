@@ -116,6 +116,12 @@ export const assetDescriptorV1Schema = z
     }
   });
 
+/** Seat media uses the same managed, content-addressed images as room assets. */
+export const seatImageAssetV1Schema = assetDescriptorV1Schema.refine(
+  (asset) => /^image\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i.test(asset.mediaType),
+  { message: "Seat media must be an image" },
+);
+
 export const roomArtifactV2Schema = z
   .object({
     schemaVersion: z.literal(2),
@@ -497,6 +503,9 @@ export const tableSeatV2Schema = z.object({
   gameRole: z.enum(["keeper", "investigator", "unassigned"]).optional(),
   occupantKind: z.enum(["human", "ai", "empty"]).optional(),
   aiAssignmentId: z.string().uuid().optional(),
+  avatar: seatImageAssetV1Schema.optional(),
+  cover: seatImageAssetV1Schema.optional(),
+  portrait: seatImageAssetV1Schema.optional(),
 }).strict();
 export type TableSeatV2 = z.infer<typeof tableSeatV2Schema>;
 export const gameRoleV2Schema = z.enum(["keeper", "investigator", "unassigned"]);
@@ -534,7 +543,16 @@ export const tableSeatReleasedEventV2Schema = roomEventV2BaseSchema.extend({
 }).strict();
 export const tableSeatCharacterAssignedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.character.assigned"),
-  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable() }).strict(),
+  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable(), portrait: seatImageAssetV1Schema.nullable().optional() }).strict(),
+}).strict();
+export const tableSeatImageUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.image.updated"),
+  audience: audienceV2Schema.refine((audience): boolean => audience.kind === "room", { message: "Seat images must be public room events" }),
+  payload: z.object({
+    tableSeatId: entityIdSchema, occupantSeatId: entityIdSchema,
+    slot: z.enum(["avatar", "cover"]), asset: seatImageAssetV1Schema.nullable(),
+    aiAssignmentId: z.string().uuid().optional(),
+  }).strict(),
 }).strict();
 
 export const checkRequestedEventV2Schema = roomEventV2BaseSchema
@@ -861,6 +879,7 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
   tableSeatClaimedEventV2Schema,
   tableSeatReleasedEventV2Schema,
   tableSeatCharacterAssignedEventV2Schema,
+  tableSeatImageUpdatedEventV2Schema,
   checkRequestedEventV2Schema,
   checkAuthorizedEventV2Schema,
   checkClosedEventV2Schema,
@@ -901,6 +920,7 @@ export const roomEventTypeV2Schema = z.enum([
   "table.seat.claimed",
   "table.seat.released",
   "table.seat.character.assigned",
+  "table.seat.image.updated",
   "check.requested",
   "check.authorized",
   "check.closed",

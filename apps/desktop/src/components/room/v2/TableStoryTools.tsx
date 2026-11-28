@@ -10,12 +10,12 @@ import { moduleLocationReferenceId } from "./TableActivities.helpers";
 const clueDrag = "application/x-coc-module-clue";
 const field = "rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-ink";
 type Props = { session: RoomSessionV2; world: RoomWorldStateV2; modulePackage?: ModulePackageV1; disabled?: boolean };
-type StoryToolsProps = Props & { events?: readonly RoomEventV2[]; focusCause?: { eventId: string; request: number } };
+type StoryToolsProps = Props & { events?: readonly RoomEventV2[]; focusCause?: { eventId: string; request: number }; presentation?: "disclosure" | "embedded" };
 type ClueDraft = { id: string; title: string; body: string; recipients: string[]; sourceClueId?: string };
 
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
 
-export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause }: StoryToolsProps) {
+export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure" }: StoryToolsProps) {
   const [draft, setDraft] = useState<ClueDraft>();
   const [cause, setCause] = useState("");
   const [incident, setIncident] = useState("");
@@ -82,9 +82,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   const selection = selectTableStoryCandidates({ event: selectedEvent, modulePackage, world, isHost: sessionCanKeep(session), clueArtifactIds, locationReferenceIds });
   const requestedDay = Number(nextDay);
   const dayValid = Number.isInteger(requestedDay) && requestedDay >= 1 && requestedDay <= 100000 && requestedDay !== world.tableActivities.day;
-  return <details ref={tools} className="rounded-xl border border-zinc-800 bg-panel px-3 py-2" onDragOver={event => { if (event.dataTransfer.types.includes(clueDrag)) event.preventDefault(); }} onDrop={dropClue}>
-    <summary className="cursor-pointer text-sm text-brass">线索与剧情裁定</summary>
-    <div className="mt-3 grid gap-4 text-sm">
+  const contents = <div className="grid gap-4 text-sm">
       <section className="grid gap-2" aria-label="发放线索">
         <div className="flex flex-wrap items-center gap-2"><b>线索栏</b><Button variant="secondary" disabled={locked} onClick={() => setDraft({ id: crypto.randomUUID(), title: "", body: "", recipients: [] })}>新建线索</Button></div>
         <div className="flex flex-wrap gap-2">{modulePackage?.clues.map(clue => <button key={clue.id} type="button" disabled={locked} draggable={!locked} onDragStart={event => event.dataTransfer.setData(clueDrag, clue.id)} onClick={() => void run(() => chooseClue(clue.id))} className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"><GripVertical size={13}/>{clue.name}</button>)}</div>
@@ -129,8 +127,9 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
           <Button disabled={locked || !ending.trim() || !endingTitle.trim() || world.tableStory.endings.has(cause)} onClick={()=>void run(async()=>{await send({kind:"story.ending",causeEventId:cause,title:endingTitle,text:ending});setCause("");setEndingTitle("");setEnding("");})}>确认公布结局</Button></>}
       </div></details>
       {status && <p role="status" className="text-sm text-brass">{status}</p>}
-    </div>
-  </details>;
+    </div>;
+  const onDragOver = (event: DragEvent) => { if (event.dataTransfer.types.includes(clueDrag)) event.preventDefault(); };
+  return presentation === "embedded" ? <section aria-label="线索与剧情裁定" onDragOver={onDragOver} onDrop={dropClue}>{contents}</section> : <details ref={tools} className="rounded-xl border border-zinc-800 bg-panel px-3 py-2" onDragOver={onDragOver} onDrop={dropClue}><summary className="mb-3 cursor-pointer text-sm text-brass">线索与剧情裁定</summary>{contents}</details>;
 }
 
 export function TableClueSharing({session,world,artifact,disabled}: Props & {artifact:RoomArtifactV2}) {

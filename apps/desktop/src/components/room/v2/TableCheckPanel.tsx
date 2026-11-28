@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { hasManagedAssetStore, resolveManagedAssetUrl } from "../../../lib/asset-store";
 import type { ResolveRoomAssetV2 } from "./ArtifactAttachmentViewerV2";
 import { TableCheckStage } from "./TableCheckStage";
+import { RoomTaskDialog } from "./RoomTaskDialog";
 
 interface CheckProps { session: RoomSessionV2; world: RoomWorldStateV2; disabled?: boolean; onError?(message?: string): void; onReturnToChat?(checkId: string): void }
 const autoRolls = new WeakMap<RoomSessionV2, Set<string>>();
@@ -126,7 +127,7 @@ export function TableCheckRequestCard({ session, world, requestId, disabled, onE
 export interface TableCheckAnimationProps { check: TableCheck; roll: TableCheckRoll }
 /** Replace renderAnimation to install a different animation module. Turning
  * animation off leaves the same timed result notices and permanent chat cards. */
-export function TableCheckOverlay({ world, views = [], renderAnimation, resolveAsset }: { world: RoomWorldStateV2; views?: readonly RoomEventViewV2[]; resolveAsset?: ResolveRoomAssetV2; renderAnimation?(props: TableCheckAnimationProps): ReactNode }) {
+export function TableCheckOverlay({ world, views = [], renderAnimation, resolveAsset, settingsOpen, onCloseSettings }: { world: RoomWorldStateV2; views?: readonly RoomEventViewV2[]; resolveAsset?: ResolveRoomAssetV2; settingsOpen?: boolean; onCloseSettings?(): void; renderAnimation?(props: TableCheckAnimationProps): ReactNode }) {
   const [animations, setAnimations] = useState(() => globalThis.localStorage?.getItem("coc-room.check-animation") !== "off");
   const [media, setMedia] = useState<{ url: string; video: boolean; local?: boolean }>();
   const [selectedMedia, setSelectedMedia] = useState("");
@@ -204,17 +205,15 @@ export function TableCheckOverlay({ world, views = [], renderAnimation, resolveA
     return { person, difficulty, target, threshold, level, isCheck, verdict, summary };
   };
   const activeDescription = activeAnimation && describe(activeAnimation);
-  return <div className="w-full min-w-0">
-    <details className="text-xs text-zinc-500">
-      <summary className="w-fit cursor-pointer rounded px-2 py-1 hover:bg-zinc-900">检定演出设置</summary>
-      <div className="my-2 grid max-w-md gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+  const settings = <div className="my-2 grid max-w-md gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400">
         <label><input type="checkbox" checked={animations} onChange={(event) => { setAnimations(event.target.checked); globalThis.localStorage?.setItem("coc-room.check-animation", event.target.checked ? "on" : "off"); }} /> 掷骰动画</label>
         <select aria-label="选择掷骰演出素材" className="rounded bg-zinc-900 p-1" value={selectedMedia} onChange={(event) => { setSelectedMedia(event.target.value); setMediaError(undefined); }}><option value="">默认骰子动画</option>{selectedMedia === "local" && <option value="local">本机选择的图片或视频</option>}{mediaOptions.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}</select>
         <label>选择本机图片、GIF 或视频<input aria-label="本机掷骰动画文件" type="file" accept="image/*,video/*" onChange={(event) => { const file = event.target.files?.[0]; if (!file || !/^(image|video)\//.test(file.type)) { setMediaError("请选择图片或视频。"); return; } if (localUrl.current) URL.revokeObjectURL(localUrl.current); const url = URL.createObjectURL(file); localUrl.current = url; setMedia({ url, video: file.type.startsWith("video/"), local: true }); setSelectedMedia("local"); setMediaError(undefined); }} /></label>
         <p>动画按掷骰顺序播放，结束后保留顶部短提示。关闭动画仍显示短提示及聊天记录。本机素材仅本次打开生效，不可用时使用默认动画。</p>
         {mediaError && <p role="status">{mediaError}</p>}
-      </div>
-    </details>
+      </div>;
+  return <div className="w-full min-w-0">
+    {onCloseSettings ? settingsOpen && <RoomTaskDialog title="检定演出设置" onClose={onCloseSettings}>{settings}</RoomTaskDialog> : <details className="text-xs text-zinc-500"><summary className="w-fit cursor-pointer rounded px-2 py-1 hover:bg-zinc-900">检定演出设置</summary>{settings}</details>}
     {notices.length > 0 && <aside aria-label="检定结果提示" aria-live="polite" className="mt-1 grid min-w-0 gap-1">{notices.map((entry) => {
       const info = describe(entry);
       return <p key={entry.roll.eventId} title={info.summary} className={`truncate rounded border px-3 py-1 text-xs ${entry.roll.success ? "border-emerald-800/40 bg-emerald-950/20 text-emerald-200" : "border-amber-800/40 bg-amber-950/20 text-amber-200"}`}>{info.summary}</p>;

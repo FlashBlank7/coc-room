@@ -1124,6 +1124,10 @@ export class RoomSessionV2 {
       // role change or AI removal must invalidate already prepared work.
       if (peerId && this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId) throw new Error("Seat is no longer authenticated");
       if (seat.seatId.startsWith("ai:") && ![...sequencer.world.tableSeats.values()].some(item => item.occupantKind === "ai" && item.occupantSeatId === seat.seatId && item.aiAssignmentId === seat.extensions.tableAiAssignmentId)) throw new Error("AI seat is no longer assigned");
+      if (command.type === "event.submit" && (command.proposal.type === "table.seat.image.updated" || command.proposal.type === "table.seat.character.assigned")) {
+        const { duplicate } = sequencer.preflightCommand(command, this.effectiveSeat(seat));
+        if (!duplicate) await this.verifyCommandSeatImages(command);
+      }
       const { event, duplicate } = sequencer.commitCommand(command, this.effectiveSeat(seat));
       if (!duplicate) {
         assertViewFitsSyncPage({ view: "full", event });
@@ -1471,11 +1475,30 @@ export class RoomSessionV2 {
   }
 
   private async persistEventAssetReferences(event: RoomEventV2): Promise<void> {
-    if (event.type !== "artifact.upserted" || !this.assetAdapter?.addEventAssetReference) return;
-    const artifact = event.payload.artifact;
-    const assets = [...artifact.attachments, ...(artifact.asset ? [artifact.asset] : [])];
+    if (!this.assetAdapter?.addEventAssetReference) return;
+    if (event.type !== "artifact.upserted" && event.type !== "table.seat.image.updated" && event.type !== "table.seat.character.assigned") return;
+    const artifactId = event.type === "artifact.upserted" ? event.payload.artifact.artifactId : event.eventId;
+    const revision = event.type === "artifact.upserted" ? event.payload.artifact.revision : 1;
+    const assets = assetDescriptorsInEvent(event);
     for (const [index, asset] of assets.entries()) {
-      await this.assetAdapter.addEventAssetReference({ asset, artifactId: artifact.artifactId, revision: artifact.revision, slot: `event.attachment.${index}` });
+      await this.assetAdapter.addEventAssetReference({ asset, artifactId, revision, slot: `event.attachment.${index}` });
+    }
+  }
+
+  /** A declared image MIME alone cannot publish audio/file bytes as seat art.
+   * Managed stores additionally verify the complete hash and decode the image. */
+  private async verifyCommandSeatImages(command: RoomCommandV2): Promise<void> {
+    for (const asset of assetDescriptorsInCommand(command)) {
+      if (!this.assetAdapter?.hasLocalAsset || !await this.assetAdapter.hasLocalAsset(asset)) throw new Error("座位图片尚未进入房主资源库");
+      const result = await this.assetAdapter.readLocalChunk({ asset, offset: 0, length: Math.min(32, asset.byteLength) });
+      const bytes = result instanceof Uint8Array ? result : result.bytes;
+      const starts = (expected: readonly number[]) => expected.every((value, index) => bytes[index] === value);
+      const ascii = (offset: number, value: string) => [...value].every((char, index) => bytes[offset + index] === char.charCodeAt(0));
+      const detected = starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ? "image/png"
+        : starts([0xff, 0xd8, 0xff]) ? "image/jpeg"
+          : ascii(0, "RIFF") && ascii(8, "WEBP") ? "image/webp"
+            : ascii(0, "GIF87a") || ascii(0, "GIF89a") ? "image/gif" : undefined;
+      if (!detected || detected !== asset.mediaType.toLowerCase()) throw new Error("座位图片的实际 MIME 与资源描述符不一致");
     }
   }
 
@@ -1742,6 +1765,10 @@ function assetDescriptorsInEvent(event: RoomEventV2): AssetDescriptorV1[] {
       ];
     case "audio.cued":
       return [event.payload.asset];
+    case "table.seat.image.updated":
+      return event.payload.asset ? [event.payload.asset] : [];
+    case "table.seat.character.assigned":
+      return event.payload.portrait && event.payload.character ? [event.payload.portrait] : [];
     default:
       return [];
   }
@@ -1755,6 +1782,8 @@ function assetDescriptorsInCommand(command: RoomCommandV2): AssetDescriptorV1[] 
 }
 
 function assetDescriptorsInProposal(proposal: RoomEventProposalV2): AssetDescriptorV1[] {
+  if (proposal.type === "table.seat.image.updated") return proposal.payload.asset ? [proposal.payload.asset] : [];
+  if (proposal.type === "table.seat.character.assigned") return proposal.payload.character && proposal.payload.portrait ? [proposal.payload.portrait] : [];
   if (proposal.type !== "artifact.upserted") return [];
   const artifact = proposal.payload.artifact;
   const values = [...artifact.attachments, ...(artifact.asset ? [artifact.asset] : [])];

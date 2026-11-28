@@ -2,7 +2,7 @@ import { ASSET_CHUNK_BYTES, assetDescriptorV1Schema, type AssetDescriptorV1 } fr
 
 const DATABASE_NAME = "coc-room-web-development-assets-v1";
 const DATABASE_VERSION = 1;
-const MAX_IMAGE_INPUT_BYTES = 25 * 1024 * 1024;
+export const MAX_IMAGE_INPUT_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 8_192;

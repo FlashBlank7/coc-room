@@ -73,6 +73,91 @@ class MemoryTransportV2 {
 }
 
 describe("RoomSessionV2", () => {
+  it("uploads shared seat media once, grants other members access and rejects forged MIME and stale uploads", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("seat-media-host", "host", "seat-host");
+    const repository = new MemoryRepository();
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository, transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    await host.initializeSharedTable();
+    await host.selectGameRole("keeper");
+    const aliceInvite = await host.issueSeatInvitation("Alice", "seat-media-alice");
+    const bobInvite = await host.issueSeatInvitation("Bob", "seat-media-bob");
+    await saveLocalSeatSecret(hostRoom.id, aliceInvite.seatId, aliceInvite.seatSecret);
+    await saveLocalSeatSecret(hostRoom.id, bobInvite.seatId, bobInvite.seatSecret);
+    const aliceRoom = playerRoom(aliceInvite, "seat-media-alice-peer");
+    const bobRoom = playerRoom(bobInvite, "seat-media-bob-peer");
+    const alice = new RoomSessionV2({ room: aliceRoom, displayName: "Alice", repository: new MemoryRepository(), transport: hub.create(participant(aliceRoom, "Alice"), hostRoom.hostPeerId) });
+    const bob = new RoomSessionV2({ room: bobRoom, displayName: "Bob", repository: new MemoryRepository(), transport: hub.create(participant(bobRoom, "Bob"), hostRoom.hostPeerId) });
+    try {
+      await alice.start(); await bob.start();
+      await eventually(() => alice.isAuthenticated && bob.isAuthenticated && alice.world.members.has(aliceInvite.seatId));
+      await alice.selectGameRole("investigator");
+      const tableSeatId = [...alice.world.tableSeats.values()].find(seat => seat.occupantSeatId === aliceInvite.seatId)!.tableSeatId;
+      const imageBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII="), value => value.charCodeAt(0));
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", imageBytes)), value => value.toString(16).padStart(2, "0")).join("");
+      const image = { schemaVersion: 1 as const, assetId: `sha256:${hash}`, mediaType: "image/png", byteLength: imageBytes.byteLength };
+      const hostFiles = new Map<string, Uint8Array>();
+      let waitForUpload: Promise<void> | undefined;
+      let uploading = false;
+      host.enableAssetTransfers({
+        hasLocalAsset: async asset => hostFiles.has(asset.assetId),
+        readLocalChunk: async ({ asset, offset, length }) => hostFiles.get(asset.assetId)!.slice(offset, offset + length),
+        finalizeReceivedAsset: async ({ asset, chunks }) => { uploading = true; if (waitForUpload) await waitForUpload; hostFiles.set(asset.assetId, concatChunks(chunks)); },
+      });
+      let reads = 0;
+      let source = imageBytes;
+      alice.enableAssetTransfers({ readLocalChunk: async ({ offset, length }) => { reads++; return source.slice(offset, offset + length); }, finalizeReceivedAsset: async () => undefined });
+      let received: Uint8Array | undefined;
+      bob.enableAssetTransfers({ readLocalChunk: async () => new Uint8Array(), finalizeReceivedAsset: async ({ chunks }) => { received = concatChunks(chunks); } });
+      const proposal = { type: "table.seat.image.updated", audience: { kind: "room" }, payload: { tableSeatId, occupantSeatId: aliceInvite.seatId, slot: "avatar", asset: image } } as const;
+      await alice.submitConfirmed(proposal);
+      expect(hostFiles.get(image.assetId)).toEqual(imageBytes);
+      const uploadReads = reads;
+      await alice.submitConfirmed({ ...proposal, payload: { ...proposal.payload, slot: "cover" } });
+      expect(reads).toBe(uploadReads);
+      const portraitBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), value => value.charCodeAt(0));
+      const portraitHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", portraitBytes)), value => value.toString(16).padStart(2, "0")).join("");
+      const portrait = { ...image, assetId: `sha256:${portraitHash}`, byteLength: portraitBytes.length };
+      source = portraitBytes;
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: scenarioCharacter(aliceInvite.seatId), portrait } });
+      expect(hostFiles.get(portrait.assetId)).toEqual(portraitBytes);
+      expect(reads).toBeGreaterThan(uploadReads);
+      await eventually(() => bob.world.tableSeats.get(tableSeatId)?.portrait?.assetId === portrait.assetId);
+      expect(bob.world.tableSeats.get(tableSeatId)).toMatchObject({ avatar: image, cover: image, portrait });
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, image)).toBe(true);
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, portrait)).toBe(true);
+      bob.requestAssetFromHost(image);
+      await eventually(() => !!received);
+      expect(received).toEqual(imageBytes);
+      await expect(bob.submitConfirmed(proposal)).rejects.toThrow(/human occupant/);
+      await expect(host.submitConfirmed(proposal)).rejects.toThrow(/human occupant/);
+
+      source = new TextEncoder().encode("audio bytes pretending to be a PNG image");
+      const forgedHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", source)), value => value.toString(16).padStart(2, "0")).join("");
+      const forged = { ...image, assetId: `sha256:${forgedHash}`, byteLength: source.length };
+      const beforeBadMime = host.lastContiguousSequence;
+      await expect(alice.submitConfirmed({ ...proposal, payload: { ...proposal.payload, asset: forged } })).rejects.toThrow(/MIME/);
+      expect(host.lastContiguousSequence).toBe(beforeBadMime);
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, forged)).toBe(false);
+      hostFiles.delete(image.assetId);
+      source = imageBytes;
+      uploading = false;
+      let finish!: () => void;
+      waitForUpload = new Promise(resolve => { finish = resolve; });
+      const pending = alice.submitConfirmed(proposal).then(() => "accepted", error => String(error));
+      await eventually(() => uploading);
+      await host.submitConfirmed({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId } });
+      finish();
+      expect(await pending).toMatch(/changed|empty/);
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("avatar");
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("cover");
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("portrait");
+      const saved = await repository.listAuthorityEventsV2(hostRoom.id);
+      expect(saved.filter(event => event.type === "table.seat.image.updated")).toHaveLength(2);
+    } finally { alice.stop(); bob.stop(); host.stop(); }
+  });
+
   it("forwards the transport ingress and clears it on disconnect", async () => {
     const hub = new MemoryTransportHub();
     const room = roomRecord("host-peer-v2", "host", "seat-host");

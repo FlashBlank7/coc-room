@@ -1,0 +1,80 @@
+{
+  "completed": true,
+  "roomName": "Native 无手动AI复现 1128-b",
+  "startedAt": "2026-11-28T02:03:31.213Z",
+  "completedAt": "2026-11-28T02:03:36.124Z",
+  "binarySha256": "6E62C93EC601FCFCD283BBDB8F5080552E222CB0682C4C6FFA47CA87160894D7",
+  "generation": 3,
+  "onlyNormalUi": true,
+  "manualAiSetup": false,
+  "unsolicitedAi": false,
+  "stages": [
+    {
+      "stage": "fresh-unassigned",
+      "observedAt": "2026-11-28T02:03:32.482Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 待选分工 · 我的座位",
+          "text": "nnative-no-ai（我）待选分工"
+        }
+      ]
+    },
+    {
+      "stage": "chosen-investigator",
+      "observedAt": "2026-11-28T02:03:32.749Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 调查员 · 我的座位",
+          "text": "nnative-no-ai（我）调查员"
+        }
+      ]
+    },
+    {
+      "stage": "investigator-settled",
+      "observedAt": "2026-11-28T02:03:33.969Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 调查员 · 我的座位",
+          "text": "nnative-no-ai（我）调查员"
+        }
+      ]
+    },
+    {
+      "stage": "uploaded-avatar",
+      "observedAt": "2026-11-28T02:03:34.193Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 调查员 · 我的座位",
+          "text": "nnative-no-ai（我）调查员"
+        }
+      ]
+    },
+    {
+      "stage": "reloaded-rejoined",
+      "observedAt": "2026-11-28T02:03:34.746Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 调查员 · 我的座位",
+          "text": "nnative-no-ai（我）调查员"
+        }
+      ]
+    },
+    {
+      "stage": "rejoined-settled",
+      "observedAt": "2026-11-28T02:03:35.959Z",
+      "count": 1,
+      "seats": [
+        {
+          "label": "native-no-ai · 真人 · 调查员 · 我的座位",
+          "text": "nnative-no-ai（我）调查员"
+        }
+      ]
+    }
+  ],
+  "errors": []
+}

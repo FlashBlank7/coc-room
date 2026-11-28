@@ -1,0 +1,90 @@
+{
+  "status": "passed",
+  "startedAt": "2026-11-28T01:54:31.234Z",
+  "finishedAt": "2026-11-28T01:54:48.492Z",
+  "origin": "http://127.0.0.1:19803",
+  "relay": "http://127.0.0.1:8787",
+  "viewportDesktop": {
+    "width": 1450,
+    "height": 1040
+  },
+  "viewportMobile": {
+    "width": 390,
+    "height": 844
+  },
+  "mobileMetrics": {
+    "height": 120,
+    "scrollWidth": 516,
+    "clientWidth": 318
+  },
+  "diceLayouts": [
+    {
+      "label": "qaq desktop",
+      "width": 1450,
+      "dice": {
+        "x": 1377,
+        "y": 275,
+        "width": 56,
+        "height": 56
+      },
+      "tabsBottom": 263
+    },
+    {
+      "label": "qaq mobile",
+      "width": 390,
+      "dice": {
+        "x": 318,
+        "y": 267,
+        "width": 56,
+        "height": 56
+      },
+      "tabsBottom": 255
+    }
+  ],
+  "observedPixels": {
+    "qq的头像": [
+      215,
+      36,
+      117,
+      255
+    ],
+    "qq的封面": [
+      19,
+      170,
+      210,
+      255
+    ],
+    "qaq的封面": [
+      55,
+      110,
+      221,
+      255
+    ],
+    "qq的角色立绘": [
+      240,
+      184,
+      23,
+      255
+    ]
+  },
+  "checks": [
+    "Fresh qq enters unassigned with one clickable top seat strip; default stage has no duplicate roster or inline management.",
+    "Own qq seat opens focused modal with both role choices; Tab stays within it, Escape closes and restores trigger focus.",
+    "qq chooses investigator; seat strip reflects role.",
+    "Room menu opens dedicated invitation dialog; generated a real local-relay invitation for qaq.",
+    "Second isolated browser qaq joins unassigned, selects KP, and synchronizes role to qq without creating another roster.",
+    "Joining peer uploads its own controlled cover via file UI; host renders identical normalized center pixel.",
+    "Two controlled PNGs uploaded through own-seat appearance file UI; matching normalized center pixels render across isolated contexts, remain visible during browser offline, and survive second-peer reload/rejoin.",
+    "Custom avatar/cover removed through appearance UI; seeded synthetic card selected through seat library UI shows its yellow portrait across peers and after reload/rejoin.",
+    "Other human seat opens its own context and preserves that player's role ownership.",
+    "Creator investigator manages empty seat, adds AI KP, removes it, adds AI investigator; second browser sees both assignments. No module/model selected.",
+    "Module and check presentation settings are dedicated room-menu dialogs and close with Escape.",
+    "KP reaches canvas/location materials from room tabs and entry/investigation tools from the director console.",
+    "Mobile 390×844 role dialog fits viewport without horizontal overflow; Escape restores clean stage."
+  ],
+  "errors": [],
+  "limits": [
+    "Two isolated browser contexts on one machine, local relay only; no cross-machine or public deployment claim.",
+    "No live model calls; AI seat setup only."
+  ]
+}

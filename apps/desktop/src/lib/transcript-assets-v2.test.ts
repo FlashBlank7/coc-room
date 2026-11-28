@@ -1,9 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AssetDescriptorV1, RoomEventViewV2 } from "@coc-room/protocol";
+import { exportEventsV2ToHtml, exportEventsV2ToMarkdown, roomEventV2Schema, type AssetDescriptorV1, type RoomEventViewV2 } from "@coc-room/protocol";
 import { prepareTranscriptAssetsV2, visibleTranscriptAssetsV2 } from "./transcript-assets-v2";
+import { publicReferenceForEvent, resolvePublicEventReference } from "./public-event-reference-v2";
+import { miniInvestigator } from "../test/scenarios/mini-investigation";
 
 describe("V2 offline transcript media", () => {
+  it("exports and references public seat images and card portraits from the exact projected history", async () => {
+    const bytes = Uint8Array.from([1, 2, 3, 4]);
+    const image = await asset(bytes, "image/webp");
+    const base = artifactView(image);
+    if (base.view !== "full") throw new Error("fixture must be full");
+    const updated = roomEventV2Schema.parse({ ...base.event, type: "table.seat.image.updated", payload: { tableSeatId: "chair", occupantSeatId: "seat-host", slot: "avatar", asset: image } });
+    const portrait = roomEventV2Schema.parse({ ...base.event, eventId: uuid(2), sequence: 2, type: "table.seat.character.assigned", payload: { tableSeatId: "chair", character: miniInvestigator, portrait: image } });
+    const removed = roomEventV2Schema.parse({ ...updated, eventId: uuid(3), sequence: 3, payload: { ...updated.payload, asset: null } });
+    const views: RoomEventViewV2[] = [updated, portrait, removed].map(event => ({ view: "full", event }));
+    expect(visibleTranscriptAssetsV2(views)).toEqual([image]);
+    const reference = publicReferenceForEvent(updated)!;
+    expect(reference.kind).toBe("status");
+    expect(resolvePublicEventReference(reference, views)).toMatchObject({ title: "更新座位头像", paragraphs: ["已更新共享座位图片。"] });
+    expect(resolvePublicEventReference(publicReferenceForEvent(removed)!, views)?.paragraphs).toEqual(["已移除共享座位图片。"]);
+    const embeddedAssets = await prepareTranscriptAssetsV2(views, { readAsset: async () => bytes });
+    const html = exportEventsV2ToHtml(views, { embeddedAssets });
+    expect(html.match(/src="data:image\/webp;base64,AQIDBA=="/g)).toHaveLength(2);
+    expect(exportEventsV2ToMarkdown(views)).toContain(image.assetId);
+  });
   it("reads only descriptors present in full views and never a redacted secret", async () => {
     const publicBytes = Uint8Array.from([1, 2, 3, 4]);
     const publicAsset = await asset(publicBytes, "image/webp");

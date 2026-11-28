@@ -30,6 +30,15 @@ function setup() {
 }
 
 describe("TableStoryTools event-based keeper flow", () => {
+  it("embeds directly in a director drawer and still opens the requested event controls", async () => {
+    const t = setup();
+    await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "当前事件" } } });
+    render(<TableStoryTools session={t.host} world={t.world} events={t.events} presentation="embedded" focusCause={{ eventId: t.events[0]!.eventId, request: 1 }} />);
+    expect(screen.getByRole("region", { name: "线索与剧情裁定" }).tagName).toBe("SECTION");
+    await waitFor(() => expect(screen.getByLabelText("触发剧情的事件")).toHaveValue(t.events[0]!.eventId));
+    expect((screen.getByText("事件与结局").closest("details") as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByRole("button", { name: "新建线索" })).toBeVisible();
+  });
   it("retains clue source evidence after editing its public title and publishes only an opaque identity", async () => {
     const t = setup();
     render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} />);

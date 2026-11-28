@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "startedAt": "2026-11-28T02:00:50.552Z",
+  "completedAt": "2026-11-28T02:00:52.247Z",
+  "checks": [
+    "The final packaged-hash native EXE reopens the existing isolated room after an owned-process restart.",
+    "Native image inputs imported avatar and cover; both real asset images decode and display (canvas pixel reads are blocked by the native asset origin).",
+    "Reload and reconnect restored the same native SQLite-backed seat, role, avatar and cover."
+  ],
+  "errors": [],
+  "avatarImage": {
+    "loaded": true,
+    "width": 128,
+    "height": 128,
+    "src": "http://asset.localhost/%5C%5C%3F%5CF%3A%5Ccode%5Ccoc-room%5Cqa%5Cseat-interaction-20261128%5Cnative-runtime%5Cqa-seat-20261128-ea9b3fda3b%5Csingle%5Croaming%5Cassets%5Csha256%5C12%5C120a5046dd7f7ccf7535558c500a6b6a9d376d5e2de0daccec1507af42539c95.webp"
+  },
+  "coverImage": {
+    "loaded": true,
+    "width": 640,
+    "height": 240,
+    "src": "http://asset.localhost/%5C%5C%3F%5CF%3A%5Ccode%5Ccoc-room%5Cqa%5Cseat-interaction-20261128%5Cnative-runtime%5Cqa-seat-20261128-ea9b3fda3b%5Csingle%5Croaming%5Cassets%5Csha256%5C34%5C3411dc6b1ec3306a9e5d5918e5fb1ad3a5764f4bc7a09b258ef43ae7108b33f8.webp"
+  },
+  "nativeOrigin": "http://tauri.localhost/",
+  "runId": "qa-seat-20261128-ea9b3fda3b",
+  "binarySha256": "6E62C93EC601FCFCD283BBDB8F5080552E222CB0682C4C6FFA47CA87160894D7",
+  "processRestartVerified": true,
+  "ordinaryCloseVerified": false,
+  "previousProcessTermination": "owned-process-tree-stop-after-window-close-timeout",
+  "priorRunChecks": [
+    "Actual release native WebView opened the normal product lobby using Tauri runtime.",
+    "Native room creator clicked their own named image tile, chose investigator, and Escape restored seat focus.",
+    "Native image inputs imported avatar and cover; both real asset images decode and display (canvas pixel reads are blocked by the native asset origin).",
+    "Reload and reconnect restored the same native SQLite-backed seat, role, avatar and cover."
+  ],
+  "priorRunBinarySha256": "145476833F58E6321684DD839139F5FCC91054F27619CA4FBA43CCEFF30D9EEE",
+  "finalRunScope": "Final packaged-hash EXE resumed previously created isolated room and restored media; initial create/role/upload interaction checks belong to priorRunChecks."
+}

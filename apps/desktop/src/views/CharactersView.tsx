@@ -18,6 +18,7 @@ import { CharacterCreationGuidance } from "../components/characters/CharacterCre
 import { CharacterSkillAllocationFields, CharacterSkillBudgetEditor } from "../components/characters/CharacterSkillAllocation";
 import { allocateExistingSkillValues, applyOccupationProfile, enableSkillAllocation, occupationProfiles, recalculateAllocatedSkills, updateLinkedSkillBases } from "../lib/character-skill-allocation";
 import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing } from "../lib/character-creation-guidance";
+import { resolveCardPortrait } from "../lib/seat-media";
 import { cardForTable, prepareGeneratedCharacter } from "../lib/table-seating";
 import { createCoccharPackage, parseCoccharPackage } from "../lib/cocchar-package";
 import { downloadBytesInBrowser } from "../lib/browser-download";
@@ -675,13 +676,15 @@ export function CharactersView({
   const persistPersonalCharacter = async (character: Coc7Character, notes: string) => {
     const repository = await getRepository();
     const existing = personalCharacters.find((record) => record.characterId === character.id);
+    const avatarAssetId = existing?.avatarAssetId ?? selectedPersonalRecord?.avatarAssetId
+      ?? (targetTableSeat?.characterId === character.id ? targetTableSeat?.portrait?.assetId : undefined);
     const now = new Date().toISOString();
     await repository.savePersonalCharacterV2({
       characterId: character.id,
       revision: (existing?.revision ?? 0) + 1,
       character,
       privateNotes: notes,
-      ...(existing?.avatarAssetId ? { avatarAssetId: existing.avatarAssetId } : {}),
+      ...(avatarAssetId ? { avatarAssetId } : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
@@ -732,7 +735,11 @@ export function CharactersView({
       const prepared = prepareCharacterForSave(true);
       const character = targetTableSeat && worldV2 ? cardForTable(prepared, targetTableSeat, worldV2) : prepared;
       if (sessionV2 && targetTableSeat) {
-        await sessionV2.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: targetTableSeat.tableSeatId, character } });
+        const portrait = worldV2?.sharedTable ? await resolveCardPortrait(selectedPersonalRecord?.avatarAssetId) : undefined;
+        await sessionV2.submitConfirmed({
+          type: "table.seat.character.assigned", audience: { kind: "room" },
+          payload: { tableSeatId: targetTableSeat.tableSeatId, character, ...(portrait ? { portrait } : {}) },
+        });
       } else if (sessionV2) {
         await sessionV2.submitConfirmed({
           type: "character.updated",

@@ -1,0 +1,10 @@
+{
+  "unchanged": true,
+  "ordinaryProfileDatabaseWalShmFingerprintsEqual": true,
+  "ordinaryWindowCloseVerified": false,
+  "ordinaryWindowCloseAttempt": "CloseMainWindow requested, but owned app did not exit within 10 seconds",
+  "tauriCloseApiAttempt": "plugin:window|close not allowed by current ACL",
+  "cleanup": "All three owned native process trees stopped using exact PID, command line, executable, and process creation time checks",
+  "newFinalProcessGeneration": 2,
+  "cleanRoomReproduceGeneration": 3
+}

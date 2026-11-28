@@ -32,6 +32,10 @@ export function visibleTranscriptAssetsV2(views: readonly RoomEventViewV2[]): As
       if (event.payload.artifact.asset) add(event.payload.artifact.asset);
     } else if (event.type === "audio.cued") {
       add(event.payload.asset);
+    } else if (event.type === "table.seat.image.updated" && event.payload.asset) {
+      add(event.payload.asset);
+    } else if (event.type === "table.seat.character.assigned" && event.payload.character && event.payload.portrait) {
+      add(event.payload.portrait);
     }
   }
   return assets;

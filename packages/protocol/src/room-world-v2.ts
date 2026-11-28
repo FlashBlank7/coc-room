@@ -232,7 +232,7 @@ export function reduceRoomWorldStateV2(
       const tableSeatId = vacant?.tableSeatId ?? `human:${event.payload.seatId}`;
       if (vacant && !occupied) transferTableCharacter(state, vacant, event.payload.seatId, event.occurredAt, event.payload.displayName);
       state.tableSeats.set(tableSeatId, {
-        ...vacant,
+        ...(occupied ? vacant : vacant && withoutSeatMedia(vacant)),
         tableSeatId, name: occupied?.name ?? event.payload.displayName, keeperSeatId: occupied?.keeperSeatId ?? event.sender.seatId,
         occupantSeatId: event.payload.seatId, occupantKind: "human", gameRole: event.payload.gameRole,
       });
@@ -258,7 +258,7 @@ export function reduceRoomWorldStateV2(
       if (seat.occupantSeatId) throw new Error("AI requires an empty seat");
       const actorId = `ai:${seat.tableSeatId}`;
       transferTableCharacter(state, seat, actorId, event.occurredAt, event.payload.displayName);
-      state.tableSeats.set(seat.tableSeatId, { ...seat, occupantSeatId: actorId, occupantKind: "ai", gameRole: event.payload.gameRole, name: event.payload.displayName, aiAssignmentId: event.eventId });
+      state.tableSeats.set(seat.tableSeatId, { ...withoutSeatMedia(seat), occupantSeatId: actorId, occupantKind: "ai", gameRole: event.payload.gameRole, name: event.payload.displayName, aiAssignmentId: event.eventId });
       break;
     }
     case "table.action": {
@@ -328,7 +328,7 @@ export function reduceRoomWorldStateV2(
       if (seat.occupantSeatId) throw new Error("这个座位已经有人，请选择空位");
       if ([...state.tableSeats.values()].some((item) => item.occupantSeatId === event.sender.seatId)) throw new Error("你已经入座，请先离开原座位");
       transferTableCharacter(state, seat, event.sender.seatId, event.occurredAt, event.sender.displayName);
-      state.tableSeats.set(seat.tableSeatId, { ...seat, occupantSeatId: event.sender.seatId, occupantKind: "human", gameRole: event.sender.gameRole ?? (event.sender.role === "host" ? "keeper" : "investigator") });
+      state.tableSeats.set(seat.tableSeatId, { ...withoutSeatMedia(seat), occupantSeatId: event.sender.seatId, occupantKind: "human", gameRole: event.sender.gameRole ?? (event.sender.role === "host" ? "keeper" : "investigator") });
       break;
     }
     case "table.seat.released": {
@@ -336,7 +336,7 @@ export function reduceRoomWorldStateV2(
       const seat = requireTableSeat(state, event.payload.tableSeatId);
       if (seat.occupantKind !== "ai" || event.sender.role !== "host") requireTableControl(seat, event.sender);
       transferTableCharacter(state, seat, seat.keeperSeatId, event.occurredAt);
-      const { occupantSeatId: _occupant, aiAssignmentId: _assignment, ...vacant } = seat;
+      const { occupantSeatId: _occupant, aiAssignmentId: _assignment, ...vacant } = withoutSeatMedia(seat);
       state.tableSeats.set(seat.tableSeatId, { ...vacant, occupantKind: "empty", gameRole: "unassigned" });
       break;
     }
@@ -354,11 +354,29 @@ export function reduceRoomWorldStateV2(
         const existing = state.latestCharacters.get(character.id);
         if (existing && existing.ownerPeerId !== owner) throw new Error("不能借放置角色卡取得其他玩家的角色");
         state.latestCharacters.set(character.id, character);
-        state.tableSeats.set(seat.tableSeatId, { ...seat, characterId: character.id });
+        const { portrait: _portrait, ...base } = seat;
+        const portrait = event.payload.portrait === undefined && seat.characterId === character.id ? seat.portrait : event.payload.portrait;
+        state.tableSeats.set(seat.tableSeatId, { ...base, characterId: character.id, ...(portrait ? { portrait } : {}) });
       } else {
-        const { characterId: _character, ...empty } = seat;
+        const { characterId: _character, portrait: _portrait, ...empty } = seat;
         state.tableSeats.set(seat.tableSeatId, empty);
       }
+      break;
+    }
+    case "table.seat.image.updated": {
+      requirePublicTableEvent(event);
+      const seat = requireTableSeat(state, event.payload.tableSeatId);
+      if (!seat.occupantSeatId || seat.occupantSeatId !== event.payload.occupantSeatId) throw new Error("Seat occupant changed or seat is empty");
+      if (seat.occupantKind === "ai") {
+        if (event.sender.seatId.startsWith("ai:") || (event.sender.role !== "host" && !isKeeperV2(event.sender))) throw new Error("Only a creator or keeper may manage AI images");
+        if (!event.payload.aiAssignmentId || seat.aiAssignmentId !== event.payload.aiAssignmentId) throw new Error("AI seat assignment changed");
+      } else if (event.sender.seatId !== seat.occupantSeatId || event.sender.seatId.startsWith("ai:")) {
+        throw new Error("Only the human occupant may update their seat images");
+      }
+      const updated = { ...seat };
+      if (event.payload.asset) updated[event.payload.slot] = event.payload.asset;
+      else delete updated[event.payload.slot];
+      state.tableSeats.set(seat.tableSeatId, updated);
       break;
     }
     case "character.updated": {
@@ -849,6 +867,11 @@ function requireTableSeat(state: MutableRoomWorldStateV2, id: string): TableSeat
   const seat = state.tableSeats.get(id);
   if (!seat) throw new Error("座位不存在，请等待 KP 设置座位");
   return seat;
+}
+
+function withoutSeatMedia(seat: TableSeatV2): TableSeatV2 {
+  const { avatar: _avatar, cover: _cover, portrait: _portrait, ...rest } = seat;
+  return rest;
 }
 
 function requireTableControl(seat: TableSeatV2, sender: RoomEventV2["sender"]): void {

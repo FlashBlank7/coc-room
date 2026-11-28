@@ -397,7 +397,7 @@ function normalizeProposal(
 function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
   if (event.type === "module.switched" && event.sender.role === "host") return;
   if (event.sender.role === "host" && (event.type === "table.seat.released" || event.type === "table.seat.character.assigned")) return;
-  if (["table.opened", "table.member.joined", "table.member.updated", "table.seat.ai.assigned", "table.seat.updated"].includes(event.type)) return; // reducer validates identity and capabilities
+  if (["table.opened", "table.member.joined", "table.member.updated", "table.seat.ai.assigned", "table.seat.updated", "table.seat.image.updated"].includes(event.type)) return; // reducer validates identity and capabilities
   if (state.sharedTable && event.sender.gameRole === "unassigned") throw new Error("请先选择 KP 或调查员身份");
 
   if (isKeeperV2(event.sender)) return;

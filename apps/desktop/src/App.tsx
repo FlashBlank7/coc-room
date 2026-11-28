@@ -754,11 +754,13 @@ export function App() {
                     catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
                   }}>启用席位分工</button><span>启用后，成员各自选择 KP 或调查员。</span>
                 </div>}
-              {tableAi.engine && <SoloKeeperControls shared engine={tableAi.engine} />}
               {tableAi.failure && <p role="alert" className="px-4 py-1 text-sm text-red-300">{tableAi.failure}
                 <button className="ml-3 underline" onClick={tableAi.retry}>重新连接 AI</button></p>}
-              {tableAi.needsModule && <p className="px-4 py-1 text-sm text-brass">为这桌选一份模组后，AI KP 就能主持。</p>}
-              {currentRoom.relayUrl === localTableUrl && sessionV2 && <div className="flex items-center gap-3 px-4 py-1 text-sm text-zinc-400">
+              {tableAi.needsModule && <p className="px-4 py-1 text-sm text-brass">在房间菜单的「本桌模组」中选择剧本，AI KP 就能主持。</p>}
+
+              <div className="min-h-0 flex-1"><RoomViewV2
+                aiControls={tableAi.engine ? <SoloKeeperControls shared engine={tableAi.engine} /> : undefined}
+                networkControls={currentRoom.relayUrl === localTableUrl && sessionV2 ? <div className="flex items-center gap-3 px-4 py-1 text-sm text-zinc-400">
                 当前在本机开桌。<button type="button" disabled={enablingNetwork} className="text-brass underline"
                   onClick={async () => {
                     const current = sessionV2;
@@ -778,8 +780,7 @@ export function App() {
                     } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
                     finally { setEnablingNetwork(false); }
                   }}>{enablingNetwork ? "正在连接…" : "启用联机，邀请朋友"}</button>
-              </div>}
-              <div className="min-h-0 flex-1"><RoomViewV2
+              </div> : undefined}
                 requestCharacterDraft={requestCharacterDraft}
                 aiDraftStage={aiDraftStage}
                 room={currentRoom}

@@ -5,6 +5,8 @@ import {
   HostEventSequencerV2,
   createRoomCommandV2,
   roomCommandV2Schema,
+  roomEventV2Schema,
+  tableSeatV2Schema,
   type AudienceV2,
   type BoardItemV1,
   type BoardV1,
@@ -40,6 +42,85 @@ const BOB: SeatV2 = {
 const ROOM: AudienceV2 = { kind: "room" };
 
 describe("HostEventSequencerV2", () => {
+  it("shares only human-owned seat images, rejects stale occupants and replays their clear", () => {
+    const sequencer = deterministicSequencer();
+    let next = 3100;
+    const commit = (sender: SeatV2, proposal: RoomEventProposalV2) => sequencer.commitCommand(createRoomCommandV2(ROOM_ID, sender, proposal, commandId(next++)), sender);
+    const image = { schemaVersion: 1 as const, assetId: `sha256:${"a".repeat(64)}`, mediaType: "image/webp", byteLength: 42 };
+    commit(HOST, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "images", name: "Images" } });
+    const proposal = { type: "table.seat.image.updated", audience: ROOM, payload: { tableSeatId: "images", occupantSeatId: ALICE.seatId, slot: "avatar", asset: image } } as const;
+    expect(() => commit(ALICE, proposal)).toThrow(/empty/);
+    commit(ALICE, { type: "table.seat.claimed", audience: ROOM, payload: { tableSeatId: "images" } });
+    const event = commit(ALICE, proposal).event;
+    expect(sequencer.world.tableSeats.get("images")?.avatar).toEqual(image);
+    expect(() => commit(BOB, proposal)).toThrow(/human occupant/);
+    expect(() => commit(HOST, proposal)).toThrow(/human occupant/);
+    expect(() => commit(HOST, { ...proposal, audience: { kind: "host" } })).toThrow();
+    expect(roomEventV2Schema.safeParse({ ...event, payload: { ...proposal.payload, asset: { ...image, mediaType: "audio/mpeg" } } }).success).toBe(false);
+    expect(roomEventV2Schema.safeParse({ ...event, payload: { ...proposal.payload, arbitrary: "not allowed" } }).success).toBe(false);
+    expect(tableSeatV2Schema.safeParse({ ...sequencer.world.tableSeats.get("images"), avatar: { ...image, mediaType: "audio/mpeg" } }).success).toBe(false);
+    commit(ALICE, { ...proposal, payload: { ...proposal.payload, slot: "cover" } });
+    commit(ALICE, { ...proposal, payload: { ...proposal.payload, asset: null } });
+    expect(sequencer.world.tableSeats.get("images")?.avatar).toBeUndefined();
+    commit(ALICE, proposal);
+    commit(ALICE, { type: "table.seat.released", audience: ROOM, payload: { tableSeatId: "images" } });
+    expect(sequencer.world.tableSeats.get("images")).not.toHaveProperty("avatar");
+    expect(sequencer.world.tableSeats.get("images")).not.toHaveProperty("cover");
+    commit(BOB, { type: "table.seat.claimed", audience: ROOM, payload: { tableSeatId: "images" } });
+    expect(() => commit(ALICE, proposal)).toThrow(/changed/);
+    const replay = new HostEventSequencerV2(ROOM_ID, { initialEvents: sequencer.eventsAfter(0) });
+    const replica = new EventViewReplicaV2(ROOM_ID);
+    for (const view of replay.viewsAfter(BOB, 0)) replica.apply(view);
+    expect(replica.deriveWorld().tableSeats).toEqual(sequencer.world.tableSeats);
+  });
+
+  it("retains portraits for edits of the same card and clears them for replacement, removal and release", () => {
+    const sequencer = deterministicSequencer();
+    let next = 3200;
+    const commit = (sender: SeatV2, proposal: RoomEventProposalV2) => sequencer.commitCommand(createRoomCommandV2(ROOM_ID, sender, proposal, commandId(next++)), sender);
+    const image = { schemaVersion: 1 as const, assetId: `sha256:${"b".repeat(64)}`, mediaType: "image/webp", byteLength: 42 };
+    commit(HOST, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "portraits", name: "Portraits" } });
+    commit(ALICE, { type: "table.seat.claimed", audience: ROOM, payload: { tableSeatId: "portraits" } });
+    let character = investigator(ALICE.seatId);
+    const assign = (portrait?: typeof image | null) => commit(ALICE, { type: "table.seat.character.assigned", audience: ROOM, payload: { tableSeatId: "portraits", character, ...(portrait !== undefined ? { portrait } : {}) } });
+    assign(image);
+    character = { ...character, name: "Edited" };
+    assign();
+    expect(sequencer.world.tableSeats.get("portraits")?.portrait).toEqual(image);
+    character = { ...character, id: "different-card" };
+    assign();
+    expect(sequencer.world.tableSeats.get("portraits")?.portrait).toBeUndefined();
+    assign(image); assign(null);
+    expect(sequencer.world.tableSeats.get("portraits")?.portrait).toBeUndefined();
+    assign(image);
+    commit(ALICE, { type: "table.seat.character.assigned", audience: ROOM, payload: { tableSeatId: "portraits", character: null } });
+    expect(sequencer.world.tableSeats.get("portraits")?.portrait).toBeUndefined();
+    assign(image);
+    commit(ALICE, { type: "table.seat.released", audience: ROOM, payload: { tableSeatId: "portraits" } });
+    commit(BOB, { type: "table.seat.claimed", audience: ROOM, payload: { tableSeatId: "portraits" } });
+    expect(sequencer.world.tableSeats.get("portraits")?.portrait).toBeUndefined();
+  });
+
+  it("requires the current AI assignment generation and a human manager for AI images", () => {
+    const sequencer = deterministicSequencer();
+    let next = 3300;
+    const commit = (sender: SeatV2, proposal: RoomEventProposalV2) => sequencer.commitCommand(createRoomCommandV2(ROOM_ID, sender, proposal, commandId(next++)), sender);
+    commit(HOST, { type: "table.opened", audience: ROOM, payload: {} });
+    commit(HOST, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "ai-image", name: "AI" } });
+    commit(HOST, { type: "table.seat.ai.assigned", audience: ROOM, payload: { tableSeatId: "ai-image", gameRole: "investigator", displayName: "AI" } });
+    const generation = sequencer.world.tableSeats.get("ai-image")!.aiAssignmentId!;
+    const proposal = { type: "table.seat.image.updated", audience: ROOM, payload: { tableSeatId: "ai-image", occupantSeatId: "ai:ai-image", aiAssignmentId: generation, slot: "cover", asset: { schemaVersion: 1, assetId: `sha256:${"c".repeat(64)}`, mediaType: "image/webp", byteLength: 42 } } } as const;
+    commit(HOST, proposal);
+    const ai: SeatV2 = { seatId: "ai:ai-image", role: "player", gameRole: "investigator", displayName: "AI", extensions: { tableAiAssignmentId: generation } };
+    expect(() => commit(ai, proposal)).toThrow(/creator or keeper/);
+    expect(() => commit(ALICE, proposal)).toThrow(/creator or keeper/);
+    const command = createRoomCommandV2(ROOM_ID, HOST, proposal, commandId(next++));
+    expect(sequencer.preflightCommand(command, HOST)).toEqual({ duplicate: false });
+    commit(HOST, { type: "table.seat.released", audience: ROOM, payload: { tableSeatId: "ai-image" } });
+    commit(HOST, { type: "table.seat.ai.assigned", audience: ROOM, payload: { tableSeatId: "ai-image", gameRole: "investigator", displayName: "New AI" } });
+    expect(() => sequencer.commitCommand(command, HOST)).toThrow(/assignment changed/);
+    expect(sequencer.world.tableSeats.get("ai-image")?.cover).toBeUndefined();
+  });
   it("deduplicates re-entry by the active site instance while allowing a sibling from the same template", () => {
     const sequencer = deterministicSequencer();
     let next = 2600;

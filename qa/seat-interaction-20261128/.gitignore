@@ -1,0 +1,6 @@
+/native-runtime/
+/native-coc-room.exe
+/native-receipt.json
+/native-user-database-*.json
+/native*.log
+/native-failure*
