@@ -129,7 +129,9 @@ def main():
         write_json(args.output / "相同现场复验.json", probes)
         (args.output / "相同现场复验.html").write_text(page("同一段游戏进度，三种主持输入", "<p>含剧透。每次回放截至玩家采取行动或骰子已落定的时刻。以下是新生成的主持回应，独立于两场完整试玩。</p>" + "".join(details)), encoding="utf-8")
         body.append("<article><a href='相同现场复验.html'>对照阅读三个相同现场的 KP 实际回应</a></article>")
-    (args.output / "打开跑团记录.html").write_text(page("《死去的房客》跑团档案", "<p>含剧透。以下回放保存在本机，双击即可离线阅读。</p>" + "".join(body)), encoding="utf-8")
+    index = page("《死去的房客》跑团档案", "<p>含剧透。以下回放保存在本机，双击即可离线阅读。</p>" + "".join(body))
+    for filename in ("打开跑团记录.html", "index.html"):
+        (args.output / filename).write_text(index, encoding="utf-8")
 
 
 if __name__ == "__main__":

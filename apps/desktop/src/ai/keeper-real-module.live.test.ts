@@ -127,10 +127,15 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       start: async () => undefined, stop: () => undefined, sendToHost: () => false, sendToPeer: () => false,
     } });
     const events = () => repo.listAuthorityEventsV2(room.id);
+    const journalKey = 'tableAi.v1.' + room.id + '.' + module.moduleId + '.' + module.revision;
     const checkpoint = async () => {
       const fresh = (await events()).filter(event => event.sequence > report.lastSequence);
       for (const event of fresh) await log("events", event);
       report.lastSequence = fresh.at(-1)?.sequence ?? report.lastSequence;
+      if (trial) {
+        const journal = await repo.getSetting(journalKey);
+        if (journal) await writeFile(join(output, "keeper-journal.json"), journal);
+      }
       await save();
     };
     let engine: TableAiEngine | undefined;
@@ -159,6 +164,21 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       expect(character).toBeTruthy();
       if (resumeId) {
         expect(await events()).toEqual(restoredEvents);
+        if (trial) {
+          let journal = await readFile(join(output, "keeper-journal.json"), "utf8").catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            return undefined;
+          });
+          // Older trial checkpoints saved events but lacked the engine journal. Only
+          // reconstruct an idle boundary if a player generation failed before acting.
+          if (!journal) {
+            const lastCall = JSON.parse((await readFile(join(output, "provider.jsonl"), "utf8")).trim().split(/\r?\n/).at(-1)!);
+            expect([lastCall.route, lastCall.terminal, lastCall.error?.retryable]).toEqual(["npc-reply", "error", true]);
+            expect(restoredEvents.at(-1)!.sender.gameRole).toBe("keeper");
+            journal = JSON.stringify({ version: 1, paused: false, watermark: report.lastSequence, turns: [], completed: false });
+          }
+          await repo.setSetting(journalKey, journal);
+        }
         await log("resumptions", { at: stamp(), roomId: room.id, restoredThroughSequence: report.lastSequence, restoredEvents: restoredEvents.length, prefixExact: true });
       }
       let replayUsed = correctedBranch && restoredEvents.at(-1)!.sequence > 130;
@@ -311,9 +331,9 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
           await host.rollDiceConfirmed({ expression: "1d100", reason: reason.slice(0, 500), checkRequestId: auth.requestId,
             target: auth.target, requiredDifficulty: auth.requiredDifficulty, bonusDice: auth.bonusDice, penaltyDice: auth.penaltyDice });
         } else {
-          const manualRequest = correctedBranch ? /(?:请|請|等待|还等|還等|待结算|待結算|人工|手动|手動|登記|登记)/u
+          const manualRequest = correctedBranch || trial ? /(?:请|請|等待|还等|還等|待结算|待結算|人工|手动|手動|登記|登记)/u
             : /(?:请|等待|还等|待结算|人工|手动)/u;
-          const manualEffect = correctedBranch ? /(?:1?\s*[dD]\s*(?:[3468]|10|20)|人工[登記记]|手[动動].*(?:SAN|HP|心智|理智|生命|幸运|幸運)|(?:SAN|HP).*(?:改[为為]|扣))/u
+          const manualEffect = correctedBranch || trial ? /(?:1?\s*[dD]\s*(?:[3468]|10|20)|人工[登記记]|手[动動].*(?:SAN|HP|心智|理智|生命|幸运|幸運)|(?:SAN|HP|心智|理智|生命).{0,50}(?:改[为為]|扣|调[整为]|調[整為]|降[到至]|恢复|恢復|→))/u
             : /(?:1\s*[dD]\s*(?:[3468]|10|20)|人工登记|手动.*(?:SAN|HP|心智|幸运))/u;
           const keeperSpeech = [...visible].reverse().find(event => event.sender.gameRole === "keeper"
             && (manualChannels ? event.sequence > lastManualAnchor && (manualRequest.test(publicKeeperText(event)) && manualEffect.test(publicKeeperText(event))
@@ -331,8 +351,15 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
           }
           const currentCharacter = projected.world.latestCharacters.get(character.id)!;
           const context = buildTableInvestigatorContext(projected.world, visible, actor, currentCharacter);
-          const message = await draftTableInvestigatorAction({ requestId: crypto.randomUUID(), provider: "codex", model, context },
+          const askInvestigator = () => draftTableInvestigatorAction({ requestId: crypto.randomUUID(), provider: "codex", model, context },
             AbortSignal.timeout(300_000), { native: false, runWeb: bridge });
+          const message = await askInvestigator().catch(async error => {
+            if (!trial) throw error;
+            const call = JSON.parse((await readFile(join(output, "provider.jsonl"), "utf8")).trim().split(/\r?\n/).at(-1)!);
+            if (call.route !== "npc-reply" || call.error?.retryable !== true) throw error;
+            await log("investigator-retries", { at: stamp(), previousRequestId: call.id, sequence: report.lastSequence, reason: call.error.code });
+            return askInvestigator();
+          });
           await host.submitConfirmed({ type: "chat.message", audience: { kind: "room" }, payload: { message, format: "plain" } });
         }
         report.actions++;
