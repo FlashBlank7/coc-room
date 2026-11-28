@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "6382d648-04f0-4adf-a894-d5b65a538b16",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "6382d648-04f0-4adf-a894-d5b65a538b16",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "来啊。我管夸手艺，喊妈这门功课还是留给许沐。沈阿姨，这盘桂花酥摆得挺好看，我跟周宁去看看院子里还缺什么。",
+        "stageDirection": "我放下手里的点心夹，朝茶室门口走去。",
+        "emotion": "笑意盈盈"
+      }
+    }
+  }
+]

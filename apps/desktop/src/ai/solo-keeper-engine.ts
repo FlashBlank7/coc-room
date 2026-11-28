@@ -1,4 +1,5 @@
 import {
+  DEFAULT_TABLE_LOCATION,
   isKeeperV2,
   parseDiceExpression,
   isHumanKeeperWorkbenchArtifactV2,
@@ -16,6 +17,7 @@ import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import {
   soloKeeperTurnOutputSchema,
   type SoloKeeperTrigger,
+  type SoloKeeperOperation,
   type SoloKeeperTurnOutput,
   type SoloKeeperTurnRequest,
 } from "./solo-keeper-contract";
@@ -295,6 +297,8 @@ export function buildSoloKeeperTurnRequest(
       sourceCoverage: selected.retrieval.evidence.length ? "original-excerpt" : "structured-only",
       retrieval: selected.retrieval,
       world: {
+        viewpoint: { location: world.tableStory.viewpoint.location,
+          locationsBySeat: Object.fromEntries(world.tableStory.viewpoint.locationsBySeat) },
         settlement: { rules: keeperRewardRules(options.module, options.sourceText), receipts: [...world.latestCharacters.values()].flatMap(keeperRewardReceipts).filter(receipt => receipt.roomId === world.roomId) },
         lastSequence: world.lastSequence,
         ...(world.activeModule ? { activeModule: world.activeModule } : {}),
@@ -372,6 +376,49 @@ export function soloKeeperAllowedChecks(character: Coc7Character): { skill: stri
   });
 }
 
+/** A cited departure sentence cannot borrow an unrelated sentence's intent. */
+function movementStatement(message: string, quote: string, location: string): string {
+  const destination = message.indexOf(quote) + quote.indexOf(location);
+  let start = destination;
+  let end = destination + location.length;
+  const boundary = /[。！？!?；;\n]/u;
+  while (start > 0 && !boundary.test(message[start - 1]!)) start--;
+  while (end < message.length && !boundary.test(message[end]!)) end++;
+  return message.slice(start, end);
+}
+
+/** Movement cites an already recorded action, so placing it before only local
+ * observations changes no game adjudication. Never cross checks or other
+ * operations that could establish a dependency, or collapse a multi-stop trip. */
+function keeperOperationOrder(operations: readonly SoloKeeperOperation[]): SoloKeeperOperation[] {
+  const moved = new Set<string>();
+  let contentStarted = false;
+  let mechanicsStarted = false;
+  let normalize = false;
+  for (const op of operations) {
+    if (op.kind === "viewpoint" && op.tableSeatIds.length === 0) {
+      // Camera-only choices retain their position, including after game
+      // operations. A later movement must not be hoisted across that choice.
+      mechanicsStarted = true;
+      continue;
+    }
+    if (op.kind === "viewpoint") {
+      for (const seatId of op.tableSeatIds) {
+        if (moved.has(seatId)) throw new Error("同一回合不能为同一调查员安排多次移动；请按实际行动逐回合推进");
+        moved.add(seatId);
+      }
+      if (contentStarted) {
+        if (mechanicsStarted) throw new Error("地点变更不能跨越检定、线索或其他裁定；请先记录本轮已获授权的地点变更，再发布各地观察");
+        normalize = true;
+      }
+    } else {
+      contentStarted = true;
+      if (op.kind !== "observe") mechanicsStarted = true;
+    }
+  }
+  return normalize ? [...operations.filter(op => op.kind === "viewpoint" && op.tableSeatIds.length > 0), ...operations.filter(op => op.kind !== "viewpoint" || op.tableSeatIds.length === 0)] : [...operations];
+}
+
 /** Preflight the whole output against a simulated current world before publishing any part. */
 export async function planSoloKeeperActions(
   candidate: SoloKeeperTurnOutput,
@@ -381,11 +428,14 @@ export async function planSoloKeeperActions(
   evidence: { sourceText?: string; events?: readonly RoomEventV2[] } = {},
 ): Promise<PlannedAction[]> {
   const output = soloKeeperTurnOutputSchema.parse(candidate);
+  const operations = keeperOperationOrder(output.operations);
   if (!isKeeperV2(sender)) throw new Error("只有 KP 能主持游戏");
   assertSoloKeeperModuleIdentity(module, initialWorld);
   let world = initialWorld;
   const actions: PlannedAction[] = [];
+  let perceivedAt: string | undefined;
   const add = (proposal: RoomEventProposalV2) => {
+    if (perceivedAt) proposal = { ...proposal, perceivedAt };
     const commandId = crypto.randomUUID();
     world = validateProposal(world, proposal, sender, commandId);
     actions.push({ commandId, proposal });
@@ -395,14 +445,77 @@ export async function planSoloKeeperActions(
   const rewardPairs = new Set<string>();
   const spoken = new Set<string>();
   const say = (message: string, persona?: { name: string; entityId: string }) => {
-    const key = `${persona?.entityId ?? "keeper"}:${message}`;
+    const key = `${perceivedAt ?? "unscoped"}:${persona?.entityId ?? "keeper"}:${message}`;
     if (spoken.has(key)) return;
     spoken.add(key);
     add({ type: "chat.message", audience: room, payload: { message, format: "plain", ...(persona ? { persona } : {}) } });
   };
-  if (output.narration) say(output.narration);
-  for (const op of output.operations) {
+  let narrated = false;
+  for (let index = 0; index < operations.length; index++) {
+    let op = operations[index]!;
+    // One local response is one chat card. Do not merge across another place
+    // or a mechanical operation: their order determines what is perceived.
+    if (op.kind === "observe") {
+      const paragraphs = [op.text];
+      let length = op.text.length;
+      while (operations[index + 1]?.kind === "observe") {
+        const next = operations[index + 1]!;
+        if (next.kind !== "observe" || next.location !== op.location || length + 2 + next.text.length > 20_000) break;
+        index++;
+        if (paragraphs.at(-1) === next.text) continue;
+        paragraphs.push(next.text);
+        length += 2 + next.text.length;
+      }
+      op = { ...op, text: paragraphs.join("\n\n") };
+    }
+    if (op.kind !== "viewpoint") {
+      if (!narrated && output.narration) say(output.narration);
+      narrated = true;
+    }
+    perceivedAt = "perceivedAt" in op ? op.perceivedAt : undefined;
     switch (op.kind) {
+      case "viewpoint": {
+        if (op.tableSeatIds.length === 0) {
+          const occupiedLocations = [...world.tableSeats.values()].filter(seat => seat.gameRole === "investigator" && seat.occupantSeatId)
+            .map(seat => world.tableStory.viewpoint.locationsBySeat.get(seat.occupantSeatId!) ?? DEFAULT_TABLE_LOCATION);
+          if (!occupiedLocations.includes(op.location)) throw new Error("纯切镜头只能选择当前已入座调查员实际所在的地点，不能新造地点或移动任何人");
+          if (world.tableStory.viewpoint.location !== op.location) add({ type: "table.action", audience: room,
+            payload: { action: { kind: "story.viewpoint", location: op.location, tableSeatIds: [] } } });
+          break;
+        }
+        if (new Set(op.tableSeatIds).size !== op.tableSeatIds.length) throw new Error("地点变更不能重复列出席位");
+        const basisEventIds = new Set<string>();
+        for (const tableSeatId of op.tableSeatIds) {
+          const seat = world.tableSeats.get(tableSeatId);
+          if (!seat || seat.gameRole !== "investigator" || !seat.occupantSeatId) throw new Error("只能更新本桌已入座调查员的地点");
+          if ((world.tableStory.viewpoint.locationsBySeat.get(seat.occupantSeatId) ?? DEFAULT_TABLE_LOCATION) === op.location) continue;
+          const basis = op.basis.filter(item => item.tableSeatId === tableSeatId);
+          if (basis.length !== 1) throw new Error("每位移动调查员都需要自己已声明或已确立的移动证据");
+          const source = evidence.events?.find(event => event.eventId === basis[0]!.eventId);
+          const quote = basis[0]!.quote;
+          const lastMove = evidence.events?.filter(event => event.type === "table.action" && event.payload.action.kind === "story.viewpoint" && event.payload.action.tableSeatIds.includes(tableSeatId)).at(-1);
+          if (!source || source.audience.kind !== "room" || source.sequence > initialWorld.lastSequence || source.sequence <= (lastMove?.sequence ?? 0)
+            || !quote.includes(op.location)) throw new Error("地点变更必须引用本桌当前移动之后的真实事件原句与目标地点");
+          const ownSpeech = source.type === "chat.message" && source.sender.seatId === seat.occupantSeatId && !source.payload.persona
+            && source.payload.message.includes(quote) && (!seat.aiAssignmentId || source.sender.extensions.tableAiAssignmentId === seat.aiAssignmentId);
+          const established = source.type === "table.action" && source.payload.action.kind === "story.incident" && isKeeperV2(source.sender)
+            && initialWorld.tableStory.facts.has(source.eventId) && source.payload.action.text.includes(quote)
+            && [seat.name, world.latestCharacters.get(seat.characterId ?? "")?.name].some(name => name && quote.includes(name));
+          if (!ownSpeech && !established) throw new Error("不能代替其他调查员决定移动；需该席位本人的原话或已确立事实");
+          // Inspect the complete original movement sentence: clipping "去邻居家"
+          // out of "我不去邻居家" must not turn a refusal into authority. A later
+          // sentence asking someone to testify does not undo one's own arrival.
+          if (ownSpeech && source.type === "chat.message" && /(?:不去|不进|不离开|别去|不要去|还没|尚未|如果|假如|要不要|是否|想让|让你|让他|让她|叫你|叫他|叫她|建议|提议|邀请|等.+再)/u.test(movementStatement(source.payload.message, quote, op.location))) throw new Error("提议、条件或否定不能当作调查员已声明移动");
+          if (ownSpeech) basisEventIds.add(source.eventId);
+        }
+        add({ type: "table.action", audience: room, payload: { action: { kind: "story.viewpoint", location: op.location, tableSeatIds: op.tableSeatIds,
+          ...(basisEventIds.size ? { basisEventIds: [...basisEventIds] } : {}) } } });
+        break;
+      }
+      case "observe":
+        perceivedAt = op.location;
+        say(op.text);
+        break;
       case "npc": {
         const entity = world.entities.get(op.npcId);
         const npc = module.npcs.find(npc => npc.id === op.npcId);
@@ -544,5 +657,6 @@ export async function planSoloKeeperActions(
       }
     }
   }
+  if (!narrated && output.narration) { perceivedAt = undefined; say(output.narration); }
   return actions;
 }

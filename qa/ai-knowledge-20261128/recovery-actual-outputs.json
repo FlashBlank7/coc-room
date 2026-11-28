@@ -1,0 +1,113 @@
+{
+  "kind": "deterministic-authority-replay",
+  "sourceRun": "2026-11-28T14-17-01-103Z",
+  "initialAuthoritySequence": 80,
+  "modelCalls": 0,
+  "legacyBroadGuardRejected": true,
+  "results": [
+    {
+      "requestId": "ac5260e6-a79c-4fd7-85e7-596764b7905b",
+      "originalKinds": [
+        "viewpoint",
+        "observe"
+      ],
+      "committedTypes": [
+        "table.action",
+        "chat.message"
+      ],
+      "authorityLastSequence": 82,
+      "humanLocation": "三楼走廊",
+      "pins": [
+        {
+          "seatId": "ai:77350824-5a17-49b7-803c-ed7201991353",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "三楼走廊"
+        },
+        {
+          "seatId": "ai:f9ac6591-8e29-4d40-b3c5-6779807b92fd",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "加德纳房间"
+        }
+      ]
+    },
+    {
+      "requestId": "d78a5fae-4e7c-4e08-bbe6-e4c02d18acae",
+      "originalKinds": [
+        "viewpoint",
+        "observe"
+      ],
+      "committedTypes": [
+        "table.action",
+        "chat.message"
+      ],
+      "authorityLastSequence": 82,
+      "humanLocation": "三楼走廊",
+      "pins": [
+        {
+          "seatId": "ai:77350824-5a17-49b7-803c-ed7201991353",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "三楼走廊"
+        },
+        {
+          "seatId": "ai:f9ac6591-8e29-4d40-b3c5-6779807b92fd",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "加德纳房间"
+        }
+      ]
+    },
+    {
+      "requestId": "b3eed54a-ed2c-4e08-be1d-2b03766c71a6",
+      "originalKinds": [
+        "viewpoint",
+        "observe"
+      ],
+      "committedTypes": [
+        "table.action",
+        "chat.message"
+      ],
+      "authorityLastSequence": 82,
+      "humanLocation": "三楼走廊",
+      "pins": [
+        {
+          "seatId": "ai:77350824-5a17-49b7-803c-ed7201991353",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "三楼走廊"
+        },
+        {
+          "seatId": "ai:f9ac6591-8e29-4d40-b3c5-6779807b92fd",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "加德纳房间"
+        }
+      ]
+    },
+    {
+      "requestId": "00f819ce-a4e2-4120-8345-db7633b18187",
+      "originalKinds": [
+        "observe",
+        "observe",
+        "observe",
+        "viewpoint"
+      ],
+      "committedTypes": [
+        "table.action",
+        "chat.message",
+        "chat.message",
+        "chat.message"
+      ],
+      "authorityLastSequence": 84,
+      "humanLocation": "三楼走廊",
+      "pins": [
+        {
+          "seatId": "ai:77350824-5a17-49b7-803c-ed7201991353",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "三楼走廊"
+        },
+        {
+          "seatId": "ai:f9ac6591-8e29-4d40-b3c5-6779807b92fd",
+          "privateWitnessDetailPresent": false,
+          "currentLocation": "加德纳房间"
+        }
+      ]
+    }
+  ]
+}

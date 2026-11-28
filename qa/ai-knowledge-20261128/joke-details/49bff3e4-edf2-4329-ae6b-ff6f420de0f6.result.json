@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "49bff3e4-edf2-4329-ae6b-ff6f420de0f6",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "49bff3e4-edf2-4329-ae6b-ff6f420de0f6",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，我一会儿就来。沈岚姐，我先看看这盘怎么摆最显桂花酥的层次，摆盘这事儿我一认真就容易忘了吃。",
+        "stageDirection": "我俯身从茶几边打量盘里桂花酥的摆放。",
+        "emotion": "温和带笑"
+      }
+    }
+  }
+]

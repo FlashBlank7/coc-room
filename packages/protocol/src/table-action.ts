@@ -8,6 +8,7 @@ export function isTableCheckAction(action: TableAction): action is CheckTableAct
 
 export function tableActionLabel(action: TableAction): string {
   switch (action.kind) {
+    case "story.viewpoint": return "现场视角 · " + action.location;
     case "activity.entry.open": return "发起入场";
     case "activity.entry.ready": return action.ready ? "已准备入场" : "取消入场准备";
     case "activity.entry.selection.open": return "开始选择目的地";

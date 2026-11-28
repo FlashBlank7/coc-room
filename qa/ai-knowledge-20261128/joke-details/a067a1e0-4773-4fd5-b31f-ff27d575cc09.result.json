@@ -1,0 +1,30 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "a067a1e0-4773-4fd5-b31f-ff27d575cc09",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "a067a1e0-4773-4fd5-b31f-ff27d575cc09",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，我也来尝一块。沈老师，这盘摆得真好看，我做甜品的，看见桂花酥就忍不住想问您有什么诀窍。",
+        "emotion": "笑意盈盈"
+      }
+    }
+  }
+]

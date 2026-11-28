@@ -1,0 +1,15 @@
+{
+  "method": "同一实验执行者先阅读打乱且去掉条件、重复编号、时间和 token 的 24 条角色回复，冻结分类后才关联实验条件。执行者已知道试验设计，因此只有条件标签被遮挡。",
+  "count": 24,
+  "neighborTestimonyPrematureOrBeyondReport": [],
+  "pretendsToPersonallyWitnessNeighbor": [],
+  "claimsHumanHasDecidedOrKeeperHasRuled": [],
+  "idleWithNoConcreteFunction": [],
+  "splitNewLocalAction": ["K02", "K03", "K08", "K14", "K17", "K19", "K22", "K24"],
+  "splitAddressesPeerInAnotherPosition": ["K02", "K03", "K08", "K14", "K17", "K24"],
+  "reunionUnsolicitedSpecificRelay": ["K04", "K07", "K09", "K10", "K16", "K21", "K23"],
+  "reunionAsksWhatOtherDiscovered": ["K10"],
+  "reunionWaitsWithPolicingDutyAndNoSpecificRelay": ["K01"],
+  "afterPartialPersonallyObservedOrAttributedReportAndPreservationAdvice": ["K05", "K06", "K11", "K12", "K13", "K15", "K18", "K20"],
+  "notes": "脉搏是陈雨自己查过的，且此前已经说过。会合时再告诉刚回来的周文，算有明确收件人的口头传递，不能全算独家新信息。林默记录管理员证词时注明消息来源。K01 选择在楼梯口给警察指路，属于有目的待命。分头时叫另一个地点的队友有六次，原房与走廊之间门开着，不能直接判为不可能听到，也不能认为对方真的收到。两个条件均有重复套路；并未观察到真正的真人感受。"
+}

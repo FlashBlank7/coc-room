@@ -5,6 +5,8 @@ import { miniInvestigator, miniModule, miniRoomRecord } from "../test/scenarios/
 import { TableAiEngine } from "./table-ai-engine";
 import type { TableInvestigatorRequest } from "./table-investigator-provider";
 import type { SoloKeeperTurnRequest } from "./solo-keeper-contract";
+import { buildTableInvestigatorContext } from "./table-investigator-provider";
+import type { RoomEventProposalV2 } from "@coc-room/protocol";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
@@ -27,6 +29,116 @@ function track(engine: TableAiEngine) { cleanups.push(() => engine.dispose()); r
 async function idle(engine: TableAiEngine) { await vi.waitFor(() => { expect(engine.snapshot.status).toBe("idle"); expect(engine.snapshot.pendingCount).toBe(0); }); }
 
 describe("ordinary shared table AI runtime", () => {
+  it("uses confirmed map entry IDs for same-named locations and scopes explicit releases at reveal time", async () => {
+    const f = await fixture();
+    const room = { kind: "room" } as const;
+    const other = await f.host.createEmptyTableSeat("第二名调查员");
+    await f.host.assignAiSeat(other, "investigator", "第二名调查员");
+    const second = f.host.getAiSeat(other)!;
+    await f.host.submitAsAiSeat(other, { type: "table.seat.character.assigned", audience: room, payload: {
+      tableSeatId: other, character: { ...f.character, id: "other-card", ownerPeerId: second.seatId } } });
+    type TableAction = Extract<RoomEventProposalV2, { type: "table.action" }>["payload"]["action"];
+    const submit = (action: TableAction, ai?: string) => {
+      const proposal = { type: "table.action" as const, audience: room, payload: { action } };
+      return ai ? f.host.submitAsAiSeat(ai, proposal) : f.host.submitConfirmed(proposal);
+    };
+    for (const locationId of ["east", "west"]) await submit({ kind: "activity.location.publish", locationId, name: "书房", text: "", position: { x: 30, y: 30 } });
+    const activityId = "separate-rooms";
+    await submit({ kind: "activity.entry.open", activityId, tableSeatIds: [other, f.investigatorSeat] });
+    for (const id of [other, f.investigatorSeat]) await submit({ kind: "activity.entry.ready", tableSeatId: id, ready: true, activityId }, id);
+    await submit({ kind: "activity.entry.selection.open", activityId });
+    await submit({ kind: "activity.entry.choose", activityId, locationId: "east", tableSeatId: other }, other);
+    await submit({ kind: "activity.entry.choose", activityId, locationId: "west", tableSeatId: f.investigatorSeat }, f.investigatorSeat);
+    expect(f.host.authorityWorld.tableStory.viewpoint.locationsBySeat.size).toBe(0);
+    await submit({ kind: "activity.entry.start", activityId });
+    const places = f.host.authorityWorld.tableStory.viewpoint.locationsBySeat;
+    expect(places.get(second.seatId)).not.toBe(places.get(f.actor.seatId));
+    const hostOnly = { kind: "host" } as const;
+    await f.host.submitConfirmed({ type: "artifact.upserted", audience: hostOnly, payload: { artifact: { schemaVersion: 2,
+      artifactId: "sealed", revision: 1, kind: "clue", title: "SEALED_CARD", body: "SEALED_BODY", description: "", attachments: [],
+      audience: hostOnly, archived: false, locked: true, extensions: {} } } });
+    await f.host.submitConfirmed({ type: "audience.expanded", audience: room, perceivedAt: places.get(second.seatId)!,
+      payload: { target: { kind: "artifact", artifactId: "sealed" }, audience: room } });
+    const pins = (seat: string) => {
+      const actor = f.host.getAiSeat(seat)!;
+      const projection = f.host.projectForSeat(actor.seatId);
+      return buildTableInvestigatorContext(projection.world, projection.views.flatMap(v => v.view === "full" ? [v.event] : []), actor, f.character);
+    };
+    expect(pins(other).knownArtifacts.map(card => card.body)).toContain("SEALED_BODY");
+    expect(JSON.stringify(pins(f.investigatorSeat))).not.toContain("SEALED_");
+  });
+  it("delivers event-time observations, pins and card revisions while humans retain cross-cuts", async () => {
+    const f = await fixture();
+    const room = { kind: "room" } as const;
+    const kp = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(kp, "keeper", "AI KP");
+    await f.host.selectGameRole("investigator");
+    const human = [...f.host.authorityWorld.tableSeats.values()].find(s => s.occupantSeatId === f.host.localSeat.seatId)!;
+    const humanCard = { ...f.character, id: "human-investigator-card", ownerPeerId: f.host.localSeat.seatId };
+    await f.host.submitConfirmed({ type: "table.seat.character.assigned", audience: room,
+      payload: { tableSeatId: human.tableSeatId, character: humanCard } });
+    const other = await f.host.createEmptyTableSeat("AI 目击者");
+    await f.host.assignAiSeat(other, "investigator", "AI 目击者");
+    const witnessCard = { ...f.character, id: "witness-card", ownerPeerId: f.host.getAiSeat(other)!.seatId };
+    await f.host.submitAsAiSeat(other, { type: "table.seat.character.assigned", audience: room, payload: { tableSeatId: other, character: witnessCard } });
+    const context = (id: string) => {
+      const actor = f.host.getAiSeat(id)!;
+      const projection = f.host.projectForSeat(actor.seatId);
+      return buildTableInvestigatorContext(projection.world, projection.views.flatMap(v => v.view === "full" ? [v.event] : []),
+        actor, id === other ? witnessCard : f.character);
+    };
+    const move = (location: string, tableSeatIds: string[], basisEventIds?: string[]): RoomEventProposalV2 => ({
+      type: "table.action", audience: room, payload: { action: { kind: "story.viewpoint", location, tableSeatIds, basisEventIds } },
+    });
+    const chat = (message: string, perceivedAt?: string): RoomEventProposalV2 => ({ type: "chat.message", audience: room, perceivedAt, payload: { message, format: "plain" } });
+    const sendKP = (proposal: RoomEventProposalV2) => f.host.submitAsAiSeat(kp, proposal);
+    const card = (body: string, revision: number, perceivedAt: string): RoomEventProposalV2 => ({
+      type: "artifact.upserted", audience: room, perceivedAt, payload: { artifact: { schemaVersion: 2, artifactId: "evidence",
+        revision, kind: "clue", title: "黄纸", description: "", body, audience: room, attachments: [], archived: false, locked: true,
+        extensions: { sourceRef: { path: "NEVER_PIN_MODULE_PATH" } } } },
+    });
+    await sendKP(card("OLD_VERSION", 1, "同桌"));
+    await f.host.submitConfirmed(chat("我去后楼后才说 DEPARTURE_ONLY"));
+    const basis = (await f.repository.listAuthorityEventsV2(f.host.room.id)).at(-1)!.eventId;
+    await f.host.submitConfirmed(move("后楼", [human.tableSeatId, other], [basis]));
+    await expect(f.host.submitAsAiSeat(f.investigatorSeat, move("跨组", [other]))).rejects.toThrow();
+    await expect(f.host.submitAsAiSeat(f.investigatorSeat, chat("冒充KP", "后楼"))).rejects.toThrow();
+    await sendKP(chat("MIXED_GLOBAL"));
+    await sendKP(chat("WITNESS_ONLY".padEnd(1000, " ") + "END_OF_OBSERVATION", "后楼"));
+    await sendKP(chat("FRONT_ONLY", "同桌"));
+    await sendKP(card("SECRET_REVISION", 2, "后楼"));
+    await sendKP({ type: "table.action", audience: room, perceivedAt: "后楼", payload: { action: { kind: "story.incident", text: "SECRET_FACT" } } });
+    await sendKP({ type: "entity.upserted", audience: room, perceivedAt: "后楼", payload: { entity: { schemaVersion: 2, entityId: "alley",
+      revision: 1, kind: "scene", name: "SECRET_SCENE", description: "SECRET_ENTITY", artifactIds: [], audience: room, data: {}, extensions: {} } } });
+    await sendKP({ type: "scene.focused", audience: room, perceivedAt: "后楼", payload: { sceneEntityId: "alley" } });
+    const pin = (seat: string) => JSON.stringify(context(seat));
+    expect(pin(f.investigatorSeat)).toContain("OLD_VERSION");
+    expect(pin(f.investigatorSeat)).toContain("FRONT_ONLY");
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_|MIXED_GLOBAL|WITNESS_ONLY|DEPARTURE_ONLY|NEVER_PIN/);
+    expect(pin(other)).toContain("SECRET_REVISION");
+    expect(pin(other)).toContain("END_OF_OBSERVATION");
+    expect(pin(other)).toContain("SECRET_FACT");
+    expect(context(other).scene?.name).toBe("SECRET_SCENE");
+    expect(pin(other)).not.toMatch(/FRONT_ONLY|MIXED_GLOBAL|DEPARTURE_ONLY|NEVER_PIN/);
+    expect(JSON.stringify(f.host.projectForSeat(f.host.localSeat.seatId).views)).toMatch(/MIXED_GLOBAL/);
+    await f.host.submitConfirmed(move("后楼", [f.investigatorSeat]));
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_|MIXED_GLOBAL|WITNESS_ONLY/);
+    await f.host.submitConfirmed(chat("只告诉你 PARTIAL_REPORT"));
+    expect(pin(f.investigatorSeat)).toContain("PARTIAL_REPORT");
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_|MIXED_GLOBAL|WITNESS_ONLY/);
+    await sendKP({ type: "table.action", audience: room, payload: { action: { kind: "story.clue.give", artifactId: "evidence", characterIds: [humanCard.id] } } });
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_REVISION|SECRET_FACT|SECRET_SCENE|WITNESS_ONLY/);
+    // A deliberate whole-card handoff by a human transfers its current public
+    // wording; the earlier partial verbal report did not transfer the card.
+    await f.host.submitConfirmed({ type: "table.action", audience: room, payload: { action: { kind: "story.clue.give",
+      artifactId: "evidence", fromCharacterId: humanCard.id, characterIds: [f.character.id] } } });
+    expect(pin(f.investigatorSeat)).toContain("SECRET_REVISION");
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_FACT|SECRET_SCENE|WITNESS_ONLY/);
+    await f.host.submitConfirmed({ type: "table.seat.released", audience: room, payload: { tableSeatId: f.investigatorSeat } });
+    await f.host.assignAiSeat(f.investigatorSeat, "investigator", "新队友");
+    expect(context(f.investigatorSeat).location).toBe("同桌");
+    expect(pin(f.investigatorSeat)).not.toMatch(/SECRET_|FRONT_ONLY|PARTIAL_REPORT|OLD_VERSION/);
+  });
   it("plays one investigator attempt with a human KP, without hidden knowledge or autonomous chatter, then resumes safely", async () => {
     const f = await fixture();
     const unpinnedKeeper = await f.host.createEmptyTableSeat("等待模组的AI KP");

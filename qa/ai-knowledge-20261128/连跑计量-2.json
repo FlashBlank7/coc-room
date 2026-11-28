@@ -1,0 +1,315 @@
+{
+  "recording": "2026-11-28T14-17-01-103Z",
+  "rounds": [
+    {
+      "round": 1,
+      "line": "我留在马德拉太太的房间，等她愿意说话，低声问：前夜您在这儿听见过什么吗？我想听她把话说完。",
+      "elapsedMs": 87109,
+      "resumes": 1,
+      "state": {
+        "status": "idle",
+        "pendingCount": 0,
+        "completedCount": 7
+      }
+    },
+    {
+      "round": 2,
+      "line": "我起身道谢，自己回到三楼走廊，走到林默面前。我只告诉他：太太开门见过我了，细节我想让她亲自向警方说。然后我等林默回应。",
+      "elapsedMs": 64477,
+      "resumes": 1,
+      "state": {
+        "status": "error",
+        "pendingCount": 7,
+        "completedCount": 7,
+        "error": "请先记录本轮已获授权的地点变更，再发布各地观察"
+      }
+    }
+  ],
+  "calls": [
+    {
+      "round": 1,
+      "role": "KP",
+      "requestId": "a65e42ad-3154-4343-ac38-6d2a4bceb3ba",
+      "elapsedMs": 26766,
+      "error": "Error: AI 主持暂时无法完成本回合；请检查所选模型的本地连接后重试。当前游戏进度已保留。",
+      "retry": false,
+      "status": "error",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 60876,
+      "cached_input_tokens": 13184,
+      "output_tokens": 880,
+      "error_code": "INVALID_STRUCTURE",
+      "validation_details": [
+        "operations:too_long"
+      ]
+    },
+    {
+      "round": 1,
+      "role": "KP",
+      "requestId": "422030df-b416-4b54-8cf5-b89f39f475ce",
+      "elapsedMs": 20010,
+      "error": null,
+      "retry": false,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 60876,
+      "cached_input_tokens": 13184,
+      "output_tokens": 517,
+      "error_code": null
+    },
+    {
+      "round": 1,
+      "role": "林默",
+      "requestId": "d682ffc5-37aa-46d6-a2ca-a097ecaf8ef9",
+      "elapsedMs": 9482,
+      "error": null,
+      "retry": null,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 16581,
+      "cached_input_tokens": 9088,
+      "output_tokens": 54,
+      "error_code": null
+    },
+    {
+      "round": 1,
+      "role": "陈雨",
+      "requestId": "e2f1bf33-9af5-40c0-be06-82c81d7d7284",
+      "elapsedMs": 9588,
+      "error": null,
+      "retry": null,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 16585,
+      "cached_input_tokens": 9088,
+      "output_tokens": 55,
+      "error_code": null
+    },
+    {
+      "round": 1,
+      "role": "KP",
+      "requestId": "e0e1b51b-44c6-4b43-9f9f-c95b24de0b29",
+      "elapsedMs": 20868,
+      "error": null,
+      "retry": false,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 60974,
+      "cached_input_tokens": 13184,
+      "output_tokens": 578,
+      "error_code": null
+    },
+    {
+      "round": 2,
+      "role": "KP",
+      "requestId": "ac5260e6-a79c-4fd7-85e7-596764b7905b",
+      "elapsedMs": 13962,
+      "error": null,
+      "retry": false,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 61357,
+      "cached_input_tokens": 13184,
+      "output_tokens": 208,
+      "error_code": null
+    },
+    {
+      "round": 2,
+      "role": "KP",
+      "requestId": "d78a5fae-4e7c-4e08-bbe6-e4c02d18acae",
+      "elapsedMs": 15350,
+      "error": null,
+      "retry": true,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 61533,
+      "cached_input_tokens": 13184,
+      "output_tokens": 254,
+      "error_code": null
+    },
+    {
+      "round": 2,
+      "role": "KP",
+      "requestId": "b3eed54a-ed2c-4e08-be1d-2b03766c71a6",
+      "elapsedMs": 15462,
+      "error": null,
+      "retry": false,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 61357,
+      "cached_input_tokens": 61312,
+      "output_tokens": 204,
+      "error_code": null
+    },
+    {
+      "round": 2,
+      "role": "KP",
+      "requestId": "00f819ce-a4e2-4120-8345-db7633b18187",
+      "elapsedMs": 19493,
+      "error": null,
+      "retry": true,
+      "status": "ok",
+      "requested_model": "gpt-6.2-sol",
+      "input_tokens": 61529,
+      "cached_input_tokens": 61312,
+      "output_tokens": 428,
+      "error_code": null
+    }
+  ],
+  "events": [
+    {
+      "sequence": 59,
+      "type": "table.action",
+      "location": "",
+      "speaker": "周文（真人脚本席）",
+      "text": "主持地点切到三楼走廊"
+    },
+    {
+      "sequence": 60,
+      "type": "table.action",
+      "location": "",
+      "speaker": "周文（真人脚本席）",
+      "text": "主持地点切到加德纳房间"
+    },
+    {
+      "sequence": 61,
+      "type": "table.action",
+      "location": "",
+      "speaker": "周文（真人脚本席）",
+      "text": "主持地点切到马德拉太太的房间"
+    },
+    {
+      "sequence": 62,
+      "type": "chat.message",
+      "location": "",
+      "speaker": "周文（真人脚本席）",
+      "text": "我留在马德拉太太的房间，等她愿意说话，低声问：前夜您在这儿听见过什么吗？我想听她把话说完。"
+    },
+    {
+      "sequence": 63,
+      "type": "chat.message",
+      "location": "马德拉太太的房间",
+      "speaker": "AI KP",
+      "text": "马德拉太太把门轻轻掩上，在门边回答你。"
+    },
+    {
+      "sequence": 64,
+      "type": "chat.message",
+      "location": "三楼走廊",
+      "speaker": "AI KP",
+      "text": "林默，马德拉太太把门掩上了。从走廊一侧听不清屋里的谈话。"
+    },
+    {
+      "sequence": 65,
+      "type": "chat.message",
+      "location": "加德纳房间",
+      "speaker": "AI KP",
+      "text": "陈雨，加德纳仍面朝下伏在篷布上。房里没有人打断你的查看。"
+    },
+    {
+      "sequence": 66,
+      "type": "chat.message",
+      "location": "马德拉太太的房间",
+      "speaker": "AI KP",
+      "text": "「前天晚上，差不多十点吧。我听见对门有人在唱，听着像加德纳先生。词儿很怪，我听不懂，反正不是英语。我正想去敲门请他小点声，唱声一下就停了。这两天我也没听见什么打斗声。」\n\n她说完，把手从门把上松开。\n\n周文听到的是马德拉太太亲耳听见的动静。她只能说那声音像加德纳。\n\n谈话仍在马德拉太太房内。\n\n这番话是对周文说的。\n\n马德拉太太没有辨认出唱词。"
+    },
+    {
+      "sequence": 67,
+      "type": "chat.message",
+      "location": "",
+      "speaker": "林默",
+      "text": "我留在走廊一侧，压低声音问管理员。\n管理员先生，您最后一次见到加德纳本人是什么时候？"
+    },
+    {
+      "sequence": 68,
+      "type": "chat.message",
+      "location": "",
+      "speaker": "陈雨",
+      "text": "我沿原路往门口退，避开篷布。\n林默，我退到门边守着现场，等警察来。"
+    },
+    {
+      "sequence": 69,
+      "type": "chat.message",
+      "location": "三楼走廊",
+      "speaker": "AI KP",
+      "text": "管理员低声回答林默。「至少两天没见着他本人了。最后一回是哪天、几点，我记不准。」"
+    },
+    {
+      "sequence": 70,
+      "type": "chat.message",
+      "location": "加德纳房间",
+      "speaker": "AI KP",
+      "text": "陈雨，你沿原路绕开篷布，退到门内一侧。从这里既能看着屋里，也能留意走廊上有没有人过来。"
+    },
+    {
+      "sequence": 71,
+      "type": "chat.message",
+      "location": "马德拉太太的房间",
+      "speaker": "AI KP",
+      "text": "马德拉太太把证件递回给周文。「您说警察要来。加德纳先生到底出了什么事？」"
+    },
+    {
+      "sequence": 72,
+      "type": "chat.message",
+      "location": "三楼走廊",
+      "speaker": "AI KP",
+      "text": "加德纳的房门仍开着，陈医生退到了门内一侧。"
+    },
+    {
+      "sequence": 73,
+      "type": "chat.message",
+      "location": "加德纳房间",
+      "speaker": "AI KP",
+      "text": "走廊上还没有警员到场。"
+    },
+    {
+      "sequence": 74,
+      "type": "chat.message",
+      "location": "马德拉太太的房间",
+      "speaker": "AI KP",
+      "text": "她仍站在掩着的房门旁。"
+    },
+    {
+      "sequence": 75,
+      "type": "chat.message",
+      "location": "三楼走廊",
+      "speaker": "AI KP",
+      "text": "管理员说不准最后一次见面的具体时间。"
+    },
+    {
+      "sequence": 76,
+      "type": "chat.message",
+      "location": "加德纳房间",
+      "speaker": "AI KP",
+      "text": "篷布和遗体都留在原处。"
+    },
+    {
+      "sequence": 77,
+      "type": "chat.message",
+      "location": "马德拉太太的房间",
+      "speaker": "AI KP",
+      "text": "她的问话只有近前的周文听得清。"
+    },
+    {
+      "sequence": 78,
+      "type": "chat.message",
+      "location": "三楼走廊",
+      "speaker": "AI KP",
+      "text": "小汤米还没有回来。"
+    },
+    {
+      "sequence": 79,
+      "type": "chat.message",
+      "location": "加德纳房间",
+      "speaker": "AI KP",
+      "text": "陈雨如今守在门内。"
+    },
+    {
+      "sequence": 80,
+      "type": "chat.message",
+      "location": "",
+      "speaker": "周文（真人脚本席）",
+      "text": "我起身道谢，自己回到三楼走廊，走到林默面前。我只告诉他：太太开门见过我了，细节我想让她亲自向警方说。然后我等林默回应。"
+    }
+  ]
+}

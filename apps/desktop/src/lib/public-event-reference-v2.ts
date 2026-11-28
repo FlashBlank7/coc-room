@@ -123,6 +123,7 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
         case "checkTable.advance": content.title = tableActionLabel(action); field("参与者数", action.lottery.length); break;
         case "checkTable.skip": content.title = "跳过检定"; text(action.note); break;
         case "checkTable.configure": content.title = tableActionLabel(action); field("队列上限", action.queueLimit); field("玩家自主检定", action.autonomousChecks ? "开启" : "关闭"); break;
+        case "story.viewpoint": content.title = tableActionLabel(action); field("移动的调查员人数", action.tableSeatIds.length); break;
         case "story.npc.place": content.title = tableActionLabel(action); text(action.locationId ? "人物已放置到地点。" : "人物离开原地点。"); break;
         default: assertNever(action);
       }

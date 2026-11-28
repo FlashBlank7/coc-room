@@ -444,6 +444,7 @@ export const roomEventV2BaseSchema = z.object({
   occurredAt: isoDateTimeSchema,
   audience: audienceV2Schema,
   causedByCommandId: commandIdV2Schema.optional(),
+  perceivedAt: z.string().trim().min(1).max(500).optional(),
 });
 
 export const chatMessageEventV2Schema = roomEventV2BaseSchema
@@ -963,6 +964,7 @@ export const submitRoomEventCommandV2Schema = z
     proposal: z.object({
       type: roomEventTypeV2Schema,
       audience: audienceV2Schema,
+      perceivedAt: z.string().trim().min(1).max(500).optional(),
       payload: z.unknown(),
     }).strict(),
   })
@@ -1078,7 +1080,7 @@ export type RoomEventDraftV2 = RoomEventV2 extends infer Event
   : never;
 export type RoomEventProposalV2 = RoomEventV2 extends infer Event
   ? Event extends RoomEventV2
-    ? Pick<Event, "type" | "audience" | "payload">
+    ? Pick<Event, "type" | "audience" | "payload" | "perceivedAt">
     : never
   : never;
 

@@ -3,6 +3,17 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "ai-character-knowledge-20261128",
+      "path": "../../qa/ai-knowledge-20261128/README.md",
+      "kind": "split-party-investigator-perception",
+      "status": "local-tested",
+      "scope": "《死去的房客》24次定点回复、6次真实席位输入复验、同一两回合的旧版两桌和隔离版三桌（含一次卡住）、旧整团27轮回看，以及真人借异地信息开玩笑的合成茶会对照。",
+      "planner": "gpt-6-astra / ultra",
+      "implementationReview": "gpt-6.1-sol / high",
+      "serviceTier": null,
+      "agentCost": null
+    },
+    {
       "id": "multiplayer-field-20261128",
       "path": "../../qa/multiplayer-field-20261128/README.md",
       "kind": "multiplayer-keeper-and-investigator-study",

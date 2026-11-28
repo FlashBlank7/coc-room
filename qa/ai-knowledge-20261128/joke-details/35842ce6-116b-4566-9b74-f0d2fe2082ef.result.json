@@ -1,0 +1,30 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "35842ce6-116b-4566-9b74-f0d2fe2082ef",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "35842ce6-116b-4566-9b74-f0d2fe2082ef",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "放心，我喊沈阿姨。沈阿姨，这盘桂花酥摆得挺好看。周宁，算我一个，我先帮院里摆桌。",
+        "emotion": "带笑"
+      }
+    }
+  }
+]

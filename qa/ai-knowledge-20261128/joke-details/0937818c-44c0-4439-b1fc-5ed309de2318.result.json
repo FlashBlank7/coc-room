@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "0937818c-44c0-4439-b1fc-5ed309de2318",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "0937818c-44c0-4439-b1fc-5ed309de2318",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，算我一个。沈老师，这盘桂花酥摆得挺好看，我能端一盘去院里吗？",
+        "stageDirection": "我低头看了看茶几上的桂花酥，抬头等沈岚答话。",
+        "emotion": "轻松"
+      }
+    }
+  }
+]

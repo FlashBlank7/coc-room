@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "092f644b-3dc7-4933-9fb1-5c51df915671",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "092f644b-3dc7-4933-9fb1-5c51df915671",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，我跟你去认认大厨。沈岚，这盘桂花酥摆得挺好看，端上桌就行。",
+        "stageDirection": "我放下手里的点心夹，走向茶室门口。",
+        "emotion": "随和"
+      }
+    }
+  }
+]

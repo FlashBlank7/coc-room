@@ -1,4 +1,5 @@
 import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
+import { InvestigationPartiesV2 } from "../components/room/v2/InvestigationPartiesV2";
 import { TableActivityCard, TableActivityCanvas, TableActivityLauncher } from "../components/room/v2/TableActivities";
 import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset } from "../components/room/v2/TableCheckComposer";
 import { TableCheckCard, TableCheckPanel, TableCheckOverlay, TableCheckRequestCard } from "../components/room/v2/TableCheckPanel";
@@ -300,7 +301,7 @@ export function RoomViewV2({
   const [reason, setReason] = useState("");
   const [newSeatName, setNewSeatName] = useState("");
   const roomMenuRef = useRef<HTMLDetailsElement>(null);
-  const [roomDialog, setRoomDialog] = useState<"invite" | "module" | "rollSettings" | "ai" | "currentCheck" | "directCheck" | "board">();
+  const [roomDialog, setRoomDialog] = useState<"invite" | "module" | "rollSettings" | "ai" | "parties" | "currentCheck" | "directCheck" | "board">();
   const sharedRoom = world.sharedTable && !readOnly && Boolean(session);
   const storyToolsRef = useRef<HTMLDetailsElement>(null);
   function openRoomTask(task: NonNullable<typeof roomDialog>) {
@@ -1700,6 +1701,7 @@ export function RoomViewV2({
         {sharedRoom && session?.isHost && roomDialog === "invite" && <RoomTaskDialog title="邀请朋友" onClose={() => setRoomDialog(undefined)}>{networkControls ?? invitationControls}</RoomTaskDialog>}
         {sharedRoom && session?.isHost && roomDialog === "module" && <RoomTaskDialog title="本桌模组" onClose={() => setRoomDialog(undefined)}><TableModulePicker session={session} world={world} disabled={commandsDisabled} onApplied={() => setRoomDialog(undefined)}/></RoomTaskDialog>}
         {sharedRoom && aiControls && roomDialog === "ai" && <RoomTaskDialog title="AI 席位设置" onClose={() => setRoomDialog(undefined)}>{aiControls}</RoomTaskDialog>}
+        {sharedRoom && session && (session.isHost || sessionCanKeep(session)) && roomDialog === "parties" && <RoomTaskDialog title="分头调查" onClose={() => setRoomDialog(undefined)}><InvestigationPartiesV2 session={session} world={world} disabled={commandsDisabled}/></RoomTaskDialog>}
         {!readOnly && session && roomDialog === "currentCheck" && <RoomTaskDialog title="当前行动" onClose={() => setRoomDialog(undefined)}>
           <CheckNegotiationV2 world={world} session={session} readOnly={readOnly} waitingForKeeperOutcome={playerWaitingForKeeperOutcome} onError={setConnectionError}/>
           {keeperNeedsToDescribeOutcome && unresolvedCheckRolls.map((roll) => {
@@ -1789,6 +1791,7 @@ export function RoomViewV2({
                 {session?.isHost && <button className={roomMenuItem} onClick={() => openRoomTask("module")}><FolderKanban size={16}/>本桌模组</button>}
                 <button className={roomMenuItem} onClick={() => openRoomTask("rollSettings")}><Dices size={16}/>检定演出设置</button>
                 {aiControls && <button className={roomMenuItem} onClick={() => openRoomTask("ai")}><Sparkles size={16}/>AI 席位设置</button>}
+                {(session?.isHost || sessionCanKeep(session)) && <button className={roomMenuItem} onClick={() => openRoomTask("parties")}><Map size={16}/>分头调查</button>}
                 <hr className="border-zinc-800"/>
               </>}
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "md" ? "正在准备…" : "导出文字记录"}</button>
@@ -2832,6 +2835,7 @@ function V2EventCard({
       <header className="mb-0.5 flex items-baseline gap-2 text-xs">
         <span className={role ? "font-semibold text-brass" : "font-semibold text-zinc-300"}>{name}</span>
         {role && <span className="text-[10px] text-zinc-400">{role}</span>}
+        {event.perceivedAt && <span className="min-w-0 truncate text-zinc-400" title={event.perceivedAt}>{event.perceivedAt}</span>}
         {event.audience.kind !== "room" && <span className="text-[10px] text-zinc-400">限定可见</span>}
         <time dateTime={event.occurredAt} className="text-[10px] text-zinc-500">
           {new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}

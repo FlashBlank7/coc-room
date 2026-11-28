@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "9221911c-c3de-407e-b894-b02f3639ce8d",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "9221911c-c3de-407e-b894-b02f3639ce8d",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，等我先帮沈岚看一眼这盘桂花酥。摆点心这事儿，我一认真就容易忘了吃。",
+        "stageDirection": "我俯身打量盘里桂花酥的摆法。",
+        "emotion": "轻松"
+      }
+    }
+  }
+]

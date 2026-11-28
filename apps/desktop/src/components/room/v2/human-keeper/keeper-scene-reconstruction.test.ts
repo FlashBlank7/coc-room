@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRoomWorldStateV2, type RoomArtifactV2, type RoomEventV2 } from "@coc-room/protocol";
+import { createRoomCommandV2, createRoomWorldStateV2, deriveRoomWorldStateFromViewsV2, HostEventSequencerV2, type RoomArtifactV2, type RoomEventProposalV2, type RoomEventV2, type SeatV2 } from "@coc-room/protocol";
 import { miniHostSeat, miniInvestigator, miniModule, miniPlayerSeat, miniRoomRecord } from "../../../../test/scenarios/mini-investigation";
 import { MemoryRepository } from "../../../../data/repository";
 import { archiveLocalRecord, readLocalRecordArchive } from "../../../../lib/local-record-archives";
@@ -39,17 +39,42 @@ describe("human scene evidence helpers", () => {
     expect(buildKeeperSceneReconstruction(miniModule, world, events, miniModule.scenes[0]!.id).earlierKeeperNarration.map(event => event.text)).toEqual([events[0]!.type === "chat.message" ? events[0]!.payload.message : ""]);
   });
   it("omits every marked A note from both AI serializers while retaining ordinary private notes and public facts", () => {
-    const world = createRoomWorldStateV2("request-test");
-    const marked = createSceneJudgmentArtifact({ version: 1, moduleId: miniModule.moduleId, revision: miniModule.revision, sourceId: miniModule.scenes[0]!.id, subject: "A_SUBJECT_SENTINEL", status: "uncertain", basisEventIds: [] }, "A_BODY_SENTINEL");
-    const artifacts = [marked, { ...marked, artifactId: "ordinary", title: "ordinary", body: "ORDINARY_PRIVATE_SENTINEL", extensions: {} }, { ...marked, artifactId: "malformed", body: "A_MALFORMED_SENTINEL", extensions: { "coc-room.scene-judgment": null } }];
-    for (const artifact of artifacts) (world.artifacts as Map<string, RoomArtifactV2>).set(artifact.artifactId, artifact);
-    (world.tableStory.facts as Map<string, string>).set("public", "PUBLIC_FACT_SENTINEL");
-    const keeper = JSON.stringify(buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "test", { id: "next", kind: "continue" }, world, []));
-    const investigator = JSON.stringify(buildTableInvestigatorContext(world, [], miniPlayerSeat, miniInvestigator));
-    for (const request of [keeper, investigator]) {
-      expect(request).not.toContain("A_BODY_SENTINEL"); expect(request).not.toContain("A_SUBJECT_SENTINEL"); expect(request).not.toContain("A_MALFORMED_SENTINEL");
-      expect(request).toContain("ORDINARY_PRIVATE_SENTINEL"); expect(request).toContain("PUBLIC_FACT_SENTINEL");
+    const log = new HostEventSequencerV2("request-test");
+    const commit = (proposal: RoomEventProposalV2) => log.commitCommand(createRoomCommandV2(log.roomId, miniHostSeat, proposal, crypto.randomUUID()), miniHostSeat);
+    const room = { kind: "room" } as const;
+    const investigatorSeat = (id: string): SeatV2 => ({ seatId: "ai:" + id, role: "player", gameRole: "investigator", displayName: id, extensions: {} });
+    const recipient = investigatorSeat("reporter"), teammate = investigatorSeat("doctor");
+    const directed = { kind: "seats" as const, seatIds: [recipient.seatId] };
+    commit({ type: "table.opened", audience: room, payload: {} });
+    commit({ type: "table.member.joined", audience: room, payload: { seatId: miniHostSeat.seatId, displayName: "KP", gameRole: "unassigned" } });
+    commit({ type: "table.member.updated", audience: room, payload: { seatId: miniHostSeat.seatId, gameRole: "keeper" } });
+    for (const tableSeatId of ["reporter", "doctor"]) {
+      commit({ type: "table.seat.updated", audience: room, payload: { tableSeatId, name: tableSeatId } });
+      commit({ type: "table.seat.ai.assigned", audience: room, payload: { tableSeatId, gameRole: "investigator", displayName: tableSeatId } });
     }
+    const marked = createSceneJudgmentArtifact({ version: 1, moduleId: miniModule.moduleId, revision: miniModule.revision, sourceId: miniModule.scenes[0]!.id, subject: "A_SUBJECT_SENTINEL", status: "uncertain", basisEventIds: [] }, "A_BODY_SENTINEL");
+    const ordinary = { ...marked, artifactId: "ordinary", title: "ordinary", description: "", body: "ORDINARY_PRIVATE_SENTINEL", audience: directed, extensions: {} };
+    const hostNote = { ...ordinary, artifactId: "host-note", audience: marked.audience, body: "ORDINARY_KP_ONLY" };
+    const malformed = { ...marked, artifactId: "malformed", body: "A_MALFORMED_SENTINEL", extensions: { "coc-room.scene-judgment": null } };
+    for (const artifact of [marked, ordinary, hostNote, malformed]) commit({ type: "artifact.upserted", audience: artifact.audience, payload: { artifact } });
+    commit({ type: "chat.message", audience: directed, payload: { format: "plain", message: "DIRECTED_WHISPER" } });
+    commit({ type: "table.action", audience: room, payload: { action: { kind: "story.incident", text: "PUBLIC_FACT_SENTINEL" } } });
+    const keeper = JSON.stringify(buildSoloKeeperTurnRequest({ module: miniModule, provider: "codex", model: "" }, "test", { id: "next", kind: "continue" }, log.world, log.eventsAfter(0)));
+    const project = (actor: SeatV2) => {
+      const views = log.viewsAfter(actor, 0);
+      return buildTableInvestigatorContext(deriveRoomWorldStateFromViewsV2(views), views.flatMap(v => v.view === "full" ? [v.event] : []),
+        actor, { ...miniInvestigator, ownerPeerId: actor.seatId });
+    };
+    const own = project(recipient), other = JSON.stringify(project(teammate));
+    for (const request of [keeper, JSON.stringify(own), other]) {
+      expect(request).not.toContain("A_BODY_SENTINEL"); expect(request).not.toContain("A_SUBJECT_SENTINEL"); expect(request).not.toContain("A_MALFORMED_SENTINEL");
+      expect(request).toContain("PUBLIC_FACT_SENTINEL");
+    }
+    expect(keeper).toContain("ORDINARY_KP_ONLY"); expect(keeper).toContain("ORDINARY_PRIVATE_SENTINEL");
+    expect(own.knownArtifacts).toContainEqual(expect.objectContaining({ body: "ORDINARY_PRIVATE_SENTINEL", visibility: "private-to-this-seat" }));
+    expect(own.messages).toContainEqual(expect.objectContaining({ text: "DIRECTED_WHISPER", visibility: "private-to-this-seat" }));
+    expect(JSON.stringify(own)).not.toContain("ORDINARY_KP_ONLY");
+    expect(other).not.toMatch(/ORDINARY_PRIVATE_SENTINEL|ORDINARY_KP_ONLY|DIRECTED_WHISPER/);
     expect(JSON.parse(keeper).context).not.toHaveProperty("sceneReconstruction");
   });
 });

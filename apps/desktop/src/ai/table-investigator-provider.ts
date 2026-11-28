@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { isHumanKeeperWorkbenchArtifactV2, type Coc7Character, type RoomEventV2, type RoomWorldStateV2, type SeatV2 } from "@coc-room/protocol";
+import type { Coc7Character, RoomEventV2, RoomWorldStateV2, SeatV2 } from "@coc-room/protocol";
+import { tableInvestigatorKnowledge } from "./table-investigator-knowledge";
 import { soloKeeperAllowedChecks } from "./solo-keeper-engine";
 import { runWebDevelopmentAiTask, type WebDevelopmentAiBridgeRunner } from "./web-development-ai-bridge";
 
@@ -18,15 +19,7 @@ export function buildTableInvestigatorContext(world: RoomWorldStateV2, events: r
       seatId: seat.occupantSeatId, name: seat.name, role: seat.gameRole, controller: seat.occupantKind,
       isSelf: seat.occupantSeatId === actor.seatId,
     })),
-    scene: world.activeSceneEntityId ? (() => { const scene = world.entities.get(world.activeSceneEntityId!); return scene ? { name: scene.name, description: scene.description.slice(0, 4_000), visibility: scene.audience.kind === "room" ? "public" : "private-to-this-seat" } : undefined; })() : undefined,
-    // Do not serialize data/extensions, source references, attachments or other character cards.
-    knownEntities: [...world.entities.values()].slice(-24).map(entity => ({ name: entity.name, kind: entity.kind, description: entity.description.slice(0, 500), visibility: entity.audience.kind === "room" ? "public" : "private-to-this-seat" })),
-    knownArtifacts: [...world.artifacts.values()].filter(artifact => !artifact.archived && !isHumanKeeperWorkbenchArtifactV2(artifact)).slice(-20).map(artifact => ({ title: artifact.title, description: artifact.description.slice(0, 200), body: artifact.body.slice(0, 700), visibility: artifact.audience.kind === "room" ? "public" : "private-to-this-seat" })),
-    knownFacts: [...world.tableStory.facts.values()].slice(-16).map(text => text.slice(0, 400)),
-    messages: events.filter(event => event.type === "chat.message" || event.type === "dice.result" || event.type === "check.outcome.described" || event.type === "table.action" && !event.payload.action.kind.startsWith("activity.canvas."))
-      .slice(-24).map(event => ({ speaker: event.sender.displayName, seatId: event.sender.seatId, role: event.sender.gameRole,
-        isSelf: event.sender.seatId === actor.seatId, visibility: event.audience.kind === "room" ? "public" : "private-to-this-seat",
-        text: (event.type === "chat.message" ? event.payload.message : event.type === "check.outcome.described" ? event.payload.text : event.type === "table.action" ? JSON.stringify(event.payload.action) : event.type === "dice.result" ? JSON.stringify({ reason: event.payload.reason, result: event.payload.result }) : "").slice(0, 800) })),
+    ...tableInvestigatorKnowledge(world, events, actor),
   };
 }
 export type TableInvestigatorContext = ReturnType<typeof buildTableInvestigatorContext>;

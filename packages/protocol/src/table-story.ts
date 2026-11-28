@@ -5,6 +5,7 @@ import { isKeeperV2, type RoomArtifactV2, type RoomEventV2 } from "./schemas/roo
 import { entityIdSchema } from "./schemas/common.js";
 
 export const storyActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("story.viewpoint"), location: z.string().trim().min(1).max(500), tableSeatIds: z.array(entityIdSchema).max(8), basisEventIds: z.array(z.string().uuid()).max(8).optional() }).strict(),
   z.object({ kind: z.literal("story.clue.publish"), artifactId: entityIdSchema, title: z.string().trim().min(1).max(240), body: z.string().max(50000), characterIds: z.array(entityIdSchema).max(32) }).strict(),
   z.object({ kind: z.literal("story.clue.give"), artifactId: entityIdSchema, characterIds: z.array(entityIdSchema).min(1).max(32), fromCharacterId: entityIdSchema.optional() }).strict(),
   z.object({ kind: z.literal("story.incident"), text: z.string().trim().min(1).max(4000) }).strict(),
@@ -12,19 +13,51 @@ export const storyActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("story.npc.place"), npcId: entityIdSchema, locationId: entityIdSchema.nullable() }).strict(),
 ]);
 export type StoryAction = z.infer<typeof storyActionSchema>;
+export const DEFAULT_TABLE_LOCATION = "同桌";
+export interface StoryViewpoint {
+  readonly location: string;
+  readonly locationsBySeat: ReadonlyMap<string, string>;
+}
 export interface StoryState {
+  readonly viewpoint: StoryViewpoint;
+  /** Only restricted events need entries. IDs refer to witnesses at the event's sequence. */
+  readonly witnessesByEvent: ReadonlyMap<string, readonly string[]>;
+  readonly departureSpeakers: ReadonlyMap<string, readonly string[]>;
   readonly holders: ReadonlyMap<string, ReadonlySet<string>>;
   readonly facts: ReadonlyMap<string, string>;
   readonly endings: ReadonlyMap<string, string>;
   readonly npcLocations: ReadonlyMap<string, string>;
 }
 export function createStoryState(): StoryState {
-  return { holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map() };
+  return { holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map(),
+    viewpoint: { location: DEFAULT_TABLE_LOCATION, locationsBySeat: new Map() }, witnessesByEvent: new Map(), departureSpeakers: new Map() };
 }
 
 export function applyStoryAction(state: StoryState, action: StoryAction, context: {
-  seatId: string; role: "host" | "player"; world: RoomWorldStateV2;
+  seatId: string; role: "host" | "player"; world: RoomWorldStateV2; isRoomCreator?: boolean;
 }): StoryState {
+  if (action.kind === "story.viewpoint") {
+    if (!context.world.sharedTable || (context.role !== "host" && !context.isRoomCreator)) throw new Error("只有共享桌的 KP 或房间创建者可调整分组");
+    if (new Set(action.tableSeatIds).size !== action.tableSeatIds.length) throw new Error("分组名单不能重复");
+    const locationsBySeat = new Map(state.viewpoint.locationsBySeat);
+    const moved: string[] = [];
+    for (const id of action.tableSeatIds) {
+      const seat = context.world.tableSeats.get(id);
+      if (!seat?.occupantSeatId || seat.gameRole !== "investigator") throw new Error("请选择已经入座的调查员");
+      if ((locationsBySeat.get(seat.occupantSeatId) ?? DEFAULT_TABLE_LOCATION) !== action.location) moved.push(seat.occupantSeatId);
+      locationsBySeat.set(seat.occupantSeatId, action.location);
+    }
+    let departureSpeakers = state.departureSpeakers;
+    if (moved.length && action.basisEventIds?.length) {
+      const speakers = new Map(departureSpeakers);
+      for (const id of action.basisEventIds) {
+        if (context.world.eventAudiences.get(id)?.kind !== "room") throw new Error("分组依据必须是已经发生的公开事件");
+        speakers.set(id, [...new Set([...(speakers.get(id) ?? []), ...moved])]);
+      }
+      departureSpeakers = speakers;
+    }
+    return { ...state, departureSpeakers, viewpoint: { location: action.location, locationsBySeat } };
+  }
   if (action.kind !== "story.clue.give" && context.role !== "host") throw new Error("只有 KP 能裁定剧情");
   switch (action.kind) {
     case "story.clue.publish": {

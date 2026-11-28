@@ -1,0 +1,97 @@
+{
+  "commit": "370992f44042f8e14ecd1475b3c511cb0712346b",
+  "productionCodeUnchanged": true,
+  "records": [
+    {
+      "path": "apps/desktop/src/ai/table-ai-engine.ts",
+      "gitBlob": "bf091e3e6327c1431241c103b68a390f69646552",
+      "actualGitBlob": "bf091e3e6327c1431241c103b68a390f69646552",
+      "matches": true
+    },
+    {
+      "path": "apps/desktop/src/ai/solo-keeper-engine.ts",
+      "gitBlob": "5226dddd717c3c466fc1fedca960e7a2afc14375",
+      "actualGitBlob": "5226dddd717c3c466fc1fedca960e7a2afc14375",
+      "matches": true
+    },
+    {
+      "path": "apps/desktop/src/ai/solo-keeper-contract.ts",
+      "gitBlob": "587df2bff1878129d2091087ee7675e9a7f92b0c",
+      "actualGitBlob": "587df2bff1878129d2091087ee7675e9a7f92b0c",
+      "matches": true
+    },
+    {
+      "path": "apps/desktop/src/ai/solo-keeper-provider.ts",
+      "gitBlob": "9aa0731a879161f8c15d73ed03ed03d5bce62061",
+      "actualGitBlob": "9aa0731a879161f8c15d73ed03ed03d5bce62061",
+      "matches": true
+    },
+    {
+      "path": "apps/desktop/src/ai/table-investigator-provider.ts",
+      "gitBlob": "054c80fe3b2e62fd6d0c8c976337ee2db568cdc0",
+      "actualGitBlob": "054c80fe3b2e62fd6d0c8c976337ee2db568cdc0",
+      "matches": true
+    },
+    {
+      "path": "apps/desktop/src/network/RoomSessionV2.ts",
+      "gitBlob": "bfb5d59c0141dfbec353bd1824ad783a2641b523",
+      "actualGitBlob": "bfb5d59c0141dfbec353bd1824ad783a2641b523",
+      "matches": true
+    },
+    {
+      "path": "packages/protocol/src/room-world-v2.ts",
+      "gitBlob": "8585e75e4a5fca1c1402827b5eaa93d906cf9c2b",
+      "actualGitBlob": "8585e75e4a5fca1c1402827b5eaa93d906cf9c2b",
+      "matches": true
+    },
+    {
+      "path": "packages/protocol/src/table-story.ts",
+      "gitBlob": "74a3a67e860e44d97dfbc55789eb5e632937117f",
+      "actualGitBlob": "74a3a67e860e44d97dfbc55789eb5e632937117f",
+      "matches": true
+    },
+    {
+      "path": "services/module-parser/src/coc_module_parser/keeper_turn_provider.py",
+      "gitBlob": "212b971529022b445ca5056322fd4eecd9781a4e",
+      "actualGitBlob": "212b971529022b445ca5056322fd4eecd9781a4e",
+      "matches": true
+    },
+    {
+      "path": "services/module-parser/src/coc_module_parser/npc_provider.py",
+      "gitBlob": "780f0aab90ed84e86cb19c776b058c8cf624a0e2",
+      "actualGitBlob": "780f0aab90ed84e86cb19c776b058c8cf624a0e2",
+      "matches": true
+    }
+  ],
+  "archiveSha256": "6e19232edfc24ea4b10f367c8cc144adf112b503e8c0d9710ce650395419c3b2",
+  "node": "F:/CodexData/user-cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe",
+  "nodeVersion": "v24.22.1",
+  "origin": "http://127.0.0.1:19858",
+  "temporaryRoot": "F:/CodexData/tmp",
+  "runtimeCache": "F:/CodexData/user-cache",
+  "packageCache": "F:/CodexData/package-cache",
+  "setupFailure": "Initial Node18 Vite crashed before model calls; restarted with Node24 and entry200.",
+  "harnessSha256": "3e382f11bc00b81a8becc0e106d42e3c4351703f8bde1d756e385ebec8c1ff3c",
+  "harnessChanges": [
+    "Use original data paths outside snapshot",
+    "Remove story.viewpoint setup and split assertions",
+    "Persist actual KP request contexts and round response timing",
+    "Assert two idle rounds instead of isolation"
+  ],
+  "replicates": [
+    {
+      "replicate": 1,
+      "runId": "2026-11-28T14-14-29-376Z",
+      "metricsDirectory": "metrics",
+      "port": 19858,
+      "controlledConcurrentPair": false
+    },
+    {
+      "replicate": 2,
+      "runId": "2026-11-28T14-17-16-027Z",
+      "metricsDirectory": "metrics-replicate2",
+      "port": 19859,
+      "controlledConcurrentPair": true
+    }
+  ]
+}

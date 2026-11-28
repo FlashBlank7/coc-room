@@ -1,0 +1,31 @@
+{
+  "kind": "python-cli-to-ts-provider-to-authority",
+  "modelCalls": 0,
+  "initialAuthoritySequence": 80,
+  "operations": [
+    "observe",
+    "observe",
+    "fact",
+    "viewpoint"
+  ],
+  "committed": [
+    "chat.message",
+    "chat.message",
+    "table.action",
+    "table.action"
+  ],
+  "positionsUnchanged": true,
+  "camera": "三楼走廊",
+  "pins": [
+    {
+      "seatId": "ai:77350824-5a17-49b7-803c-ed7201991353",
+      "privateObservationPresent": false,
+      "privateFactPresent": false
+    },
+    {
+      "seatId": "ai:f9ac6591-8e29-4d40-b3c5-6779807b92fd",
+      "privateObservationPresent": false,
+      "privateFactPresent": false
+    }
+  ]
+}

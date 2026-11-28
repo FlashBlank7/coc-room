@@ -35,7 +35,7 @@ export function chatReferenceKindForEventV2(event: RoomEventV2): ChatEventRefere
       switch (action.kind) {
         case "checkTable.create": case "checkTable.ready": case "checkTable.choose": case "checkTable.advance": case "checkTable.cancel": case "checkTable.skip": case "checkTable.configure": return "check";
         case "activity.entry.open": case "activity.entry.ready": case "activity.entry.selection.open": case "activity.entry.choose": case "activity.entry.start": case "activity.entry.cancel": case "activity.investigation.open": case "activity.investigation.ready": case "activity.investigation.start": case "activity.investigation.cancel": return "activity";
-        case "activity.location.publish": case "activity.location.move": return "scene";
+        case "story.viewpoint": case "activity.location.publish": case "activity.location.move": return "scene";
         case "activity.character.move": case "activity.day.set": return "status";
         case "activity.canvas.stroke.add": case "activity.canvas.stroke.remove": case "activity.canvas.clear": return "board";
         case "activity.investigation.reveal": case "story.incident": case "story.ending": return "story";

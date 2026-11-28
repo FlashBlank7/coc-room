@@ -30,6 +30,7 @@ import type { CharacterBriefingV1 } from "./schemas/character-briefing.js";
 import { applyActivityAction, createActivityState, type ActivityState } from "./table-activities.js";
 import { applyCheckTableAction, applyTableCheckDiceResult, createCheckTableState, type CheckTableState } from "./table-checks.js";
 import { applyStoryAction, createStoryState, publishedTableClue, recordStoryFact, type StoryState } from "./table-story.js";
+import { recordTablePerception } from "./table-perception.js";
 import { isActivityAction, isTableCheckAction } from "./table-action.js";
 
 export type NpcSessionMessageV2 = Extract<RoomEventV2, { type: "npc.session.message" }>["payload"] & {
@@ -163,6 +164,7 @@ export function reduceRoomWorldStateV2(
   candidateEvent: RoomEventV2,
 ): RoomWorldStateV2 {
   const event = roomEventV2Schema.parse(candidateEvent);
+  if (event.perceivedAt !== undefined && !isKeeperV2(event.sender)) throw new Error("只有 KP 可以标明叙述的见证地点");
   if (candidateState.roomId !== undefined && candidateState.roomId !== event.roomId) {
     throw new Error(`V2 event ${event.eventId} belongs to a different room`);
   }
@@ -265,7 +267,7 @@ export function reduceRoomWorldStateV2(
       const { action } = event.payload;
       const privateAction = action.kind === "activity.day.set" || action.kind === "story.npc.place";
       if (event.audience.kind !== (privateAction ? "host" : "room")) throw new Error("这项操作使用了错误的可见范围");
-      const context = { ...event.sender, role: isKeeperV2(event.sender) ? "host" as const : "player" as const, occurredAt: event.occurredAt, world: candidateState };
+      const context = { ...event.sender, role: isKeeperV2(event.sender) ? "host" as const : "player" as const, isRoomCreator: event.sender.role === "host", occurredAt: event.occurredAt, world: candidateState };
       if (isActivityAction(action)) state.tableActivities = applyActivityAction(state.tableActivities, action, context);
       else if (isTableCheckAction(action)) state.tableChecks = applyCheckTableAction(state.tableChecks, action, context);
       else {
@@ -751,6 +753,7 @@ export function reduceRoomWorldStateV2(
     state.tableChecks = { ...state.tableChecks, inbox };
   }
   state.tableStory = recordStoryFact(state.tableStory, event, state);
+  if (state.sharedTable) state.tableStory = recordTablePerception(state, candidateState, event);
   state.eventAudiences.set(event.eventId, event.audience);
   const target = audienceTargetForEvent(event);
   if (target !== undefined) state.eventAudienceTargets.set(event.eventId, target);

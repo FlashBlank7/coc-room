@@ -1,0 +1,31 @@
+[
+  {
+    "protocol_version": "1.0",
+    "request_id": "1061e40e-e5b9-4476-afb8-1b5e81f66394",
+    "type": "progress",
+    "stage": "waiting",
+    "message": "本地 AI 正在处理"
+  },
+  {
+    "protocol_version": "1.0",
+    "request_id": "1061e40e-e5b9-4476-afb8-1b5e81f66394",
+    "type": "result",
+    "result": {
+      "status": "completed",
+      "provider": "codex",
+      "model": "gpt-6.2-sol",
+      "contextSelection": {
+        "availableMessageCount": 1,
+        "selectedMessageCount": 1,
+        "omittedMessageCount": 0,
+        "messageCharCount": 341,
+        "truncatedNewestMessage": false
+      },
+      "reply": {
+        "spokenText": "好啊，周宁，等我瞧一眼这盘桂花酥怎么摆，就跟你去。",
+        "stageDirection": "我俯身看看盘里桂花酥的摆法。",
+        "emotion": "轻松"
+      }
+    }
+  }
+]
