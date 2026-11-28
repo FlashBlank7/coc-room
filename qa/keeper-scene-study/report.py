@@ -88,6 +88,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     for name in ("rebuild", "retrieval", "previous"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--probe", action="append", nargs=2, metavar=("VERSION", "DIR"), default=[])
     args = parser.parse_args()
     body = []
     for key, label in (("rebuild", "A · 地点重建"), ("retrieval", "B · 原文检索"), ("previous", "原版历史对照 · 短团 D")):
@@ -102,6 +103,32 @@ def main():
             body.append(f" · <a href='{key}/调查员回放.html'>调查员完整事件导出</a> · <a href='{key}/调查员回放.md' download>保存 Markdown</a>")
         body.append(f" · <a href='{key}/本桌统计.json'>本桌统计</a></article>")
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.probe:
+        cases = {"bookshelf": "书架上的痕迹", "leaving-with-evidence": "拿着抄稿离开公寓", "survivor-reward": "进入尾声前的生还奖励"}
+        probes = []
+        details = []
+        for case, label in cases.items():
+            details.append(f"<h2>{label}</h2>")
+            for version, directory in args.probe:
+                files = sorted((Path(directory) / case).glob("*/result.json"))
+                for file in files:
+                    result = json.loads(file.read_text(encoding="utf-8"))
+                    native = [r for r in rows(file.parent / "keeper-calls.jsonl") if r["request_id"] == result["newRequest"]]
+                    if len(native) != 1:
+                        raise ValueError(f"{file}: 缺少唯一对应的用量回执")
+                    row = {"version": version, "case": case, "sequence": result["seq"], "request": result["newRequest"],
+                           "inputTokens": native[0]["input_tokens"], "cachedTokens": native[0]["cached_input_tokens"],
+                           "outputTokens": native[0]["output_tokens"], "seconds": native[0]["elapsed_seconds"],
+                           "contextFieldBytes": result["fieldsBytes"], "response": result["after"]}
+                    probes.append(row)
+                    t = result["after"]
+                    parts = [t["narration"]] if t["narration"] else []
+                    for op in t["operations"]:
+                        parts.append(" · ".join(str(op[k]) for k in ("kind","title","skill","text","body","note","reason") if op.get(k)))
+                    details.append(f"<article><h3>{html.escape(version)}</h3><small>同一房间历史截至 #{row['sequence']}，KP 输入 {row['inputTokens']} token</small><p>{html.escape(chr(10).join(parts))}</p></article>")
+        write_json(args.output / "相同现场复验.json", probes)
+        (args.output / "相同现场复验.html").write_text(page("同一段游戏进度，三种主持输入", "<p>含剧透。每次回放截至玩家采取行动或骰子已落定的时刻。以下是新生成的主持回应，独立于两场完整试玩。</p>" + "".join(details)), encoding="utf-8")
+        body.append("<article><a href='相同现场复验.html'>对照阅读三个相同现场的 KP 实际回应</a></article>")
     (args.output / "打开跑团记录.html").write_text(page("《死去的房客》跑团档案", "<p>含剧透。以下回放保存在本机，双击即可离线阅读。</p>" + "".join(body)), encoding="utf-8")
 
 
