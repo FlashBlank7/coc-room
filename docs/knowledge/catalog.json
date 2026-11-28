@@ -3,6 +3,16 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "keeper-scene-comparison-and-records-20261128",
+      "path": "../../qa/keeper-scene-study/README.md",
+      "kind": "keeper-scene-comparison",
+      "status": "local-tested",
+      "scope": "同模组的两种地点主持方式，独立真人席模拟记录、同历史前缀回放、席位导出及本机归档。具体覆盖范围见报告。",
+      "serviceTier": null,
+      "agentTokens": null,
+      "agentCost": null
+    },
+    {
       "id": "keeper-scene-retrieval-20261128",
       "path": "../../qa/keeper-scene-retrieval-20261128/README.md",
       "kind": "keeper-scene-evidence-and-rolling-context",
