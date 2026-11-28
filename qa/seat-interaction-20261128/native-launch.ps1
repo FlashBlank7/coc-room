@@ -48,6 +48,13 @@ if($Action -eq 'Launch'){
   if($receipt.process){$receipt|Add-Member -Force priorProcesses @(@($receipt.priorProcesses)+$receipt.process|Where-Object {$_})}
   $receipt|Add-Member -Force process @{pid=$identity.ProcessId;generation=$Generation;createdUtc=$identity.CreationDate.ToUniversalTime().ToString('o');executable=$identity.ExecutablePath;commandLine=$identity.CommandLine;binarySha256=(Get-FileHash -LiteralPath $exe).Hash;binaryLastWriteUtc=(Get-Item -LiteralPath $exe).LastWriteTimeUtc.ToString('o')}
   WriteJson $receiptPath $receipt
+  $deadline=[DateTime]::UtcNow.AddSeconds(20)
+  $ready=$false
+  do{
+    try{$targets=Invoke-RestMethod -Uri "http://127.0.0.1:$($receipt.cdpPort)/json/list" -TimeoutSec 2;$ready=(@($targets|Where-Object url -Like 'http://tauri.localhost/*').Count -gt 0)}catch{}
+    if(-not $ready){Start-Sleep -Milliseconds 250}
+  }while(-not $ready -and [DateTime]::UtcNow -lt $deadline)
+  if(-not $ready){throw 'Owned native process launched but its WebView CDP target is not ready; receipt preserved.'}
   Write-Output "Launched owned isolated native process $($identity.ProcessId)"
 }elseif($Action -in @('Close','Stop')){
   if(-not $receipt.process){throw 'No native process receipt.'}

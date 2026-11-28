@@ -1,0 +1,41 @@
+{
+  "scope": "Read-only sqlite3 mode=ro queries against the isolated QA database; no product or database edits.",
+  "database": "F:/code/coc-room/qa/seat-interaction-20261128/native-runtime/qa-seat-20261128-ea9b3fda3b/single/roaming/coc-room.db",
+  "originalRoom": {
+    "roomId": "PdNe-SjVdbNyP9v1P6cWuWSc91hHYS3lQsseavd_IDM",
+    "events": [
+      { "sequence": 1, "type": "table.opened", "occurredAt": "2026-11-28T01:57:29.858Z" },
+      { "sequence": 2, "type": "table.member.joined", "occurredAt": "2026-11-28T01:57:29.869Z", "gameRole": "unassigned" },
+      { "sequence": 3, "type": "table.member.updated", "occurredAt": "2026-11-28T01:57:31.447Z", "gameRole": "investigator" },
+      { "sequence": 4, "type": "table.seat.image.updated", "occurredAt": "2026-11-28T01:57:31.828Z", "slot": "avatar" },
+      { "sequence": 5, "type": "table.seat.image.updated", "occurredAt": "2026-11-28T01:57:32.106Z", "slot": "cover" },
+      { "sequence": 6, "type": "table.seat.updated", "occurredAt": "2026-11-28T01:58:03.982Z", "tableSeatId": "f48c60a8-9809-4ac4-b17a-8b29a1b3a677", "name": "座位 2", "sender": "native-seat-smoke" },
+      { "sequence": 7, "type": "table.seat.ai.assigned", "occurredAt": "2026-11-28T01:58:12.879Z", "tableSeatId": "f48c60a8-9809-4ac4-b17a-8b29a1b3a677", "displayName": "AI KP", "gameRole": "keeper", "sender": "native-seat-smoke" }
+    ],
+    "focusedReplay": [
+      { "throughSequence": 3, "seats": ["human investigator"] },
+      { "throughSequence": 5, "seats": ["human investigator"] },
+      { "throughSequence": 6, "seats": ["human investigator", "empty 座位 2"] },
+      { "throughSequence": 7, "seats": ["human investigator", "AI KP keeper"] }
+    ]
+  },
+  "freshRoom": {
+    "roomId": "7sl9mK0qWQxMmgs0-vzaQ-ygoF8rH0q4qennPdDNdDc",
+    "name": "Native 无手动AI复现 1128-b",
+    "uiEvidence": "native-ai-reproduce-results.json",
+    "events": [
+      { "sequence": 1, "type": "table.opened", "occurredAt": "2026-11-28T02:03:31.836Z" },
+      { "sequence": 2, "type": "table.member.joined", "occurredAt": "2026-11-28T02:03:31.848Z", "gameRole": "unassigned" },
+      { "sequence": 3, "type": "table.member.updated", "occurredAt": "2026-11-28T02:03:32.604Z", "gameRole": "investigator" },
+      { "sequence": 4, "type": "table.seat.image.updated", "occurredAt": "2026-11-28T02:03:34.132Z", "slot": "avatar" }
+    ],
+    "addedSeatOrAiAssignmentEvents": 0
+  },
+  "codeTrace": {
+    "seatCreation": "SharedTableSeatsV2.tsx 添加座位 handler -> RoomSessionV2.createEmptyTableSeat -> table.seat.updated",
+    "aiAssignment": "SharedTableSeatsV2.tsx 设为 AI KP handler -> RoomSessionV2.assignAiSeat -> table.seat.ai.assigned -> room-world-v2.ts AI occupant reducer",
+    "resume": "App.tsx finishSetup -> RoomSessionV2.initializeSharedTable; this only opens the shared table and registers authenticated members. It does not add an empty seat or assign AI.",
+    "imageAndRoleReducers": "table.member.updated and table.seat.image.updated do not create table.seat.ai.assigned events."
+  },
+  "conclusion": "The old AI originated in separate persisted add-seat and AI-assignment commands, over 30 seconds after the image commands and before the final native restart. A fresh normal-UI role/avatar/reload flow produced no such commands. The actual initiator of the old two commands (manual click versus another action) is not established by the database."
+}
