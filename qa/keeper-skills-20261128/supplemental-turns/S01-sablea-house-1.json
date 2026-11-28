@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "sablea-house",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "12d1de59128c4fc2a1b34c2743dd9da2129c024c53ab6cd6e2b971b9ae2133bd",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "两边同为普通成功时，闪避平手由闪避方胜出，反击平手由攻击方胜出。比较的是成功等级。\n\n这次对手的斗殴是 40／50，顾舟的闪避是 42／60，双方都是普通成功。彩带从顾舟衣袖旁掠过。假设顾舟反击，70／90 也会是普通成功，那种情况下平手会由对手胜出。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "顾舟以闪避赢下同等级对抗。彩带未触及衣服，对手本次未得分，顾舟的 HP 仍为 12／12。"
+      }
+    ]
+  },
+  "seconds": 10.78
+}

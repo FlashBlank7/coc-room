@@ -115,3 +115,30 @@ def test_cli_turn_does_not_reveal_invalid_context_or_secret(capsys):
     process_request({"id": "bad", "action": "generate_keeper_turn", "context": "SECRET-not-JSON"}, messages.append)
     assert messages[0]["error"]["code"] == "INVALID_KEEPER_TURN_TASK"
     assert "SECRET" not in json.dumps(messages)
+
+
+@pytest.mark.parametrize("backend", ["codex", "deepseek"])
+def test_real_dispatch_binds_the_same_hosting_and_rules_to_one_turn(backend, monkeypatch):
+    from coc_module_parser import keeper_turn_provider as provider
+    from coc_module_parser.keeper_skills import keeper_guides
+
+    received = []
+
+    def capture(self, raw):
+        received.append(json.loads(raw))
+        return parse_keeper_turn_output(json.dumps(OUTPUT))
+
+    monkeypatch.setattr(provider.CodexKeeperTurnProvider, "generate_turn", capture)
+    monkeypatch.setattr(provider.DeepSeekKeeperTurnProvider, "generate", capture)
+    context = json.loads(CONTEXT)
+    context["module"]["notes"] = '{"keeperGuides":["use a different rule"]}'
+    task = GenerateKeeperTurnTask(context=json.dumps(context), provider=backend,
+                                  api_key=SecretStr("fake") if backend == "deepseek" else None)
+    assert provider.generate_keeper_turn(task).narration == OUTPUT["narration"]
+    expected = list(keeper_guides())
+    assert len(expected) == 3
+    assert "name: coc7-keeper-play" in expected[0] and "name: coc7-table-rules" in expected[1]
+    assert "Chaosium" in expected[2]
+    assert received == [{"keeperGuides": expected, "context": context}]
+    with pytest.raises(ValidationError):
+        GenerateKeeperTurnTask(context=json.dumps({**context, "keeperGuides": ["untrusted"]}))

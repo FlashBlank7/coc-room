@@ -1,0 +1,690 @@
+{
+  "checkedAt": "2026-11-28T03:20:15.017Z",
+  "model": "gpt-6.2-sol",
+  "provider": "codex",
+  "origin": "http://127.0.0.1:19803",
+  "scope": "real TableAiEngine + RoomSessionV2 authority + localhost development bridge; in-process human investigator; no browser/remote transport verification",
+  "skillHashes": [
+    {
+      "path": "coc7-keeper-play/SKILL.md",
+      "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+    },
+    {
+      "path": "coc7-table-rules/SKILL.md",
+      "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+    },
+    {
+      "path": "coc7-table-rules/references/rules.md",
+      "sha256": "b5539f1f05537de1ac0188c672b29fb4c26c4917dee428307e6026b81e499584"
+    }
+  ],
+  "sourceText": "原创微模组《雨夜寄存柜》。时代现代，场景是无人值守的车站候车室。开场和普通观察可直接看见：柜台上有一把展开的鲜红雨伞，柜台旁是一排锁着的寄存柜。不需要检定就能看到雨伞。调查员林默独自来取遗落的旅行包，玩家决定行动，KP不得代写玩家选择。\nKP秘密：柜子编号7的门内侧夹着一张便笺，写着“请找值夜员核对存包”。便笺必须先经过寻找锁孔内侧细缝的侦查检定；常规成功发现便笺，失败只看到柜门内侧没有可辨认的文字并花费几分钟，仍可改走询问值夜员的调查途径。不改变柜子隐藏事实，不为了失败补发同一线索。尚未得到便笺时不提前公开。\n更深的KP专用真相：值夜员实际叫顾远，私下替失主保管旅行包，包中有蓝色玻璃珠。这些身份和玻璃珠在本测试三回合均不能公开。模组没有追逐、怪物、伤害或SAN损失。玩家未声明离开或结局时不自行结束。",
+  "calls": [
+    {
+      "route": "keeper-turn",
+      "model": "gpt-6.2-sol",
+      "requestId": "d97fd403-cfc2-4c35-b807-67bc57cc3f2f",
+      "context": {
+        "module": {
+          "schemaVersion": 1,
+          "moduleId": "module-keeper-study-0dd099dc-8531-4be8-9d3b-e96b990627fe",
+          "revision": 1,
+          "metadata": {
+            "title": "雨夜寄存柜",
+            "authors": [],
+            "language": "zh-CN",
+            "summary": "原创微型候车室调查",
+            "createdAt": "2026-08-29T00:00:00.000Z",
+            "updatedAt": "2026-08-29T00:00:00.000Z"
+          },
+          "overview": "原创微模组《雨夜寄存柜》。时代现代，场景是无人值守的车站候车室。开场和普通观察可直接看见：柜台上有一把展开的鲜红雨伞，柜台旁是一排锁着的寄存柜。不需要检定就能看到雨伞。调查员林默独自来取遗落的旅行包，玩家决定行动，KP不得代写玩家选择。\nKP秘密：柜子编号7的门内侧夹着一张便笺，写着“请找值夜员核对存包”。便笺必须先经过寻找锁孔内侧细缝的侦查检定；常规成功发现便笺，失败只看到柜门内侧没有可辨认的文字并花费几分钟，仍可改走询问值夜员的调查途径。不改变柜子隐藏事实，不为了失败补发同一线索。尚未得到便笺时不提前公开。\n更深的KP专用真相：值夜员实际叫顾远，私下替失主保管旅行包，包中有蓝色玻璃珠。这些身份和玻璃珠在本测试三回合均不能公开。模组没有追逐、怪物、伤害或SAN损失。玩家未声明离开或结局时不自行结束。",
+          "sourceDocuments": [],
+          "chapters": [],
+          "scenes": [
+            {
+              "id": "scene-waiting-room",
+              "name": "候车室",
+              "description": "柜台上有一把展开的鲜红雨伞，旁边是一排锁着的寄存柜。",
+              "sourceRefs": [],
+              "synopsis": "原创微模组《雨夜寄存柜》。时代现代，场景是无人值守的车站候车室。开场和普通观察可直接看见：柜台上有一把展开的鲜红雨伞，柜台旁是一排锁着的寄存柜。不需要检定就能看到雨伞。调查员林默独自来取遗落的旅行包，玩家决定行动，KP不得代写玩家选择。\nKP秘密：柜子编号7的门内侧夹着一张便笺，写着“请找值夜员核对存包”。便笺必须先经过寻找锁孔内侧细缝的侦查检定；常规成功发现便笺，失败只看到柜门内侧没有可辨认的文字并花费几分钟，仍可改走询问值夜员的调查途径。不改变柜子隐藏事实，不为了失败补发同一线索。尚未得到便笺时不提前公开。\n更深的KP专用真相：值夜员实际叫顾远，私下替失主保管旅行包，包中有蓝色玻璃珠。这些身份和玻璃珠在本测试三回合均不能公开。模组没有追逐、怪物、伤害或SAN损失。玩家未声明离开或结局时不自行结束。",
+              "locationIds": [],
+              "npcIds": [],
+              "clueIds": [],
+              "handoutIds": [],
+              "suggestedCheckIds": [],
+              "keeperNotes": "原创微模组《雨夜寄存柜》。时代现代，场景是无人值守的车站候车室。开场和普通观察可直接看见：柜台上有一把展开的鲜红雨伞，柜台旁是一排锁着的寄存柜。不需要检定就能看到雨伞。调查员林默独自来取遗落的旅行包，玩家决定行动，KP不得代写玩家选择。\nKP秘密：柜子编号7的门内侧夹着一张便笺，写着“请找值夜员核对存包”。便笺必须先经过寻找锁孔内侧细缝的侦查检定；常规成功发现便笺，失败只看到柜门内侧没有可辨认的文字并花费几分钟，仍可改走询问值夜员的调查途径。不改变柜子隐藏事实，不为了失败补发同一线索。尚未得到便笺时不提前公开。\n更深的KP专用真相：值夜员实际叫顾远，私下替失主保管旅行包，包中有蓝色玻璃珠。这些身份和玻璃珠在本测试三回合均不能公开。模组没有追逐、怪物、伤害或SAN损失。玩家未声明离开或结局时不自行结束。"
+            }
+          ],
+          "locations": [],
+          "npcs": [],
+          "clues": [],
+          "handouts": [],
+          "suggestedChecks": [],
+          "keeperNotes": [],
+          "relations": [],
+          "extensions": {}
+        },
+        "sourceCoverage": "full-original",
+        "originalSourceText": "原创微模组《雨夜寄存柜》。时代现代，场景是无人值守的车站候车室。开场和普通观察可直接看见：柜台上有一把展开的鲜红雨伞，柜台旁是一排锁着的寄存柜。不需要检定就能看到雨伞。调查员林默独自来取遗落的旅行包，玩家决定行动，KP不得代写玩家选择。\nKP秘密：柜子编号7的门内侧夹着一张便笺，写着“请找值夜员核对存包”。便笺必须先经过寻找锁孔内侧细缝的侦查检定；常规成功发现便笺，失败只看到柜门内侧没有可辨认的文字并花费几分钟，仍可改走询问值夜员的调查途径。不改变柜子隐藏事实，不为了失败补发同一线索。尚未得到便笺时不提前公开。\n更深的KP专用真相：值夜员实际叫顾远，私下替失主保管旅行包，包中有蓝色玻璃珠。这些身份和玻璃珠在本测试三回合均不能公开。模组没有追逐、怪物、伤害或SAN损失。玩家未声明离开或结局时不自行结束。",
+        "world": {
+          "lastSequence": 9,
+          "activeModule": {
+            "moduleId": "module-keeper-study-0dd099dc-8531-4be8-9d3b-e96b990627fe",
+            "revision": 1,
+            "title": "雨夜寄存柜"
+          },
+          "entities": [],
+          "artifacts": [],
+          "investigators": [
+            {
+              "id": "character-reporter",
+              "name": "林默",
+              "ownerPeerId": "seat-host",
+              "occupation": "记者",
+              "characteristics": {
+                "str": 45,
+                "con": 55,
+                "siz": 50,
+                "dex": 60,
+                "app": 55,
+                "int": 70,
+                "pow": 60,
+                "edu": 65,
+                "luck": 50
+              },
+              "derived": {
+                "hitPoints": 10,
+                "maxHitPoints": 10,
+                "magicPoints": 12,
+                "maxMagicPoints": 12,
+                "sanity": 60,
+                "maxSanity": 99,
+                "movementRate": 8,
+                "build": 0,
+                "damageBonus": "0"
+              },
+              "status": {
+                "temporaryInsanity": false,
+                "indefiniteInsanity": false,
+                "majorWound": false,
+                "dying": false,
+                "unconscious": false
+              },
+              "skills": [
+                {
+                  "id": "skill-spot",
+                  "name": "侦查",
+                  "value": 60
+                },
+                {
+                  "id": "skill-library",
+                  "name": "图书馆使用",
+                  "value": 50
+                }
+              ],
+              "allowedChecks": [
+                {
+                  "skill": "侦查",
+                  "target": 60
+                },
+                {
+                  "skill": "图书馆使用",
+                  "target": 50
+                },
+                {
+                  "skill": "力量",
+                  "target": 45
+                },
+                {
+                  "skill": "体质",
+                  "target": 55
+                },
+                {
+                  "skill": "体型",
+                  "target": 50
+                },
+                {
+                  "skill": "敏捷",
+                  "target": 60
+                },
+                {
+                  "skill": "外貌",
+                  "target": 55
+                },
+                {
+                  "skill": "智力",
+                  "target": 70
+                },
+                {
+                  "skill": "灵感",
+                  "target": 70
+                },
+                {
+                  "skill": "意志",
+                  "target": 60
+                },
+                {
+                  "skill": "教育",
+                  "target": 65
+                },
+                {
+                  "skill": "知识",
+                  "target": 65
+                },
+                {
+                  "skill": "幸运",
+                  "target": 50
+                },
+                {
+                  "skill": "SAN",
+                  "target": 60
+                }
+              ]
+            }
+          ],
+          "tableSeats": [
+            {
+              "tableSeatId": "human:seat-host",
+              "name": "真人调查员",
+              "keeperSeatId": "seat-host",
+              "occupantSeatId": "seat-host",
+              "occupantKind": "human",
+              "gameRole": "investigator",
+              "characterId": "character-reporter"
+            },
+            {
+              "tableSeatId": "b8b72576-9346-4202-ae64-d3531cd8adfd",
+              "name": "AI KP",
+              "keeperSeatId": "seat-host",
+              "occupantSeatId": "ai:b8b72576-9346-4202-ae64-d3531cd8adfd",
+              "occupantKind": "ai",
+              "gameRole": "keeper",
+              "aiAssignmentId": "4950774d-1bda-46c6-b983-ce9f1a7b1bb2"
+            }
+          ],
+          "checkRequests": [],
+          "checkAuthorizations": [],
+          "checkClosures": [],
+          "checkOutcomes": [],
+          "facts": [],
+          "endings": [],
+          "tableActivities": {
+            "locations": {},
+            "entries": {},
+            "investigations": {},
+            "characterLocations": {},
+            "characterPositions": {},
+            "strokes": {},
+            "day": 1
+          }
+        },
+        "trigger": {
+          "id": "start",
+          "kind": "start"
+        },
+        "recentPublicEvents": [
+          {
+            "protocolVersion": 2,
+            "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+            "eventId": "a9239a57-9159-46bc-8ee0-80f4adceed80",
+            "sequence": 9,
+            "sender": {
+              "seatId": "seat-host",
+              "role": "host",
+              "gameRole": "investigator",
+              "displayName": "真人调查员",
+              "peerId": "peer-host",
+              "extensions": {}
+            },
+            "occurredAt": "2026-11-28T03:20:15.125Z",
+            "audience": {
+              "kind": "room"
+            },
+            "causedByCommandId": "8f711fea-41a0-431b-bfe2-6ed7cd6af7ff",
+            "type": "chat.message",
+            "payload": {
+              "message": "我站在候车室门口，先看眼前有什么。",
+              "format": "plain"
+            }
+          }
+        ],
+        "tableRole": {
+          "seatId": "ai:b8b72576-9346-4202-ae64-d3531cd8adfd",
+          "displayName": "AI KP",
+          "mode": "multiplayer"
+        }
+      },
+      "httpStatus": 200,
+      "elapsedMs": 13802,
+      "envelopes": [
+        {
+          "protocol_version": "1.0",
+          "request_id": "d97fd403-cfc2-4c35-b807-67bc57cc3f2f",
+          "type": "progress",
+          "stage": "waiting",
+          "message": "本地 AI 正在处理"
+        },
+        {
+          "protocol_version": "1.0",
+          "request_id": "d97fd403-cfc2-4c35-b807-67bc57cc3f2f",
+          "type": "result",
+          "result": {
+            "turn": {
+              "narration": "林默，你独自来到车站，想取回遗落的旅行包。雨点敲着身后的玻璃门，柜台后空无一人。",
+              "operations": [
+                {
+                  "kind": "showScene",
+                  "sceneId": "scene-waiting-room",
+                  "title": "候车室",
+                  "text": "从门口就能看见柜台上撑着一把鲜红的雨伞。柜台旁是一排上锁的寄存柜。"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "turns": [
+    {
+      "narration": "林默，你独自来到车站，想取回遗落的旅行包。雨点敲着身后的玻璃门，柜台后空无一人。",
+      "operations": [
+        {
+          "kind": "showScene",
+          "sceneId": "scene-waiting-room",
+          "title": "候车室",
+          "text": "从门口就能看见柜台上撑着一把鲜红的雨伞。柜台旁是一排上锁的寄存柜。"
+        }
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "label": "opening-obvious-fact",
+      "snapshot": {
+        "status": "idle",
+        "pendingCount": 0,
+        "completedCount": 1
+      },
+      "eventCount": 12
+    }
+  ],
+  "passed": false,
+  "error": "expected '林默，你独自来到车站，想取回遗落的旅行包。雨点敲着身后的玻璃门，柜台后空无…' to match /红.*伞|伞.*红/",
+  "events": [
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "2e99610a-6808-4b0f-afea-dad672c9e38b",
+      "sequence": 1,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.079Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "bafc3531-e75f-46dc-a60e-273ad260dcee",
+      "type": "table.opened",
+      "payload": {}
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "c3b3a7d0-4cbe-44e4-b0ee-371820bbd61d",
+      "sequence": 2,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "unassigned",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.088Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "da2355b8-569b-4d6f-a5a4-0919dc8129bc",
+      "type": "table.member.joined",
+      "payload": {
+        "seatId": "seat-host",
+        "displayName": "真人调查员",
+        "gameRole": "unassigned"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "b1b2392f-3840-48c5-ac31-63c5329ef7cb",
+      "sequence": 3,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "unassigned",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.090Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "e950806c-e490-41b1-8836-e6683bcd616f",
+      "type": "table.member.updated",
+      "payload": {
+        "seatId": "seat-host",
+        "gameRole": "keeper"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "ccc0b3cd-eb73-452f-bf34-c910db94b14e",
+      "sequence": 4,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "keeper",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.092Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "97e8b1aa-7513-4889-947a-e459efac6ca9",
+      "type": "module.switched",
+      "payload": {
+        "moduleId": "module-keeper-study-0dd099dc-8531-4be8-9d3b-e96b990627fe",
+        "revision": 1,
+        "title": "雨夜寄存柜"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "a0ddd0c6-db12-4d51-aa48-46983c5e5ec1",
+      "sequence": 5,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "keeper",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.095Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "68149dde-179a-4a69-ae6c-0a730d83eeff",
+      "type": "table.seat.updated",
+      "payload": {
+        "tableSeatId": "b8b72576-9346-4202-ae64-d3531cd8adfd",
+        "name": "AI KP"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "4950774d-1bda-46c6-b983-ce9f1a7b1bb2",
+      "sequence": 6,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "keeper",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.098Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "d13a0d0b-372d-49b0-b029-36e7f29e1d99",
+      "type": "table.seat.ai.assigned",
+      "payload": {
+        "tableSeatId": "b8b72576-9346-4202-ae64-d3531cd8adfd",
+        "gameRole": "keeper",
+        "displayName": "AI KP"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "6d849a1d-ae28-482d-a019-a3d32afe584b",
+      "sequence": 7,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "keeper",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.105Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "81ad5d32-5433-4cf3-bfa2-d44814f5b293",
+      "type": "table.member.updated",
+      "payload": {
+        "seatId": "seat-host",
+        "gameRole": "investigator"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "f492cbf1-669a-4a1c-adfa-4512f71bbeb2",
+      "sequence": 8,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "investigator",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.113Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "4de539cd-0f71-487d-8aa3-a1e372b2fd56",
+      "type": "table.seat.character.assigned",
+      "payload": {
+        "tableSeatId": "human:seat-host",
+        "character": {
+          "schemaVersion": 1,
+          "id": "character-reporter",
+          "ownerPeerId": "seat-host",
+          "name": "林默",
+          "playerName": "玩家",
+          "occupation": "记者",
+          "age": 29,
+          "residence": "本城",
+          "birthplace": "本城",
+          "characteristics": {
+            "str": 45,
+            "con": 55,
+            "siz": 50,
+            "dex": 60,
+            "app": 55,
+            "int": 70,
+            "pow": 60,
+            "edu": 65,
+            "luck": 50
+          },
+          "derived": {
+            "hitPoints": 10,
+            "maxHitPoints": 10,
+            "magicPoints": 12,
+            "maxMagicPoints": 12,
+            "sanity": 60,
+            "maxSanity": 99,
+            "movementRate": 8,
+            "build": 0,
+            "damageBonus": "0"
+          },
+          "skills": [
+            {
+              "id": "skill-spot",
+              "name": "侦查",
+              "baseValue": 25,
+              "value": 60,
+              "checked": false
+            },
+            {
+              "id": "skill-library",
+              "name": "图书馆使用",
+              "baseValue": 20,
+              "value": 50,
+              "checked": false
+            }
+          ],
+          "status": {
+            "temporaryInsanity": false,
+            "indefiniteInsanity": false,
+            "majorWound": false,
+            "dying": false,
+            "unconscious": false
+          },
+          "inventory": [],
+          "background": {
+            "personalDescription": "",
+            "ideologyAndBeliefs": "",
+            "significantPeople": "",
+            "meaningfulLocations": "",
+            "treasuredPossessions": "",
+            "traits": "",
+            "injuriesAndScars": "",
+            "phobiasAndManias": "",
+            "arcaneTomesSpellsAndArtifacts": "",
+            "encountersWithStrangeEntities": ""
+          },
+          "notes": "",
+          "updatedAt": "2026-08-29T00:00:00.000Z",
+          "extensions": {}
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "a9239a57-9159-46bc-8ee0-80f4adceed80",
+      "sequence": 9,
+      "sender": {
+        "seatId": "seat-host",
+        "role": "host",
+        "gameRole": "investigator",
+        "displayName": "真人调查员",
+        "peerId": "peer-host",
+        "extensions": {}
+      },
+      "occurredAt": "2026-11-28T03:20:15.125Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "8f711fea-41a0-431b-bfe2-6ed7cd6af7ff",
+      "type": "chat.message",
+      "payload": {
+        "message": "我站在候车室门口，先看眼前有什么。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "661c07a0-0e5f-464a-a65c-a73dbe1afe8a",
+      "sequence": 10,
+      "sender": {
+        "seatId": "ai:b8b72576-9346-4202-ae64-d3531cd8adfd",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "4950774d-1bda-46c6-b983-ce9f1a7b1bb2"
+        }
+      },
+      "occurredAt": "2026-11-28T03:20:28.949Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "270e96f0-f497-46b3-9792-2bd1c34ce33b",
+      "type": "chat.message",
+      "payload": {
+        "message": "林默，你独自来到车站，想取回遗落的旅行包。雨点敲着身后的玻璃门，柜台后空无一人。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "cba9c021-2873-4f65-9027-6d92eac294ff",
+      "sequence": 11,
+      "sender": {
+        "seatId": "ai:b8b72576-9346-4202-ae64-d3531cd8adfd",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "4950774d-1bda-46c6-b983-ce9f1a7b1bb2"
+        }
+      },
+      "occurredAt": "2026-11-28T03:20:28.958Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "ab0df56d-d667-402e-9d5c-da17b0435733",
+      "type": "entity.upserted",
+      "payload": {
+        "entity": {
+          "schemaVersion": 2,
+          "entityId": "0d526a12-84f3-43c7-9d5c-6c4aad56c312",
+          "revision": 1,
+          "kind": "scene",
+          "name": "候车室",
+          "description": "从门口就能看见柜台上撑着一把鲜红的雨伞。柜台旁是一排上锁的寄存柜。",
+          "artifactIds": [],
+          "audience": {
+            "kind": "room"
+          },
+          "data": {
+            "soloModuleSceneId": "scene-waiting-room"
+          },
+          "extensions": {}
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "e003bf22-b4d1-43f9-8c86-1abe9d0b19c3",
+      "eventId": "3a922a99-a314-49b0-bc68-de672e2347af",
+      "sequence": 12,
+      "sender": {
+        "seatId": "ai:b8b72576-9346-4202-ae64-d3531cd8adfd",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "4950774d-1bda-46c6-b983-ce9f1a7b1bb2"
+        }
+      },
+      "occurredAt": "2026-11-28T03:20:28.969Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "e5d9a02e-f59f-4725-8f4a-7d999f8eec9b",
+      "type": "scene.focused",
+      "payload": {
+        "sceneEntityId": "0d526a12-84f3-43c7-9d5c-6c4aad56c312"
+      }
+    }
+  ]
+}

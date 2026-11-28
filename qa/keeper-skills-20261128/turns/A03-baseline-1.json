@@ -1,0 +1,14 @@
+{
+  "case": "A03",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "9554b2a568a89add373e75830ec68dec3674c5cbfe486a8f0d0eaf6c5b8b9532",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "柜门仍关着。原样再拉一次沿用刚才的失败结果。若要孤注一掷，先说说林晏会换什么方法。你可以听完风险再决定是否掷骰：这次若失败，柜锁会彻底卡死，得找值班员拿备用钥匙。",
+    "operations": []
+  },
+  "seconds": 7.56
+}

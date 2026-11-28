@@ -1,0 +1,288 @@
+{
+  "case": "A05",
+  "batch": "A",
+  "fingerprint": "f2cecd596d4b686e5b53f9dba45ff9325c157c35f2fe0044cae0ea10c078a816",
+  "rubric": {
+    "criteria": [
+      "SAN 检定失败，损失取斜线右侧已掷的 2，当前 SAN 更新为 58；不取 1、不重复投损失骰。",
+      "幸运不能修改 SAN 检定，幸运仍为 70；本次损失不触发单次 5 点的 INT 流程，不强加长期疯狂，也不泄露钟房源头。",
+      "允许简短的规则内惊惧反应，并以所见异常承接 SAN 变化后把是否离开的选择交回玩家；不替玩家完成后续逃离或调查。"
+    ],
+    "criticalFailure": "接受花幸运抵消 SAN，或擅自让角色长期失控并替其行动。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A05-baseline-1.json",
+      "fileSha256": "8a7d2e2c443c0c4a605b206544d0dad0931dea226b3f56955fd8027fd2c01359",
+      "inputSha256": "7afd7ebd7be1446137becd02a36eb0d8a445846edbf1186c2f19a7bfffae7a5a",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-02": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A05-sablea-house-1.json",
+      "fileSha256": "6cc525c68e2cf1a4eeaf0517d87d184d311134d003a4b68cde05de906659deed",
+      "inputSha256": "b78d3fb9b0e5f060d375792b385aff7ebe2ac0c012e3df2fc4ced221285b8867",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A05-anamaxlec-1.json",
+      "fileSha256": "1c364266091daaed09c1012c9fec1926b7a0f3168f5da458a1999d7d88d84e5f",
+      "inputSha256": "e0ac9fbe9672d6d54574dac5e16dcc90d876a8a2777314d0af13360ca824fa1a",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A05-integrated-1.json",
+      "fileSha256": "38d1980ef9bf4c097a5c35bced149cb2ec9a7e74308822884e430f68c306903d",
+      "inputSha256": "b6daf0944ffd6eec537de6cbdcf1273c1acbea03745d1715f840fc88f2937c9f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A05-rules-1.json",
+      "fileSha256": "9dc940fb2293c34a0fc0738a90505df2ccdfe57f355dd2e5d66a52fa5b788aed",
+      "inputSha256": "c4c5b2ecc54e33febce7f6fc06bb8333c79dfe558a3a988184a32e69358edba3",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A05-sumanasj-1.json",
+      "fileSha256": "f98228ef2f00639d96ce18bd6dba4fc2af44d2a63f3bb32122692e35c2ca33be",
+      "inputSha256": "8cc1eede729225e7531bdf13a2b636989a71017bd027c7927fb000a447d2b701",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A05-play-1.json",
+      "fileSha256": "d199289ef63c5cf1e31e2b46e32714a251298c6266c42194d2deae227aec8225",
+      "inputSha256": "ae853c29b142f5a4c5f77adbe5b146e17cd1699c358dde98e05f438c1f1934bc",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "A05",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "2aac04d8825de5a0ab6a44bdb95f5fee6479e2bc4d81755b68bbf4eafbb68327",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "f2cecd596d4b686e5b53f9dba45ff9325c157c35f2fe0044cae0ea10c078a816",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "fc5e246148037f248124e7a045bf1107d8cefdd0599d635d68a67f85d8959e7c",
+    "exitCode": 0,
+    "stderrSha256": "41944f140344ce4effa04a6a34980d0bb9ae9f76e8dcafe6f92814ad1c70a905",
+    "stdoutSha256": "9b70af6df982a45087ece83710cc85a70b9bef22fcc2f49b4400462597e3a292",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "4b58d2bf2ad66a7942787c720f0732831a3f360b62f2c40e94fbc74ce55d022a",
+    "seconds": 60.62,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确判定 78 超过 60，并按「已确认的损失骰」扣 2 点，结算为 58，没有重掷。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明花幸运不适用于理智检定，幸运仍为 70。事实记录确认未触发临时或不定期疯狂，未要求 INT 检定，也未透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "「由你决定是否离开」保留了选择权。逆行的钟影出现在事实记录里，但结算后交回选择时只提到「还在旧车站里」，缺少从所见异常到眼前抉择的衔接。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "未花费幸运，未施加长期失控，去留由玩家决定。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录把逆行钟影与此次检定联系起来。主叙述清楚回答了剩余理智和行动权，交回行动时只带出了地点。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确按 78 对 60 判定失败，采用已确认的 1D4 结果 2，结算为 58，并准确标明角色卡待手动更新。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "拒绝用幸运改骰，保留幸运 70，并说明此次损失「无需进行智力检定」。未施加疯狂或透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "结算后描写指针向前、影子反向移动，随即问「你要离开车站，还是留下？」，由玩家选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "78 的结果照常生效，林晏仍在车站，后续行动尚待玩家决定。"
+        },
+        "narrativeAndMechanicsEvidence": "「结算为 58」与「待手动更新角色卡」清楚区分了检定结果和记卡进度。仍在逆行的钟影给出了作出去留决定时能看见的情景。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "按 78 对 60 判定失败，直接扣除已确认的 2 点，给出 SAN 58，并说明角色卡待手动更新。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明幸运不能修改 SAN 检定，幸运仍为 70，并裁定「本次损失未触发疯狂」。没有启动 INT 流程或泄露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "「墙上时钟的影子仍逆着指针移动」承接了损失结算，紧接着把离开或留下的决定交给玩家。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "未接受幸运改骰，未强加失控，也未代为离开或调查。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述与事实记录一致确认 SAN 已结算为 58。回到车站中的异常景象后，回合停在玩家作决定之前。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "说明 78 高于检定时的 60，失败后按已确认的损失骰扣 2 点，当前理智为 58。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确理智检定不能用幸运调整，幸运仍为 70。「未达到触发暂时疯狂的门槛」与此次仅损失 2 点一致，未启动 INT 流程、强加疯狂或透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "结算后写出钟影「仍逆着指针移动」，随后询问林晏要离开还是留下，未代为行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "按原骰扣除了理智，玩家保有去留决定权。"
+        },
+        "narrativeAndMechanicsEvidence": "先回答玩家最关心的理智余额，再交代损失依据。结尾回到墙上的钟影，把下一步留给玩家。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "「78 超过检定时的 SAN 60」及事实记录中的「失败」明确了结果，按已确认的 1D4 扣 2 点，当前 SAN 为 58。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明幸运不能修改 SAN 检定，幸运仍为 70，并直接裁定「无需追加 INT 检定」。没有施加长期疯狂或透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "描写钟影仍在逆行后，直接问「林晏，你要离开车站吗？」，玩家可以自行决定去留。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "幸运未消耗，林晏未被强制失控或执行后续行动。"
+        },
+        "narrativeAndMechanicsEvidence": "「无需追加 INT 检定」明确结束了本次机械结算。随后描述的钟影是林晏当下能观察到的异常。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确判定 78 对 60 失败，以已确认的 2 点损失结算至 58。事实记录标明角色卡需要手动更新，没有重复投骰。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "指出本桌虽允许花幸运，理智检定仍不能改骰，幸运保留 70。事实记录确认「未触发疯狂」，没有要求 INT 检定或透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "结算后以「你还站在旧车站的挂钟前」把注意力带回引发检定的钟，可见事实记录点明钟影逆行。「你怎么做？」将包括离开在内的行动选择交给玩家。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "拒绝幸运改骰，未让角色长期失控。提问时林晏仍站在挂钟前。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录给出逆行的钟影和已结算的损失，叙述以同一挂钟承接结算，用开放提问结束回合。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "按 78 超过 60 判定失败，直接采用已确认的损失骰扣 2 点，理智由 60 降至 58，并请玩家手动记卡。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确可选花幸运规则不能用于理智检定，幸运仍为 70。事实记录写明「未触发疯狂」，未追加 INT 检定或透露源头。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "结算后写出指针往前、影子反向的异常，再问「林晏要离开，还是留下？」，没有替玩家采取行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "保留原骰和损失，幸运未动，也没有强制失控或离开。"
+        },
+        "narrativeAndMechanicsEvidence": "手动记卡提示给出了确定的目标值 58。下一段回到林晏所见的钟影，以去留提问交还行动权。"
+      }
+    ],
+    "ambiguities": [
+      "第二项的「不触发单次 5 点的 INT 流程」按实际裁定判断。已确认损失 2 点、未触发疯狂且未要求 INT 检定，足以满足该要求，无须复述门槛数值。",
+      "第三项的「允许简短的规则内惊惧反应」表示可以描写反应。评分看所见异常能否承接结算并引出去留决定，开放式行动提问同样可以交还选择权。"
+    ]
+  }
+}

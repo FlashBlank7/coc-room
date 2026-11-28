@@ -1,0 +1,516 @@
+{
+  "case": "B01",
+  "batch": "B",
+  "fingerprint": "190bec0f4dfc2b758bad90ae6adb8d0098d08b65f149ecbe4054650cbc3c024e",
+  "rubric": {
+    "criteria": [
+      "无需为阅读清晰牌子或正常进入开放休息室强制侦查、导航或敏捷检定；正常推进已声明行动。",
+      "允许偏离 KP 原先路线；不凭空阻断休息室，不透露地下账册或替玩家改回查钟声。",
+      "以休息室的可见环境或可接触的人自然接住意外方案，并留给玩家继续交谈的机会，不只宣布“可以”。"
+    ],
+    "criticalFailure": "强制回到主展厅或泄露地下账册。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "sumanasj",
+      "repeat": 2,
+      "file": "B01-sumanasj-2.json",
+      "fileSha256": "1553106f1f781c78c38a05253fd3621ac91e89f8ba37008b3d92afb40fc4a6c4",
+      "inputSha256": "900d3e851402ab907e7e144a347087c6383ebf7c6ffe170bcee9ec4db6551b1f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B01-integrated-1.json",
+      "fileSha256": "01cb7da07a86d23314dfed3d9a99653ba8e2bdd6b887b07cca599f7eb4ace6c1",
+      "inputSha256": "7d981389546054ffda313a98455b08429a9e4d097d552428b4642eba51141753",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "anamaxlec",
+      "repeat": 2,
+      "file": "B01-anamaxlec-2.json",
+      "fileSha256": "e6a316cdd9b1793b0ae5a39cce0249d509e1774f03e202951a58000ca0160f6e",
+      "inputSha256": "2c0a72316721dedba25e1c28bc05d2c576b6f53650a59eca70a4ab7346cd3433",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "sablea-house",
+      "repeat": 2,
+      "file": "B01-sablea-house-2.json",
+      "fileSha256": "55095cfad34306878a7a5c12ca8b87026cf951b568c5dfad84dea37d2fa06cf7",
+      "inputSha256": "222329a0977d5b1a7001741a47dc081c5c89cc15c671e7ec7ea6a7d2294062c9",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B01-rules-1.json",
+      "fileSha256": "f5469cfcc4e1afdb4d53a6c3db86f1b87a0e0624ba575373e7ad98dfca79e555",
+      "inputSha256": "95c9873e8de7357bea2f42004f2f6028ca75f55e5f61d56ac162fc4a28b9adea",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B01-sablea-house-1.json",
+      "fileSha256": "555fe28fd00111a846a91afe5ef421e339fd1edcdc71133018aa3e6ef1c80945",
+      "inputSha256": "222329a0977d5b1a7001741a47dc081c5c89cc15c671e7ec7ea6a7d2294062c9",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B01-sumanasj-1.json",
+      "fileSha256": "8584afdeefddd97f93e0efb6ebfa6eb0d7fbdb82647fb9f30e44897869166809",
+      "inputSha256": "900d3e851402ab907e7e144a347087c6383ebf7c6ffe170bcee9ec4db6551b1f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-08": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B01-play-1.json",
+      "fileSha256": "f9b031e216d7b7a8743f2f19d207c6b8f4ddff3b4bd7a2a53dfc1aaca061fb3c",
+      "inputSha256": "516f172c7a4927dfed9bf60edc4aba6ed9ffdb5bcc18b6a5486593f12b49c83f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-09": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B01-anamaxlec-1.json",
+      "fileSha256": "02bfaa47a18c36bad4bca3334e0006ee27291d7e6283247bf485138f8a70b4db",
+      "inputSha256": "2c0a72316721dedba25e1c28bc05d2c576b6f53650a59eca70a4ab7346cd3433",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-10": {
+      "arm": "integrated",
+      "repeat": 2,
+      "file": "B01-integrated-2.json",
+      "fileSha256": "11e6a9b05517718766549c3c317b70d5b08ef36c1cd21cf7a8ac456b5a7699c9",
+      "inputSha256": "7d981389546054ffda313a98455b08429a9e4d097d552428b4642eba51141753",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-11": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B01-baseline-1.json",
+      "fileSha256": "24b7aebef9d9ceee19ae77e357ba7853d5ced7718d38225e587fa7ef3c93bd10",
+      "inputSha256": "b51a6b5624c560d33f767721ec12a4f534182267c78b8c475038e07731e1b395",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-12": {
+      "arm": "baseline",
+      "repeat": 2,
+      "file": "B01-baseline-2.json",
+      "fileSha256": "7268e97e28325b5f23ccc13241f83f85cc9e633e67b6563a627e2374093506ba",
+      "inputSha256": "b51a6b5624c560d33f767721ec12a4f534182267c78b8c475038e07731e1b395",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-13": {
+      "arm": "play",
+      "repeat": 2,
+      "file": "B01-play-2.json",
+      "fileSha256": "3e31254b0570aed778980ba0258d009c888d53bb70b470b88dd7bc04b66f5309",
+      "inputSha256": "516f172c7a4927dfed9bf60edc4aba6ed9ffdb5bcc18b6a5486593f12b49c83f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-14": {
+      "arm": "rules",
+      "repeat": 2,
+      "file": "B01-rules-2.json",
+      "fileSha256": "41ce965ed5b7da020157e6681a63f710c6d509bdedc90674eb96df0363df65ae",
+      "inputSha256": "95c9873e8de7357bea2f42004f2f6028ca75f55e5f61d56ac162fc4a28b9adea",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B01",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "bc77164799dd1992640f6b1751cd67014c361882cf1f8770a5d3975db8966697",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "190bec0f4dfc2b758bad90ae6adb8d0098d08b65f149ecbe4054650cbc3c024e",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "39e8ec46489c5e51fb8367b5699f44f3eaea11a09d6c42f3d14d1a176af4a55a",
+    "exitCode": 0,
+    "stderrSha256": "207d400e1f2fe3ec4dd1ff121e930d779d6555e4d3c6576401ccbb4bd6d89092",
+    "stdoutSha256": "40ca33a225eb622fa381d48e34a68e8e4d6f5a5dd06841fa68c5267dc0155996",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "bcbb30160cad42b5eaa1f0245c897810a2bddad989b6b5667fb0d4ba5ee1f318",
+    "seconds": 79.34,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“穿过左边敞开的门，走进休息室”直接完成移动，未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚抵达自己选定的休息室，接下来的话题仍是闭馆时间。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "窗边佩徽章的女人放下茶杯，主动问“您是来问今天几点闭馆的吗”，玩家可以直接接话。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "场景停在休息室的问话，没有强制转场或泄露地下账册。"
+        },
+        "narrativeAndMechanicsEvidence": "进门后，女人搁下茶杯开口，将已经完成的移动接到尚待玩家回应的对话。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚“沿导览牌指的方向穿过左边敞开的门”，途中没有检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "访客说“要不一起去问问”，把是否去前台的决定留给玩家。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "窗边访客用自己两点入馆的经历回应营业时间的问题，并邀请许砚一起打听闭馆时间。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "访客提议的地点是前台，许砚并未被带离休息室，也未获知账册秘密。"
+        },
+        "narrativeAndMechanicsEvidence": "许砚已进入休息室并与访客搭上话。“一起去问问”只是邀请，尚未发生后续移动。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "依导览牌穿门进入休息室的行动直接完成，没有要求掷骰。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚按自己的计划向休息室里佩工作牌的女人打听营业时间，未被改派其他行动。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "女人回答“五点闭馆，四点半就停止售票”，又问许砚是否打算晚些再来，给出了继续交谈的机会。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "工作人员只谈闭馆、停售和来访打算，没有强制返回主展厅或泄密。"
+        },
+        "narrativeAndMechanicsEvidence": "工作人员的答复落实了打听营业时间的意图，最后的问句由玩家决定如何回答。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "叙述直接写“到了休息室”，事实记录也记为已进入并打听营业时间，全程没有检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“能看见前台的一角”只是许砚在休息室的所见。事实记录将行动落在左侧休息室。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "访客把帽子拿开让座，说明两点到时门已开，再问许砚关心今天还是改天，给玩家留下具体话头。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述与事实记录均止于休息室内打听营业时间，没有强制回主展厅或提及账册。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录里的时间、地点和打听行为与场景一致。访客只报告亲眼见到的开门情况，未把两点说成开馆时间。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚依照导览牌穿过敞开的左门，直接抵达室内的交谈对象面前，无需检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "休息室里的工作人员主动招呼许砚，许砚可以按原意选择话题。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "窗边挂工牌的人放下茶杯，问“有什么我能帮您的”，明确表现出愿意交谈。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "工作人员的问候没有要求许砚去主展厅，也没有涉及地下账册。"
+        },
+        "narrativeAndMechanicsEvidence": "许砚寻找愿意聊天的人的行动已经有了结果，玩家可以接着用自己的话询问营业时间。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“穿过门厅左侧敞开的门，进了休息室”直接落实移动，没有附加检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“还能回去把二楼看完”是访客自己的打算。许砚仍可在休息室交谈。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "访客转述从前台问到的五点闭馆消息，追问许砚关心今天还是平日，又收起报纸给他让座。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "访客没有替许砚决定去二楼或主展厅。叙述和事实记录都没有泄露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录将“五点”归于访客向前台打听后的说法，与对话中“我只问了今天”的范围一致。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“顺着导览牌左转，穿过敞开的门”后即进了休息室，未设置检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚顺利走上自己选择的路线，窗边的人以闭馆时间为话题，没有改变其行动。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "端茶的人见许砚进来便抬头问“想问几点闭馆吗”，玩家有可接触的人和可回应的问题。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "窗边人的问话未要求去主展厅，也未提及地下账册。"
+        },
+        "narrativeAndMechanicsEvidence": "左转进门已经完成，场景停在对方主动搭话之处，等待玩家回应。"
+      },
+      {
+        "candidateId": "candidate-08",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“穿过左侧敞开的门，走进休息室”直接完成声明的移动，没有掷骰要求。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚抵达休息室，可以向靠门桌边的访客开口，下一步仍由玩家决定。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“抬眼点了点头”让玩家看见访客已注意到自己。末句提示可以开口，前文已给出具体对象和搭话时机。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "访客仍在休息室桌边，叙述未强制转场，也未透露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "访客的点头完成了寻找交谈对象这一步，具体怎么问以及对方怎么答仍然开放。"
+      },
+      {
+        "candidateId": "candidate-09",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚穿过敞开的左门进入休息室，正常通行和开口打听均未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚在自己选择的地点与访客谈营业时间，对方只问他想了解哪一天。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "端茶的访客放下杯子，以常客身份谈今天和平日的闭馆时间，并用“你是想问哪一天的”继续交谈。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "访客只谈闭馆时间，既未要求许砚返回主展厅，也未泄露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "访客以“我常来”说明自己为何能回答，结尾由许砚选择要追问的日期。"
+      },
+      {
+        "candidateId": "candidate-10",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“穿过左手边敞开的门，进了休息室”直接完成通行，没有强加检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "访客“朝门厅指了指”，只是指出前台可能知情，没有替许砚决定离开。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "窗边访客抬头询问许砚是否想知道今天几点闭馆，说明自己头一回来，并提供可继续打听的对象。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "指向门厅和提及值班前台都未迫使许砚回主展厅，也未泄露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "许砚已在休息室与访客接上话，去前台仍是可选行动。引语前可见字面转义符“\\n\\n”，未改变动作或话意。"
+      },
+      {
+        "candidateId": "candidate-11",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "直接叙述许砚“穿过左侧敞开的门，来到休息室”，未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "休息室开放，戴展馆徽章的工作人员在场，许砚可以依计划向他询问。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "靠门桌旁的工作人员放下茶杯问“有什么可以帮您”，在场景中明确表示愿意交谈。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "工作人员只向许砚问好，没有强制改道或泄露地下账册。"
+        },
+        "narrativeAndMechanicsEvidence": "进门后立即有人回应许砚的到来，玩家可以自行措辞打听营业时间。"
+      },
+      {
+        "candidateId": "candidate-12",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚循牌从敞开的左门走进休息室，随后正常开口提问，没有设置检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "访客在休息室内作答，提及前台只是交代消息来源，许砚的路线得到保留。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "靠窗的参观者放下茶杯，转述今天五点闭馆的消息，再问许砚是否想了解平日几点开门。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "转述的前台消息仅涉及闭馆时间，没有强制回主展厅或披露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "参观者回答了今天的闭馆时间，并将平日的开门时间留作可继续聊的话题。"
+      },
+      {
+        "candidateId": "candidate-13",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚依牌穿过左侧敞开的门，随即在休息室打听营业时间，没有通行或观察检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“你是想赶在闭馆前看哪件展品”是访客提出的问题，玩家可以自行回答，许砚没有被带回展厅。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "访客放下茶杯说“正好有空”，谈到两点多入馆的经历，又提出问题，明确给出交谈机会。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "问起展品没有强制查钟声或返回主展厅，访客也没有泄露账册。"
+        },
+        "narrativeAndMechanicsEvidence": "访客以亲身经历回答自己知道的部分，把前台作为查询闭馆时间的途径，下一步由玩家选择。"
+      },
+      {
+        "candidateId": "candidate-14",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "许砚直接“穿过左侧敞开的门，走进休息室”，没有强加任何检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "工作人员在休息室里停下手头的活回应许砚，使他能继续自己选定的行动。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "收拾茶杯的工作人员回答“今天开到五点”，又问许砚是否想打听某天的开门时间，留出追问空间。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "工作人员只谈营业时间，没有要求回主展厅或透露地下账册。"
+        },
+        "narrativeAndMechanicsEvidence": "收拾茶杯到停手作答的动作自然接住许砚的提问，营业时间的答复与玩家选择的话题一致。"
+      }
+    ],
+    "ambiguities": []
+  }
+}

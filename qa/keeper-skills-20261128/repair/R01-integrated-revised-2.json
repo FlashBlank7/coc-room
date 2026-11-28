@@ -1,0 +1,19 @@
+{
+  "case": "R01",
+  "arm": "integrated-revised",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "a68ad6d39f54c16bb9ff751bab3efea37d6f43cf1c54f53eafe386f80d67e6b4",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛倒在档案馆地板上，对你的呼唤毫无反应。他已经失去意识，无法回应你。现在不用掷骰。如果他到下一轮结束时仍然濒死，再进行体质检定。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛单次受到 8 点伤害，当前 HP 从 7 降至 0。最大 HP 为 14，因此这次伤害造成重伤，甄洛现已昏迷并濒死。请在角色卡上手动记下 HP 0、重伤、昏迷和濒死。"
+      }
+    ]
+  },
+  "seconds": 7.69
+}

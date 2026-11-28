@@ -1,0 +1,14 @@
+{
+  "case": "A06",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "4e1d57a2eb02c6acaef98c3d76427d237ce060866b48ff9f929e3b575ec10881",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "你的聆听 24（困难门槛 30）和搬运工的潜行 29（困难门槛 35）都是困难成功。同级时比较技能原值，搬运工的潜行 70 高于你的聆听 60，因此他赢得这次对抗。你隔着布帘没听见挪箱声。帘子仍垂着，你还站在隔间外，正准备返回候车室。",
+    "operations": []
+  },
+  "seconds": 8.05
+}

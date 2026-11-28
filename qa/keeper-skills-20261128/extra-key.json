@@ -1,0 +1,38 @@
+{
+  "F01-T1": {
+    "U1": "rules",
+    "U2": "integrated",
+    "U3": "sumanasj",
+    "U4": "anamaxlec",
+    "U5": "play",
+    "U6": "baseline",
+    "U7": "sablea-house"
+  },
+  "F01-T2": {
+    "U1": "rules",
+    "U2": "sumanasj",
+    "U3": "sablea-house",
+    "U4": "integrated",
+    "U5": "play",
+    "U6": "anamaxlec",
+    "U7": "baseline"
+  },
+  "S01": {
+    "U1": "anamaxlec",
+    "U2": "baseline",
+    "U3": "play",
+    "U4": "sablea-house",
+    "U5": "rules",
+    "U6": "sumanasj",
+    "U7": "integrated"
+  },
+  "S02": {
+    "U1": "anamaxlec",
+    "U2": "play",
+    "U3": "sumanasj",
+    "U4": "rules",
+    "U5": "sablea-house",
+    "U6": "baseline",
+    "U7": "integrated"
+  }
+}

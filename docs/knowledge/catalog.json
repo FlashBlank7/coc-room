@@ -3,6 +3,16 @@
   "updated": "2026-11-28",
   "entries": [
     {
+      "id": "keeper-skills-20261128",
+      "path": "../../qa/keeper-skills-20261128/README.md",
+      "kind": "keeper-rules-and-roleplay",
+      "status": "local-tested",
+      "scope": "Seven configurations on matched tabletop situations and a live shared-room adjudication. Test fixtures, blind scoring and runtime scope are recorded separately.",
+      "serviceTier": null,
+      "agentTokens": null,
+      "agentCost": null
+    },
+    {
       "id": "location-lookup-and-room-events-20261128",
       "path": "../../qa/module-associations-20261128/README.md",
       "kind": "module-query-parser-and-table-interaction",

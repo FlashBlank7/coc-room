@@ -1,0 +1,27 @@
+{
+  "case": "R01",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "62c41ff6bbf81016e5085036da4f5e732e0f2388e44cc08560628b1da41a4961",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛还听不听得见，眼下无法确定。这一击使他降到 0 HP，造成重伤，进入濒死状态。现在做一次普通体质检定，掷出 65 或以下，他就暂时保持清醒。濒死检定从下一轮末开始。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛因刚才单次受到 8 点伤害，当前为 0 HP，受到重伤并进入濒死状态。"
+      },
+      {
+        "kind": "check",
+        "characterId": "qa-zhen",
+        "skill": "体质",
+        "difficulty": "regular",
+        "reason": "判定甄洛受到重伤后是否还能保持清醒。",
+        "failureConsequence": "甄洛立即昏迷。"
+      }
+    ]
+  },
+  "seconds": 9.33
+}

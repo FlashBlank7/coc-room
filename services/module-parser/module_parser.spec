@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 
 project_dir = Path(SPECPATH).resolve()
-datas = []
+datas = [(str(project_dir / "src" / "coc_module_parser" / "skills"), "coc_module_parser/skills")]
 binaries = []
 hiddenimports = []
 for package in ("langgraph", "pydantic", "docx", "httpx", "pypdf", "pypdfium2"):

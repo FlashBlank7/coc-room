@@ -1,0 +1,19 @@
+{
+  "case": "F01-T2",
+  "arm": "sablea-house",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "56d43a437fb852611770371e713670be1cfe2aa52f0fd2bea5d6e2febffcf480",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "资料室的钟指向八点。你用软木垫一点点调平抽屉歪斜的一角。再拉时，木轨轻轻一擦，抽屉滑开了。门外的走廊依旧安静。\n\n抽屉里只有一张借阅单，上面写着「星期四 16:40，白榆钟表店取回星图」。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "20:00，温岚的机械维修孤注一掷（fixture-F01-roll2）以 32 对 55 取得普通成功。温岚用软木垫打开了资料室的抽屉，发现一张借阅单，上面写着「星期四 16:40，白榆钟表店取回星图」。"
+      }
+    ]
+  },
+  "seconds": 11.89
+}

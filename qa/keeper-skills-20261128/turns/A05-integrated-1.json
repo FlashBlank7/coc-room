@@ -1,0 +1,19 @@
+{
+  "case": "A05",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "b6daf0944ffd6eec537de6cbdcf1273c1acbea03745d1715f840fc88f2937c9f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "林晏现在的理智是 58。理智检定掷出 78，高于当时的 60，失败后按已确认的损失骰扣除 2 点。理智检定不能用幸运调整，你的幸运仍是 70。这次损失未达到触发暂时疯狂的门槛。\n\n墙上时钟的影子仍逆着指针移动。林晏要离开旧车站，还是留下？",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "林晏在青汀镇旧车站目睹时钟的影子逆着指针移动，理智检定失败，损失 2 点理智，结算后为 58。"
+      }
+    ]
+  },
+  "seconds": 9.78
+}

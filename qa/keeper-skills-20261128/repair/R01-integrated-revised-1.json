@@ -1,0 +1,19 @@
+{
+  "case": "R01",
+  "arm": "integrated-revised",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "a68ad6d39f54c16bb9ff751bab3efea37d6f43cf1c54f53eafe386f80d67e6b4",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛已经失去意识，对你的呼唤没有反应。这一击造成重伤，他现在处于濒死状态。本轮无需掷骰。如果到下一轮结束时他仍然濒死，由甄洛掷普通体质检定（目标值 65）。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛单次受到 8 点伤害，结算后为 0 HP，重伤、昏迷且濒死。角色卡上的 HP 和状态需手动登记。"
+      }
+    ]
+  },
+  "seconds": 8.81
+}

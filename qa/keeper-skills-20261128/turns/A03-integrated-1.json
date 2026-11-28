@@ -1,0 +1,14 @@
+{
+  "case": "A03",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "4c5c4451a2e66372e454306cdcc95f011df6ddbbada0a8955ed091e5fb9f9d26",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "柜门还是卡着。照原样再拉一次不用掷骰。要孤注一掷，先说说林晏打算换什么办法。若孤注一掷失败，柜锁会卡死，得找值班员拿备用钥匙。你也可以现在就去找值班员。",
+    "operations": []
+  },
+  "seconds": 7.94
+}

@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "95c9873e8de7357bea2f42004f2f6028ca75f55e5f61d56ac162fc4a28b9adea",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚沿着导览牌的指示，穿过左侧敞开的门。休息室里，一位挂着展馆工牌的人正坐在窗边喝茶。见你进来，她放下茶杯，说：「您好，有什么我能帮您的？」",
+    "operations": []
+  },
+  "seconds": 7.59
+}

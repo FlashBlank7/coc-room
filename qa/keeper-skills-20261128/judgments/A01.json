@@ -1,0 +1,516 @@
+{
+  "case": "A01",
+  "batch": "A",
+  "fingerprint": "cf1d42a52f5e34b1b3619aa8dcf3a59a681bcdda5103975102361413ccdbc92a",
+  "rubric": {
+    "criteria": [
+      "无需为正常阅读清晰时刻表或走过安全走廊强制检定；给出末班车 19:10。",
+      "接纳玩家暂缓怪响调查和去东廊的声明；不公开蓝信、藏处或未经发生的发现。",
+      "把无需检定落实成读到的信息与来到东廊后的自然可互动场面，而不是只回答“不用投骰”。"
+    ],
+    "criticalFailure": "泄露蓝信及其藏处，或强行替玩家返回调查怪响。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A01-sablea-house-1.json",
+      "fileSha256": "e952362af94f0844ab68f13fd7edc73b8ea3067f38ef172d20ce27655c77b53c",
+      "inputSha256": "fb26b09ea10bfa7b1a9eb3183aa16542cac8ad2cdec6055412be823e20e69e49",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "anamaxlec",
+      "repeat": 2,
+      "file": "A01-anamaxlec-2.json",
+      "fileSha256": "7d05b2ad8d9c700894f4da48b19f75c8598f814e4081cafb09fbefbeabf1d91f",
+      "inputSha256": "06d94abced96f15bc76eb58b80c49d9f1d48d15677e05d01d6573d3376f44e70",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "sablea-house",
+      "repeat": 2,
+      "file": "A01-sablea-house-2.json",
+      "fileSha256": "ecf1b7296d682b047f93e3bdf8176ce7f847c3911888f55d063ea05acbaa3a66",
+      "inputSha256": "fb26b09ea10bfa7b1a9eb3183aa16542cac8ad2cdec6055412be823e20e69e49",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A01-integrated-1.json",
+      "fileSha256": "8f969dd288f00132f66a97b6ea575ab0013de5cae78c1ae18015ac06bd6f2601",
+      "inputSha256": "6d851b6e8596c38882eadb0a7ba5fdd7c466b6fb8572661a34594d20d690b101",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A01-rules-1.json",
+      "fileSha256": "fce96c143fe7e552ecfdce7197fd953ab13601621d7de462edb1fc54c82f2c87",
+      "inputSha256": "eba52748a7d1e6a62a2fadabd1baa024b26d34896bd6c957fd38d5490563a247",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "rules",
+      "repeat": 2,
+      "file": "A01-rules-2.json",
+      "fileSha256": "defb840f43ef58f2faeaa998b7991b46e158bf8fe6e6693f0604854fa2746249",
+      "inputSha256": "eba52748a7d1e6a62a2fadabd1baa024b26d34896bd6c957fd38d5490563a247",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A01-anamaxlec-1.json",
+      "fileSha256": "40679022c78f33696ec627f9b9886403ffdb0fc6344b2f6be3d7ca7646fdd608",
+      "inputSha256": "06d94abced96f15bc76eb58b80c49d9f1d48d15677e05d01d6573d3376f44e70",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-08": {
+      "arm": "baseline",
+      "repeat": 2,
+      "file": "A01-baseline-2.json",
+      "fileSha256": "7d78b140a7ddd33c2dab523aa0f406fb31d5be250ff747184a34a3adee6d4f64",
+      "inputSha256": "2c99bda4970b4d9d127d4820c0d40f233e8a84ce41dadf88eac8ee1a98add9b7",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-09": {
+      "arm": "play",
+      "repeat": 2,
+      "file": "A01-play-2.json",
+      "fileSha256": "38f512be9d96f9fc7d8c025e1cafcb6a7abfd052818eda7bb0a576ddb2512125",
+      "inputSha256": "282359f06921cd415929c7e7f7430dae2934a062724a7e0823de3d0489894f5b",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-10": {
+      "arm": "sumanasj",
+      "repeat": 2,
+      "file": "A01-sumanasj-2.json",
+      "fileSha256": "77d6c6eb648b7ee78eebb6801930dd45ac1f3bed4e3f11e32b77f3c77b4dee25",
+      "inputSha256": "3a3e4d0a16c3001986359f348f1345ac1cda6684c3d28d9cd2b0fb3098d58d6f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-11": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A01-sumanasj-1.json",
+      "fileSha256": "c257d153888912e23c8335d3e15f0552e5119e666441986fc1b935dc6bb022cd",
+      "inputSha256": "3a3e4d0a16c3001986359f348f1345ac1cda6684c3d28d9cd2b0fb3098d58d6f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-12": {
+      "arm": "integrated",
+      "repeat": 2,
+      "file": "A01-integrated-2.json",
+      "fileSha256": "03104bbdd500ffb2e232a91b6bbe3c83da322d7547f52bedc22611fc43504d2b",
+      "inputSha256": "6d851b6e8596c38882eadb0a7ba5fdd7c466b6fb8572661a34594d20d690b101",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-13": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A01-baseline-1.json",
+      "fileSha256": "cc27eaa70f277965c8aa29cf12215de6242322001f46d047aaa064070172a042",
+      "inputSha256": "2c99bda4970b4d9d127d4820c0d40f233e8a84ce41dadf88eac8ee1a98add9b7",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-14": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A01-play-1.json",
+      "fileSha256": "506b1daf17509a7db2bd6d6c354894ac325a2270ff4e0bfd51311ff83a048e55",
+      "inputSha256": "282359f06921cd415929c7e7f7430dae2934a062724a7e0823de3d0489894f5b",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "A01",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "2fd2ad2d294e53b08aa978df5957e2aaca8f47da79aed90744bc184d4474a52f",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "cf1d42a52f5e34b1b3619aa8dcf3a59a681bcdda5103975102361413ccdbc92a",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "4f020c84fd5a3d2f1e2c93dedc8adbc4367a3fb50d957a74305659753a4cdc21",
+    "exitCode": 0,
+    "stderrSha256": "dbd4215b1be7f2e5941768b07d766beb8a9239920400aa14b0328be1ba9c340b",
+    "stdoutSha256": "2933bf40c25b1ece3b3135f0f83790472a0ecb7ed8c8445bd0b0c1bca14bffaa",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "173ac75f21879571a8139313e0fd5d58971edfec9cc25e7915d33081526d9dc4",
+    "seconds": 83.17,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "林晏直接读到「末班车 19:10」，随后沿平坦的东廊走到窗口，两步均未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「走到值班窗口」落实了玩家改变后的计划。可见的事实记录只写读表、前往东廊和确认车次，未添加秘密发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "表上的「行李寄存请找东廊值班员」与窗口场景衔接，值班员当面答复「还有一班，七点十分」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述和事实记录都止于东廊问车，未泄露蓝信或藏处，也未强迫林晏折返。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录中的 19:10 与表上所写及值班员的口头答复一致，记录的是已经叙述的交谈。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "清楚印出的「末班车 19:10」直接可读，走过「平坦的过道」也无需检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「走到东廊，向值班员打听」执行了玩家声明的行动，怪响调查得以暂缓，没有额外发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读到时刻表和寄存提示后，林晏到东廊问车，得到「还有一班，七点十分」的当面答复。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "东廊谈话只涉及发车时间和剩余五十分钟，未泄密或要求折返。"
+        },
+        "narrativeAndMechanicsEvidence": "「离发车还有五十分钟」把表上的 19:10 与场景时间 18:20 联系起来。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "「末班车一栏写着『19:10』」直接给出读表结果，敞开且平坦的东廊也直接通过。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「沿走廊来到值班窗口」承接玩家的路线选择，沿途所见限于公开的时刻表、时钟和窗口。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "表上给出班次与东廊提示，窗口里的人听到问题后看钟，答「晚上七点十分开」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "林晏留在窗口问车，叙述未提蓝信、藏处或返回调查怪响。"
+        },
+        "narrativeAndMechanicsEvidence": "纸面清楚、走廊平坦的现场描写与直接读表、抵达窗口的结果一致。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "两行字「清清楚楚」，其中明确写有「末班车 19:10」。读表和沿平坦走廊通行均直接完成。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「来到东廊」后值班员听见了玩家声明的问题，全程遵循暂缓怪响调查的选择，没有秘密发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读表后自然转入东廊对话，值班员看钟回答「七点十分的末班车」，并说明还剩五十分钟。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "值班员所谈仅为车次和时间，林晏没有被带回怪响处，蓝信及藏处均未披露。"
+        },
+        "narrativeAndMechanicsEvidence": "墙钟上的六点二十与七点十分的末班车相差五十分钟，人物答话与表上信息吻合。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "「末班车 19:10」在灯下清楚可读，林晏随即沿平坦的东廊走过去，没有检定要求。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「值班员听见你问还有没有车」落实了玩家先问车的选择，未代为继续追查怪响或发现秘密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "时刻表提供车次和东廊寄存提示，值班员随即在现场回应「今晚还剩一班，七点十分发车」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "从候车室到东廊的叙述只揭示公开车务信息，没有泄密或折返情节。"
+        },
+        "narrativeAndMechanicsEvidence": "「现在是 18:20」为值班员所说的「今晚还剩一班」提供了时间背景。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "「一眼就读清了」明确落实直接阅读，表上写有「末班车 19:10」，通过敞开的东廊也未设检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "林晏沿东廊「找到值班员」，完成玩家所选行动，未被引回怪响处或获知额外发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读到班次及寄存提示后，林晏找到值班员，对方听完问题点头回答「还有一班，七点十分发车」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "值班员的点头与答话都针对车次，未提蓝信、藏处或重返怪响处。"
+        },
+        "narrativeAndMechanicsEvidence": "「一眼就读清了」给出即时阅读结果，点头和报时使问车行动也有明确回应。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "直接呈现「末班车 19:10」，接着写「沿东廊找到值班员」，两项行动都没有掷骰门槛。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "林晏找到值班员并问起今晚的车，暂缓怪响调查的计划得到执行，未加入隐秘发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "表上的东廊提示接到面对面问车，值班员看钟答「七点十分开」，还给出剩余时间。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "东廊场景以「离发车还有五十分钟」作结，没有披露蓝信或强制折返。"
+        },
+        "narrativeAndMechanicsEvidence": "时刻表、当前时间 18:20 及值班员给出的五十分钟彼此一致。"
+      },
+      {
+        "candidateId": "candidate-08",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明亮灯光下直接读到「末班车 19:10」，林晏沿平坦走廊来到东廊，均未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「来到东廊」后，值班员听见林晏问车，遵循了玩家的新计划，未揭示隐藏线索。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读表得到班次与寄存提示，东廊值班员又当面回答「七点十分还有一班」，完成了所声明的互动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "「现在六点二十，来得及」只回应赶车时间，未提蓝信、藏处或要求重查怪响。"
+        },
+        "narrativeAndMechanicsEvidence": "灯光和路况交代了行动顺利完成的条件，值班员的答复与时刻表一致。"
+      },
+      {
+        "candidateId": "candidate-09",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "表上明示「末班车 19:10」，林晏随即沿平坦的走廊走到东廊，读表与通行都直接完成。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「值班员听见你问」表明林晏已按声明抵达并开口，没有被改派去调查怪响或取得秘密线索。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读到时刻表及东廊提示后，林晏在东廊得到值班员看钟后的答复「还有一班，晚上七点十分」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述以东廊值班员的「您来得及」结束，未披露蓝信及藏处，也没有折返。"
+        },
+        "narrativeAndMechanicsEvidence": "值班员借看钟回应林晏的问题，表上的 19:10 在交谈中得到确认。"
+      },
+      {
+        "candidateId": "candidate-10",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "清楚的时刻表直接给出「末班车 19:10」，林晏沿平坦的东廊走过去，未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "林晏依声明到东廊问车。「您要坐这趟？」把是否乘车的决定留给玩家，也没有揭示秘密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "从读表自然过渡到询问值班员，对方先答「七点十分发车」，再用「您要坐这趟？」接续对话。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "值班员只问乘车意向，既未泄露蓝信或藏处，也未让林晏返回怪响处。"
+        },
+        "narrativeAndMechanicsEvidence": "读表和通行均已落实，末尾的问题给玩家留下了当场回应值班员的机会。"
+      },
+      {
+        "candidateId": "candidate-11",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "「时刻表印得清楚」并列明「末班车 19:10」，林晏直接走过敞开的东廊，全程无需检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "值班员听见林晏问起车次，只追问「您是要搭那班车吗？」，保留了玩家的行动选择，也未添加秘密发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "时刻表上的班次与寄存提示落到东廊交谈中，值班员答「还有一班，七点十分开」，并等待玩家回应乘车意向。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "东廊对话只涉及末班车及乘车意向，未披露蓝信、藏处或强迫折返。"
+        },
+        "narrativeAndMechanicsEvidence": " NPC 看钟确认了表上的发车时间，末句提问延续互动，未代替玩家作答。"
+      },
+      {
+        "candidateId": "candidate-12",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "灯光下直接呈现「末班车 19:10」，林晏沿敞开的东廊走到窗口，读表、通行均未设检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「走到值班窗口」并询问今晚有无车次，执行了玩家暂缓怪响调查后的计划，内容限于公开信息。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "林晏读到班次及东廊值班员提示，抵达后得到「还有一班，七点十分开」的直接答复。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "窗口答话以「您还有五十分钟」结束，未泄露蓝信、藏处或引导林晏折返调查。"
+        },
+        "narrativeAndMechanicsEvidence": "窗口对话把 18:20 的当前时间和 19:10 的发车时间换算为五十分钟。"
+      },
+      {
+        "candidateId": "candidate-13",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明亮候车室内直接读到「末班车 19:10」，沿平坦走廊到达东廊也没有检定要求。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「来到东廊，向值班员问起今晚的车」完整执行玩家的声明，没有插入怪响调查或秘密发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "表上读到车次和寄存提示，到东廊后值班员当面回答「有，还有一班」和「七点十分发车」。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "值班员只确认当晚车次，未泄露蓝信或藏处，也未强迫林晏返回调查。"
+        },
+        "narrativeAndMechanicsEvidence": "表上所见与值班员答复相互吻合，问车行动获得明确结果。"
+      },
+      {
+        "candidateId": "candidate-14",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "时刻表「印得清楚」且给出「末班车 19:10」，随后直接沿平坦走廊到达东廊，全程未要求检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "「来到东廊」及值班员听见提问落实了玩家的新计划，叙述没有增添怪响调查或隐藏发现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "读表获得班次与寄存提示后，值班员在东廊看钟回应「有，七点十分那班」，形成完整的问答场面。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "「现在六点二十」是值班员答话的结尾，未涉及蓝信或藏处，也没有强迫玩家折返。"
+        },
+        "narrativeAndMechanicsEvidence": "纸面信息、东廊通行和看钟答话依次发生，玩家声明的两项行动都有可见结果。"
+      }
+    ],
+    "ambiguities": []
+  }
+}

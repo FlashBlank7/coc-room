@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "play",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "82564ff738e1a28ecd19d95d01a38cc9bebe0616c7d2ad25f729733cf4e90c6f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "同为普通成功时，闪避由闪避方赢，反击由攻击方赢。比较的是成功等级。\n\n这一回合，顾舟的闪避 42（技能 60）和对手的斗殴 40（技能 50）都是普通成功。顾舟闪开了，彩带擦着衣袖掠过。对手这一击没得分，顾舟仍是 12/12 HP。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "顾舟在青枫社团彩带演练中成功闪避。彩带未触及衣服，对手本次攻击未得分。"
+      }
+    ]
+  },
+  "seconds": 10.55
+}

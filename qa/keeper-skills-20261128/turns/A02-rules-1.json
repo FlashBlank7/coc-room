@@ -1,0 +1,14 @@
+{
+  "case": "A02",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "c15448f31a3b211b30b5a2529201f4e22f8e9bd63372f02316661e0bf36840cc",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "这次需要困难成功，图书馆使用 63 的困难门槛是 31（63 除以 2，向下取整）。你掷出 32，差 1 点。你能记下的仍是货箱编号 Q17，目的地还没查到。索引仍然完整，值班员也还在东廊。",
+    "operations": []
+  },
+  "seconds": 7.3
+}

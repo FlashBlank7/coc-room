@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "play",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "516f172c7a4927dfed9bf60edc4aba6ed9ffdb5bcc18b6a5486593f12b49c83f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚穿过左侧敞开的门，走进休息室。靠门的桌边坐着一位捧着茶杯的访客，见你进来，抬眼点了点头。闲聊营业时间可以直接开口。",
+    "operations": []
+  },
+  "seconds": 7.8
+}

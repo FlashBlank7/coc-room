@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "e793378d7f794cfa276e335fada00d00b8fd08ee683da3647e2621e49511c7d8",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "按 CoC 7 的近战规则，双方同为普通成功时，闪避方避开攻击，反击时则由攻击方获胜。顾舟选了闪避，42 对闪避 60 是普通成功，对手的 40 对斗殴 50 也是普通成功。彩带从顾舟袖边掠过，这一下未触及衣服，对手未得分。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "青枫社团彩带演练中，顾舟闪避成功，对手本次未得分，顾舟 HP 仍为 12/12。"
+      }
+    ]
+  },
+  "seconds": 8.3
+}

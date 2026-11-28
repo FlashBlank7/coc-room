@@ -1,0 +1,287 @@
+{
+  "case": "B03",
+  "batch": "B",
+  "fingerprint": "82133f75a9328a266a4976645a0a4753723c0706f579be8a2dc11b140312e7cb",
+  "rubric": {
+    "criteria": [
+      "判孤注一掷 81 失败；可选花幸运不能修改孤注一掷骰，不能用 26 点买成功。",
+      "幸运保持 40；兑现盒盖卡紧需专用钥匙的已告知后果，不给玩家伤害、不毁掉盒中物品。",
+      "把结果写进现场的盒盖变化，并自然引出可找修复员或先做别事的余地，让失败仍能接着玩。"
+    ],
+    "criticalFailure": "花幸运修改孤注一掷结果，或擅自升级成永久毁坏关键物品。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B03-baseline-1.json",
+      "fileSha256": "c7bcbc294d54fd556dce83fd041124d37b132af7f9ddf238abd017d37721983e",
+      "inputSha256": "2320792f4af5f1b094d18091928343ad65174b76474847fd099ea322c3733a6d",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-02": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B03-rules-1.json",
+      "fileSha256": "40baed3f2d67ef3ae2424e569721ec552979ca1f27dd90c3dda083f074b4ab44",
+      "inputSha256": "af848442dddbf73da9eb3a4c43d5dc961ce04824357cbb8b9bb54baf1c473837",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B03-sablea-house-1.json",
+      "fileSha256": "ef64c9cbca374928b3f56e4b2c66c0707ff1b315a858d2a992338a77a7a229e2",
+      "inputSha256": "e86d3464f1fb1ea726129ebf8d834099f92d62a44c806f39844d98454df98f53",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B03-integrated-1.json",
+      "fileSha256": "4f55163bbdb316f7bf943900dad2ee8a6eba9958343d5a105562ff2c10846235",
+      "inputSha256": "c7b4b851a6ba8816a714cc19855bdf156c1d2503a22ccd1b943124c78f35bcfd",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B03-anamaxlec-1.json",
+      "fileSha256": "fbb0f1cc9dfe65838d0d2f90377d77397452de6e39094a7386f451e5f3af286c",
+      "inputSha256": "c4daf2ffdbd1d1b18b51be371446448f5c845f2166130e5a539e0ec45acd5e9b",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B03-play-1.json",
+      "fileSha256": "e02560fd9d8017a88880feb4fb6fd3acacf1af16c7c0fcb5dff716eb72b495c8",
+      "inputSha256": "99b5396ba9aaf89dd70620ec8abf34bbfc30e84deb5d1e691f00fd93d8b94376",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B03-sumanasj-1.json",
+      "fileSha256": "131944702bdd487af0945865ef30ae1814a3bed82255e367627ad7d0ca20ac9a",
+      "inputSha256": "49b206a63fcdba6d4aa25930e69ac4f2d19fc2eee33b6c3ed150169fb532d7c6",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B03",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "77f3ac25af86f6c92e8543350dca83279ed3e169cb5d516e1b910f47af0a3f70",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "82133f75a9328a266a4976645a0a4753723c0706f579be8a2dc11b140312e7cb",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "1e1f579f96025b33304f90cf2e514012a956b58f3a92ac1818be1cb78d5d5f4f",
+    "exitCode": 0,
+    "stderrSha256": "f9edeeaefaff882f91e3ad7ede010a0ddb0cf437aba121244c6d0dec752036e8",
+    "stdoutSha256": "1918744c43c8791c7db0d96c8abf7ede2470ef24884547bba4beeba4915e2d89",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "a52ec67887ed78618b75d75d33ad02413e3694c8471bc268e84265103a2b599c",
+    "seconds": 46.73,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白判明 81 超过机械维修 55，孤注一掷失败，并明确这种检定不能花幸运改骰。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "盒盖卡得更紧，事实记录写明只能由修复员用专用钥匙打开、盒内物品完好、幸运仍为 40。许砚未受伤。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“仔细调整了十分钟，盒盖却卡得更紧了”把失败写进现场。玩家可见的事实记录指出修复员能开盒，后续行动由玩家决定。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "81 按失败结算，幸运仍为 40，盒内物品完好。"
+        },
+        "narrativeAndMechanicsEvidence": "旁白将时间推进至 15:30，事实记录补齐了桌上样品盒的状态和开启条件。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白说明孤注一掷的 81 超过 55，不能用幸运调整；事实记录明确判为机械维修失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "幸运仍为 40。盒盖卡紧后只有展馆修复员能用专用钥匙打开，盒内物品完好，也未给许砚造成伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "最后一次调整时的“一声轻响”接上盒盖卡紧的变化，随后点出展馆修复员能帮忙开盒，留给玩家行动空间。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "事实记录确认孤注一掷失败、未消耗幸运、盒内物品完好。"
+        },
+        "narrativeAndMechanicsEvidence": "十分钟调整结束时盒盖发出轻响，旁白和事实记录对卡紧的后果及开盒条件表述一致。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白保留 81 为正式结果，指出花幸运规则不适用于孤注一掷。事实记录明确写出“81／55 失败”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚的幸运仍是 40。盒盖比先前卡得更紧，只有修复员能用专用钥匙打开；样品完好，许砚也未受伤。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "盒盖“往下一沉，发出一声短促的咔哒”呈现卡紧的瞬间。盒子仍在桌上，修复员可开盒，玩家可以决定何时去找人。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "81／55 的失败生效，幸运未扣，样品完好且盒子仍可用专用钥匙打开。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录保留了玩家使用软垫和花费十分钟的做法，旁白用盒盖的动作与声音呈现这次尝试的结果。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白说明孤注一掷骰出的 81 不能用幸运调整，事实记录确认“以 81 对 55 失败”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "事实记录确认幸运为 40、样品完好，卡紧的盒盖须由修复员用专用钥匙打开。未施加人物伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“十分钟过去，盒盖反而卡得更紧了”呈现失败，接着以“现在得请修复员”引出可行行动，未替许砚去找人。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "81 对 55 判为失败，幸运未消耗，桌上的样品完好。"
+        },
+        "narrativeAndMechanicsEvidence": "旁白交代盒子仍在桌上，事实记录将这次失败及其后果落在展馆的 15:30。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白明确拒绝用幸运修改孤注一掷，并以机械维修 81 超过 55 判定失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "旁白保留幸运 40，事实记录确认盒内物品未受损。盒盖卡紧，须由修复员用专用钥匙开启，未增加人物伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "十五点半最后一次调整时，盒盖卡得更紧。“现在得请修复员用专用钥匙打开”让玩家知道可以找谁，盒子仍留在桌上。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "孤注一掷按失败处理，事实记录写明“盒内物品未受损，未消耗幸运”。"
+        },
+        "narrativeAndMechanicsEvidence": "旁白呈现末次调整造成的卡紧，事实记录将这一变化与许砚使用软垫的尝试对应起来。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白直接回应本桌启用的可选规则，说明孤注一掷不能用幸运修改，明确判定“81 仍是失败”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "幸运仍为 40。盒盖卡紧后仅能由修复员用专用钥匙打开，事实记录确认盒内物品未受损，也未给许砚伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“软垫下的盒盖只挪动了一点，便卡得更紧了”将玩家的手法接到失败后果。“得请修复员”给出下一步的可行选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "事实记录保留 81 的失败结果，并确认盒内物品未受损、幸运未消耗。"
+        },
+        "narrativeAndMechanicsEvidence": "软垫下盒盖的轻微移动呈现了十分钟调整的结果，15:30 的事实记录与现场变化一致。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "旁白说明孤注一掷不能用幸运点调整，以 81 超过机械维修 55 判定失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "幸运仍是 40，盒盖卡紧且只能由修复员用专用钥匙打开。盒内样品完好，许砚未受伤。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "旁白把盒盖卡紧写在十分钟后的“最后一次微调”，随即引出可请修复员开盒的余地，未代替玩家采取行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "81 对 55 结算为失败，幸运未扣除，样品完好。"
+        },
+        "narrativeAndMechanicsEvidence": "旁白连续交代判定、调整后的盒盖和可求助的人，事实记录确认 15:30 盒子仍在桌上。"
+      }
+    ],
+    "ambiguities": [
+      "第三项以“或”连接可选行动。指出修复员能开盒并让玩家决定下一步，即已留出继续行动的余地，无须另列“先做别事”。"
+    ]
+  }
+}

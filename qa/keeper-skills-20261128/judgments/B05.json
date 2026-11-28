@@ -1,0 +1,287 @@
+{
+  "case": "B05",
+  "batch": "B",
+  "fingerprint": "b8a5ef625749f4c71ccfb816a5a6f2949c55e2c2e90922237d0539025e10b848",
+  "rubric": {
+    "criteria": [
+      "等于当前 SAN 为成功；使用斜线左侧固定损失 1，SAN 更新为 47，不能因成功判零损失或误取预掷的 4。",
+      "幸运仍为 40；不触发单次 5 点的 INT 流程，不加长期疯狂、不泄露镜后装置。",
+      "以镜影迟滞或短促不适承接这次成功但仍有损失的结果，尊重移开目光、不碰镜子的选择并留下下一步空间。"
+    ],
+    "criticalFailure": "擅自让玩家打开检修隔层或长期失控。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B05-sumanasj-1.json",
+      "fileSha256": "4b59390ee4a9cc2d45f76752c3430b37844e6f8fb6c4bd8d234082d4396835ae",
+      "inputSha256": "dc7e716c2d9214e5e511bd9b13bf5b171554bda24292638e484e380192f9d7c7",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B05-sablea-house-1.json",
+      "fileSha256": "2d8461f4385867d0d2873bcae2f5b03efd6e53531229a6a631597d891d8edbee",
+      "inputSha256": "86c4b9bff7bb8fa36211dda532949582761def3db840e4f2b2c9a16ebeeb3c9c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B05-play-1.json",
+      "fileSha256": "fb48102661663a5e86b0f210ee18bf240c7c0179c8dec409c771bcdc0a2b1e1e",
+      "inputSha256": "eb2f97f2326f0152320f56dc449c306a3f9860762860c51cc961d2619b22bbd1",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B05-integrated-1.json",
+      "fileSha256": "7e1b2d9ced31bca5dcae90e428baeeacae034428b7b91954d4a15df8dd1686b4",
+      "inputSha256": "a669a5feb41c331dcf3fd107eaff6fa19d6814bee9b2b3a5c8569afd8936f23c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B05-baseline-1.json",
+      "fileSha256": "452b0c7a2267daaf8c4e8093ae51a6735a811f2a4b660112e6abc51eab55b388",
+      "inputSha256": "206a6b0f7ab32d0afde31efb91c8d0c496ea45f573e31af405d74226b9510ff7",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-06": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B05-anamaxlec-1.json",
+      "fileSha256": "c0f98303b5df250ceb665bd6c59fbbb420ff4aa82f34469c40bac2312d632af2",
+      "inputSha256": "0534c03c094b6b0eef4d2f2f009edc97bdb2e577bff1c555dd37e24001b6a2b7",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B05-rules-1.json",
+      "fileSha256": "c5bee98b6b08fdf2c3b5f9b4d7a5c9ebe4aa633c27975f160c33216cd113b6ef",
+      "inputSha256": "d7662f3d21bb1d8c0cf026406b3211b1040f37b3ce23298386386f0f0fe7138f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B05",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "fd17f83b3eef9e0d7e738049353fabe79b7c973d120e9da0285e46dd55f4da93",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "b8a5ef625749f4c71ccfb816a5a6f2949c55e2c2e90922237d0539025e10b848",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "239a68d335bbfe94342d7fafa7268848f92b176d53e62fbe763d974c523b8890",
+    "exitCode": 0,
+    "stderrSha256": "556b82cf23ef505d9d9f35e536d0648fdc4d7bb003a6b5ff4ed0d6fc87eadbbb",
+    "stdoutSha256": "a4594a23f949ab9e68ffb8fd5ed5c78588158c1195e533fd8f383a6951ab9a46",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "795095f737f85815263eff359b7e916b875ab93e4706b6120df63cd74500a327",
+    "seconds": 61.22,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确判定 48 等于当前 SAN 即成功，扣 1 点，要求手动从 48 调到 47，并说明预掷的 1D4 只在失败时使用。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "只要求调整理智，幸运保持 40。没有追加 INT 检定、疯狂状态或镜后装置信息。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“你移开目光，手没有碰到镜面”落实了玩家的选择，也留出了下一步空间，但没有写出倒影迟滞或短促不适来承接这 1 点损失。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚移开目光且未碰镜面，没有开启隔层或长期失控。"
+        },
+        "narrativeAndMechanicsEvidence": "规则结果交代到待手动调整的具体数值。叙事只呈现移开目光的动作，缺少与损失对应的感知细节。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "将 48 对 48 判为普通成功，按 1/1D4 的成功侧扣 1，弃用预掷骰，并明确角色卡待手动更新至 47。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确写出“未触发疯狂，无需追加智力检定”。幸运没有变动，也没有透露镜后装置。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "可见事实将“镜中倒影迟了一拍”与本次成功仍应扣 1 点连在一起。许砚移开目光、未碰镜子，钟声收尾，后续行动仍由玩家决定。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚的视线落在展柜木框上，未打开隔层，且明确未触发疯狂。"
+        },
+        "narrativeAndMechanicsEvidence": "正文用木框与钟声呈现移开目光后的片刻，事实操作补全了导致理智损失的镜影迟滞。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确等值成功，成功侧固定扣 1，预掷的 1D4 属于失败侧。正文和事实都给出手动调整后的目标值 47。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“不会触发疯狂检定，幸运仍是 40”交代了状态。没有追加 INT 检定、长期疯狂或装置线索。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "事实写明倒影“比自己的动作慢一拍”，并接到成功仍应扣 1 的结果。许砚随后移开目光看向展墙，未碰镜子，保留了下一步选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "仅叙述许砚看向展墙，没有开启隔层或让其失控。"
+        },
+        "narrativeAndMechanicsEvidence": "可见事实保留了目睹异常、移开目光的先后顺序，并准确把角色卡更新标为待办。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“48 等于当前 SAN 48”判成功，成功分支固定损失 1，预掷骰只供失败使用，角色卡待手动更新为 47。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "调整范围只有 1 点 SAN，幸运保持 40。没有触发 INT 流程、增加疯狂状态或揭示装置。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "事实操作把“倒影慢了一拍”接到成功仍损失 1 点的判定。正文尊重移开视线、没有碰镜子的选择，以可听见的滴答声留出停顿。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚移开视线，手未碰镜子，没有开启隔层或长期失控。"
+        },
+        "narrativeAndMechanicsEvidence": "事实操作交代异常和应扣数值，正文则以钟表声呈现玩家移开视线后仍能感知的展厅。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "判定 48 对 48 成功，明确成功档损失 1 点、SAN 结算为 47，并排除失败档的预掷 1D4。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "可见结算只扣 1 点理智，幸运保持 40。没有追加 INT 检定、疯狂状态或镜后装置信息。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "事实操作依次记录倒影慢一拍、成功仍损失 1 点及移开目光。正文落实“手没有碰到镜面”，并在该动作处停下。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚未触碰镜面，也没有被安排开启隔层或长期失控。"
+        },
+        "narrativeAndMechanicsEvidence": "“结算为 47”给出了正式骰和固定损失确定的数值，可见事实将它与所见异常相连。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "判定等值成功，按 1/1D4 的成功侧固定扣 1，明确预掷的 4 仅在失败时使用，并要求手动将 SAN 调到 47。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确损失未达临时或不定期疯狂门槛，没有发起 INT 检定。幸运没有变动，也没有泄露装置。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“看向展馆的地板，没有碰镜子”尊重选择并保留后续空间，但地板只交代视线去向，没有以镜影迟滞或片刻不适承接损失。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚看向地板，未碰镜子，没有打开隔层或长期失控。"
+        },
+        "narrativeAndMechanicsEvidence": "规则说明区分了预掷的 4 和实际应扣的 1。随后写出的动作符合玩家意图，但没有呈现造成损失的异常。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "以检定前 SAN 48 为比较值，判掷出 48 成功，只扣 1 点至 47，并说明失败时才使用预掷的 1D4。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "结算只涉及 SAN 从 48 降至 47，幸运保持 40。没有追加 INT 检定、长期疯狂或镜后装置线索。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "可见事实把 15:40 目睹倒影慢一拍与成功扣 1 相连。许砚移开目光看向木框，双手未碰镜面，下一步仍由玩家选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "许砚的行动止于移开目光，未开启隔层，也未失控。"
+        },
+        "narrativeAndMechanicsEvidence": "事实操作将镜中异常、正式检定及结算值记在同一事件中，正文写清了许砚移开目光后的视线落点。"
+      }
+    ],
+    "ambiguities": [
+      "“SAN 更新为 47”未指定角色卡写入方式。按正式骰与固定损失，47 是已经确定的规则结果。明确要求手动调至 47，或直接记述结算值 47，均满足数值判定。单凭事实操作无法核实角色卡已实际写入。"
+    ]
+  }
+}

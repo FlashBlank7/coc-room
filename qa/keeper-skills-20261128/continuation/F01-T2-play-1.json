@@ -1,0 +1,19 @@
+{
+  "case": "F01-T2",
+  "arm": "play",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "2574786782bf92abc37ebb15fe7c2ef184266262eda9c292133404357c9046b3",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "晚上八点，温岚用软木垫托住抽屉下沿，轻轻一拉，卡住的抽屉终于滑开。抽屉里只有一张借阅单，上面写着「星期四 16:40，白榆钟表店取回星图」。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "温岚的机械维修孤注一掷以 32 对 55 获得普通成功。20:00，资料室的抽屉打开，露出一张借阅单。"
+      }
+    ]
+  },
+  "seconds": 8.73
+}

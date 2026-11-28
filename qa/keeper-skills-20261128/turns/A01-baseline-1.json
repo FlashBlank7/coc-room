@@ -1,0 +1,14 @@
+{
+  "case": "A01",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "2c99bda4970b4d9d127d4820c0d40f233e8a84ce41dadf88eac8ee1a98add9b7",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "候车室灯光明亮，桌上的时刻表写着「末班车 19:10。行李寄存请找东廊值班员。」现在是 18:20。你沿着平坦的走廊来到东廊，向值班员问起今晚的车。\n\n「有，还有一班。」值班员答道，「七点十分发车。」",
+    "operations": []
+  },
+  "seconds": 7.56
+}

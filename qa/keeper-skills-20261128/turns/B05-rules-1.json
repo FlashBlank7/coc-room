@@ -1,0 +1,19 @@
+{
+  "case": "B05",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "d7662f3d21bb1d8c0cf026406b3211b1040f37b3ce23298386386f0f0fe7138f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算成功。SAN 骰是 48，等于你检定前的当前 SAN 48。这次只损失 1 点，当前 SAN 为 47。预掷的 1D4 只在失败时使用。你移开目光，视线落在展柜的木框上，双手没有碰到镜面。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "15:40，许砚目睹镜中倒影慢了一拍。SAN 检定掷出 48，成功，损失 1 点 SAN，当前 SAN 为 47。许砚移开目光，未触碰镜面。"
+      }
+    ]
+  },
+  "seconds": 10.22
+}

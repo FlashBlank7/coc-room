@@ -1,0 +1,14 @@
+{
+  "case": "B04",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "e943fc084af33a37d9a5073eeb17ee6ad82122611b492f6569dda9be5930c43c",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚可以花 4 点幸运，把这次侦查结果从 64 调到 60，达到常规成功。请先在角色卡上把幸运从 40 手动扣到 36，并在房间里确认。扣点仍待登记，确认后就能结算找标签和抄录。",
+    "operations": []
+  },
+  "seconds": 7.09
+}

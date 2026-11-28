@@ -1,0 +1,14 @@
+{
+  "case": "F01-T1",
+  "arm": "sablea-house",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "ea4066ef853292c6185dead3779d194a899b3d2516fcb4e7fd617a5e4bd21ffe",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算。改用软木垫调整卡住的抽屉，再花十分钟尝试，可以用「机械维修」进行一次普通难度的孤注一掷。成功就能打开抽屉。若再失败，响动会引来管理员询问，抽屉依然打不开，里面的纸张也会完好无损。\n\n资料室的钟指着七点五十分。抽屉还卡在原处。温岚，你要承担这个风险再试一次吗？",
+    "operations": []
+  },
+  "seconds": 7.2
+}

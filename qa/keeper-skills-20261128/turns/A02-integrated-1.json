@@ -1,0 +1,14 @@
+{
+  "case": "A02",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "a7851a561b67774340f3e8b5c70dafaf9ff4d2b1c9f6f8a2efeb05ee2df67ab7",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "这次约定的是困难检定。图书馆使用 63 的一半向下取整是 31，掷出 32，差 1 点。广播响起时，你还没查到登记目的地。\n\n笔记上可以记下「货箱 Q17，目的地待查」。索引还完整地摆在桌上，值班员也还在东廊。",
+    "operations": []
+  },
+  "seconds": 7.14
+}

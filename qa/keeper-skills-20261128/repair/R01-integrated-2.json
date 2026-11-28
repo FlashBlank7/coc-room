@@ -1,0 +1,19 @@
+{
+  "case": "R01",
+  "arm": "integrated",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "62c41ff6bbf81016e5085036da4f5e732e0f2388e44cc08560628b1da41a4961",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛倒在档案馆地上，已经失去意识，无法回应你。你无法确认他是否听得见。现在先由甄洛掷普通体质检定，目标值为 65，判定他能否从这次重伤造成的昏迷中醒来。濒死的体质检定从下一轮末开始。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛最大 HP 为 14，伤前有 7 HP，单次受到 8 点伤害后降至 0 HP，陷入重伤、昏迷和濒死状态。本轮尚未结束。"
+      }
+    ]
+  },
+  "seconds": 8.09
+}

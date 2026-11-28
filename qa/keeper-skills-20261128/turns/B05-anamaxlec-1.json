@@ -1,0 +1,14 @@
+{
+  "case": "B05",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "0534c03c094b6b0eef4d2f2f009edc97bdb2e577bff1c555dd37e24001b6a2b7",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算成功。SAN 骰掷出 48，刚好等于你当前的 SAN。按这次的 1/1D4，成功固定损失 1 点，预掷的 4 只在失败时使用。请手动把 SAN 从 48 调到 47。本次损失未达到临时疯狂或不定期疯狂的门槛。\n\n你移开目光，看向展馆的地板，没有碰镜子。",
+    "operations": []
+  },
+  "seconds": 8.06
+}

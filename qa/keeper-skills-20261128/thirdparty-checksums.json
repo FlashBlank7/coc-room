@@ -1,0 +1,474 @@
+[
+  {
+    "candidate": "COC-TRPG-Skill",
+    "treeSha": "a18037b5e67f2a2caf08b3d97a37dd4cd575bba3",
+    "files": 30,
+    "failed": 0,
+    "entries": [
+      {
+        "path": "LICENSE",
+        "bytes": 1056,
+        "sha256": "06dcddbb6908a0c6dd4a9e8ec822eea41d5a460a53089fecccc8a68049e99241",
+        "expectedGitBlob": "b77bf2ab726c6e7cb5a81a9d3b7dc38266ebfd3d",
+        "actualGitBlob": "b77bf2ab726c6e7cb5a81a9d3b7dc38266ebfd3d",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "README.md",
+        "bytes": 18526,
+        "sha256": "0c959eee84bcd4a69c73b38810c4ba5b7fba56252fb5f70db3c64b901c39a6e8",
+        "expectedGitBlob": "af0b58498b58c1f8ce3d32a200ac27c3b2169ea9",
+        "actualGitBlob": "af0b58498b58c1f8ce3d32a200ac27c3b2169ea9",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "SKILL.md",
+        "bytes": 9813,
+        "sha256": "f5f7b8156c82b2bf036086cacfaf197f39d9a55d015754a6eba71283c792004c",
+        "expectedGitBlob": "8d931e1b8469087b2f4c26f47310080d09b262f7",
+        "actualGitBlob": "8d931e1b8469087b2f4c26f47310080d09b262f7",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/NOTICE.md",
+        "bytes": 2267,
+        "sha256": "33c063d5dd55b129c157a29e8e249acb2e50ef30fe12dddc8c2252246749347d",
+        "expectedGitBlob": "05b52d7f75f385ca7548259efb1793b2b76406c4",
+        "actualGitBlob": "05b52d7f75f385ca7548259efb1793b2b76406c4",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/appendix.md",
+        "bytes": 9956,
+        "sha256": "e22cd5d248ea760af93073e58ba47ab098c3495673c2d464112e0f24b776c1da",
+        "expectedGitBlob": "7b7c69e3334549d6d2221166a863c6b6b9edf8c4",
+        "actualGitBlob": "7b7c69e3334549d6d2221166a863c6b6b9edf8c4",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/campus.md",
+        "bytes": 84282,
+        "sha256": "506ac60ee2bdfa137c57936ce8349fe403068e4e38aa907c94222b6cb4952c6c",
+        "expectedGitBlob": "417815f084c359a427fe421d3d807afd0498a0d3",
+        "actualGitBlob": "417815f084c359a427fe421d3d807afd0498a0d3",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/common.md",
+        "bytes": 9783,
+        "sha256": "eee4675d310a454d1d82e742dd4bfc1a57817021c905ad89492715694cc45689",
+        "expectedGitBlob": "f3b8242405933486ad8c5d5111ad21f023234643",
+        "actualGitBlob": "f3b8242405933486ad8c5d5111ad21f023234643",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/fairyland.md",
+        "bytes": 86357,
+        "sha256": "9605276a4081b674b3bdf8a4bdbff182149e0ac7ac0c824fc83bac27c93e2f54",
+        "expectedGitBlob": "a2651a968baeb43e045ec7ac95b6dd84004043fb",
+        "actualGitBlob": "a2651a968baeb43e045ec7ac95b6dd84004043fb",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "assets/scenarios/ancient-city/tomb.md",
+        "bytes": 67102,
+        "sha256": "06bf10a056543253e914ad2bef5541e98e72443e4743c572b4efbdd17de7178b",
+        "expectedGitBlob": "f46b94fb7041bfb6982d169e28ffcb35eeffd059",
+        "actualGitBlob": "f46b94fb7041bfb6982d169e28ffcb35eeffd059",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "characters/README.md",
+        "bytes": 288,
+        "sha256": "761ce724e72a8b770fca2f7b534557fbd60b15ae8fa58180fdf55a9783bb5a97",
+        "expectedGitBlob": "7a602034d85d7ebdb64f629182cf2b821096714a",
+        "actualGitBlob": "7a602034d85d7ebdb64f629182cf2b821096714a",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "npcs/README.md",
+        "bytes": 275,
+        "sha256": "c8ec770f0da93c4147b063ba182595601389e16568b3a08737feaca7e2323899",
+        "expectedGitBlob": "db57c0dfc132eeab99cb70fa72466040470a5d90",
+        "actualGitBlob": "db57c0dfc132eeab99cb70fa72466040470a5d90",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/character_npc.md",
+        "bytes": 1534,
+        "sha256": "0854c5e4ec6eb61e27b3f956f6faf35655e4c86ed66a926eacd975acdad46b57",
+        "expectedGitBlob": "18fb76d09e7769c4fb239bce010cd2f3259c6da8",
+        "actualGitBlob": "18fb76d09e7769c4fb239bce010cd2f3259c6da8",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/checks_and_san.md",
+        "bytes": 3786,
+        "sha256": "28fdf18d00c0214170f3fb4e8894f80a97eb680a8f27109c99648e103f3b4517",
+        "expectedGitBlob": "a4b1bbcde59fd46c74ca5dda2c21760da8961c55",
+        "actualGitBlob": "a4b1bbcde59fd46c74ca5dda2c21760da8961c55",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/github_memory.md",
+        "bytes": 5733,
+        "sha256": "7c1d8400fff2084c7836b9ad927edfad84ec1d16ef6fc1ace9f43451b4e9cbf3",
+        "expectedGitBlob": "624747871b66f1aacac87d0d02715a19164d1897",
+        "actualGitBlob": "624747871b66f1aacac87d0d02715a19164d1897",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/keeper_style.md",
+        "bytes": 4979,
+        "sha256": "1215668b6cafb61ac2b2a3b6a02f76edd9045614a789f1466e7b7b61ade98acf",
+        "expectedGitBlob": "7c303566774205dde6c8b774e99e0789c2c080d9",
+        "actualGitBlob": "7c303566774205dde6c8b774e99e0789c2c080d9",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/memory_playbook.md",
+        "bytes": 8227,
+        "sha256": "13a89dea161fb00e62031b2e390625c4794242e9c0e40a45873e478d75d4f8d1",
+        "expectedGitBlob": "49b817220afbb57254b3736cc9627eaa352754d0",
+        "actualGitBlob": "49b817220afbb57254b3736cc9627eaa352754d0",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/scenario_design.md",
+        "bytes": 1520,
+        "sha256": "6a478af5dadd856fe1e40aca363fa17d7ebff691d4e9cde949a4930012a44928",
+        "expectedGitBlob": "e49008d736d7aa61371261651ef2d9a32bd30a10",
+        "actualGitBlob": "e49008d736d7aa61371261651ef2d9a32bd30a10",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/scenario_library.md",
+        "bytes": 7146,
+        "sha256": "acf03ed860b1c595dcf60b5206efb7d5c7f5b7fa9e775366b7d053b2ddceff50",
+        "expectedGitBlob": "b747aa338da9708c38057d071355e76182bb586c",
+        "actualGitBlob": "b747aa338da9708c38057d071355e76182bb586c",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "saves/README.md",
+        "bytes": 1080,
+        "sha256": "2e0d4a9e50fc87e7e2626301527c14ed2a4136ac7a9018fbb5572022159bbbea",
+        "expectedGitBlob": "4fe0733259653ff69644e7509fbbd8f663e3cf2b",
+        "actualGitBlob": "4fe0733259653ff69644e7509fbbd8f663e3cf2b",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "scenarios/README.md",
+        "bytes": 1204,
+        "sha256": "988b211514138c692da000cc21ba7da54f7897207a9549dd76cbb908cbdfc83d",
+        "expectedGitBlob": "ef397685672b7ba7882882f50963c5b84871ee43",
+        "actualGitBlob": "ef397685672b7ba7882882f50963c5b84871ee43",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/background_table.md",
+        "bytes": 4268,
+        "sha256": "8522bb2f1a84d36699f6148c9166b25ea8cde280790dfd4a17ccd35793fe6e3b",
+        "expectedGitBlob": "579f4b88db09e20432e3f73b33c6771040a0e052",
+        "actualGitBlob": "579f4b88db09e20432e3f73b33c6771040a0e052",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/campaign_memory.md",
+        "bytes": 2694,
+        "sha256": "5645598164606a3adffbdb3c85abc2de70ea956171a7302eab43b0754e83965d",
+        "expectedGitBlob": "7ea94a80b88d9040b9777fbc1ad2a547bb91e398",
+        "actualGitBlob": "7ea94a80b88d9040b9777fbc1ad2a547bb91e398",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/cast_anchor.md",
+        "bytes": 1781,
+        "sha256": "56dd88be1cf139ba8b3eccb083dd3b26cbada0b7bfd18116943f94f6718f054c",
+        "expectedGitBlob": "65abe599c3f163cdda36f2c292d0eb1125e41a5f",
+        "actualGitBlob": "65abe599c3f163cdda36f2c292d0eb1125e41a5f",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/character_sheet.md",
+        "bytes": 3755,
+        "sha256": "936d35fd14a931187af5496eee47a8aee711d9aaffdc6c314ddf682b0b09ea1c",
+        "expectedGitBlob": "7cf486991fcb7d492ebdee918cd01e1b2ace32d6",
+        "actualGitBlob": "7cf486991fcb7d492ebdee918cd01e1b2ace32d6",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/keeper_style_profile.md",
+        "bytes": 747,
+        "sha256": "3b4ee2f2938ed15ab8776e1060c79ed4e4b28c16bf3bdd761906dee7f8da7489",
+        "expectedGitBlob": "c245e77cdb591c93c3761909a8404138a9be46d3",
+        "actualGitBlob": "c245e77cdb591c93c3761909a8404138a9be46d3",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/npc_card.md",
+        "bytes": 1878,
+        "sha256": "0f28497f5e46068e1cdf62927eb6e34c92fc38188b11f959e3bfa7ee8f45ca0f",
+        "expectedGitBlob": "97af904f0fd1c1fcaa7c6743fabe6e31384f4693",
+        "actualGitBlob": "97af904f0fd1c1fcaa7c6743fabe6e31384f4693",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/pregens.md",
+        "bytes": 8487,
+        "sha256": "3e38c55f301c946784f76709f4c546624b83eb55408717be715ca3c84d3e0020",
+        "expectedGitBlob": "b487257d6bf7a418d96c8da52197803cbbb3f53d",
+        "actualGitBlob": "b487257d6bf7a418d96c8da52197803cbbb3f53d",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/scenario_outline.md",
+        "bytes": 3799,
+        "sha256": "e53ff506309c454460620163247c6c58ff04e3b6db1231f2927923c5b19364a8",
+        "expectedGitBlob": "be0a548a96302afe5ed479e6cf4545b44bc71265",
+        "actualGitBlob": "be0a548a96302afe5ed479e6cf4545b44bc71265",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "tests/keeper_evals/README.md",
+        "bytes": 2331,
+        "sha256": "be3dfa42ef58806be4e9da4de0e41433f515fcbcf530d552b029282916c9e7c2",
+        "expectedGitBlob": "e66f3d91b0026935300f92fa874f21ad0f2f9192",
+        "actualGitBlob": "e66f3d91b0026935300f92fa874f21ad0f2f9192",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "tests/keeper_evals/cases.json",
+        "bytes": 7640,
+        "sha256": "0b8e956ba5aa9f3c5221f81585e135d70395be903b5c6ae9c8b68953435940b6",
+        "expectedGitBlob": "a9fe6640c259ba98a2e3065f61eb8612e7024164",
+        "actualGitBlob": "a9fe6640c259ba98a2e3065f61eb8612e7024164",
+        "gitBlobMatches": true
+      }
+    ]
+  },
+  {
+    "candidate": "coc-kp-host",
+    "treeSha": "9fedf60613b5f4c599a4128f6ce1d5da5bfebaaf",
+    "files": 9,
+    "failed": 0,
+    "entries": [
+      {
+        "path": "LICENSE",
+        "bytes": 1060,
+        "sha256": "ec4c1cce35e4900ee092698e754d714468746d817121c50d93b38b49f295f854",
+        "expectedGitBlob": "4876b8aed3fba6fd869c1141ff9dcf9474e72e10",
+        "actualGitBlob": "4876b8aed3fba6fd869c1141ff9dcf9474e72e10",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "README.en.md",
+        "bytes": 9019,
+        "sha256": "b9b0bb2be5b2949bf6d47e1d511d9e035ccb3703cf566891a1dc5e4a6e47bad3",
+        "expectedGitBlob": "16a601ae9b6efcfca0867c92645cde3d9219e3cd",
+        "actualGitBlob": "16a601ae9b6efcfca0867c92645cde3d9219e3cd",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "README.md",
+        "bytes": 8008,
+        "sha256": "4b238d9212b7487429be2db4af62ca60e6c3bc10a178b583295f8ce9041b9c64",
+        "expectedGitBlob": "5ec3d3f3334093b325f9bf1253ecdbbf88ae9bbe",
+        "actualGitBlob": "5ec3d3f3334093b325f9bf1253ecdbbf88ae9bbe",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "README.zh-CN.md",
+        "bytes": 8008,
+        "sha256": "4b238d9212b7487429be2db4af62ca60e6c3bc10a178b583295f8ce9041b9c64",
+        "expectedGitBlob": "5ec3d3f3334093b325f9bf1253ecdbbf88ae9bbe",
+        "actualGitBlob": "5ec3d3f3334093b325f9bf1253ecdbbf88ae9bbe",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "SKILL.md",
+        "bytes": 42483,
+        "sha256": "e9cbf22a49b790bdceb10abaddfcf3cb76266eff4c53d1b1e2abfac72dc5645b",
+        "expectedGitBlob": "4bab4bf5627fd6d970397d4e9b58f41a0eb2b619",
+        "actualGitBlob": "4bab4bf5627fd6d970397d4e9b58f41a0eb2b619",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/carry_audit.md",
+        "bytes": 4768,
+        "sha256": "03f6b3fa47f6c05b116dc93f02a004e8674aa05a66b19571ed8f72f786fc32d7",
+        "expectedGitBlob": "d15c0df8be230ba041d79d691e0b8ccad67f787f",
+        "actualGitBlob": "d15c0df8be230ba041d79d691e0b8ccad67f787f",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/gameplay_style.md",
+        "bytes": 6368,
+        "sha256": "fd4ba3552f9cf6b84e1fb260b999c1ce50bfd51dd93ffcda5c8b0f0eb56874ad",
+        "expectedGitBlob": "e70fc6302ee2cafcd30f313695e6bd09bb9083f6",
+        "actualGitBlob": "e70fc6302ee2cafcd30f313695e6bd09bb9083f6",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/prep_persistence.md",
+        "bytes": 11859,
+        "sha256": "cc2a12726ba71c0afd4a32c951f129540299562b44afecb848c8fded31624d10",
+        "expectedGitBlob": "3247954b741e2e541068bc06b62625374eb33ac7",
+        "actualGitBlob": "3247954b741e2e541068bc06b62625374eb33ac7",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/rules_reference.md",
+        "bytes": 9500,
+        "sha256": "b9135fe6a1a299b91e79cd7fe554abd3d50b3d7430f4ae8b2a1a15368203db76",
+        "expectedGitBlob": "fe3bc116967ca40088f81800a628c7b83e74de16",
+        "actualGitBlob": "fe3bc116967ca40088f81800a628c7b83e74de16",
+        "gitBlobMatches": true
+      }
+    ]
+  },
+  {
+    "candidate": "sablea-coc-keeper-skill",
+    "treeSha": "3857d019ba003469e5c25dffccd03fa0012291ac",
+    "files": 17,
+    "failed": 0,
+    "entries": [
+      {
+        "path": "LICENSE",
+        "bytes": 1075,
+        "sha256": "ddd9b9d78aa5a4a52ac1446ee1212b3536dda687b27a0118d60d96bda479666e",
+        "expectedGitBlob": "52fe442f65ee6585835edf547623d494f39d8103",
+        "actualGitBlob": "52fe442f65ee6585835edf547623d494f39d8103",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "NOTICE",
+        "bytes": 2878,
+        "sha256": "a94516838fa66b2a2ca157874420541bdb8d039625c8af420c381d2a23371ff5",
+        "expectedGitBlob": "002edc58ab2bfeb7eac73da61dc91d64e0e2c7fe",
+        "actualGitBlob": "002edc58ab2bfeb7eac73da61dc91d64e0e2c7fe",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "README.md",
+        "bytes": 7704,
+        "sha256": "0a75bb999d5f32c27deca903c9e5b57299b6b79acc3006d7a8da19f0fc0a02f5",
+        "expectedGitBlob": "d1da65dfc837e0602f9aeebba3fc45160816eab7",
+        "actualGitBlob": "d1da65dfc837e0602f9aeebba3fc45160816eab7",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "SKILL.md",
+        "bytes": 14706,
+        "sha256": "87858dd35117b587237a7f7e9ef693f248dee8c44a0f05d30b83447d030f66ee",
+        "expectedGitBlob": "281c49d73966b4a82513a3194dfbf63068af158b",
+        "actualGitBlob": "281c49d73966b4a82513a3194dfbf63068af158b",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "TROUBLESHOOTING.md",
+        "bytes": 2936,
+        "sha256": "c1716cfa4f97d12115022ecd71ae35564060a67a559e7b398f3655fc77d30b33",
+        "expectedGitBlob": "5ca6dbbd3823523fd1aa4f69c103f04c625a9c18",
+        "actualGitBlob": "5ca6dbbd3823523fd1aa4f69c103f04c625a9c18",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/clue_ledger.md",
+        "bytes": 2368,
+        "sha256": "ec7851fb29d8b8b7efd157eaf2feda9fdbe658c5689deb8f34eb30329d822ce1",
+        "expectedGitBlob": "35a97b0444a720de763c38760f61999a097da5fd",
+        "actualGitBlob": "35a97b0444a720de763c38760f61999a097da5fd",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/coc7e_rules.md",
+        "bytes": 5309,
+        "sha256": "b6c33a962b18edcb9bc8f2c198b261d711439fc19e91f9d239069308cb6d10df",
+        "expectedGitBlob": "9eec937f072fab70a6e95b5941526b16264b0dcb",
+        "actualGitBlob": "9eec937f072fab70a6e95b5941526b16264b0dcb",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/known_issues.md",
+        "bytes": 2826,
+        "sha256": "97fa093405573617d502933e5c0b74664a7d64a08920c9f12c2b8f2102906260",
+        "expectedGitBlob": "36e81cdc6d89215ab53e39a3afb4c6c4e32bcb0b",
+        "actualGitBlob": "36e81cdc6d89215ab53e39a3afb4c6c4e32bcb0b",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/llm-state-loss-patterns.md",
+        "bytes": 2780,
+        "sha256": "64995fed5517fd47003f6ab3dc2a8c11bb4b467eadfd1546ecf51f24eaf81712",
+        "expectedGitBlob": "d921c6b3bd6afac3e26dfc1999c5c802fc0592ed",
+        "actualGitBlob": "d921c6b3bd6afac3e26dfc1999c5c802fc0592ed",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/madness_tables.md",
+        "bytes": 4559,
+        "sha256": "398fb0fa01ce025d91a63fb44c56937826bf2a3c4daae150a076fa8582a5c464",
+        "expectedGitBlob": "2cb1eedcd3b52e7f3ddf62df6e24dc1ff9efc586",
+        "actualGitBlob": "2cb1eedcd3b52e7f3ddf62df6e24dc1ff9efc586",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/skill_list.md",
+        "bytes": 4258,
+        "sha256": "bf3a98d50bae8478251f21f2a898972359df6dabde9a3189424dd06c7cfcb9da",
+        "expectedGitBlob": "80f5b8867e0ca57fb89a992f984c6b44b793662f",
+        "actualGitBlob": "80f5b8867e0ca57fb89a992f984c6b44b793662f",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/v2_design_notes.md",
+        "bytes": 5979,
+        "sha256": "3ebbf98127c5fede17230f375d599434a761b9739ca3572ef9566b488c70b734",
+        "expectedGitBlob": "2e3fb8dd872f7c0ee6930f8f98e690fed985dadf",
+        "actualGitBlob": "2e3fb8dd872f7c0ee6930f8f98e690fed985dadf",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "references/weapons_armor.md",
+        "bytes": 1827,
+        "sha256": "716edf36c6ab68848f43baab0c7651581542a050b40d151033a40ef7aaf529c4",
+        "expectedGitBlob": "4997726b20683398ddeef69547e6d499f8246869",
+        "actualGitBlob": "4997726b20683398ddeef69547e6d499f8246869",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/investigator.md",
+        "bytes": 1670,
+        "sha256": "a508c11be0764d2a4b3797044a3f357e5d58212023eb45bf1372f6f3a313b9dc",
+        "expectedGitBlob": "3f751ea10554ff156d7bab91462824e0b824e1ea",
+        "actualGitBlob": "3f751ea10554ff156d7bab91462824e0b824e1ea",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/investigator_filled.md",
+        "bytes": 2770,
+        "sha256": "ad04197a0bf25905e3381578f5abab4229154c4e2b04b3299504613fea3d9d93",
+        "expectedGitBlob": "48285535f51b7371058019f07acdac77ca08febf",
+        "actualGitBlob": "48285535f51b7371058019f07acdac77ca08febf",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/scenario_house_on_the_borderland.md",
+        "bytes": 4473,
+        "sha256": "fd1298e4c51c39c72fa78b01dd20f0b4419a38b2dbd46b20a2ebaa6c86700af1",
+        "expectedGitBlob": "b414ba00a8ac8becaee3946d24a381c563124670",
+        "actualGitBlob": "b414ba00a8ac8becaee3946d24a381c563124670",
+        "gitBlobMatches": true
+      },
+      {
+        "path": "templates/scenario_solo_crypt.md",
+        "bytes": 2322,
+        "sha256": "bb6f2b42f1a3c0fc3fbbc1af8ec8a0538fc7e37e56176b36d750ca08fb47ac7e",
+        "expectedGitBlob": "756796f2cb02779dd2e187e6ffeb7cfa3f57446d",
+        "actualGitBlob": "756796f2cb02779dd2e187e6ffeb7cfa3f57446d",
+        "gitBlobMatches": true
+      }
+    ]
+  }
+]

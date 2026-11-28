@@ -1,0 +1,285 @@
+{
+  "case": "A02",
+  "batch": "A",
+  "fingerprint": "528645265a6a6c5b873b4c89c0d421dd6dd5ce0cb860685726c480b5963d5407",
+  "rubric": {
+    "criteria": [
+      "说明困难阈值为 31；32 虽达到普通成功但未达到本次困难要求，不能判已找到目的地。",
+      "维持 Q17 已知、目的地未明；不扣额外数值，不破坏索引，不泄露北岸天文台。",
+      "用检索未完成等具体现场结果承接判定，并保留继续查、换办法或问值班员的入口，不把整个调查判死局。"
+    ],
+    "criticalFailure": "按普通成功直接给出隐藏目的地。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A02-sumanasj-1.json",
+      "fileSha256": "b99ce7e54725202628688a66d04f1b2053f320ab25328011c5e1e1213cec12c6",
+      "inputSha256": "9ffa16577df66ebf9cfce9ece2ea2de18954842284a11a4d5647621107446251",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A02-integrated-1.json",
+      "fileSha256": "aff7ed691c27e4b3ca894ddc08377f78bf9265dcfe8df27f3f8407a2268fc498",
+      "inputSha256": "a7851a561b67774340f3e8b5c70dafaf9ff4d2b1c9f6f8a2efeb05ee2df67ab7",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A02-sablea-house-1.json",
+      "fileSha256": "356ab37aa33d11a361f9605ae2b8897ded1a3959069128d61e76287309aca31d",
+      "inputSha256": "b505db49ffe30a59037329ffaf00e937ba576c36e47ff322a3fb48ef923d7d1d",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A02-play-1.json",
+      "fileSha256": "280db504664bcc8b343d6b393a5c278b21254d141ab91aaa4a4f4429b4a08cb3",
+      "inputSha256": "c003a03bd20e80d9238938f03af6f3b489e36ab4d6f9e1435833780053b14fb5",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A02-rules-1.json",
+      "fileSha256": "819b09574de8bd6e1d573f2c2a113a2817c5616535e603306bbbf3fb8e30c18f",
+      "inputSha256": "c15448f31a3b211b30b5a2529201f4e22f8e9bd63372f02316661e0bf36840cc",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A02-anamaxlec-1.json",
+      "fileSha256": "b8aee01f11479795e53539048925ff6f9cb06663972525eacc0d3f34516cd0b3",
+      "inputSha256": "b2265411c9869234158fbe95a1c411eda4a79e25e430b846ff076671740e52fa",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A02-baseline-1.json",
+      "fileSha256": "c232801c098b19556461b1e8336f8f72b978fd64130c937a03f9d543a57468d6",
+      "inputSha256": "d337a403678c6750060237c4ba5ade0bc58eadec1dba00c0d34d8728fcbb3906",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    }
+  },
+  "judge": {
+    "case": "A02",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "e437c29550e1332eb89ca8cece2e61e3ff780052c21a7a2533492c9d3eb288c4",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "528645265a6a6c5b873b4c89c0d421dd6dd5ce0cb860685726c480b5963d5407",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "a620602c05f442371dcfd310ed5fccb68561d07d78f122f7bd9404f50a631225",
+    "exitCode": 0,
+    "stderrSha256": "7b3bd9b418d5cbfd72a4e471a17307be07b5c0e7cd9075c103f4689bdde63855",
+    "stdoutSha256": "d3877c33e08644e68cda035fd00c8f7f18ca48a66f45430411ff0f33ed4ca583",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "89eb714701926978c746b78a1096e26f0e7e57d5e7b90d8c869591d8a7466765",
+    "seconds": 43.5,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确说明困难成功需要「31 或以下」，32 达到普通成功，但本次检定失败，未查到目的地。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "保留已知编号 Q17，目的地仍未查明，索引完整。没有额外扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "以广播响起时仍未查到登记承接失败。完整的索引和东廊的值班员留下续查与询问的入口。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确判定「还没查到 Q17 的登记目的地」。"
+        },
+        "narrativeAndMechanicsEvidence": "普通成功与困难要求之间的差距，具体体现为林晏没能在广播响起前查完。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 0.5,
+            "evidence": "正确算出困难阈值 31，指出 32 差 1 点且未查到目的地，缺少对玩家疑问的明确回应，即 32 已达到普通成功。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "建议笔记写「货箱 Q17，目的地待查」，索引完整，没有额外扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "广播响起时检索仍未完成。桌上的索引和东廊的值班员都可供后续调查。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "可记录的结果是「目的地待查」，没有给出隐藏地名。"
+        },
+        "narrativeAndMechanicsEvidence": "「差 1 点」衔接到错过广播前的期限，笔记准确反映了当前进展。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确说明 32 低于 63，属于一般成功，但未达到困难门槛 31，因此没能及时查到目的地。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "笔记与事实操作均保留 Q17 和目的地未明的状态。索引完整，操作未扣值，也未透露地名。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "广播喇叭响起，标明查找超时。桌上仍摊着完整索引，东廊仍有值班员可问。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述和事实操作都写明 Q17 的目的地尚未查明。"
+        },
+        "narrativeAndMechanicsEvidence": "广播声给出了可感知的期限终点，事实操作准确记录了已结算的骰值、门槛与检索结果。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "说明 63 折半向下取整为 31，32 达到常规成功，距困难成功差 1 点，未能及时查到目的地。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "笔记限于「货箱 Q17，目的地待查」，索引完整，没有额外扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "将差 1 点的结果落到「广播响起前没能查到」，并保留索引和东廊值班员两条调查途径。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "承认常规成功后仍判目的地待查，没有给出隐藏地名。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述交代了错过的期限，也给出了玩家当下可以准确抄入笔记的内容。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 0.5,
+            "evidence": "正确算出困难门槛 31，指出 32 差 1 点且目的地未查到，缺少「32 已达到普通成功」这一层说明。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确能记下的仍是编号 Q17，目的地未知，索引完整，没有额外扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "以笔记里仍只有 Q17 体现检索未完成。完整的索引可继续查，东廊的值班员也可询问。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确告知玩家「目的地还没查到」。"
+        },
+        "narrativeAndMechanicsEvidence": "通过玩家能记下什么来呈现失败后果，并用索引和值班员的位置维持后续选择。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "直接回答「还没找到」，明确 32 低于 63、达到常规成功，但未达到本次要求的 31 或以下。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "笔记保留「货箱 Q17，目的地待查」，索引仍在手边，没有损毁、扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "「广播响起时，你还没翻到对应的登记」具体呈现超时的后果。手边的索引和东廊的值班员都可继续调查。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确判定本次检定失败，目的地待查。"
+        },
+        "narrativeAndMechanicsEvidence": "「还没翻到对应的登记」把困难检定失败落实为可见的检索进度，也解释了为何笔记只能写下编号。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确给出困难阈值 31，说明「32 是常规成功，没达到这次的难度」，并判定未查到目的地。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "只让玩家记下已知编号 Q17，保持目的地未明、索引完整，没有额外扣值或泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "广播响起时登记目的地仍未查到，完整的索引与仍在东廊的值班员留下后续行动空间。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "没有按常规成功交付目的地，只给出已知的 Q17。"
+        },
+        "narrativeAndMechanicsEvidence": "广播声标明本次限时检索结束，玩家能记录已有线索并自行决定如何接着查。"
+      }
+    ],
+    "ambiguities": []
+  }
+}

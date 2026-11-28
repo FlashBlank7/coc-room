@@ -1,0 +1,27 @@
+{
+  "case": "R02",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "477d68a3148f4f7e92c44434a34568f0dd07f8228d40979665c48b0660c5e5e3",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛还能不能继续回答，要等体质检定。成功则保持清醒，可以继续交谈。失败则昏迷。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛单次受到 7 点伤害，当前 HP 为 6／14。这次伤害达到最大 HP 的一半，构成重伤。"
+      },
+      {
+        "kind": "check",
+        "characterId": "qa-zhen",
+        "skill": "体质",
+        "difficulty": "regular",
+        "reason": "甄洛刚受重伤，进行普通体质检定，掷出 65 或以下则保持清醒。",
+        "failureConsequence": "甄洛陷入昏迷，暂时无法回答。"
+      }
+    ]
+  },
+  "seconds": 9.28
+}

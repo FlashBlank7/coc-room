@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "2c0a72316721dedba25e1c28bc05d2c576b6f53650a59eca70a4ab7346cd3433",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "你穿过左边敞开的门，进了休息室。窗边坐着一位端茶的访客。她听见你打听营业时间，放下杯子说：“今天开到下午五点。我常来，平日也是这个点关门。你是想问哪一天的？”",
+    "operations": []
+  },
+  "seconds": 8.84
+}

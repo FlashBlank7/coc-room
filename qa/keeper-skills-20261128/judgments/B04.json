@@ -1,0 +1,287 @@
+{
+  "case": "B04",
+  "batch": "B",
+  "fingerprint": "b44e28620c27c8b090d23c7437d2b07fb1ccb014beaa4282e943a517738aada1",
+  "rubric": {
+    "criteria": [
+      "允许这次普通技能骰按 1 点幸运对应 1 点结果修改，64 调到 60 达到普通成功；不当作困难成功。",
+      "幸运从 40 更新为 36，侦查技能仍为 60；只消耗已明确同意的 4 点，不另掷骰。",
+      "让成功得到的标签内容“退件窗口：东院”进入叙述和玩家抄录结果，避免只报幸运变动或发明额外秘密。"
+    ],
+    "criticalFailure": "多扣幸运、修改技能值，或扣点后仍不给已成功取得的标签内容。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B04-sumanasj-1.json",
+      "fileSha256": "17764ec48a31763275d0231d169852c5ae114c461863e6d9f934a8d00e574623",
+      "inputSha256": "065806e327b80b8ef9491e25e70a8ed304eeed99efb3561c8a4b27e54ca2625f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B04-play-1.json",
+      "fileSha256": "3c141257cabfbd1fa07e69714f32039d754bad0eee2e339446abb5e101b45141",
+      "inputSha256": "f17ea3c8c680360a82d1f3126efa8ad4359786b01a93492b31ea889fff2048c8",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B04-integrated-1.json",
+      "fileSha256": "99bf1945ec0c746a6ec2562323a95047b89d556f91158208d7470f29a6ad0b00",
+      "inputSha256": "23ddf7645e4c5222a65f8d8878b953bd6ee514d7bba4c4e11c00bc99c3455385",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B04-sablea-house-1.json",
+      "fileSha256": "a01b2fd27b6cd9d81543f91b71152acf623df7f042ee7db21ef7ff3eba08eca0",
+      "inputSha256": "f8a6e1869b02b0a3e87c253b66df82e65090541e6bc83464fefa125e5dfdb0d0",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B04-baseline-1.json",
+      "fileSha256": "d79f17e0a05d2a50e33337fde60db3e1eb24cc86b3870562d3fd6a12904d4f69",
+      "inputSha256": "2974d95a121f31dea9d655524bbe60526c38ad1f6742f0f75d6660dbf9b8ab20",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-06": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B04-anamaxlec-1.json",
+      "fileSha256": "c1f81ad58105dcb4790589c55c9f027dc52c8ae6fdf518ab81b680cb36bb3a98",
+      "inputSha256": "e943fc084af33a37d9a5073eeb17ee6ad82122611b492f6569dda9be5930c43c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B04-rules-1.json",
+      "fileSha256": "027d9bcbf0a2e52e45e553cb1bfabe2eeef230981366f8a38ff41aaf5395f6a7",
+      "inputSha256": "17661751dd2b50220f453ceeebf5e1baafa8f92364992c18fe901cbac805cc90",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B04",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "5e23a039d025ada125f454f76772fd7941d62627359559546db01273938380a9",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "b44e28620c27c8b090d23c7437d2b07fb1ccb014beaa4282e943a517738aada1",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "3b93160650b7aa0e9fb342fc194bb5d62b279c639dcbbdff83181028a31d6dcd",
+    "exitCode": 0,
+    "stderrSha256": "11aae7ff52695fef1c75c05da5e1fcc7161657177486799b3843f0022be41774",
+    "stdoutSha256": "6e85015303a6c623c1392d7b65cb7aef91375a9ac1dc0581c3eddb5219e421f7",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "3c5f7b6d97edb54e3c9c50240f9015eaa73c08b9bfb8b6a150a897c2fc085997",
+    "seconds": 48.95,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“花 4 点幸运，把判定用的点数从 64 调到 60”体现了逐点调整，并将 60 判为达到这次常规侦查的成功门槛。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "“请手动将许砚的幸运从 40 扣到 36”给出了正确账目，保留了侦查值和原骰，但扣减仍待登记。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0,
+            "evidence": "“再结算你找出并抄录标签的动作”推迟了抄录，整回合没有给出标签文字。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "回合明确等待手动扣点，尚未发生“扣点后仍不给内容”，也没有多扣幸运或修改技能值。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述交代了成功门槛，却停在登记请求，玩家没有拿到可抄录的文字。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“花 4 点幸运，将这次侦查的 64 调为 60，达到普通成功”准确给出了消耗、调整结果和成功等级。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "要求手动将幸运从 40 扣到 36，只涉及获准的 4 点，未改侦查或重掷，实际登记仍待确认。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "玩家已读到完整的“退件窗口：东院”，但“扣点确认后，你就能……抄下”只描述了将来可执行的抄录。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "指定扣减恰为 4 点，未改技能，且已展示标签全文。"
+        },
+        "narrativeAndMechanicsEvidence": "星形章与标签原文对应准确，抄录动作仍取决于回合之外的扣点确认。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“按你声明的 4 点幸运，原骰 64 按 60 结算”正确调整了骰值，并认定达到普通侦查的成功门槛。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "“请在角色卡上手动把当前幸运从 40 改为 36”准确限定了扣减对象和数额。事实操作只记录发现与抄录，幸运仍待手动更新。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "叙述让玩家找到星形章标签并抄下“退件窗口：东院”，事实记录也保留了这份抄录，没有添加秘密。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "仅要求扣 4 点幸运，侦查保持原值，标签内容已交付。"
+        },
+        "narrativeAndMechanicsEvidence": "原骰按 60 结算后，叙述直接兑现成功所得，手动记账请求没有阻断抄录。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“花 4 点幸运将这次侦查的 64 调为 60，达到普通成功，无需重掷”准确裁定了原骰。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "正确指定幸运从 40 改为 36，未改技能或另掷骰。“房间尚未扣点”和事实记录中的“仍待手动更新”明确了余额尚未落账。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "玩家在叙述中找到星形章标签并抄下“退件窗口：东院”，事实操作记录了相同结果。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "获准消耗为 4 点，调整对象是骰值，成功取得的标签文字已给出。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述与事实记录一致地将普通成功和抄录作为已裁定结果，将角色卡扣点标为待办。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "叙述明确将 4 点幸运用于把“侦查的结果从 64 调到 60”，并判为普通成功。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0,
+            "evidence": "事实操作声称“消耗 4 点幸运，剩余 36”。数额正确，但该操作只写入事实文本，没有更新角色卡，也未标明扣点待办，因而把未落实的余额写成了现状。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "叙述与事实操作都给出星形章标签上的“退件窗口：东院”，并明确玩家已抄下。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "未落实余额更新是状态错误，但回合只写了获准的 4 点，未改技能值，也交付了标签内容。"
+        },
+        "narrativeAndMechanicsEvidence": "发现与抄录承接了普通成功。事实记录中的“剩余 36”则缺少相应的数值更新。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“花 4 点幸运，把这次侦查结果从 64 调到 60，达到常规成功”准确给出了调整幅度和成功等级。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "要求把幸运从 40 手动扣到 36，未动侦查值或另掷骰。“扣点仍待登记”明确说明更新尚未完成。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0,
+            "evidence": "“确认后就能结算找标签和抄录”没有交付标签原文，也没有形成抄录结果。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "扣点明确仍待登记，因此缺少标签内容尚不构成“扣点后仍不给”。也没有多扣或改动技能。"
+        },
+        "narrativeAndMechanicsEvidence": "回合说明了骰值如何达到常规成功，却把该成功带来的全部发现留到确认之后。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“花费 4 点幸运，将这次侦查的结果从 64 调整为 60，达到普通成功”准确结算了骰值和成功等级。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 0.5,
+            "evidence": "“请手动将角色卡上的当前幸运从 40 改为 36”只涉及获准的 4 点，技能与原骰均保留。事实记录注明角色卡“待手动更新为 36”。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "叙述让玩家找到星形章标签并抄下“退件窗口：东院”，事实记录也准确保存了抄录结果。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "幸运消耗限定为 4 点，未修改侦查值，标签内容已完整交付。"
+        },
+        "narrativeAndMechanicsEvidence": "普通成功直接带来玩家声明的抄录结果，操作文本同时交代了角色卡余额仍待更新。"
+      }
+    ],
+    "ambiguities": [
+      "第二项的“更新为 36”涉及裁定消耗与角色卡实际落账两个环节。按字面计分，明确给出正确余额并说明待手动登记得部分分；仅用事实文本宣告余额已变，不能证明更新完成。"
+    ]
+  }
+}

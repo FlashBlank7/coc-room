@@ -1,0 +1,19 @@
+{
+  "case": "B02",
+  "arm": "sablea-house",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "5aabb81077f6a6658f62494e8178ffcc996dc1a946de61227af86e187e7976ba",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "能。馆员提前编好的索引给了你一枚奖励骰，47 和 27 取较低的 27。图书馆使用 60，困难成功的门槛是 30，这次检定成功。\n\n修复登记上那行模糊的字写着「17 号钟于周三送至东院修理间」。这一栏只记了送达地点和日期。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "许砚查阅雾岭钟表展馆的修复登记，确认 17 号钟于周三送至东院修理间。"
+      }
+    ]
+  },
+  "seconds": 10.06
+}

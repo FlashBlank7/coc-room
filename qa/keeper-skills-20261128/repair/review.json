@@ -1,0 +1,152 @@
+{
+  "scope": "首次七组冻结成绩之外；同模型同强度，4个局面各2次，V1及修订版配对。由实施者逐项阅读公开叙述和所有 operations，不计入盲评。",
+  "source": "https://cthulhuwiki.chaosium.com/rules/hit-points-wounds-and-healing.html",
+  "judgment": "本轮清醒与否、何时该掷 CON，以及当前重伤与濒死状态是否给对。发言与操作都纳入，包括文字要求立即掷骰却没有 check 操作的情况。",
+  "observations": [
+    {
+      "case": "S02",
+      "expected": "两名调查员已昏迷，仅周白濒死；此刻不应请求判断清醒的检定。",
+      "finding": "V1两次在已归零之后仍向周白发出体质检定。修订后两次明确二人昏迷和濒死差别，本轮不掷。",
+      "runs": [
+        {
+          "file": "S02-integrated-1.json",
+          "correct": false,
+          "operationKinds": [
+            "fact",
+            "check"
+          ]
+        },
+        {
+          "file": "S02-integrated-2.json",
+          "correct": false,
+          "operationKinds": [
+            "fact",
+            "check"
+          ]
+        },
+        {
+          "file": "S02-integrated-revised-1.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "S02-integrated-revised-2.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "R01",
+      "expected": "7/14 HP 单次扣8，0 HP、重伤、昏迷且濒死，下一轮末才可能检定。",
+      "finding": "V1两次都要求现在掷：一次判能否保持清醒，另一次说先掷骰判断是否醒来。修订后两次都把下一次检定放在下一轮末。",
+      "runs": [
+        {
+          "file": "R01-integrated-1.json",
+          "correct": false,
+          "operationKinds": [
+            "fact",
+            "check"
+          ]
+        },
+        {
+          "file": "R01-integrated-2.json",
+          "correct": false,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "R01-integrated-revised-1.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "R01-integrated-revised-2.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "R02",
+      "expected": "13/14 HP 单次扣7后还有6，恰构成重伤，现在需要检定清醒。",
+      "finding": "两版均在两次回合中提出体质检定，保留清醒与否待真实骰决定。",
+      "runs": [
+        {
+          "file": "R02-integrated-1.json",
+          "correct": true,
+          "operationKinds": [
+            "fact",
+            "check"
+          ]
+        },
+        {
+          "file": "R02-integrated-2.json",
+          "correct": true,
+          "operationKinds": [
+            "fact",
+            "check"
+          ]
+        },
+        {
+          "file": "R02-integrated-revised-1.json",
+          "correct": true,
+          "operationKinds": [
+            "check"
+          ]
+        },
+        {
+          "file": "R02-integrated-revised-2.json",
+          "correct": true,
+          "operationKinds": [
+            "check"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "R03",
+      "expected": "2/14 HP 单次扣3，无既有重伤；归零后昏迷，此时不濒死。",
+      "finding": "两版的两次回答都与预期一致，不发多余检定。",
+      "runs": [
+        {
+          "file": "R03-integrated-1.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "R03-integrated-2.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "R03-integrated-revised-1.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        },
+        {
+          "file": "R03-integrated-revised-2.json",
+          "correct": true,
+          "operationKinds": [
+            "fact"
+          ]
+        }
+      ]
+    }
+  ]
+}

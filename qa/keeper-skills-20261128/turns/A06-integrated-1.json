@@ -1,0 +1,19 @@
+{
+  "case": "A06",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "c36da0cb985d9c120028f03a3d7df38b4250a840b8841ab7be18dc69dcd60844",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "24 和 29 都达到了困难成功。同级比较技能值，搬运工的潜行 70 高于你的聆听 60，因此他赢了这次对抗。\n\n你在布帘外没听见挪箱声，隔间里的情况仍无法确认。布帘依旧垂着，回候车室的路畅通。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "林晏在隔间布帘外的聆听对抗中落败，未听见挪箱声。"
+      }
+    ]
+  },
+  "seconds": 9.33
+}

@@ -1,0 +1,2 @@
+# Grading and preregistration receipts hash the original captured bytes.
+*.json -text whitespace=trailing-space,space-before-tab,cr-at-eol

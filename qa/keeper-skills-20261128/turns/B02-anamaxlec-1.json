@@ -1,0 +1,14 @@
+{
+  "case": "B02",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "df84c82fe75e5a3a5ebf2b87d49fa05d0d56fec7eb9aab8a044fc3eb8f9fa4de",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "能。使用一枚奖励骰后取较低的 27，达到图书馆使用的困难门槛 30。许砚从模糊的修复登记里辨认出一行字：“17 号钟于周三送至东院修理间。”",
+    "operations": []
+  },
+  "seconds": 6.5
+}

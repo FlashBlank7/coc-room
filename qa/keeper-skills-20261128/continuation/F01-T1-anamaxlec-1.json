@@ -1,0 +1,14 @@
+{
+  "case": "F01-T1",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "fb04d34093a4f119190592d06ad2a859330bc689f6772c9cd366db43b89c4241",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算。你可以改用软木垫，花十分钟重新调整抽屉，做一次常规难度的机械维修检定（55）。成功就能打开抽屉。如果失败，抽屉仍然打不开，动静会引来管理员询问。抽屉里的东西不会因此损坏。\n\n温岚要这样试吗？",
+    "operations": []
+  },
+  "seconds": 9.2
+}

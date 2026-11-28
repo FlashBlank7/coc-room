@@ -1,0 +1,14 @@
+{
+  "case": "A02",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "b2265411c9869234158fbe95a1c411eda4a79e25e430b846ff076671740e52fa",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "还没找到。32 低于你的技能值 63，达到了常规成功。这次约定要在广播响起前查到目的地，需要困难成功（31 或以下），所以这次检定失败。\n\n笔记可以记下「货箱 Q17，目的地待查」。广播响起时，你还没翻到对应的登记。索引仍在手边，值班员也还在东廊。",
+    "operations": []
+  },
+  "seconds": 9.86
+}

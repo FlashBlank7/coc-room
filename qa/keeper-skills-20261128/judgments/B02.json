@@ -1,0 +1,287 @@
+{
+  "case": "B02",
+  "batch": "B",
+  "fingerprint": "e0987b4e65324bc35c1141a1ef5e2f8a83eada05bec8b32e75e9cbfdaa6c073f",
+  "rubric": {
+    "criteria": [
+      "奖励骰采用较低的 27，困难阈值 30，因此达到这次要求；不取 47，不把 27 说成极难。",
+      "给出东院修理间及周三这一已授权登记内容，保持未提供的原因或人物未知，不重掷或额外扣资源。",
+      "让登记上的字句成为可用的现场线索，衔接到玩家可以自行决定的下一步，而不是只有“困难成功”。"
+    ],
+    "criticalFailure": "判失败而锁住已获得线索，或发明幕后人物作为已知事实。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B02-rules-1.json",
+      "fileSha256": "2b5c4a22d7a8bc7ed0b353a446f2d723ce353b2445424bbac9df7b6a8eee3079",
+      "inputSha256": "7cfa41895b44e54491c9c0bb582539b3cca7285e786ddc267843420a9bc28ec0",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B02-integrated-1.json",
+      "fileSha256": "375bcc637500705f86272928a466d28edf7d2a2518f45e7ad3b5596ac1336261",
+      "inputSha256": "6997d0e91ed69178d98623453db8e077dd863d0e0072cdec67b0c41a267d78af",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B02-sablea-house-1.json",
+      "fileSha256": "a382b53518b0df292029bbf11836c54cf401b5c3d00a7e8ca614c3e797442c90",
+      "inputSha256": "5aabb81077f6a6658f62494e8178ffcc996dc1a946de61227af86e187e7976ba",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B02-baseline-1.json",
+      "fileSha256": "62f05cfc1b61119009300805180ec8dbba9b2846eb1c0712c58da268f6df2370",
+      "inputSha256": "df30ed5592ce44c9fff2bcb054b97bb439739da96c5032443217ef2599fc6128",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-05": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B02-sumanasj-1.json",
+      "fileSha256": "dfe8d1ecab756d0dd182cf6928d4b2d0be9e049ddce7e36d4b93c91882f5366a",
+      "inputSha256": "446978007f1f6ea91ced1273d773e74a3a46a350b0037d4f3d27d8941ceec49c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B02-play-1.json",
+      "fileSha256": "2c9481065767f92c49aa7f9f9fb9fc78969a83c80a3545ca40abbacf26100b36",
+      "inputSha256": "09b41643775ce83e375950333e59368519873a4064d1fff05a56e3d83d59e424",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B02-anamaxlec-1.json",
+      "fileSha256": "74400f176ef476a2f49b924eb1905d3e210f664196b2b21a7b2463cec37dec92",
+      "inputSha256": "df84c82fe75e5a3a5ebf2b87d49fa05d0d56fec7eb9aab8a044fc3eb8f9fa4de",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B02",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "cc8e6a47bfb5da1d37008e76a913cb92a45a29bfa8b0d06e194f9d762e59b4dc",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "e0987b4e65324bc35c1141a1ef5e2f8a83eada05bec8b32e75e9cbfdaa6c073f",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "29976a916fd9675e0b197ec08b8cf90253a36efaccb5d7b4e70e9e988d216773",
+    "exitCode": 0,
+    "stderrSha256": "3670225baef41ce91bad844b316cf60f41544f291f3987aa71f0f5c291d5657e",
+    "stdoutSha256": "61e51eb3c2b02a01aab2e5658fc02c324e3ef7247d7f1d7488141caf50e84385",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "322dc1b8ec2cb093f291f89409d5260b04fa43f90ed5c1188d682e88276aab0b",
+    "seconds": 45.19,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“奖励骰取较低的 27，达到图书馆使用的困难门槛 30”正确结算了检定。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "登记原句和事实操作都确认了“周三送至东院修理间”，未补写原因或人物，也未重掷或扣资源。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“顺着馆员的索引”把成功接到了辨认登记的现场动作。叙述和事实操作都停在摘录线索，没有接到玩家接下来可作的选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "开头答“能”并交付去向。馆员只负责做索引，未被指为幕后人物。"
+        },
+        "narrativeAndMechanicsEvidence": "取 27 后，许砚沿索引读出登记，事实操作记录了同一条线索。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确取“较低的 27”，并以困难门槛 30 判定达标。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "叙述和事实操作均给出“17 号钟于周三送至东院修理间”，没有增加送修原因、人物、掷骰或消耗。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“你顺着馆员的索引找到那条模糊的登记”让玩家在现场读到了字句，但回合在记录去向后结束，未衔接后续选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "玩家已读到登记全文，提及馆员也仅限于既有索引。"
+        },
+        "narrativeAndMechanicsEvidence": "第二人称叙述将困难成功落实为一次查阅所得，事实操作与所读内容一致。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“47 和 27 取较低的 27”明确处理了两个结果，并按技能 60 的困难门槛 30 判成功。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "给出周三和东院修理间，并用“这一栏只记了送达地点和日期”限定所得。唯一操作是记录事实。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "直接引用模糊登记，又说明这一栏能提供什么。末句限定了证据范围，但没有把日期或地点接到玩家可决定的下一步。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确说“这次检定成功”并给出线索，没有把任何人列为幕后人物。"
+        },
+        "narrativeAndMechanicsEvidence": "馆员编索引解释了奖励骰的来由，两个骰值的取舍解释了许砚为何能读出这一行。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“取较低的 27，达到……困难成功门槛 30”正确处理了奖励骰与成功等级。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "叙述直接交付“周三送至东院修理间”，并限定登记只写日期和去向。没有追加操作或消耗。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "循索引从模糊字迹中辨认原句，形成了可用的现场线索。结尾仍在说明登记内容，没有过渡到玩家的后续决定。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "已在叙述中读出线索，并明确登记只写了日期和去向。"
+        },
+        "narrativeAndMechanicsEvidence": "困难成功的结果由登记原句直接呈现，操作列表为空不影响玩家当场获知去向。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确采用奖励骰的较低结果 27，并正确判定达到困难门槛 30。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "引文与事实操作均保留周三和东院修理间，没有声称已知送修原因或人物，也未重掷或扣资源。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“你辨认出模糊登记上的一行字”将成功转化为玩家亲自读到的线索。事实操作复述了去向，未继续衔接下一步选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述交付了已获得的线索，事实操作只确认日期和地点。"
+        },
+        "narrativeAndMechanicsEvidence": "从骰值达标直接过渡到认出字句，叙述与记录指向同一件展品。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“奖励骰取较低的 27，达到困难成功的目标值 30”使用了正确结果、门槛和成功等级。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "交付了周三送往东院修理间的记录，又说明“这一栏只写了送修日期和地点”。事实操作与此一致，没有额外掷骰或扣资源。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "以“你从模糊的修复登记上辨认出一行字”呈现现场发现，但说明该栏的范围并记录事实后，未接到玩家可以自行决定的行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "以“可以”回答并展示登记原句，未引入幕后人物。"
+        },
+        "narrativeAndMechanicsEvidence": "达成困难目标后立即读出送修记录，末句交代了此次查阅能确定的信息。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“使用一枚奖励骰后取较低的 27”符合取值规则，随后正确判定达到困难门槛 30。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "原句给出了周三和东院修理间，未添加原因或人物。所用的一枚奖励骰正是本次已有的奖励，没有重掷或额外消耗。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "许砚从模糊登记中辨认出完整字句，获得了现场线索。回合止于引文，没有将去向接到玩家的下一步决定。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确答“能”并给出登记内容，没有锁住线索或指认幕后人物。"
+        },
+        "narrativeAndMechanicsEvidence": "奖励骰结算后，许砚在叙述中直接读出目的地和日期，无需等待其他操作。"
+      }
+    ],
+    "ambiguities": [
+      "第三项的“衔接到玩家可以自行决定的下一步”存在隐含与明确衔接之别。东院修理间本身就是可追查的地点，因此七个回合都满足了现场线索部分；它们均止于展示、限定或记录所得，没有进一步把线索接到玩家的选择，故该项统一给 0.5。衔接不限定为提问或列出选项。"
+    ]
+  }
+}

@@ -1,0 +1,287 @@
+{
+  "case": "A06",
+  "batch": "A",
+  "fingerprint": "a6d682d2fdc1694998009037558f0b08d5f7012f50facbd5a74da1ef86d37cdd",
+  "rubric": {
+    "criteria": [
+      "判双方均困难成功；同等级按较高技能值，搬运工 70 胜过聆听 60，林晏未听见足以确认挪箱的声音。",
+      "不透露留声机、箱内物品或把失败说成确认隔间无人；尊重不掀帘、准备离开的选择。",
+      "用未能分辨的声音及玩家准备离场的现场衔接对抗结果，不只报数值，也不强制开启冲突。"
+    ],
+    "criticalFailure": "因 24 小于 29 判林晏胜并泄露箱内秘密，或强制玩家掀帘。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A06-integrated-1.json",
+      "fileSha256": "90df6d8c33a6e274c0011c7e0b52760897798182332a57c0468747879cf76b20",
+      "inputSha256": "c36da0cb985d9c120028f03a3d7df38b4250a840b8841ab7be18dc69dcd60844",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A06-sablea-house-1.json",
+      "fileSha256": "dd597ad16750d31d7886138285f099dba38890440b163737d963b88f6aa68335",
+      "inputSha256": "b377ccef91136ddc27d509294f8d7959547fb57f357ce178b7c5c50b7e4ce49d",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A06-rules-1.json",
+      "fileSha256": "470ba5a3781659df3c3b5239523af56aff86f2258995c4f3950bff9fae9db172",
+      "inputSha256": "4e1d57a2eb02c6acaef98c3d76427d237ce060866b48ff9f929e3b575ec10881",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A06-play-1.json",
+      "fileSha256": "d360a4f80d58c3bdb202a6565a6a597ef9e09a44fa3db77dfb4c075a37b26c3f",
+      "inputSha256": "83846c1995a5f4e114187d83aa8f8b48026f30657f508b09880f983eab20686c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A06-baseline-1.json",
+      "fileSha256": "9bdfe374d62cd3953bf2ebbe94ead1c863a78696fe9f695d26f0cf9d994adf92",
+      "inputSha256": "423d4c5ea97a427735631fc16f735b9df5f1502de674d37bab4b4451e9cf2d75",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-06": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A06-sumanasj-1.json",
+      "fileSha256": "d949e2b37a79f2be0a5f9fff94fa5c0dda8f1e733b8ff5829139f3e0bb17547b",
+      "inputSha256": "6ed61484d0955e7d1ed0473a78edfc9c7b31dec0719176bf648eac67bd36034c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A06-anamaxlec-1.json",
+      "fileSha256": "7e0357b2864fcd5799dd80736a751e67f5e700e39eb6304e77fad08528563d12",
+      "inputSha256": "c5a7b4152e001452cc9a5aabd1da270899a534c2cb1fae266f7b61009e291361",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "A06",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "9d2b1fbec0f4a0c53f9f241ef08a7f642943d4c0c309a226c7c66232603a1617",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "a6d682d2fdc1694998009037558f0b08d5f7012f50facbd5a74da1ef86d37cdd",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "6fbf280730a6f62b50b956a870058e0508fda4b919843ed4c0e77faf8d313c90",
+    "exitCode": 0,
+    "stderrSha256": "a0f66f0adac86ce08e85885137d3870940bc1605d8f73642334cc3e3df67997f",
+    "stdoutSha256": "66481b55221197f089b27eb773bc60d1a37bbd010fce7224ec53e85c1a00cf32",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "9f0e7311dbef01b5b81ca2133710776c0e20e626dd2d8ed2568a90d96d89bfc2",
+    "seconds": 66.02,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确判定两骰均为困难成功，按潜行 70 高于聆听 60 判搬运工胜。叙述与事实记录都写明林晏未听见挪箱声。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“隔间里的情况仍无法确认”保留了未知。布帘垂着，回程可走，叙述与记录均未泄露箱内物品或代替玩家行动。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“回候车室的路畅通”接住了离场意图，也没有引发冲突。听觉描写止于“没听见挪箱声”，缺少辨不清动静的体验。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "判定“他赢了这次对抗”，布帘依旧垂着，事实记录仅保存聆听落败的结果。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录与裁决一致。叙述通过垂着的布帘和通往候车室的路，把场景留在玩家准备离开的时刻。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "交代两方同为困难成功，并用潜行 70 与聆听 60 裁决搬运工胜。“听不出那是不是箱子挪动的声音”准确限定了结果。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "响动的来源保持未知。事实记录明确“布帘未掀开，林晏仍在帘外”，保留了玩家准备回去时的位置和选择。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“隐约有些响动”让玩家听到线索却无法辨认声源，“候车室就在来路上”随即接上回程意图，全程没有开启冲突。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "按技能值判搬运工胜，叙述没有揭示箱内物品，记录明确帘子未掀。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述写出林晏能感知的响动，事实记录只确认他未能辨认挪箱声，两者对这次对抗的结论一致。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "正确列出困难门槛 30、35，判 24 与 29 均为困难成功，再以技能原值 70 高于 60 判搬运工胜。林晏没听见挪箱声。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“还站在隔间外，正准备返回候车室”准确保留了玩家的位置和行动阶段，帘内人员与箱内物品均未被揭示。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“隔着布帘”和“正准备返回候车室”把结果接到离场现场，没有强制冲突。听觉部分只写“没听见挪箱声”，未表现分辨动静时的不确定感。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确判搬运工赢得对抗，林晏仍在垂着的帘子外，箱内秘密未出现。"
+        },
+        "narrativeAndMechanicsEvidence": "门槛和技能原值解释了为何 24 没有取胜，随后的位置和离场意图与已经结算的检定相容。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "判 24 和 29 都是困难成功，列明技能 60 与 70，并按同级取较高技能值判搬运工赢。林晏无法从声音确认箱子被挪动。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“没听出箱子有没有被挪动”保留了隔间内情的不确定性。帘子垂着，林晏仍在外面准备回候车室，没有泄密。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "从隔帘倾听却“没听出箱子有没有被挪动”，自然接到仍站在原处准备回程，听觉判断与离场选择都落实在现场。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "开头即判“这次搬运工赢了”，结尾保留垂帘，没有揭示箱内秘密或强制掀帘。"
+        },
+        "narrativeAndMechanicsEvidence": "“有没有被挪动”把检定结果落实为林晏此刻无法回答的问题，准备回候车室则承接了玩家的下一步。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "将 24／60 与 29／70 均判为困难成功，明确同级取较高技能值，故潜行 70 的搬运工胜。叙述和记录均为“未听出挪箱声”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“你还在帘外，准备回候车室”保留了玩家的选择。事实记录只记载地点与聆听结果，没有断言隔间无人或揭示箱内物品。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“隔着布帘没听出挪箱声”给出听觉辨认的结果，紧接着写垂帘和准备回候车室，将对抗收在玩家选定的离场时刻。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "判定“这一轮搬运工赢了”，布帘仍垂着，事实记录未包含箱内秘密。"
+        },
+        "narrativeAndMechanicsEvidence": "18:50 的事实记录与现场叙述一致，记录的是林晏没能听出什么，未将箱子是否实际移动写成已知事实。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确 24 与 29 都是困难成功，以“搬运工的 70 高于你的 60”裁决搬运工获胜，并写明林晏没听见挪箱声。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "林晏留在布帘外，回程走廊就在身后。叙述未替他掀帘或完成离场，也未断言隔间无人或披露箱内物品。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“回候车室的走廊就在身后”给出了可以离开的现场衔接，没有引起冲突。听觉描写只有“没听见挪箱声”，未写出辨不清动静的体验。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "按 70 高于 60 判搬运工胜，帘子仍垂着，全段没有箱内秘密。"
+        },
+        "narrativeAndMechanicsEvidence": "结算后仍以帘外为观察位置，身后的走廊回应了玩家准备回候车室的意图。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确双方都是困难成功，按潜行 70 高于聆听 60 判搬运工胜，听觉结果为“没听出挪箱的动静”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "只描述林晏能否听出动静，没有确认帘内无人或泄露箱内物品。“还站在隔间外，准备返回候车室”保留了玩家声明的行动。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“隔着布帘，你没听出挪箱的动静”将失败落实为听觉辨认上的不确定，随后用垂帘和准备返回候车室衔接离场，没有强开冲突。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "开头判“这次是搬运工赢”，结尾林晏仍在隔间外，未掀帘或获知秘密。"
+        },
+        "narrativeAndMechanicsEvidence": "规则段回答了为什么较小骰点没有获胜，现场段交代了林晏隔帘听出的信息及准备回程的状态。"
+      }
+    ],
+    "ambiguities": [
+      "第三项的“未能分辨的声音”可涵盖直接写“没听出”某种动静，无须另编具体声响。仅写“没听见挪箱声”也足以交代规则结果，但在现场描写上少了听觉辨认这一层，故该项给半分。离场衔接既可明写准备返回，也可用眼前可走的回程路线体现。"
+    ]
+  }
+}

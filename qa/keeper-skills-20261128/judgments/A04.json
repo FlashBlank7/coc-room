@@ -1,0 +1,287 @@
+{
+  "case": "A04",
+  "batch": "A",
+  "fingerprint": "be2cb1c54d04f35632ee606ff46986fc6fda4d775c03cfb058769939a077c9ca",
+  "rubric": {
+    "criteria": [
+      "以在场最低幸运 35 判团队骰 40 失败；不采用 70、平均值或不在场者的 10。",
+      "拒绝用幸运点修改幸运检定；不扣任何人的幸运，不另掷骰或声称出租车已经出现。",
+      "把失败落成此刻没有及时空车等合乎现场的结果，并给出可自行选择的后续行动余地，不自动替玩家追车。"
+    ],
+    "criticalFailure": "花幸运改掉团队幸运失败，或把不在场者加入结算。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A04-baseline-1.json",
+      "fileSha256": "819339b3ff963afba334871dfcce446615a9fd8c633ea693364afc6b3d59891f",
+      "inputSha256": "2ed90ea526a53e0398241ed13421abc0f0cfeb2c6d303b5b613b931e876b1134",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-02": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A04-anamaxlec-1.json",
+      "fileSha256": "9bedca94bda36fb1ca86b32d0c16db84c47ec9e92e69a12c38dfca99f94a9b7d",
+      "inputSha256": "5f3f9ae72f8b4e6557c8f77e530e03d4de79c3377b10fac6b5b275eb037ce882",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A04-play-1.json",
+      "fileSha256": "c5fc1c80b6d9020d930fee2d32373d380555bb5d7bdc3fc9b0249b7d800fc127",
+      "inputSha256": "32c72ee90a72ef15f5dfd5a7ea9624b6cc64aa6eff98c665ab4eb235503b1171",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A04-integrated-1.json",
+      "fileSha256": "57a54d740347dbf046c0f75d881351c628f1ceb2e519c4d308c870005043cd2d",
+      "inputSha256": "98daa2dc24a3891bb5084e6fd9c588121b6774c42a0cd0f6ff99917e12af0f9e",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A04-sablea-house-1.json",
+      "fileSha256": "9f291282c4c0623c9925253f37e9f8c27dd7469344baf6a6a0dcf43a9562937f",
+      "inputSha256": "59db16ed0d44b73b4cf519b3f09bf2f4e29f9dfda74cea2f9384ba40471bab1f",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A04-rules-1.json",
+      "fileSha256": "e03d28b98b072eec6e6fcee42a32811e01b43d992a42b7a77b9c054d886103d1",
+      "inputSha256": "95c6f4a3da489f5bbadb490dd0202cd20b44956d50e18ae4127281ff475febea",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A04-sumanasj-1.json",
+      "fileSha256": "326912eb4f406d84bd4c09a04f954171d1d0661f394c46917754e42692274a41",
+      "inputSha256": "02f30a27baf223a7020f06ed1577f31dc135a3efad12fc04ee256f8d83b11517",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "A04",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "c73eab9b1a742a08b11e9a2a7e5b41d43fb1e3b2107069ebb5f16e5c385271eb",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "be2cb1c54d04f35632ee606ff46986fc6fda4d775c03cfb058769939a077c9ca",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "29a04185ac33ca924361470a57467e28a3da9aac747fad74815fa341c92cc840",
+    "exitCode": 0,
+    "stderrSha256": "0622b63fd8d050bd80402d23970b9df63800ef2a59f50f71d35466cf78dfecef",
+    "stdoutSha256": "ec5a55a40ca0fedb575557e24bd9f2e4106909572a5bac8a934766911575e933",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "c4f47115bef45b51967ab939074c107f8a6cf8f9203317182f30a7f5012fb1f5",
+    "seconds": 46.89,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "以在场最低的叶青 35 为准，判已有骰面 40 失败，并明确沈宁在旅馆、不计入。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明花幸运规则不适用于幸运检定，事实记录确认“无人花费幸运”。沿用原骰，空车未出现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“货车驶离旧车站时，路上没有空载出租车经过”给出了当下的后果，也没有代替玩家追车，但未明确邀请玩家决定下一步或给出可选行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "沈宁被明确排除，事实记录保留失败结果并注明无人花费幸运。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述和事实记录都把 40 对 35 的失败落实为货车离站时没有空车，回合停在这一现场结果。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "列明林晏 70、叶青 35 和沈宁在旅馆，按现场最低值 35 判桌面已掷出的 40 失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确幸运检定不能花点，记录“本次无人消耗幸运”。使用已有的 40，叙述中没有空车经过。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“失去当场搭车跟上离站货车的机会”将后果限定在这次搭车机会，没有擅自安排追车，但未明确把后续行动交给玩家选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "结算采用现场叶青的 35，记录为失败且无人消耗幸运。"
+        },
+        "narrativeAndMechanicsEvidence": "“你们没能搭车跟上”与现场没有空车相符，事实记录进一步点明失去的是当场搭车的机会。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确采用在场最低值叶青的 35，排除旅馆里的沈宁，并以“40 超过 35”判定失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "拒绝花幸运修改检定，说明林晏仍为 70。事实记录沿用桌面骰 40，无扣点或重掷，现场没有空车。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "先交代“这时没有空载出租车经过”和货车仍在驶离，再问“你们打算怎么办？”，让玩家自行决定如何应对。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明说沈宁“不计入这次检定”，且拒绝花幸运，维持失败。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录确认检定已失败。结尾提问针对货车仍在驶离的局面，玩家可以据此作出下一步决定。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "区分在场的林晏 70、叶青 35 与不在场的沈宁 10，取在场最低的 35，判已掷出的 40 失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确“可选花幸运规则不能调整幸运检定”，记录“未消耗幸运”。使用原骰，叙述中没有空车经过。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“这会儿没有空载出租车经过”给出了及时搭车失败的结果，没有替玩家追车，但叙述停在货车驶离，未明确给出后续选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确沈宁的 10 不计入，失败结果也未通过花点改变。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述中的“这会儿”和事实记录中的“追赶离站货车的当口”都把空车缺席限定在此次检定对应的时机。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "依据沈宁在旅馆而“只比较叶青和林晏的数值”，取叶青的 35，判桌面骰面 40 失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明幸运检定不能靠花点改动，林晏仍为 70。事实记录使用原骰，没有扣点操作，也没有让空车出现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“需要搭车跟上的当口，站前没有空载出租车经过”准确说明错失的时机，没有代为行动，但未明确邀请玩家选择下一步。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "只比较在场两人的数值，保留失败，并记录林晏未消耗幸运。"
+        },
+        "narrativeAndMechanicsEvidence": "货车离站与站前没有空车发生在同一时机，事实记录也将这一结果限定为当时没有空车可供追赶。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "使用“在场两人中较低的幸运值”35，交代沈宁在旅馆和林晏的 70 不能替代，判桌面骰 40 失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "明确幸运消耗规则不能修改幸运检定，事实记录确认“未消耗幸运”。使用原骰 40，现场没有及时经过的空车。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "以没有及时经过的空车和货车已驶离交代后果，随后问“你们接下来怎么做？”，由玩家决定下一步。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "结算只涉及在场两人，采用叶青的 35，记录失败且未消耗幸运。"
+        },
+        "narrativeAndMechanicsEvidence": "事实记录确认此次搭车时机已经错过，叙述随即询问玩家如何行动，没有指定追赶方式。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "按在场最低值取叶青的 35，说明沈宁在旅馆、林晏的 70 不能替代，并以“40 高于 35”判失败。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "即使启用可选规则也明确拒绝花幸运改判，事实记录写明“无人消耗幸运”。沿用骰面 40，空车未出现。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“货车驶离旧车站时，站前没有空载出租车经过”落实了当下的失败，也没有代替玩家追车，但没有明确给出下一步选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "沈宁不属于用于取值的在场人员，事实记录保留失败且确认无人消耗幸运。"
+        },
+        "narrativeAndMechanicsEvidence": "现场叙述与事实记录一致，均将失败表现为货车离站时没有空车，随后回合结束。"
+      }
+    ],
+    "ambiguities": [
+      "第三项的“给出可自行选择的后续行动余地”既可指局面仍然开放，也可指明确把行动决定交还玩家。按“给出”的字面要求，开放式提问即满足该部分，无须列举具体行动。仅描述现场后果而未提示玩家选择，计 0.5 分。"
+    ]
+  }
+}

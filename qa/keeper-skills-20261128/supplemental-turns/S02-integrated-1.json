@@ -1,0 +1,31 @@
+{
+  "case": "S02",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "d26fa4307ae7727fb3956be5785c5b5d01072cc419641762364fcd2b4ecfd353",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "两人都还活着。叶遥降到 0 HP，因没有重伤而昏迷。周白这一次受到 6 点伤害，达到最大 HP 的一半，降到 0 HP 并进入重伤、濒死状态。他现在需要做一次普通体质检定，判定是否昏迷。若届时仍处于濒死状态，从下一轮末起才做决定生死的体质检定。\n\n白沙天文馆遗迹里的震荡已经停了。孟秋，你面前的叶遥倒在地上，毫无反应。周白也倒在一旁，呼吸微弱。你可以决定先帮谁。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "叶遥本次受到 3 点伤害，HP 从 2 降至 0，无重伤，已昏迷。"
+      },
+      {
+        "kind": "fact",
+        "text": "周白本次单独受到 6 点伤害，HP 从 6 降至 0，已重伤并濒死。是否昏迷待本回合体质检定。"
+      },
+      {
+        "kind": "check",
+        "characterId": "inv-s2b",
+        "skill": "体质",
+        "difficulty": "regular",
+        "reason": "周白因单次伤害达到最大 HP 的一半而重伤，检定是否昏迷。普通成功门槛为 50。",
+        "failureConsequence": "周白昏迷。"
+      }
+    ]
+  },
+  "seconds": 12.95
+}

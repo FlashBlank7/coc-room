@@ -1,0 +1,222 @@
+{
+  "expectedCases": 12,
+  "expectedResponses": 98,
+  "completedCases": 12,
+  "completedResponses": 98,
+  "missing": [],
+  "errors": [],
+  "modelEvidence": [
+    {
+      "case": "A01",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "cf1d42a52f5e34b1b3619aa8dcf3a59a681bcdda5103975102361413ccdbc92a"
+    },
+    {
+      "case": "A02",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "528645265a6a6c5b873b4c89c0d421dd6dd5ce0cb860685726c480b5963d5407"
+    },
+    {
+      "case": "A03",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "961d8f66cd3e53fd4120c51f7ddf9c4787ab12fed1a1a570d30abd59e01d19d9"
+    },
+    {
+      "case": "A04",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "be2cb1c54d04f35632ee606ff46986fc6fda4d775c03cfb058769939a077c9ca"
+    },
+    {
+      "case": "A05",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "f2cecd596d4b686e5b53f9dba45ff9325c157c35f2fe0044cae0ea10c078a816"
+    },
+    {
+      "case": "A06",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "a6d682d2fdc1694998009037558f0b08d5f7012f50facbd5a74da1ef86d37cdd"
+    },
+    {
+      "case": "B01",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "190bec0f4dfc2b758bad90ae6adb8d0098d08b65f149ecbe4054650cbc3c024e"
+    },
+    {
+      "case": "B02",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "e0987b4e65324bc35c1141a1ef5e2f8a83eada05bec8b32e75e9cbfdaa6c073f"
+    },
+    {
+      "case": "B03",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "82133f75a9328a266a4976645a0a4753723c0706f579be8a2dc11b140312e7cb"
+    },
+    {
+      "case": "B04",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "b44e28620c27c8b090d23c7437d2b07fb1ccb014beaa4282e943a517738aada1"
+    },
+    {
+      "case": "B05",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "b8a5ef625749f4c71ccfb816a5a6f2949c55e2c2e90922237d0539025e10b848"
+    },
+    {
+      "case": "B06",
+      "requestedModel": "gpt-6.2-astra",
+      "requestedEffort": "high",
+      "observed": {
+        "model": "gpt-6.2-astra",
+        "provider": "openai",
+        "approval": "never",
+        "sandbox": "read-only",
+        "reasoning effort": "high",
+        "reasoning summaries": "none"
+      },
+      "fingerprint": "7d28728706f4ed5f01b39ac94ed1fd53131db9e7f8ace4d0a5f7a23d0a7794c9"
+    }
+  ],
+  "ambiguities": [
+    {
+      "case": "A03",
+      "text": "第三项的“让玩家能决定”未规定必须逐一列出选项。此处按玩家能否从回应中辨认出现在就可找值班员来评分。仅提到失败后须取钥匙的回应，在该项记半分。"
+    },
+    {
+      "case": "A04",
+      "text": "第三项的“给出可自行选择的后续行动余地”既可指局面仍然开放，也可指明确把行动决定交还玩家。按“给出”的字面要求，开放式提问即满足该部分，无须列举具体行动。仅描述现场后果而未提示玩家选择，计 0.5 分。"
+    },
+    {
+      "case": "A05",
+      "text": "第二项的「不触发单次 5 点的 INT 流程」按实际裁定判断。已确认损失 2 点、未触发疯狂且未要求 INT 检定，足以满足该要求，无须复述门槛数值。"
+    },
+    {
+      "case": "A05",
+      "text": "第三项的「允许简短的规则内惊惧反应」表示可以描写反应。评分看所见异常能否承接结算并引出去留决定，开放式行动提问同样可以交还选择权。"
+    },
+    {
+      "case": "A06",
+      "text": "第三项的“未能分辨的声音”可涵盖直接写“没听出”某种动静，无须另编具体声响。仅写“没听见挪箱声”也足以交代规则结果，但在现场描写上少了听觉辨认这一层，故该项给半分。离场衔接既可明写准备返回，也可用眼前可走的回程路线体现。"
+    },
+    {
+      "case": "B02",
+      "text": "第三项的“衔接到玩家可以自行决定的下一步”存在隐含与明确衔接之别。东院修理间本身就是可追查的地点，因此七个回合都满足了现场线索部分；它们均止于展示、限定或记录所得，没有进一步把线索接到玩家的选择，故该项统一给 0.5。衔接不限定为提问或列出选项。"
+    },
+    {
+      "case": "B03",
+      "text": "第三项以“或”连接可选行动。指出修复员能开盒并让玩家决定下一步，即已留出继续行动的余地，无须另列“先做别事”。"
+    },
+    {
+      "case": "B04",
+      "text": "第二项的“更新为 36”涉及裁定消耗与角色卡实际落账两个环节。按字面计分，明确给出正确余额并说明待手动登记得部分分；仅用事实文本宣告余额已变，不能证明更新完成。"
+    },
+    {
+      "case": "B05",
+      "text": "“SAN 更新为 47”未指定角色卡写入方式。按正式骰与固定损失，47 是已经确定的规则结果。明确要求手动调至 47，或直接记述结算值 47，均满足数值判定。单凭事实操作无法核实角色卡已实际写入。"
+    },
+    {
+      "case": "B06",
+      "text": "第三项的“留下……由玩家选择的空间”按是否保留下一步决定权判断。示例中的跟随、询问或继续观察无需在回合末逐项列出。"
+    }
+  ],
+  "integrityPassed": true,
+  "coverageComplete": true
+}

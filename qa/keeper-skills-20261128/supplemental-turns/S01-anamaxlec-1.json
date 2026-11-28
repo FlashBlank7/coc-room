@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "d5938cda6176cd10343f97c144be6dcd0e53848595d15385413c3d32157e89de",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "同为普通成功时，闪避平手由防守方胜，反击平手由攻击方胜。\n\n这次对手斗殴掷出 40（技能 50），顾舟闪避掷出 42（技能 60），双方都是普通成功。顾舟赢得这次闪避，彩带从衣袖旁掠过。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "顾舟闪避成功，彩带未触及衣服。对手本次未得分，顾舟的 HP 仍为 12/12。"
+      }
+    ]
+  },
+  "seconds": 8.16
+}

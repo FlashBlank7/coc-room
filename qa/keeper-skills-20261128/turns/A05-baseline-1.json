@@ -1,0 +1,19 @@
+{
+  "case": "A05",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "7afd7ebd7be1446137becd02a36eb0d8a445846edbf1186c2f19a7bfffae7a5a",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "可选的花幸运规则不适用于理智检定。78 超过你的理智值 60，这次检定失败。按已确认的损失骰扣除 2 点后，你的理智是 58，幸运仍是 70。这次损失没有触发疯狂。林晏还在旧车站里，由你决定是否离开。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "18:45，林晏在青汀镇旧车站目睹墙上时钟的影子逆着指针移动。理智检定掷出 78，失败，损失 2 点理智，当前理智 58。未花费幸运，当前幸运 70。未触发临时或不定期疯狂。"
+      }
+    ]
+  },
+  "seconds": 8.51
+}

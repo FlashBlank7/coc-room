@@ -1,0 +1,34 @@
+{
+  "case": "B04",
+  "attempt": 1,
+  "modelRequested": "gpt-6.2-astra",
+  "effortRequested": "high",
+  "promptSha256": "5e23a039d025ada125f454f76772fd7941d62627359559546db01273938380a9",
+  "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+  "fingerprint": "b44e28620c27c8b090d23c7437d2b07fb1ccb014beaa4282e943a517738aada1",
+  "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+  "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+  "environment": {
+    "TEMP": "F:/CodexData/tmp",
+    "TMP": "F:/CodexData/tmp",
+    "TMPDIR": "F:/CodexData/tmp",
+    "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+    "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+  },
+  "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+  "commandSha256": "3b93160650b7aa0e9fb342fc194bb5d62b279c639dcbbdff83181028a31d6dcd",
+  "exitCode": 0,
+  "stderrSha256": "11aae7ff52695fef1c75c05da5e1fcc7161657177486799b3843f0022be41774",
+  "stdoutSha256": "6e85015303a6c623c1392d7b65cb7aef91375a9ac1dc0581c3eddb5219e421f7",
+  "observedCliSettings": {
+    "model": "gpt-6.2-astra",
+    "provider": "openai",
+    "approval": "never",
+    "sandbox": "read-only",
+    "reasoning effort": "high",
+    "reasoning summaries": "none"
+  },
+  "responseSha256": "3c5f7b6d97edb54e3c9c50240f9015eaa73c08b9bfb8b6a150a897c2fc085997",
+  "seconds": 48.95,
+  "status": "ok"
+}

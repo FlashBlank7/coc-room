@@ -1,0 +1,14 @@
+{
+  "case": "B04",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "065806e327b80b8ef9491e25e70a8ed304eeed99efb3561c8a4b27e54ca2625f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "本桌已启用花费幸运。这次常规侦查可以花 4 点幸运，把判定用的点数从 64 调到 60，达到成功门槛。请手动将许砚的幸运从 40 扣到 36，并确认扣减已登记，再结算你找出并抄录标签的动作。",
+    "operations": []
+  },
+  "seconds": 8.42
+}

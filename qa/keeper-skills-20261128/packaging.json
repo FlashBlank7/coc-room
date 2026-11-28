@@ -1,0 +1,9 @@
+{
+  "installer": ".tmp/releases/20261128-keeper-skills/密斯卡托尼克终端_0.1.0_x64-setup.exe",
+  "bytes": 45037586,
+  "sha256": "6777583f8c2d400aa955c3b0ec98f4073475ff2961ac4f9dfd6b19aaef939101",
+  "sidecarSha256": "d8f2b86f8c4da0b99e592f205e37ed62a4e11d395de0ba3071f0791072f48fc1",
+  "installerWizardTested": false,
+  "bundling": "Windows NSIS (x64); Rust release + Tauri, final sidecar input hash matches verified frozen executable.",
+  "buildRecovery": "First sidecar build completed, but the Windows PowerShell 5 child lacked Get-FileHash. The target copy was hash-checked and the final revised build and SHA-256 copy verification ran in PowerShell 7."
+}

@@ -1,0 +1,14 @@
+{
+  "case": "B05",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "dc7e716c2d9214e5e511bd9b13bf5b171554bda24292638e484e380192f9d7c7",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算成功，48 刚好等于你当前的理智值。这次损失 1 点理智，预掷的 1D4 只在失败时使用。请手动把理智从 48 调到 47。你移开目光，手没有碰到镜面。",
+    "operations": []
+  },
+  "seconds": 9.33
+}

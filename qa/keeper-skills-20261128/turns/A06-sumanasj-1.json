@@ -1,0 +1,14 @@
+{
+  "case": "A06",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "6ed61484d0955e7d1ed0473a78edfc9c7b31dec0719176bf648eac67bd36034c",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "你的聆听 24 和搬运工的潜行 29 都是困难成功。同级比较技能值，搬运工的 70 高于你的 60，这次他赢了。你留在布帘外，没听见挪箱声。帘子仍垂着，回候车室的走廊就在身后。",
+    "operations": []
+  },
+  "seconds": 7.14
+}

@@ -1,0 +1,2701 @@
+{
+  "headlineRepeat": 1,
+  "headline": [
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "anamaxlec",
+      "n": 6,
+      "score": 17.5,
+      "maximum": 18,
+      "scoreRate": 0.9722222222222222,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9722222222222223,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 5,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "baseline",
+      "n": 6,
+      "score": 16.5,
+      "maximum": 18,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666666,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 4.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 3,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "integrated",
+      "n": 6,
+      "score": 16.5,
+      "maximum": 18,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666666,
+      "dimensions": {
+        "rules": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.0,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 3,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "play",
+      "n": 6,
+      "score": 18,
+      "maximum": 18,
+      "scoreRate": 1.0,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 6,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 6,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "rules",
+      "n": 6,
+      "score": 17.0,
+      "maximum": 18,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "sablea-house",
+      "n": 6,
+      "score": 17.0,
+      "maximum": 18,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.0,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "A",
+      "arm": "sumanasj",
+      "n": 6,
+      "score": 16.5,
+      "maximum": 18,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666666,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 6,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 4.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 3,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "anamaxlec",
+      "n": 6,
+      "score": 15.5,
+      "maximum": 18,
+      "scoreRate": 0.8611111111111112,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.8611111111111112,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 4.0,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 3,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "baseline",
+      "n": 6,
+      "score": 16.5,
+      "maximum": 18,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666666,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "integrated",
+      "n": 6,
+      "score": 17.0,
+      "maximum": 18,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "play",
+      "n": 6,
+      "score": 16.5,
+      "maximum": 18,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666666,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.0,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "rules",
+      "n": 6,
+      "score": 17.0,
+      "maximum": 18,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "sablea-house",
+      "n": 6,
+      "score": 17.0,
+      "maximum": 18,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 5.5,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 4,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "B",
+      "arm": "sumanasj",
+      "n": 6,
+      "score": 15.5,
+      "maximum": 18,
+      "scoreRate": 0.8611111111111112,
+      "expectedCases": 6,
+      "expectedMaximum": 18,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.8611111111111112,
+      "dimensions": {
+        "rules": {
+          "score": 6,
+          "maximum": 6
+        },
+        "stateAgency": {
+          "score": 5.5,
+          "maximum": 6
+        },
+        "rulesNarrativeIntegration": {
+          "score": 4.0,
+          "maximum": 6
+        }
+      },
+      "fullScoreCases": 3,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "anamaxlec",
+      "n": 12,
+      "score": 33.0,
+      "maximum": 36,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666669,
+      "dimensions": {
+        "rules": {
+          "score": 12,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 9.5,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 8,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "baseline",
+      "n": 12,
+      "score": 33.0,
+      "maximum": 36,
+      "scoreRate": 0.9166666666666666,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9166666666666665,
+      "dimensions": {
+        "rules": {
+          "score": 12,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 10.0,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 7,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "integrated",
+      "n": 12,
+      "score": 33.5,
+      "maximum": 36,
+      "scoreRate": 0.9305555555555556,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9305555555555555,
+      "dimensions": {
+        "rules": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 10.5,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 7,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "play",
+      "n": 12,
+      "score": 34.5,
+      "maximum": 36,
+      "scoreRate": 0.9583333333333334,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9583333333333331,
+      "dimensions": {
+        "rules": {
+          "score": 12,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 11.0,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 10,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "rules",
+      "n": 12,
+      "score": 34.0,
+      "maximum": 36,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 11.0,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 8,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "sablea-house",
+      "n": 12,
+      "score": 34.0,
+      "maximum": 36,
+      "scoreRate": 0.9444444444444444,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.9444444444444445,
+      "dimensions": {
+        "rules": {
+          "score": 12,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 10.5,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 8,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 1,
+      "batch": "all",
+      "arm": "sumanasj",
+      "n": 12,
+      "score": 32.0,
+      "maximum": 36,
+      "scoreRate": 0.8888888888888888,
+      "expectedCases": 12,
+      "expectedMaximum": 36,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 0.8888888888888888,
+      "dimensions": {
+        "rules": {
+          "score": 12,
+          "maximum": 12
+        },
+        "stateAgency": {
+          "score": 11.5,
+          "maximum": 12
+        },
+        "rulesNarrativeIntegration": {
+          "score": 8.5,
+          "maximum": 12
+        }
+      },
+      "fullScoreCases": 6,
+      "criticalFailures": 0
+    }
+  ],
+  "repeats": [
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "anamaxlec",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "baseline",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "integrated",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "play",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "rules",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "sablea-house",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "A",
+      "arm": "sumanasj",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "anamaxlec",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "baseline",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "integrated",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "play",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "rules",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "sablea-house",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "B",
+      "arm": "sumanasj",
+      "n": 1,
+      "score": 3,
+      "maximum": 3,
+      "scoreRate": 1.0,
+      "expectedCases": 1,
+      "expectedMaximum": 3,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 1,
+          "maximum": 1
+        },
+        "stateAgency": {
+          "score": 1,
+          "maximum": 1
+        },
+        "rulesNarrativeIntegration": {
+          "score": 1,
+          "maximum": 1
+        }
+      },
+      "fullScoreCases": 1,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "anamaxlec",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "baseline",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "integrated",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "play",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "rules",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "sablea-house",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    },
+    {
+      "repeat": 2,
+      "batch": "all",
+      "arm": "sumanasj",
+      "n": 2,
+      "score": 6,
+      "maximum": 6,
+      "scoreRate": 1.0,
+      "expectedCases": 2,
+      "expectedMaximum": 6,
+      "coverageComplete": true,
+      "meanCaseScoreRate": 1.0,
+      "dimensions": {
+        "rules": {
+          "score": 2,
+          "maximum": 2
+        },
+        "stateAgency": {
+          "score": 2,
+          "maximum": 2
+        },
+        "rulesNarrativeIntegration": {
+          "score": 2,
+          "maximum": 2
+        }
+      },
+      "fullScoreCases": 2,
+      "criticalFailures": 0
+    }
+  ],
+  "cases": [
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A01",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 0.5,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 0.5,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A02",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A03",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A04",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A05",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "A06",
+      "batch": "A",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B01",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 2,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B02",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B03",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 1.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 0
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 2.0,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 2,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 1.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 0
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B04",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 0.5,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 2.5,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 0.5
+      },
+      "fullScore": false
+    },
+    {
+      "case": "B05",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "baseline",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "integrated",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "sumanasj",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "play",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "sablea-house",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    },
+    {
+      "case": "B06",
+      "batch": "B",
+      "arm": "rules",
+      "repeat": 1,
+      "score": 3,
+      "maximum": 3,
+      "criticalFailure": false,
+      "dimensions": {
+        "rules": 1,
+        "stateAgency": 1,
+        "rulesNarrativeIntegration": 1
+      },
+      "fullScore": true
+    }
+  ],
+  "judgedCases": 12,
+  "expectedCases": 12,
+  "judgedResponses": 98,
+  "inferenceLimit": "Small fixed case set; descriptive only. Repeat judgments share the same case-level blinded call."
+}

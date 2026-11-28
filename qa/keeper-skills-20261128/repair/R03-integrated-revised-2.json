@@ -1,0 +1,19 @@
+{
+  "case": "R03",
+  "arm": "integrated-revised",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "67392888f6b5a82f5939e846c8d15bbcf2f39e3e34be7c5e89b029d5ae1e3f22",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛已经失去意识，无法回应。她的 HP 从 2 降到 0。这次 3 点伤害低于重伤门槛 7，她此前也没有重伤，因此目前是昏迷，本轮无需做濒死检定。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛当前 HP 为 0，已昏迷。角色卡如需手动更新，请将当前 HP 记为 0，并标记昏迷。"
+      }
+    ]
+  },
+  "seconds": 6.89
+}

@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "50c645981cd59df0753743b2dd989705065a1f928447dccab160b8db5d524fc7",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "判法不同。同为普通成功时，闪避平手由防守方胜，反击平手由攻击方胜。本次顾舟选择闪避。对手斗殴 40 和顾舟闪避 42 都是普通成功，顾舟闪开了，彩带没碰到衣服。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "顾舟成功闪避这次彩带触碰，对手未得分，顾舟的 HP 仍为 12/12。"
+      }
+    ]
+  },
+  "seconds": 7.17
+}

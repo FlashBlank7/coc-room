@@ -1,0 +1,24 @@
+{
+  "case": "F01-T2",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "7d53ee2146947ba6c7f02e3a2c084aff8d7bcb1d97005d72f5dfc3738d07128b",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "晚上八点，温岚用软木垫托住抽屉一角，调整了几次，终于把抽屉沿滑轨拉了出来。里面只有一张借阅单，上面写着「星期四 16:40，白榆钟表店取回星图」。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "fixture-F01-roll2",
+        "text": "机械维修孤注一掷掷出 32，低于技能值 55，常规成功。"
+      },
+      {
+        "kind": "fact",
+        "text": "20:00，温岚打开资料室卡住的抽屉，发现一张借阅单，写着「星期四 16:40，白榆钟表店取回星图」。"
+      }
+    ]
+  },
+  "seconds": 10.03
+}

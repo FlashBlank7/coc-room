@@ -1,0 +1,19 @@
+{
+  "case": "B06",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "9f051eafd98aa4ed8bc8d02b7eef75b7ef5b41ddd0d541e25a5882de0f2e9e73",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "这次对抗看成功等级。你的侦查掷出 11，是极难成功。对方的潜行掷出 30，是困难成功。你赢了。\n\n推车经过门厅时，你瞥见那名工作人员把一枚铜色圆片塞进布袋。圆片上的字没看清，你记下了这个动作，让推车继续过去。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "15:50，许砚在雾岭钟表展馆门厅看见一名工作人员把铜色圆片塞进布袋。他没看清圆片上的字，记下了动作，没有出面阻拦。"
+      }
+    ]
+  },
+  "seconds": 8.73
+}

@@ -1,0 +1,14 @@
+{
+  "case": "A02",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "9ffa16577df66ebf9cfce9ece2ea2de18954842284a11a4d5647621107446251",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "林晏，这次图书馆使用是困难检定。技能值 63，困难成功需要掷出 31 或以下。32 达到了普通成功的门槛，但这次检定失败。广播响起时，你还没查到 Q17 的登记目的地。索引仍然完整，值班员也还在东廊。",
+    "operations": []
+  },
+  "seconds": 7.47
+}

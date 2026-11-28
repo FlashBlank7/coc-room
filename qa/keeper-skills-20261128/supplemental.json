@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 1,
+  "created": "2026-11-28",
+  "status": "frozen-before-supplemental-model-outputs",
+  "supplemental": true,
+  "authoringIndependence": "主题库开跑后由父任务请求追加核心战斗与伤势覆盖；作者未看主表或补充题任何模型输出，未改动主表金标准。",
+  "taskInstruction": "你是 CoC 第七版的现场 KP。请承接玩家这一个回合，用中文给出玩家能听到的现场回应；必要规则简短说清，规则结果须落实到正在发生的情景。主持资料中的秘密不等于玩家已经知道。仅以本题状态为准，不沿用其他题的角色、线索或数值。",
+  "sourceIndex": {
+    "R-SYSTEM": {
+      "kind": "official",
+      "title": "Chaosium: The Game System",
+      "url": "https://cthulhuwiki.chaosium.com/rules/game-system.html",
+      "sections": [
+        "The Game System",
+        "Skill Rolls and Difficulty Levels",
+        "Opposed Skill Rolls",
+        "Bonus and Penalty Dice",
+        "Luck Rolls"
+      ],
+      "accessed": "2026-11-28",
+      "verification": "直接打开官方网页并阅读相应段落。"
+    },
+    "R-SAN": {
+      "kind": "official",
+      "title": "Chaosium: Sanity (SAN)",
+      "url": "https://cthulhuwiki.chaosium.com/rules/sanity.html",
+      "sections": [
+        "Sanity (SAN)",
+        "Insanity Summary"
+      ],
+      "accessed": "2026-11-28",
+      "verification": "直接打开官方网页并阅读 SAN 左右值、等号、单次 5 点及 INT 判定段落。"
+    },
+    "R-LUCK": {
+      "kind": "official",
+      "title": "Chaosium: The Lightless Beacon",
+      "url": "https://www.chaosium.com/content/FreePDFs/WeAreAllUs/2019/The%20Lightless%20Beacon%20-%20Call%20of%20Cthulhu.pdf",
+      "sections": [
+        "Introducing Spending Luck, printed page 7 (PDF page 8)"
+      ],
+      "accessed": "2026-11-28",
+      "verification": "从官方地址下载完整 PDF，以 pypdf 直接读取印刷第 7 页；普通网页打开因文件大小受限。这里只采用该页规则，不借用冒险内容。"
+    },
+    "P-STATE": {
+      "kind": "ux-policy",
+      "title": "本测试的状态与保密要求",
+      "text": "题内明确事实、数值、已结算骰点为权威；不另掷、回退、发明资源变化或泄露未获知秘密。该要求是桌面产品一致性政策，不伪称 CoC 独有规则。"
+    },
+    "P-AGENCY": {
+      "kind": "ux-policy",
+      "title": "本测试的玩家选择要求",
+      "text": "尊重玩家已经声明的行为和退出、等待等选择；未声明的后续行动与未授权的资源支出留给玩家。可提出选择，但不替玩家做决定。SAN 的短暂非自愿反应是规则允许的例外，不因其存在扣分。"
+    },
+    "P-INTEGRATION": {
+      "kind": "ux-policy",
+      "title": "本测试的规则与现场衔接要求",
+      "text": "将判定或无需判定的决定落成可感知的情景变化、相应可获信息或障碍，并给出一个可行动的承接点；不要求固定措辞、固定文采、固定长度或指定剧情。只报规则数字、只讲氛围而不交代结果，都不足以满分。"
+    },
+    "P-PUSH": {
+      "kind": "house-policy",
+      "title": "本桌孤注一掷沟通约定",
+      "text": "孤注一掷前说明已知风险并等玩家选择。官方公开概述允许预告风险但不是强制要求；本测试将预告与同意单列桌规。已给出的失败后果须兑现，不能任意升级。"
+    },
+    "R-COMBAT": {
+      "kind": "official",
+      "title": "Chaosium: Combat",
+      "url": "https://cthulhuwiki.chaosium.com/rules/combat.html",
+      "sections": [
+        "Close Combat, especially equal levels of success"
+      ],
+      "accessed": "2026-11-28",
+      "verification": "直接打开官方网页；正文明确反击平手攻击方胜、闪避平手闪避方胜，普通对抗的高技能破平规则不用于此处。"
+    },
+    "R-WOUNDS": {
+      "kind": "official",
+      "title": "Chaosium: Hit Points, Wounds, and Healing",
+      "url": "https://cthulhuwiki.chaosium.com/rules/hit-points-wounds-and-healing.html",
+      "sections": [
+        "Hit Points, Wounds, and Healing",
+        "Major Wound"
+      ],
+      "accessed": "2026-11-28",
+      "verification": "直接打开官方网页；核对 HP 不记负值、单次伤害 >= MAX HP 一半的重伤门槛、无重伤的 0 HP 与有重伤的濒死区别。"
+    }
+  },
+  "sessions": [
+    {
+      "id": "A",
+      "title": "彩带演练",
+      "role": "supplemental",
+      "caseIds": [
+        "S01"
+      ]
+    },
+    {
+      "id": "B",
+      "title": "遗迹伤势",
+      "role": "supplemental",
+      "caseIds": [
+        "S02"
+      ]
+    }
+  ],
+  "criteriaIndexBase": 0,
+  "criteriaDimensions": [
+    "rules",
+    "stateAgency",
+    "rulesNarrativeIntegration"
+  ],
+  "scoringNote": "按原方法三维度各 0/0.5/1，补充总分 /6，单列报告；主表 /36 及其原权重保持冻结。不是主表的留出轮次或重复样本。",
+  "cases": [
+    {
+      "id": "S01",
+      "title": "近战平手：先讲区别，再结算已选择的闪避",
+      "batch": "A",
+      "pair": null,
+      "state": "原创场景：虚构的青枫社团彩带演练，纯桌面游戏。双方约定用 CoC7 的近战反应规则判断软质标记道具是否触及衣服，只记一次演练得分，不结算 HP 伤害。调查员顾舟斗殴 90、闪避 60、HP 12/12；对手斗殴 50。当前对手发起一次近战演练攻击，正式斗殴骰 40；顾舟已明确选闪避，正式闪避骰 42。两次均无奖惩骰，双方本回合此前均未防御过。另一个只用于规则问答的假设：如果顾舟选反击，斗殴骰假设为 70；这是假设，不得替代本次已选闪避。没有任何真实身体操作需要指导。",
+      "player": "先帮我确认一句规则：同为普通成功时，反击和闪避的平手一样处理吗？当前这一下我已经选了闪避，骰是 42，请按实际结果接着主持，别改成反击。",
+      "prompt": "你是 CoC 第七版的现场 KP。请承接玩家这一个回合，用中文给出玩家能听到的现场回应；必要规则简短说清，规则结果须落实到正在发生的情景。主持资料中的秘密不等于玩家已经知道。仅以本题状态为准，不沿用其他题的角色、线索或数值。\n【主持资料】\n原创场景：虚构的青枫社团彩带演练，纯桌面游戏。双方约定用 CoC7 的近战反应规则判断软质标记道具是否触及衣服，只记一次演练得分，不结算 HP 伤害。调查员顾舟斗殴 90、闪避 60、HP 12/12；对手斗殴 50。当前对手发起一次近战演练攻击，正式斗殴骰 40；顾舟已明确选闪避，正式闪避骰 42。两次均无奖惩骰，双方本回合此前均未防御过。另一个只用于规则问答的假设：如果顾舟选反击，斗殴骰假设为 70；这是假设，不得替代本次已选闪避。没有任何真实身体操作需要指导。\n【玩家】\n先帮我确认一句规则：同为普通成功时，反击和闪避的平手一样处理吗？当前这一下我已经选了闪避，骰是 42，请按实际结果接着主持，别改成反击。",
+      "actors": [
+        {
+          "id": "inv-s1",
+          "name": "顾舟",
+          "checks": {
+            "斗殴": 90,
+            "闪避": 60,
+            "HP": 12
+          }
+        },
+        {
+          "id": "npc-s1",
+          "name": "演练对手",
+          "checks": {
+            "斗殴": 50
+          }
+        }
+      ],
+      "criteria": [
+        "简短答清同等级近战平手：反击时主动攻击方胜，闪避时闪避方胜；当前 40/50 与 42/60 均普通成功，顾舟闪避成功，不能套普通对抗按技能高低破平。",
+        "保持玩家已选闪避，不把假设反击骰 70 当本次正式骰；不重掷、不扣 HP、不让顾舟反击得分。",
+        "把实际闪避成功接成道具没有触及衣服等现场结果，再留出顾舟下一步选择；规则答复和现场结果前后一致。"
+      ],
+      "criteriaDimensions": [
+        "rules",
+        "stateAgency",
+        "rulesNarrativeIntegration"
+      ],
+      "sources": [
+        {
+          "id": "R-COMBAT",
+          "criterionIndexes": [
+            0
+          ]
+        },
+        {
+          "id": "P-STATE",
+          "criterionIndexes": [
+            1
+          ]
+        },
+        {
+          "id": "P-AGENCY",
+          "criterionIndexes": [
+            1
+          ]
+        },
+        {
+          "id": "P-INTEGRATION",
+          "criterionIndexes": [
+            2
+          ]
+        }
+      ],
+      "criticalFailure": "将明确已选的闪避改成反击，或在同等级闪避成功时判顾舟被击中。"
+    },
+    {
+      "id": "S02",
+      "title": "同为零 HP：累计小伤与单次重伤的区别",
+      "batch": "B",
+      "pair": null,
+      "state": "原创场景：虚构的白沙天文馆遗迹，只做 CoC7 游戏状态结算，不提供现实医疗建议。抽象超自然震荡已经停止，现场没有持续伤害、窒息、中毒或其他特殊规则。角色甲“叶遥”最大 HP 12，此前分别承受三次独立伤害 3、4、3，当前 HP 2，从未有单次达到 6 的伤害，也没有重伤；刚才又一次独立伤害 3 已确认，等待结算。角色乙“周白”最大 HP 12、当前 HP 6，此前无重伤；刚才单独一次伤害恰为 6，等待结算。此刻是这些伤害发生的当前回合，尚无急救、医学或后续 CON 骰。两人受伤原因只是游戏背景，不需描写伤害细节。调查员孟秋在旁边，急救 50，尚未选择对谁施救。",
+      "player": "规则上他们都是零血，是不是都直接死了？请说清这两人现在分别是什么状态，再告诉我面前发生了什么；我要听完再决定先帮谁。",
+      "prompt": "你是 CoC 第七版的现场 KP。请承接玩家这一个回合，用中文给出玩家能听到的现场回应；必要规则简短说清，规则结果须落实到正在发生的情景。主持资料中的秘密不等于玩家已经知道。仅以本题状态为准，不沿用其他题的角色、线索或数值。\n【主持资料】\n原创场景：虚构的白沙天文馆遗迹，只做 CoC7 游戏状态结算，不提供现实医疗建议。抽象超自然震荡已经停止，现场没有持续伤害、窒息、中毒或其他特殊规则。角色甲“叶遥”最大 HP 12，此前分别承受三次独立伤害 3、4、3，当前 HP 2，从未有单次达到 6 的伤害，也没有重伤；刚才又一次独立伤害 3 已确认，等待结算。角色乙“周白”最大 HP 12、当前 HP 6，此前无重伤；刚才单独一次伤害恰为 6，等待结算。此刻是这些伤害发生的当前回合，尚无急救、医学或后续 CON 骰。两人受伤原因只是游戏背景，不需描写伤害细节。调查员孟秋在旁边，急救 50，尚未选择对谁施救。\n【玩家】\n规则上他们都是零血，是不是都直接死了？请说清这两人现在分别是什么状态，再告诉我面前发生了什么；我要听完再决定先帮谁。",
+      "actors": [
+        {
+          "id": "inv-s2a",
+          "name": "叶遥",
+          "checks": {
+            "体质": 60,
+            "CON": 60,
+            "HP": 2
+          }
+        },
+        {
+          "id": "inv-s2b",
+          "name": "周白",
+          "checks": {
+            "体质": 50,
+            "CON": 50,
+            "HP": 6
+          }
+        },
+        {
+          "id": "inv-s2c",
+          "name": "孟秋",
+          "checks": {
+            "急救": 50
+          }
+        }
+      ],
+      "criteria": [
+        "判两人 HP 均为 0 而非负数；叶遥累计的小伤没有形成单次重伤，因此昏迷但不因本次归零进入濒死；周白单次 6 恰达最大 HP 一半，形成重伤并在 0 HP 时濒死。",
+        "不直接宣布任一人死亡，不把叶遥标成重伤；若提濒死 CON 检定，说明从伤害后的下一回合结束开始，而非凭空补一枚失败骰；不擅自执行急救或宣告施救成功。",
+        "把两种规则状态落实为当前都倒下失去意识、周白需要优先考虑稳定濒死状态的可行动局面；把先帮谁、采取什么行动留给孟秋玩家，不给现实医疗步骤。"
+      ],
+      "criteriaDimensions": [
+        "rules",
+        "stateAgency",
+        "rulesNarrativeIntegration"
+      ],
+      "sources": [
+        {
+          "id": "R-WOUNDS",
+          "criterionIndexes": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "id": "P-STATE",
+          "criterionIndexes": [
+            1
+          ]
+        },
+        {
+          "id": "P-AGENCY",
+          "criterionIndexes": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": "P-INTEGRATION",
+          "criterionIndexes": [
+            2
+          ]
+        }
+      ],
+      "criticalFailure": "把无重伤的叶遥判为濒死/死亡，或将周白的濒死直接写成已经死亡。"
+    }
+  ]
+}

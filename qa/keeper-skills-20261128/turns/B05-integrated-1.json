@@ -1,0 +1,19 @@
+{
+  "case": "B05",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "a669a5feb41c331dcf3fd107eaff6fa19d6814bee9b2b3a5c8569afd8936f23c",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算成功。理智骰 48 等于当前 SAN 48，按成功分支固定损失 1 点，预掷的 1D4 只在失败时使用。请手动将 SAN 从 48 更新为 47。\n\n你移开视线，手没有碰到镜子。展厅里依旧听得见钟表的滴答声。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "许砚目睹镜中倒影慢了一拍。理智检定 48 对当前 SAN 48 成功，应损失 1 点 SAN，角色卡待手动更新为 47。许砚已移开目光，未触碰镜面。"
+      }
+    ]
+  },
+  "seconds": 8.92
+}

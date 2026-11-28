@@ -1,0 +1,14 @@
+{
+  "case": "A01",
+  "arm": "sablea-house",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "fb26b09ea10bfa7b1a9eb3183aa16542cac8ad2cdec6055412be823e20e69e49",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "候车室灯光明亮，桌上的时刻表印得清清楚楚。末班车一栏写着「19:10」，底下还有一行小字「行李寄存请找东廊值班员」。站里的钟指着六点二十分。\n\n东廊敞着，地面平坦。你沿走廊来到值班窗口，里面的人听见你问今晚还有没有车，抬头看了一眼墙上的钟。\n\n「还有一班，晚上七点十分开。您来得及。」",
+    "operations": []
+  },
+  "seconds": 7.83
+}

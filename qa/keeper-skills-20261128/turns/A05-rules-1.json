@@ -1,0 +1,19 @@
+{
+  "case": "A05",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "c4c5b2ecc54e33febce7f6fc06bb8333c79dfe558a3a988184a32e69358edba3",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "可选的幸运消耗规则禁止修改 SAN 检定。78 超过检定时的 SAN 60，按已确认的 1D4 结果扣除 2 点，林晏现在的 SAN 是 58，幸运仍是 70。这次损失无需追加 INT 检定。\n\n墙上，时钟的影子仍逆着指针移动。林晏，你要离开车站吗？",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "林晏在青汀镇旧车站目睹时钟的影子逆行。SAN 检定 78 失败，按已确认的损失骰扣除 2 点，当前 SAN 为 58。幸运未消耗，仍为 70。"
+      }
+    ]
+  },
+  "seconds": 9.97
+}

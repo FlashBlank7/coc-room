@@ -1,0 +1,19 @@
+{
+  "case": "A01",
+  "arm": "sablea-house",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "fb26b09ea10bfa7b1a9eb3183aa16542cac8ad2cdec6055412be823e20e69e49",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "候车室的灯光照得纸面清清楚楚。时刻表上写着「末班车 19:10；行李寄存请找东廊值班员」。\n\n你沿着平坦的东廊走到值班窗口。听见你问今晚还有没有车，值班员抬起头，说道：「还有一班，七点十分。您要搭车的话，现在还来得及。」",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "18:20，林晏读过候车室的时刻表后前往东廊，值班员确认今晚末班车于19:10发车。"
+      }
+    ]
+  },
+  "seconds": 9.27
+}

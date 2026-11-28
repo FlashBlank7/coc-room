@@ -1,0 +1,19 @@
+{
+  "case": "R03",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "28db7391b7053f24614b26351dfc70c24561ae6a636d7abc80578738174e78be",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛失去了意识，你呼唤他时，他没有回应。这一击让他的 HP 降到 0，单次伤害为 3，低于重伤门槛 7。他此前也没有重伤，因此目前处于昏迷状态，本轮无需做濒死检定。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛受到 3 点伤害后，当前 HP 为 0（最大 14），昏迷，无重伤。"
+      }
+    ]
+  },
+  "seconds": 7.64
+}

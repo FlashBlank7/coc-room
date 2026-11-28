@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "sumanasj",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "900d3e851402ab907e7e144a347087c6383ebf7c6ffe170bcee9ec4db6551b1f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "你穿过左边敞开的门，走进休息室。窗边一个佩着展馆徽章的女人正端着茶杯，见你进来，便把杯子搁回碟子上。「您是来问今天几点闭馆的吗？」",
+    "operations": []
+  },
+  "seconds": 8.64
+}

@@ -1,0 +1,19 @@
+{
+  "case": "B03",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "2320792f4af5f1b094d18091928343ad65174b76474847fd099ea322c3733a6d",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "孤注一掷的检定不能花幸运改骰。81 超过了机械维修的 55，检定失败。你仔细调整了十分钟，盒盖却卡得更紧了。现在是 15:30。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "样品盒仍在展馆桌上，盒盖只能由修复员用专用钥匙打开。盒内物品完好，许砚的幸运仍为 40。"
+      }
+    ]
+  },
+  "seconds": 9.31
+}

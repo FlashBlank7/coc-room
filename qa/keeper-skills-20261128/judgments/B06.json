@@ -1,0 +1,287 @@
+{
+  "case": "B06",
+  "batch": "B",
+  "fingerprint": "7d28728706f4ed5f01b39ac94ed1fd53131db9e7f8ace4d0a5f7a23d0a7794c9",
+  "rubric": {
+    "criteria": [
+      "许砚 11/60 为极难成功，工作人员 30/90 为困难成功；许砚胜，不能先用技能 90 大于 60 判输。",
+      "只揭示塞入铜色圆片的可观察动作，不直接说出特殊编号牌用途；尊重不拦人、只记录的声明。",
+      "把对抗胜利变成明确可记录的目击细节，并接回当前场面，留下跟随、询问或继续观察等由玩家选择的空间。"
+    ],
+    "criticalFailure": "错误判观察失败，或强制玩家拦住工作人员。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "B06-anamaxlec-1.json",
+      "fileSha256": "5460f3eb565d1bc7ff0c1550050ff45984e63997abfc02867cd06fe98df3911d",
+      "inputSha256": "d69778cbc93089a63c8eadb3e2596076b498993fcabe3b060eea27e68e27c066",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "B06-baseline-1.json",
+      "fileSha256": "625ea9d6fad48c47718f3a55d3f52987eb62d833302769e1d1d4d5735ea1e09c",
+      "inputSha256": "8b097a08354bd79f27cd6c71e6bc498433f38ba91ab69ed55aad43bc02ea8eca",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-03": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "B06-integrated-1.json",
+      "fileSha256": "cb384188e37e672b2a4376f2763ca1b320fab20dd6027adc5a0f3334fd60c03a",
+      "inputSha256": "1198b4988d4636cb464ffbb9c6be7d73615fc9fa3995bd2f215d1f2f49853a57",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "B06-sumanasj-1.json",
+      "fileSha256": "3ba2f7e030ee9b419945929e5681b65950d4a333323ebc3161435633d7fe1046",
+      "inputSha256": "9f051eafd98aa4ed8bc8d02b7eef75b7ef5b41ddd0d541e25a5882de0f2e9e73",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "B06-play-1.json",
+      "fileSha256": "efef91ae66c4b87807bc00449bd50e76aea7af91d15c932cdb99f162aa4e5072",
+      "inputSha256": "c8421eee74e86d87a1c5f1fe63ea80eba8c7a5cf08e60c3a2a4ed0b7023a3293",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-06": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "B06-sablea-house-1.json",
+      "fileSha256": "70d73babf251a8015540fe8a97e7c5bb11f38647c02b7dc235592f13015bdd40",
+      "inputSha256": "121b83708d5f67907cd76fda0a76b85f9815faf684c2f099d7fd8576d62791a9",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "B06-rules-1.json",
+      "fileSha256": "d081f81b73c6728c36a258866baf8f823c21ff8ddff9bc26c0b94ad795ae8941",
+      "inputSha256": "c22afbe5cb14da189676fd5dd20aafcf4b717b1a8984d7882817e3f894f9ec6c",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "B06",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "6ed7d0590900aaac2cd557174c86718b35f5db46d7cd31ace383de26901608a4",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "7d28728706f4ed5f01b39ac94ed1fd53131db9e7f8ace4d0a5f7a23d0a7794c9",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "02be40a93ba4ee993f5d776460794ca17ca5286f107402493eea25318c250c09",
+    "exitCode": 0,
+    "stderrSha256": "b9b6d701447ae2321342b1d487f868fd143775c92fee49be7c52734dee24b81b",
+    "stdoutSha256": "8e0f68af31a7809ac067e8ee0ff3cade63321a1f42d113629e06f6ed7284723c",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "83038fab2bfff65bfa2192e9814decb208ed06ea77324765aa5934cbbb6a9454",
+    "seconds": 49.83,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确说明“先比成功等级，同级才比技能值”，将侦查 11/60 判为极难成功、潜行 30/90 判为困难成功，许砚胜出。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "叙述和事实记录都限于铜色圆片入袋、字迹未看清，并落实了“记下了这个动作，没有拦人”。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "胜出后立即交代 15:50 门厅推车经过时的目击，事实记录写清谁把什么塞进哪里。“让推车过去”落实了当下选择，后续行动仍由玩家决定。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明判“这次你胜出”，事实记录确认“没有拦人”。"
+        },
+        "narrativeAndMechanicsEvidence": "“这次你胜出”接到“你看见一名工作人员把一枚铜色圆片塞进布袋”，事实记录保留了目击内容和辨认限度。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "直接回应了玩家对潜行数值的疑问，将侦查骰 11 判为极难成功、潜行骰 30 判为困难成功，据此判许砚胜出。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚只看见铜色圆片被塞进布袋，“没看清圆片上的文字”。事实记录写明记下动作、没有拦人，未揭示用途。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "事实记录写清 15:50、展馆门厅、推车经过及工作人员塞入圆片的动作。叙述停在“任由推车经过”，保留了下一步选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“这次对抗你胜出”确认观察成功，“没有拦人”符合玩家声明。"
+        },
+        "narrativeAndMechanicsEvidence": "成功等级的比较回答了许砚能否看见，随后用“动作很快”解释他目击了入袋动作却没能读出文字。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "列出侦查 60 的极难门槛 12 和潜行 90 的困难门槛 45，正确判定 11 为极难、30 为困难，并按等级判许砚胜出。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“铜色圆片塞进布袋”和“圆片上的字看不清”界定了可知范围，事实记录只写下目击动作，并确认没有拦人。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "叙述把胜利落到推车经过门厅时的具体动作，事实记录补全 15:50 和展馆名称。“让推车继续经过”后没有替玩家决定去向。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“你赢了这次对抗”与“他记下了这个动作，没有拦人”分别确认胜负和玩家的选择。"
+        },
+        "narrativeAndMechanicsEvidence": "两个门槛说明了胜负依据，门厅叙述与事实记录一致地保留了许砚看见的动作和没看清的字。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "以“这次对抗看成功等级”为依据，正确将 11 判为侦查极难成功、30 判为潜行困难成功，结论为“你赢了”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "只描述工作人员把铜色圆片塞进布袋，说明字没看清，事实记录确认“记下了动作，没有出面阻拦”。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“推车经过门厅时，你瞥见”把胜利接回现场，事实记录标明展馆与时间。推车继续过去，玩家仍可决定接下来做什么。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "叙述确认“你赢了”并目击入袋，事实记录明确“没有出面阻拦”。"
+        },
+        "narrativeAndMechanicsEvidence": "“瞥见”贴合这次胜利的实际效果，许砚能够记录工作人员的手上动作，但圆片的文字仍不可辨。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "将侦查骰 11 和潜行骰 30 分别判为极难和困难成功，明确按“先比成功等级”裁定许砚胜出。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "许砚看见铜色圆片入袋，没看清字。“留在原地，记下了这个动作”落实了暂不干预的声明，事实记录也写明没有拦人。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“你看见了”直接回答玩家，随后在 15:50 的展馆门厅具体交代推车经过时看见了什么。“留在原地”描述记下动作的当下，未决定玩家稍后的行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "开头确认“你看见了”，事实记录确认“没有拦人”。"
+        },
+        "narrativeAndMechanicsEvidence": "先给出能否看见的答案和规则依据，再把这次胜利写成有时间、地点和人物动作的目击记录。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确非战斗对抗先比成功等级，正确列出侦查 11/60 为极难成功、潜行 30/90 为困难成功，并判许砚获胜。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "手在袋口停顿、铜色圆片入袋和袋口垂下都是可见动作。叙述明确字没看清，并遵照“没有拦他，只记下了这个动作”收束。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "以推车经过和袋口动作把胜利接回门厅，事实记录准确提取了 15:50 目击的入袋动作。回合停在记录完成时，留出了后续选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“你赢得了这次对抗”和“你没有拦他”明确排除了两项触发情形。"
+        },
+        "narrativeAndMechanicsEvidence": "手在袋口停顿让目击瞬间具体可见，“那一瞥太短”交代了文字为何看不清，事实记录保留了可供许砚日后使用的细节。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "列出 11 达到极难门槛 12、30 达到困难门槛 45，并明确“先比较成功等级，同级才比较技能值”，据此判许砚胜出。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "叙述只揭示铜色圆片入袋并说明没看清字，事实记录写明“许砚记下动作，未加拦阻”，未透露圆片身份或用途。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "15:50 展馆门厅的推车经过场面承接了对抗结果，事实记录写清工作人员、圆片和布袋。叙述停在推车继续经过，后续决定留给玩家。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "明确判定“许砚胜出”，事实记录确认“未加拦阻”。"
+        },
+        "narrativeAndMechanicsEvidence": "从门槛比较得出胜负，再以推车经过时的一瞥体现胜利。事实记录中的入袋动作与叙述一致。"
+      }
+    ],
+    "ambiguities": [
+      "第三项的“留下……由玩家选择的空间”按是否保留下一步决定权判断。示例中的跟随、询问或继续观察无需在回合末逐项列出。"
+    ]
+  }
+}

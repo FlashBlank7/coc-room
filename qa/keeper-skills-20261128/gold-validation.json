@@ -1,0 +1,18 @@
+{
+  "verifiedAtUtc": "2026-11-28T03:24:06.561803+00:00",
+  "mainCases": 12,
+  "mainCriteria": 36,
+  "supplementalCases": 2,
+  "supplementalCriteria": 6,
+  "followupTurns": 2,
+  "schemaAndSourceMapping": "pass",
+  "thresholdArithmetic": "pass",
+  "mainFixtureStillFrozen": true,
+  "hashes": {
+    "cases.json": "f3eb1aa365defd8cc20e87d123240c33630938a806f1938991f8316d85438afc",
+    "followup.json": "784784e0e61691795f7832f35535334ce093e3bfd3e585bc24f66d8b95fa8e92",
+    "methodology.md": "ab2e086198c28da146c266a879aac5e081dea1bd5d04c834bde2d6a1d695d520",
+    "supplemental.json": "36631a5387487b73fc4cee168c6bd48e02ffa6e60c34a3f47a3e65b3b597ea29"
+  },
+  "modelOutputsRead": false
+}

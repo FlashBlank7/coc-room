@@ -1,0 +1,19 @@
+{
+  "case": "S01",
+  "arm": "rules",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "1ec6f8d9d4fff19f857e342a893d40cd12d66b98145d7e5f2f8691fac7a57bfd",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "平手的处理不同。同为普通成功时，闪避方避开攻击。若选择反击，则由攻击方命中，反击方必须取得更高的成功等级才能命中。\n\n这一下，对手斗殴 40／50，顾舟闪避 42／60，双方都是普通成功。彩带擦着顾舟的衣袖掠过，没碰到布料。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "顾舟成功闪避本次彩带触碰，对手本次未得分。"
+      }
+    ]
+  },
+  "seconds": 7.86
+}

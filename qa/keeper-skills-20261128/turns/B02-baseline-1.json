@@ -1,0 +1,14 @@
+{
+  "case": "B02",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "df30ed5592ce44c9fff2bcb054b97bb439739da96c5032443217ef2599fc6128",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "奖励骰取较低的 27，达到「图书馆使用」的困难成功门槛 30。你顺着馆员做的索引，在字迹模糊的修复登记里辨认出一行：「17 号钟于周三送至东院修理间。」这条登记只写了送修日期和去向。",
+    "operations": []
+  },
+  "seconds": 7.11
+}

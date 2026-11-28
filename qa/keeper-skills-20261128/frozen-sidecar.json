@@ -1,0 +1,33 @@
+{
+  "model": "gpt-6.2-sol",
+  "binarySha256": "bbf9067a09028db35469a746037bd66197ddcfb2900dfac274c697061f3defbd",
+  "request": {
+    "module": {
+      "title": "午间抄报栏",
+      "moduleId": "frozen-test",
+      "revision": 1
+    },
+    "world": {
+      "facts": []
+    },
+    "originalSourceText": "白天，门外的阅报栏贴着公开的新时刻：午间开馆改为十二点半。无人阻拦，文字清晰。",
+    "sourceCoverage": "full-original",
+    "recentPublicEvents": [
+      {
+        "type": "chat.message",
+        "payload": {
+          "message": "我走到门口读一下今天的开馆时间。"
+        }
+      }
+    ],
+    "trigger": {
+      "kind": "continue",
+      "id": "test"
+    }
+  },
+  "turn": {
+    "narration": "你走到门口，看到阅报栏上贴着一张新告示。上面写着，今天午间开馆时间改为十二点半。",
+    "operations": []
+  },
+  "seconds": 15.25
+}

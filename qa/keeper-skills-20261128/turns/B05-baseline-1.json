@@ -1,0 +1,19 @@
+{
+  "case": "B05",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "206a6b0f7ab32d0afde31efb91c8d0c496ea45f573e31af405d74226b9510ff7",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "算成功。SAN 骰掷出 48，刚好等于你当前的理智值。这次按成功档损失 1 点理智，SAN 结算为 47。预掷的 1D4 只用于失败档，这次用不上。你移开目光，手没有碰到镜面。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "许砚在雾岭钟表展馆目睹镜中倒影慢了一拍。SAN 检定以 48 对 48 成功，损失 1 点理智，结算为 47。许砚移开目光，未触碰镜面。"
+      }
+    ]
+  },
+  "seconds": 9.31
+}

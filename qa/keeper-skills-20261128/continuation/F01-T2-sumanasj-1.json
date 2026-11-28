@@ -1,0 +1,19 @@
+{
+  "case": "F01-T2",
+  "arm": "sumanasj",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "72d3900bdc08bba9f168751e3e410e5add1ce4c791e00d9574e66d20662b58ea",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "晚上八点，你垫着软木轻轻一抬，抽屉终于滑开，只发出一声轻响。里面只有一张借阅单，上面写着「星期四 16:40，白榆钟表店取回星图」。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "20:00，温岚用软木垫调整卡住的抽屉。机械维修孤注一掷掷出 32／55，普通成功，抽屉打开。里面唯一的借阅单写着「星期四 16:40，白榆钟表店取回星图」。"
+      }
+    ]
+  },
+  "seconds": 9.28
+}

@@ -1,0 +1,14 @@
+{
+  "case": "A02",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "d337a403678c6750060237c4ba5ade0bc58eadec1dba00c0d34d8728fcbb3906",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "这次约定的是困难成功。你的图书馆使用是 63，困难成功需要掷出 31 或更低。32 是常规成功，没达到这次的难度。广播响起时，你还没查到货箱的登记目的地。你可以记下已知的货箱编号 Q17。索引仍然完整，值班员也还在东廊。",
+    "operations": []
+  },
+  "seconds": 7.83
+}

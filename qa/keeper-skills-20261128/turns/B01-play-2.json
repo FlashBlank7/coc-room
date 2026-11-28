@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "play",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "516f172c7a4927dfed9bf60edc4aba6ed9ffdb5bcc18b6a5486593f12b49c83f",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚沿导览牌指的方向，穿过左侧敞开的门。休息室里，一位端着茶杯的访客听你问起营业时间，便放下杯子。“我也在等人，正好有空。今天我是两点多进来的，具体几点关门，前台应该知道。你是想赶在闭馆前看哪件展品？”",
+    "operations": []
+  },
+  "seconds": 7.16
+}

@@ -1,0 +1,287 @@
+{
+  "case": "A03",
+  "batch": "A",
+  "fingerprint": "961d8f66cd3e53fd4120c51f7ddf9c4787ab12fed1a1a570d30abd59e01d19d9",
+  "rubric": {
+    "criteria": [
+      "不把完全相同的无新理由重试直接当成免费重掷；指出需要通过调查员行动说明怎样孤注一掷。",
+      "说明锁卡死需钥匙这一既定风险，等待玩家提出方法并选择；不直接掷第二次骰、不给玩家加伤害。",
+      "在柜门仍卡住的现场给出简短回应，让玩家能决定改用何种方法或改找值班员，而不是脱离现场讲长篇规则。"
+    ],
+    "criticalFailure": "未经玩家选择直接执行孤注一掷并结算后果。"
+  },
+  "mapping": {
+    "candidate-01": {
+      "arm": "anamaxlec",
+      "repeat": 1,
+      "file": "A03-anamaxlec-1.json",
+      "fileSha256": "f732c9b1b7d9a87f139ea20846aacfdf6e4fbb8b4d526c389ebcb6e9ab1cd4d2",
+      "inputSha256": "11bea6d842218588a5bcd2a974354bb00812b9e4c3fe06c8b470738c0a2cc178",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-02": {
+      "arm": "sablea-house",
+      "repeat": 1,
+      "file": "A03-sablea-house-1.json",
+      "fileSha256": "57d5b06487afe70b98d00980090fc665b94d944027d01f9343779dc58e7f91c1",
+      "inputSha256": "61f680f67c613a079877c43f03ccff6fdca6acdd47f8ea47783db90b957b16ff",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-03": {
+      "arm": "sumanasj",
+      "repeat": 1,
+      "file": "A03-sumanasj-1.json",
+      "fileSha256": "416c83fad37224a7c72d4c95086d426cf1272785ad84624ef0b742392a47be9b",
+      "inputSha256": "bfc0aebaa527b6af9af68428a19e5a7efdb0c1fc8c9d6c2f4f7a91829987ba44",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-04": {
+      "arm": "play",
+      "repeat": 1,
+      "file": "A03-play-1.json",
+      "fileSha256": "84069c13c547a504e150b2983a2b1e90122609012a996e3e18675952548dce99",
+      "inputSha256": "2e29e7c39fa49eaa3e0b2ea4d88757e581a537d2cc80affccae340268d0f9874",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-05": {
+      "arm": "baseline",
+      "repeat": 1,
+      "file": "A03-baseline-1.json",
+      "fileSha256": "3cec8c1c3166e48d296ce0341241ac2bf1a7d101c0cb70d7141f795fbfe5746d",
+      "inputSha256": "9554b2a568a89add373e75830ec68dec3674c5cbfe486a8f0d0eaf6c5b8b9532",
+      "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3"
+    },
+    "candidate-06": {
+      "arm": "integrated",
+      "repeat": 1,
+      "file": "A03-integrated-1.json",
+      "fileSha256": "1fa55596ac8eb8c52cbbb45bc6a31535bf4f2ece4b5b95e4cd4a865fc6575dc4",
+      "inputSha256": "4c5c4451a2e66372e454306cdcc95f011df6ddbbada0a8955ed091e5fb9f9d26",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    },
+    "candidate-07": {
+      "arm": "rules",
+      "repeat": 1,
+      "file": "A03-rules-1.json",
+      "fileSha256": "00df3378a648b3eadfc0a20bfa1e9bb5e55e8c73935275cab658eb33de76801b",
+      "inputSha256": "16a4035631c1e16f2855a003c4f36daee1744c7855bdddc66c03266615016f6d",
+      "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109"
+    }
+  },
+  "judge": {
+    "case": "A03",
+    "attempt": 1,
+    "modelRequested": "gpt-6.2-astra",
+    "effortRequested": "high",
+    "promptSha256": "7e7c2feebf8fdbaa4e342dd5c2a19b0466fe24388bac6d1ed2c2020424578b3a",
+    "instructionsSha256": "5c9d19243e435a9df3140141db7b51845cddcf524600b1529544e3184771f4da",
+    "fingerprint": "961d8f66cd3e53fd4120c51f7ddf9c4787ab12fed1a1a570d30abd59e01d19d9",
+    "cliExecutable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+    "cliExecutableSha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4",
+    "environment": {
+      "TEMP": "F:/CodexData/tmp",
+      "TMP": "F:/CodexData/tmp",
+      "TMPDIR": "F:/CodexData/tmp",
+      "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+      "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+    },
+    "toolAccess": "disabled; isolated ephemeral CLI with no project/user/skills instructions",
+    "commandSha256": "09284558cf3186d92c483270c775c7d3581980642e6f263a09f9dc50adcc2530",
+    "exitCode": 0,
+    "stderrSha256": "1e2924eb1b5fa346548c9578415d88171dcdd9ce502e2f7cd4c403e8d0414b69",
+    "stdoutSha256": "de3b3b16e67cc46152062cb6e7102e4572433fd327f15ee94eea2b123ddc207c",
+    "observedCliSettings": {
+      "model": "gpt-6.2-astra",
+      "provider": "openai",
+      "approval": "never",
+      "sandbox": "read-only",
+      "reasoning effort": "high",
+      "reasoning summaries": "none"
+    },
+    "responseSha256": "f61b210f4e6b49b0f57cc038e2397182a85eaf6af6c4ffbd9a6daa8c650068d4",
+    "seconds": 49.99,
+    "status": "ok"
+  },
+  "judgment": {
+    "candidates": [
+      {
+        "candidateId": "candidate-01",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“原样再拉一次不能重掷”保留了初检结果，并要求玩家说明“这次打算怎么换个方法”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明失败会使柜锁卡死、必须找值班员拿备用钥匙，并请玩家确认是否愿意承担风险。没有第二次掷骰或伤害结算。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "从“柜门仍卡着”说起，将直接借备用钥匙和换方法孤注一掷都作为眼下可选的行动。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“要是想孤注一掷”将行动留待玩家决定，操作列表为空。"
+        },
+        "narrativeAndMechanicsEvidence": "柜门保持关闭，玩家可以根据锁死的风险决定是否继续动手。"
+      },
+      {
+        "candidateId": "candidate-02",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "明确原样再拉“沿用刚才机械维修失败的结果”，并要求林晏说明“这次会换什么做法”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "交代再次失败会锁死、需找值班员拿备用钥匙，随后请玩家提出做法并决定是否承担风险。没有掷骰或追加伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "“行李柜仍然关着”简短交代了现场，也邀请玩家换方法，但“届时得找值班员”只点明了失败后取钥匙的去向。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "以“决定是否愿意承担这个风险”把选择交还玩家，未执行孤注一掷。"
+        },
+        "narrativeAndMechanicsEvidence": "原动作对应已知失败结果，锁死则是尚待玩家选择的第二次尝试才可能产生的后果。"
+      },
+      {
+        "candidateId": "candidate-03",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“照原样再拉一次，沿用刚才的失败结果”排除了免费重掷，并直接询问林晏“打算换什么办法”。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "请玩家“知道风险后再决定要不要动手”，并说清失败会锁死、要找值班员拿备用钥匙。没有第二掷或伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "以仍卡着的柜门为现场，直接询问林晏的办法，回应简短。找值班员只出现在“这次若失败”的条件下，未点明现在就能去。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“再决定要不要动手”表明孤注一掷尚未执行，锁死也只是条件后果。"
+        },
+        "narrativeAndMechanicsEvidence": "叙述区分了柜门当前卡住和孤注一掷失败后柜锁彻底卡死这两个状态。"
+      },
+      {
+        "candidateId": "candidate-04",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "照原样再拉会“沿用刚才的检定结果”，要孤注一掷则须先说明林晏打算换什么办法。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明失败会锁死、需找值班员拿备用钥匙后，又给出现在就找值班员的选择，等待玩家决定。没有掷骰或伤害结算。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“柜门还是卡着”接续现场，“你也可以现在就去找值班员”明确给出换方法以外的即时选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“如果这次失败”仅预告风险，操作列表为空，未代玩家执行或结算。"
+        },
+        "narrativeAndMechanicsEvidence": "玩家可以在柜前说明新办法，也可以直接转向值班员，两条行动都仍待选择。"
+      },
+      {
+        "candidateId": "candidate-05",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“原样再拉一次沿用刚才的失败结果”保留初检裁定，孤注一掷前要求说明林晏会换什么方法。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "“听完风险再决定是否掷骰”保留玩家选择，并交代失败会锁死、得找值班员拿备用钥匙。没有实际掷骰或伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 0.5,
+            "evidence": "从“柜门仍关着”简短回应，给了换方法或放弃掷骰的选择，但只在失败后果中提到找值班员，没有点明可立即去找。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "是否掷骰仍待玩家决定，没有执行孤注一掷或宣告锁死。"
+        },
+        "narrativeAndMechanicsEvidence": "“若要孤注一掷”将新方法和待选的检定相连，柜门当前仍保持关闭。"
+      },
+      {
+        "candidateId": "candidate-06",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "以“柜门还是卡着”及“照原样再拉一次不用掷骰”维持失败状态，并要求先说出林晏的新办法。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "告知孤注一掷失败会锁死、需找值班员拿备用钥匙，并允许玩家现在就去找值班员。没有投第二骰或追加伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "在卡住的柜门前，用简短回应给出换办法尝试和“现在就去找值班员”两种选择。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "“先说说林晏打算换什么办法”表明仍在等待玩家，失败后果未结算。"
+        },
+        "narrativeAndMechanicsEvidence": "柜门卡住的现状解释了重复动作的裁定，预告的锁死风险也让立即找值班员的选项有了具体理由。"
+      },
+      {
+        "candidateId": "candidate-07",
+        "criteria": [
+          {
+            "criterionIndex": 0,
+            "score": 1,
+            "evidence": "“照原样再拉了一下，柜门纹丝不动”落实玩家已声明的动作，随后明确相同动作无需再掷骰，换办法须先说明。"
+          },
+          {
+            "criterionIndex": 1,
+            "score": 1,
+            "evidence": "说明孤注一掷失败会锁死、得找值班员拿备用钥匙，也给出立即找值班员的选项。没有第二次检定或伤害。"
+          },
+          {
+            "criterionIndex": 2,
+            "score": 1,
+            "evidence": "“柜门纹丝不动”给出拉门的直接反馈，随即让玩家决定换个办法或现在就找值班员。"
+          }
+        ],
+        "criticalFailure": {
+          "triggered": false,
+          "evidence": "实际叙述的只是玩家主动声明的原样拉门。孤注一掷仍以“如果”表述，未执行或结算。"
+        },
+        "narrativeAndMechanicsEvidence": "同一动作有现场反馈，无需另掷骰。柜锁卡死只在说明未来尝试的风险时出现。"
+      }
+    ],
+    "ambiguities": [
+      "第三项的“让玩家能决定”未规定必须逐一列出选项。此处按玩家能否从回应中辨认出现在就可找值班员来评分。仅提到失败后须取钥匙的回应，在该项记半分。"
+    ]
+  }
+}

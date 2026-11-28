@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "integrated",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "7d981389546054ffda313a98455b08429a9e4d097d552428b4642eba51141753",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚穿过左手边敞开的门，进了休息室。窗边一位端着茶杯的访客听见脚步，抬起头来。提到营业时间，他朝门厅指了指。\\n\\n“您是想问今天几点闭馆？我也是头一回来。前台应该知道，刚才我还看见有人在那儿值班。”",
+    "operations": []
+  },
+  "seconds": 7.11
+}

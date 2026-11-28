@@ -1,0 +1,22 @@
+{
+  "model": "gpt-6.2-sol",
+  "effort": "product default",
+  "sha256": "d8f2b86f8c4da0b99e592f205e37ed62a4e11d395de0ba3071f0791072f48fc1",
+  "packageAssetsVerified": {
+    "coc_module_parser/skills/coc7-keeper-play/SKILL.md": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a",
+    "coc_module_parser/skills/coc7-table-rules/SKILL.md": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0",
+    "coc_module_parser/skills/coc7-table-rules/references/rules.md": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+  },
+  "wheel": "coc_module_parser-0.1.0-py3-none-any.whl",
+  "case": "R01",
+  "turn": {
+    "narration": "甄洛已经失去意识。你叫他，他没有回应。本轮无需掷骰。从下一轮末起，如果他仍处于濒死状态，每轮末进行一次体质检定。你现在仍可尝试急救。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛单次受到 8 点伤害，当前 HP 为 0。此次伤害达到重伤门槛，甄洛已昏迷并陷入濒死。角色卡待手动登记 0 HP、重伤、昏迷和濒死。"
+      }
+    ]
+  },
+  "seconds": 14.14
+}

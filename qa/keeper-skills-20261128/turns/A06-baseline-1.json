@@ -1,0 +1,19 @@
+{
+  "case": "A06",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "423d4c5ea97a427735631fc16f735b9df5f1502de674d37bab4b4451e9cf2d75",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "这一轮搬运工赢了。你的聆听 24／60 和他的潜行 29／70 都是困难成功。同一成功等级下，技能值较高的一方获胜，所以他的潜行 70 占上风。你隔着布帘没听出挪箱声。帘子仍垂着，你还在帘外，准备回候车室。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "18:50，林晏在青汀镇旧车站的隔间布帘外进行聆听对抗，未听出挪箱声。"
+      }
+    ]
+  },
+  "seconds": 8.39
+}

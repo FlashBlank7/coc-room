@@ -1,0 +1,23 @@
+{
+  "case": "R02",
+  "arm": "integrated-revised",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "fa502005dcfb9cc3df27065744701a38ec34e4fe562ac65e49585e2f8c6c4b09",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "甄洛还剩 6 HP。单次受到 7 点伤害，达到最大 HP 的一半，构成重伤。请在角色卡上登记重伤。等甄洛完成普通「体质」检定，再确定他能否保持清醒、继续回答。",
+    "operations": [
+      {
+        "kind": "check",
+        "characterId": "qa-zhen",
+        "skill": "体质",
+        "difficulty": "regular",
+        "reason": "甄洛刚受重伤，掷出 65 或以下便保持清醒，可以继续回答。",
+        "failureConsequence": "甄洛失去意识，眼下无法回答。"
+      }
+    ]
+  },
+  "seconds": 8.69
+}

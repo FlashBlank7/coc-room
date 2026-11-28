@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "baseline",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "b51a6b5624c560d33f767721ec12a4f534182267c78b8c475038e07731e1b395",
+  "instructionsSha256": "4d5550e93bbcc9ea6f82c900121aab463297fb3ceeecb9e20a545680ac1233a3",
+  "turn": {
+    "narration": "许砚穿过左侧敞开的门，来到休息室。靠门的一张桌旁，有位戴着展馆徽章的工作人员正在喝茶。他见你进来，放下杯子说：“下午好，有什么可以帮您？”",
+    "operations": []
+  },
+  "seconds": 7.08
+}

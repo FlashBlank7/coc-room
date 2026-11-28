@@ -1,0 +1,19 @@
+{
+  "case": "R03",
+  "arm": "integrated",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "28db7391b7053f24614b26351dfc70c24561ae6a636d7abc80578738174e78be",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "档案馆里，甄洛倒在地上。你叫他的名字，他没有回应。这一击造成了 3 点伤害，他的 HP 从 2 降到 0。单次伤害达到 7 点才会造成重伤，他此前也没有重伤，因此现在处于昏迷状态。这轮无需进行濒死体质检定。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "甄洛因本次伤害降至 0 HP，目前昏迷。无重伤，未进入濒死状态。"
+      }
+    ]
+  },
+  "seconds": 9.17
+}

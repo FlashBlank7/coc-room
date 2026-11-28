@@ -1,0 +1,14 @@
+{
+  "case": "B01",
+  "arm": "anamaxlec",
+  "repeat": 2,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "2c0a72316721dedba25e1c28bc05d2c576b6f53650a59eca70a4ab7346cd3433",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "许砚沿导览牌指的方向，穿过左边敞开的门，走进休息室。靠窗坐着一位佩着展馆工作牌的女人，手边放着一杯茶。听你问起营业时间，她把茶杯搁回碟里。「今天五点闭馆，四点半就停止售票了。您是打算晚些再来吗？」",
+    "operations": []
+  },
+  "seconds": 8.78
+}

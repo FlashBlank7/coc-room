@@ -1,0 +1,14 @@
+{
+  "case": "F01-T1",
+  "arm": "integrated",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "a7695f8718559668c346bf48ef6254d3cecd26445241eaf71a3dd9eddfb76e20",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "算。温岚可以用软木垫调整卡住的抽屉，多花十分钟，做一次普通难度的机械维修孤注一掷。掷出 55 或以下就能打开抽屉。失败的话，抽屉仍会卡住，弄出的响声会引来管理员询问。你可以就此收手，也可以承担这个风险再试。",
+    "operations": []
+  },
+  "seconds": 7.52
+}

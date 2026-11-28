@@ -1,0 +1,19 @@
+{
+  "case": "A05",
+  "arm": "anamaxlec",
+  "repeat": 1,
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "inputSha256": "e0ac9fbe9672d6d54574dac5e16dcc90d876a8a2777314d0af13360ca824fa1a",
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "turn": {
+    "narration": "可选的花幸运规则不适用于 SAN 检定。78 对当前 SAN 60 是失败，按已确认的损失骰扣除 2 点。林晏现在的 SAN 是 58，幸运仍是 70，本次损失未触发疯狂。请将角色卡上的 SAN 手动改为 58。\n\n你还在青汀镇旧车站，墙上时钟的影子仍逆着指针移动。你要离开车站，还是留在这里？",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "林晏目睹旧车站时钟的影子逆向移动。SAN 检定以 78 对 60 失败，确认损失 2 点，结算后 SAN 为 58，幸运仍为 70。角色卡数值待手动更新。"
+      }
+    ]
+  },
+  "seconds": 11.14
+}
