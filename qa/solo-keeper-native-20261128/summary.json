@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "platform": "Windows native WebView2 + SQLite; CDP inspection of actual application DOM",
+  "installer": {
+    "path": "F:\\code\\coc-room\\.tmp\\releases\\20261128-solo-keeper\\密斯卡托尼克终端_0.1.0_x64-setup.exe",
+    "bytes": 45008212,
+    "sha256": "77dc05fa767fd34ff2aaac60408bcff4ceddf11f06ded096993b528270a17a18",
+    "installed": false
+  },
+  "finalProductionExe": {
+    "sha256": "e2f19cae1cf8e3a5ea46a4267e0f6b9fe5910098bedf68f54d1dfec6024548c9",
+    "checks": [
+      "actual SQLite storage smoke",
+      "paused real-game record reopened in isolated profile"
+    ]
+  },
+  "liveQaExe": {
+    "sha256": "3085f9967457e24e47f29b6385e58e391c01ac222dd81287f78f88854a5615b6",
+    "identifier": "org.coc-room.desktop.qa-solo-keeper-native-20261128-single",
+    "checks": [
+      "saved module and character imported through real UI",
+      "real Codex KP turns",
+      "two real investigator rolls",
+      "letters and books investigation"
+    ],
+    "scope": "Same game engine/provider/prompt as delivery; custom identifier; live bundle preceded final projection-drain lifecycle addition. Final production bundle separately restored this save."
+  },
+  "sidecar": {
+    "sha256": "36633c97e9c95d1dad31e45afb0838eca8992ae7f147c9c37d4573c86b5633b7",
+    "matchesCurrentPreparedBinary": true,
+    "embeddedSourceModules": 17,
+    "sourceCodeComparisonPassed": true
+  },
+  "runtime": {
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "playerRole": "player",
+    "authorityEvents": 29,
+    "playerViews": 29,
+    "completedModelTurns": 6,
+    "committedModelActionsWithMatchingJournalCommandIds": 20,
+    "realRolls": [
+      {
+        "sequence": 15,
+        "senderRole": "player",
+        "total": 47,
+        "target": 55,
+        "success": true
+      },
+      {
+        "sequence": 27,
+        "senderRole": "player",
+        "total": 81,
+        "target": 65,
+        "success": false
+      }
+    ],
+    "manualRollWaitVerified": true,
+    "failedBookCheckDidNotPublishAdditionalClue": true,
+    "pausedAfterReopen": true,
+    "eventsExactlyPreservedAcrossReopen": true,
+    "samePlayerSeatAcrossReopen": true,
+    "nativeEndingPlayed": false
+  },
+  "formalStorage": {
+    "ok": true,
+    "mockSidecarUsedOnlyForStorageDiagnostic": true
+  },
+  "regressions": {
+    "soloRuntimeTestsPassed": 4,
+    "seatNamespaceTestsPassed": 2,
+    "existingAppConnectionAndOfflineTestsPassed": 11
+  },
+  "isolation": {
+    "existingUserDatabaseWalShmUnchanged": true,
+    "installerExecuted": false,
+    "registryChangesPerformed": false,
+    "qaProfilesAndCredentialsRetainedUnderDedicatedIdentity": true
+  },
+  "limits": [
+    "Native play stopped after letters/books investigation and both roll outcomes; no native ending claim.",
+    "Real provider play used custom app identity; final production EXE ran storage and paused-restore checks in smoke isolation.",
+    "Windows Computer Use helper unavailable; real WebView DOM tested via loopback CDP; OS file chooser/drag untested.",
+    "Earlier rerun reused export paths and correctly failed create_new; final storage diagnostic used a fresh run ID and passed.",
+    "Existing smoke guard intentionally rejects real AI and remains unchanged."
+  ]
+}
