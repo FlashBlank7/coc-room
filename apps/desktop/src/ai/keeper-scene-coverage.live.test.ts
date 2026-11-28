@@ -16,6 +16,7 @@ const root = resolve(import.meta.dirname, "../../../..");
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const stamp = () => new Date().toISOString();
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const keeperContinueRequest = /(?:点(?:击)?|點(?:擊)?|按下).{0,12}(?:继续|繼續)/u;
 const publicText = (event: RoomEventV2): string => event.type === "chat.message" ? event.payload.message
   : event.type === "check.outcome.described" ? event.payload.text
   : event.type === "check.closed" ? event.payload.note ?? ""
@@ -131,7 +132,7 @@ describe.skipIf(process.env.COC_KEEPER_COVERAGE !== "1")("paired public-checkpoi
         if (!["temporaryInsanity", "indefiniteInsanity", "majorWound", "dying", "unconscious"].includes(command.field) || typeof command.after !== "boolean" || current.status[command.field as "temporaryInsanity"] !== command.before) throw Error("Status request changed");
         await host.submitConfirmed({ type: "character.updated", audience: { kind: "room" }, payload: { character: { ...current, status: { ...current.status, [command.field]: command.after }, updatedAt: stamp() } } }, command.id);
       } else if (command.kind === "continue") {
-        if (!/(?:点击|點擊|按下).{0,12}继续|(?:点击|點擊|按下).{0,12}繼續/u.test(publicText(anchor))) throw Error("KP did not request Continue");
+        if (!keeperContinueRequest.test(publicText(anchor))) throw Error("KP did not request Continue");
         await engine.continue();
       } else throw Error("Unknown manual command");
       applied.add(command.id); lastManualAnchor = Math.max(lastManualAnchor, anchor.sequence);
@@ -151,7 +152,7 @@ describe.skipIf(process.env.COC_KEEPER_COVERAGE !== "1")("paired public-checkpoi
           const text = publicText(event);
           return /(?:请|請|等待|待结算|待結算|人工|手动|手動|登记|登記)/u.test(text)
             && /(?:1?\s*[dD]\s*(?:3|4|6|8|10|20|100)|(?:SAN|HP|心智|理智|生命).{0,80}(?:改|扣|调|調|恢復|恢复|降|→)|手[动動]|登[记記])/u.test(text)
-            || /(?:点击|點擊|按下).{0,12}(?:继续|繼續)/u.test(text);
+            || keeperContinueRequest.test(text);
         });
         if (prompt) {
           await writeFile(join(output, "manual-state.json"), JSON.stringify({ status: "waiting", expectedSequence: host.authorityWorld.lastSequence, requestEventId: prompt.eventId, requestSequence: prompt.sequence, publicRequest: publicText(prompt) }, null, 2));
