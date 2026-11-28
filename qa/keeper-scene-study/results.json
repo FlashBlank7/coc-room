@@ -1,0 +1,253 @@
+{
+  "module": "死去的房客",
+  "requestedModel": "gpt-6.2-sol",
+  "fullGames": {
+    "rebuild": {
+      "runId": "b1c309f1-55a5-40a8-a6e0-5e623f37877c",
+      "commit": "0fd224b",
+      "status": "ended",
+      "requestedModel": "gpt-6.2-sol",
+      "moduleHash": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+      "sourceHash": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "skills": [
+        {
+          "path": "coc7-keeper-play/SKILL.md",
+          "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+        },
+        {
+          "path": "coc7-table-rules/SKILL.md",
+          "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+        },
+        {
+          "path": "coc7-table-rules/references/rules.md",
+          "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+        },
+        {
+          "path": "coc-room-keeper/SKILL.md",
+          "sha256": "db825f297b64635a2fece9f19b1e84786ef1e40d73e07d2cafb81e5c23d93a51"
+        }
+      ],
+      "events": 379,
+      "actions": 120,
+      "endings": [
+        {
+          "sequence": 379,
+          "eventId": "c688a1b1-2d0d-47cb-9282-a002b0b99414",
+          "title": "公寓门外",
+          "text": "寄宿公寓的门在你身后合上，街上的车声盖过了门闩轻响。密里根留下了你的记录。有了这份记录，他知道哪位住客亲眼见过加德纳，哪位只隔门听见过声音，也知道那张染血纸片上的几行字，可以在旧书的哪一页找到。\n\n还有两件事悬着：今早那扇门为什么推不开，加德纳又读懂了旧书里的多少内容。里德译出的那句「来者将进入留下的身体」，就和这些疑问一起留在了公寓里。警方接手了案子。林默的采访到此结束。"
+        }
+      ],
+      "wallSeconds": 3096.594,
+      "keeperCalls": 124,
+      "keeperSuccessfulBridgeResponses": 124,
+      "keeperInputTokens": 7453265,
+      "keeperCachedInputTokens": 1142400,
+      "keeperOutputTokens": 25182,
+      "keeperBridgeMedianSeconds": 13.0865,
+      "manualCommands": 4,
+      "followupFrom": {
+        "sequence": 227,
+        "actions": 70,
+        "previousError": "该路线到达行动上限时仍无真实结局事件: expected undefined to be truthy",
+        "reason": "保留中断现场，仅给调查员增加通用的快进等待和区分暂停与结团偏好"
+      },
+      "operatorMessages": [
+        {
+          "sequence": 376,
+          "eventId": "3232c5f1-a8a5-4aff-a64b-24ff48dd0a84",
+          "text": "我把今天亲眼看到的和采访里听来的分开写好，交代给密里根警探；剩下的调查就交给警方。我决定离开公寓。场外说一下，作为玩家，我想在这次采访交接后收团，想听听这趟调查的尾声。"
+        }
+      ],
+      "investigatorCallsAudited": 115,
+      "publicInvestigatorRepliesAudited": 114,
+      "operatorWrapupEventSequences": [
+        376
+      ],
+      "firstKeeperInputTokens": 25010,
+      "lastKeeperInputTokens": 67984
+    },
+    "retrieval": {
+      "runId": "826da120-1321-4f81-954b-1bca2d9820b1",
+      "commit": "f0d9b6d",
+      "status": "ended",
+      "requestedModel": "gpt-6.2-sol",
+      "moduleHash": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+      "sourceHash": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+      "skills": [
+        {
+          "path": "coc7-keeper-play/SKILL.md",
+          "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+        },
+        {
+          "path": "coc7-table-rules/SKILL.md",
+          "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+        },
+        {
+          "path": "coc7-table-rules/references/rules.md",
+          "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+        },
+        {
+          "path": "coc-room-keeper/SKILL.md",
+          "sha256": "db825f297b64635a2fece9f19b1e84786ef1e40d73e07d2cafb81e5c23d93a51"
+        }
+      ],
+      "events": 192,
+      "actions": 55,
+      "endings": [
+        {
+          "sequence": 192,
+          "eventId": "dced93a3-8620-4ca7-a013-f0314d142b4e",
+          "title": "公寓门外",
+          "text": "林默带着采访本平安走出了公寓。那页纸上的括号还在，标着他下楼找管理人时，三楼房门离开他视线的那一段。他把亲眼所见和那段空当都交代清楚了。\n\n汤米已经回到父亲身边。染血手稿仍留在现场，密里根会找人辨认。至于加德纳是怎么死的，林默离开时还没有答案。"
+        }
+      ],
+      "wallSeconds": 1498.973,
+      "keeperCalls": 58,
+      "keeperSuccessfulBridgeResponses": 58,
+      "keeperInputTokens": 3390817,
+      "keeperCachedInputTokens": 528000,
+      "keeperOutputTokens": 8818,
+      "keeperBridgeMedianSeconds": 12.1255,
+      "manualCommands": 3,
+      "followupFrom": {
+        "sequence": 180,
+        "actions": 52,
+        "previousError": "AI 调查员暂时无法行动；请检查所选模型连接后重试。当前进度已保留。",
+        "reason": "保留中断现场，仅给调查员增加通用的快进等待和区分暂停与结团偏好"
+      },
+      "operatorMessages": [],
+      "investigatorCallsAudited": 57,
+      "publicInvestigatorRepliesAudited": 52,
+      "operatorWrapupEventSequences": [],
+      "firstKeeperInputTokens": 45235,
+      "lastKeeperInputTokens": 63563
+    }
+  },
+  "pairedContinuation": {
+    "rebuild": {
+      "runId": "0b041ac7-0784-4700-8554-8c81ee4412ac",
+      "commit": "0fd224b",
+      "status": "ended",
+      "inheritedThrough": 41,
+      "inheritedPrefixSha256": "ddf714756b5ce508ed7c81f8b806b6c56fe68156b1cdfb16c7c5ca9c2560a1c6",
+      "freeActions": 11,
+      "lastSequence": 92,
+      "keeperUsage": {
+        "calls": 15,
+        "inputTokens": 665160,
+        "cachedInputTokens": 144000,
+        "outputTokens": 3448
+      }
+    },
+    "retrieval": {
+      "runId": "dca31973-3087-4416-b095-1fd0959464b4",
+      "commit": "f0d9b6d",
+      "status": "ended",
+      "inheritedThrough": 41,
+      "inheritedPrefixSha256": "ddf714756b5ce508ed7c81f8b806b6c56fe68156b1cdfb16c7c5ca9c2560a1c6",
+      "freeActions": 7,
+      "lastSequence": 102,
+      "keeperUsage": {
+        "calls": 16,
+        "inputTokens": 937761,
+        "cachedInputTokens": 153600,
+        "outputTokens": 4404
+      }
+    }
+  },
+  "sameState": [
+    {
+      "version": "全书常驻",
+      "case": "bookshelf",
+      "sequence": 123,
+      "request": "8bba2615-28f0-4f49-b626-2411ebed7c2e",
+      "inputTokens": 102448,
+      "cachedTokens": 9600,
+      "outputTokens": 175,
+      "seconds": 10.238041
+    },
+    {
+      "version": "A · 地点重建",
+      "case": "bookshelf",
+      "sequence": 123,
+      "request": "9ecfb68b-a070-4b16-933e-f674619f1d34",
+      "inputTokens": 57549,
+      "cachedTokens": 9600,
+      "outputTokens": 232,
+      "seconds": 8.675646
+    },
+    {
+      "version": "B · 原文检索",
+      "case": "bookshelf",
+      "sequence": 123,
+      "request": "1b7925f9-81bd-4454-866e-949ae9493f4d",
+      "inputTokens": 62039,
+      "cachedTokens": 0,
+      "outputTokens": 289,
+      "seconds": 11.576367
+    },
+    {
+      "version": "全书常驻",
+      "case": "leaving-with-evidence",
+      "sequence": 130,
+      "request": "47779f53-8c54-40b6-9ca9-2ab22057b04e",
+      "inputTokens": 103251,
+      "cachedTokens": 9600,
+      "outputTokens": 180,
+      "seconds": 9.620266
+    },
+    {
+      "version": "A · 地点重建",
+      "case": "leaving-with-evidence",
+      "sequence": 130,
+      "request": "5a5f0bd9-a3a0-4385-b9cf-a055968b4c11",
+      "inputTokens": 58053,
+      "cachedTokens": 9600,
+      "outputTokens": 345,
+      "seconds": 11.277542
+    },
+    {
+      "version": "B · 原文检索",
+      "case": "leaving-with-evidence",
+      "sequence": 130,
+      "request": "e0d61ec8-0043-4c67-b532-98b745f7199d",
+      "inputTokens": 60789,
+      "cachedTokens": 0,
+      "outputTokens": 402,
+      "seconds": 12.682448
+    },
+    {
+      "version": "全书常驻",
+      "case": "survivor-reward",
+      "sequence": 119,
+      "request": "339e4efb-c470-4f4c-8ebe-698e5c3aacc9",
+      "inputTokens": 104702,
+      "cachedTokens": 9600,
+      "outputTokens": 267,
+      "seconds": 11.39424
+    },
+    {
+      "version": "A · 地点重建",
+      "case": "survivor-reward",
+      "sequence": 119,
+      "request": "4c8f3027-e52b-4045-8fcd-9e6224076564",
+      "inputTokens": 60114,
+      "cachedTokens": 9600,
+      "outputTokens": 223,
+      "seconds": 9.119439
+    },
+    {
+      "version": "B · 原文检索",
+      "case": "survivor-reward",
+      "sequence": 119,
+      "request": "46d89436-2a3b-4458-a643-b798832965a9",
+      "inputTokens": 61437,
+      "cachedTokens": 0,
+      "outputTokens": 316,
+      "seconds": 11.148012
+    }
+  ],
+  "actualModel": null,
+  "reasoningEffortObserved": null,
+  "cost": null
+}
