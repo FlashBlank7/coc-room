@@ -1,0 +1,22 @@
+{
+  "provider": "codex",
+  "requestId": "f89f3beb-6a1a-4e9a-8f0a-0d7f43177938",
+  "clientResult": "AbortError",
+  "sidecarTreeBeforeAbort": [
+    {
+      "ProcessId": 13692,
+      "Name": "python.exe"
+    },
+    {
+      "ProcessId": 30900,
+      "Name": "python.exe"
+    },
+    {
+      "ProcessId": 85672,
+      "Name": "codex.exe"
+    }
+  ],
+  "sidecarTreeAfterAbort": [],
+  "elapsedMs": 11460,
+  "passed": true
+}

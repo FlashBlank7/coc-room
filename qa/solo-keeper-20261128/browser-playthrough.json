@@ -1,0 +1,69 @@
+{
+  "provider": "codex",
+  "model": "",
+  "parserCalls": 0,
+  "relayCalls": 0,
+  "keeperCalls": 10,
+  "playerActions": 5,
+  "rolls": [
+    {
+      "target": 50,
+      "skill": "SAN",
+      "beforeClickResults": 0,
+      "total": 6
+    },
+    {
+      "target": 55,
+      "skill": "侦查",
+      "beforeClickResults": 0,
+      "total": 74
+    },
+    {
+      "target": 45,
+      "skill": "聆听",
+      "beforeClickResults": 0,
+      "total": 70
+    }
+  ],
+  "timings": [
+    31,
+    25,
+    24,
+    19,
+    30,
+    20,
+    34,
+    22,
+    29,
+    15
+  ],
+  "counts": {
+    "module.switched": 1,
+    "table.seat.updated": 1,
+    "table.seat.claimed": 1,
+    "table.seat.character.assigned": 1,
+    "chat.message": 16,
+    "entity.upserted": 2,
+    "scene.focused": 1,
+    "check.requested": 3,
+    "check.authorized": 3,
+    "dice.result": 3,
+    "check.outcome.described": 3,
+    "story.incident": 3,
+    "artifact.upserted": 2,
+    "story.ending": 1
+  },
+  "endingTitle": "街角之外",
+  "endingHasConfirmedCause": true,
+  "openingContext": {
+    "moduleId": "module:58ee4dab19d1a43d",
+    "revision": 1,
+    "title": "死去的房客",
+    "coverage": "structured-only",
+    "unrelatedCampaignName": false
+  },
+  "allTurnsUsedSelectedModule": true,
+  "projectedStoryContainsBoarderAndNoTideHall": true,
+  "reopenPreservedEveryEvent": true,
+  "passed": true
+}

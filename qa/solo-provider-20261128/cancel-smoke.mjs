@@ -1,0 +1,28 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const exec = promisify(execFile);
+const origin = "http://127.0.0.1:19845";
+const output = new URL("./cancel-result.json", import.meta.url);
+const html = await (await fetch(origin)).text();
+const token = html.match(/name="coc-room-local-ai-token" content="([A-Za-z0-9_-]+)"/)[1];
+const module = JSON.parse(await readFile(new URL("../module-parse-dead-boarder-20261127/run-2026-11-27T02-07-35-844Z/draft.cocmod.json", import.meta.url), "utf8"));
+const controller = new AbortController();
+const request = { id: randomUUID(), provider: "codex", model: "", context: JSON.stringify({ module, sourceCoverage: "structured-only", world: {}, recentPublicEvents: [], trigger: { id: "cancel-smoke", kind: "start" } }) };
+const started = Date.now();
+const running = fetch(`${origin}/__coc_room_local_ai/v1/keeper-turn`, { method: "POST", headers: { "content-type": "application/json", Origin: origin, "x-coc-room-local-ai": token, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(request), signal: controller.signal }).then(response => response.text()).then(() => "completed", error => error.name);
+const snapshot = async () => {
+  const script = "$serverPid=(Get-NetTCPConnection -LocalPort 19845 -State Listen | Select-Object -First 1).OwningProcess; $items=@(Get-CimInstance Win32_Process); $ids=@($serverPid); $children=@(); for($depth=0;$depth -lt 6;$depth++){ $next=@($items | Where-Object { $ids -contains $_.ParentProcessId }); if(!$next.Count){break}; $children+=@($next | Select-Object ProcessId,Name); $ids=@($next.ProcessId) }; ConvertTo-Json -Compress -InputObject @($children | Where-Object { $_.Name -eq 'python.exe' -or $_.Name -eq 'codex.exe' })";
+  const { stdout } = await exec("powershell.exe", ["-NoProfile", "-Command", script], { windowsHide: true });
+  return JSON.parse(stdout);
+};
+await new Promise(resolve => setTimeout(resolve, 1500));
+const before = await snapshot();
+controller.abort();
+const result = await running;
+await new Promise(resolve => setTimeout(resolve, 1500));
+const after = await snapshot();
+const report = { provider: "codex", requestId: request.id, clientResult: result, sidecarTreeBeforeAbort: before, sidecarTreeAfterAbort: after, elapsedMs: Date.now() - started, passed: result === "AbortError" && before.length > 0 && after.length === 0 };
+await writeFile(output, JSON.stringify(report, null, 2));
+process.stdout.write(JSON.stringify(report) + "\n");

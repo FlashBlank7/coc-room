@@ -1,0 +1,56 @@
+{
+  "httpStatus": 200,
+  "elapsedSeconds": 20.33,
+  "provider": "codex",
+  "modelSetting": "",
+  "moduleTitle": "死去的房客",
+  "moduleSourceDocuments": 1,
+  "moduleSourceTextChars": 0,
+  "bridgeStatus": {
+    "available": true,
+    "parserReady": true,
+    "deepseekKeyPresent": false,
+    "codex": {
+      "installed": true,
+      "compatible": true,
+      "authenticated": true,
+      "version": "codex-cli 0.169.0-alpha.11.1"
+    }
+  },
+  "events": [
+    {
+      "protocol_version": "1.0",
+      "request_id": "564ff748-1c47-410c-9170-f051e394fe90",
+      "type": "progress",
+      "stage": "waiting",
+      "message": "本地 AI 正在处理"
+    },
+    {
+      "protocol_version": "1.0",
+      "request_id": "564ff748-1c47-410c-9170-f051e394fe90",
+      "type": "result",
+      "result": {
+        "turn": {
+          "narration": "1931年6月21日，星期日。普洛敦維士的馬-香克斯寄宿公寓裡，管理人領你上了三樓。詹姆斯・加德納已經兩天沒露面了。\n\n管理人屈指敲了三下。「加德納先生？您在裡頭嗎？」門內一片寂靜。他從口袋裡摸出鑰匙，回頭看向你。「我有備用鑰匙。您能在這兒陪我一下嗎？」",
+          "operations": [
+            {
+              "kind": "showScene",
+              "sceneId": "scene:e51a5dc8bdcb302b",
+              "title": "三樓走廊",
+              "text": "加德納的房門緊閉，正對著馬德拉太太的住處。樓梯口有個男孩扶著欄杆，探頭朝這邊張望。"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "environment": {
+    "TEMP": "F:/CodexData/tmp",
+    "TMP": "F:/CodexData/tmp",
+    "TMPDIR": "F:/CodexData/tmp"
+  },
+  "tempfile": "F:\\CodexData\\tmp",
+  "serviceTier": null,
+  "cost": null,
+  "sourceCoverage": "structured-only"
+}

@@ -1,0 +1,27 @@
+{
+  "sourcePackageSHA256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTitle": "死去的房客",
+  "moduleRevision": 1,
+  "setting": "Codex default",
+  "investigator": "何照",
+  "eventCountBeforeAndAfterReopen": 36,
+  "sameProjectedEventIDsAfterReopen": true,
+  "check": {
+    "name": "聆听",
+    "target": 45,
+    "priorDiceResultsForThisRequest": 0,
+    "actual": 41,
+    "success": true,
+    "senderRole": "player",
+    "authorizationSequence": 29,
+    "rollSequence": 30
+  },
+  "publicClues": 2,
+  "ending": {
+    "title": "街角的筆錄",
+    "sequence": 36,
+    "causeKind": "story.incident",
+    "causeSequence": 35
+  },
+  "scope": "Development playthrough spanning fixes and resuming the same save. Earlier autorolled checks excluded from manual verification."
+}

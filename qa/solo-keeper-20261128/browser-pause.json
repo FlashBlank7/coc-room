@@ -1,0 +1,9 @@
+{
+  "route": "Codex/default; epilogue after recorded ending",
+  "callsDuringTurn": 1,
+  "pausedAfterReopen": true,
+  "eventCountBefore": 36,
+  "eventCountAfter": 36,
+  "additionalCallsOnReopen": 0,
+  "lastTurn": "cancelled"
+}

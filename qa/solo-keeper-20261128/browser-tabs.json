@@ -1,0 +1,9 @@
+{
+  "backend": "IndexedDB",
+  "model": "intercepted network failure (scope: ownership only)",
+  "secondTabBlockedWhileFirstOpen": true,
+  "reopenInSecondAfterFirstCloses": true,
+  "sameRoomAndSeatIDs": true,
+  "pausedStateRestored": true,
+  "additionalProviderCallsAfterClosingFirst": 0
+}

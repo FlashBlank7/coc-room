@@ -1,0 +1,20 @@
+# Dedicated solo keeper provider — 2026-11-28
+
+Implemented `solo-keeper-provider.ts` → local `/keeper-turn` bridge or native `run_keeper_turn` / `cancel_keeper_turn` → dedicated Python `generate_keeper_turn` action. It does not call the module parser or the narrow NPC dialogue operation.
+
+Requests have fixed provider/model/context fields. The context admits the parsed module, current world, public events, trigger, optional existing same-revision original text (120,000 characters), source coverage and bounded correction context; total context is limited to 4,000,000 characters. No browser-selected endpoint, command, executable, file path or credentials can be supplied through the request. Model output admits only narration and the eight specified game operation variants. Both Python and frontend validate before the turn engine can apply operations. Native Rust rejects unknown host fields and bounds context before starting its managed sidecar.
+
+Codex reuses the existing fixed noninteractive command builder with user configuration and project rules ignored; shell, execution, apps, plugins, agents, browser, computer and image tools disabled; web search disabled; read-only sandbox; schema output. Empty model omits `--model`, preserving installed Codex default behavior. DeepSeek has only the fixed `https://api.deepseek.com/responses` destination, `tools: []`, `tool_choice: none`, and schema output. Neither provider receives room mutation authority.
+
+Observed checks:
+
+- Python dedicated provider/CLI/wrapper tests: **35 passed**, including closed inputs, invalid operations, malformed/incomplete DeepSeek output, empty turns, credentials redaction, exact shared prompt, default Codex model and disabled tools.
+- Frontend dedicated provider/development bridge/web bridge: **28 passed**, including strict operation validation, matching request envelope, progress messages, nullable schema fields, cancel-before-start and native cancellation dispatch.
+- Native targeted tests at the first completed build: **7 passed**, including new closed keeper-turn context. Subsequent optional source/correction context support is included in the coordinated final native build; see the native agent's evidence for that build.
+- Real Codex default, existing saved 《死去的房客》 package, HTTP local bridge: **HTTP 200, result in 20.33 seconds**, `showScene` output. `live-result.json` contains the actual result. This package includes structured content and source references but its sourceDocuments contains metadata only: coverage is **structured-only**. No new extraction, PDF reading or provider reconfiguration occurred.
+- Live `/status`: installed/compatible/authenticated Codex CLI 0.169.0-alpha.11.1; Python ready; **no saved DeepSeek credential**. `bridge-status.json` is an independent status observation. The final smoke records a fresh valid status response directly in `live-result.json`; an invalid status payload in the first script run was corrected before the final verification. DeepSeek was verified with mock HTTP responses, not a real paid request.
+- Real HTTP stream abort: `cancel-result.json` records the dedicated server's Python/Codex process tree before cancellation, browser `AbortError`, and **zero descendants afterward**. An earlier attempt aborted too late and counted an unrelated invocation; that attempt was inconclusive and was replaced with per-server process-tree observation.
+
+These checks verify provider boundaries and one real bridge turn, not the complete solo gameplay loop or native packaged runtime. The native sidecar executable must include the new Python action; packaging was handed to the native implementation agent after the final Python prompt freeze.
+
+All launched checks set TEMP/TMP/TMPDIR to `F:/CodexData/tmp`. The temporary smoke Vite server uses port 19845, bridge enabled, explicit `.venv-windows-f/Scripts/python.exe`, and `LOCALAPPDATA=F:/CodexData/user-cache`. The browser session token is read in memory only and is not included in evidence. No API keys are saved in QA output. Token usage, cost and server-confirmed service tier remain unknown.

@@ -1,0 +1,11 @@
+{
+  "available": true,
+  "parserReady": true,
+  "deepseekKeyPresent": false,
+  "codex": {
+    "installed": true,
+    "compatible": true,
+    "authenticated": true,
+    "version": "codex-cli 0.169.0-alpha.11.1"
+  }
+}
