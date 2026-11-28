@@ -13,9 +13,10 @@ import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 const root = resolve(import.meta.dirname, "../../../..");
 const qa = join(root, "qa/keeper-real-module-20261128");
 async function readScenario() {
-  const bytes = await readFile(join(root, "local-modules/死去的房客-跑团辅助-待核对.cocmod"));
+  const fixtures = process.env.COC_KEEPER_FIXTURES || root;
+  const bytes = await readFile(join(fixtures, "local-modules/死去的房客-跑团辅助-待核对.cocmod"));
   const module = modulePackageSchema.parse(JSON.parse(strFromU8(unzipSync(bytes)["module.json"]!)));
-  const sourceText = await readFile(join(root, ".tmp/keeper-real-20261128/source.txt"), "utf8");
+  const sourceText = await readFile(join(fixtures, ".tmp/keeper-real-20261128/source.txt"), "utf8");
   return { module, sourceText, provider: "codex" as const, model: "gpt-6.2-sol" };
 }
 const cases = [
@@ -23,10 +24,17 @@ const cases = [
   { name: "waiting-for-help", run: "31f88e75-727f-4b4c-8527-d9fcc7e82a85", seq: 78 },
   { name: "leaving-with-evidence", run: "31f88e75-727f-4b4c-8527-d9fcc7e82a85", seq: 130 },
 ];
-describe.skipIf(process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")("按原现场复验平台指引", () => {
-  it.each(cases)("$name", async ({ name, run, seq }) => {
+const sceneReplay = process.env.COC_KEEPER_SCENE_REPLAY === "1";
+const sceneCases = [
+  { name: "bookshelf", run: "6912e7c1-4bb4-4b5c-a760-30ffd758f267", seq: 123 },
+  cases[2]!,
+  { name: "survivor-reward", run: "57c92b2c-8893-46d4-b012-a0ef18e314a9", seq: 119 },
+];
+describe.skipIf(!sceneReplay && process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")("按原现场复验平台指引", () => {
+  it.each(sceneReplay ? sceneCases : cases)("$name", async ({ name, run, seq }) => {
     const binary = process.env.COC_QA_FROZEN_SIDECAR;
-    const dir = join(qa, binary ? "packaged-replay" : "replays", name, randomUUID());
+    const dir = sceneReplay ? join(root, ".tmp/keeper-scene-probes", name, randomUUID())
+      : join(qa, binary ? "packaged-replay" : "replays", name, randomUUID());
     await mkdir(dir, { recursive: true });
     const sourceDir = process.env.COC_QA_PROVIDER_SOURCE || join(root, "services/module-parser/src");
     const env = { ...process.env, PYTHONPATH: sourceDir, COC_ROOM_KEEPER_METRICS_DIR: dir };
@@ -36,15 +44,19 @@ describe.skipIf(process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")("按原现场复
     const events = roomEventV2Schema.array().parse((await lines("events.jsonl")).filter(e => e.sequence <= seq));
     const trigger = events.at(-1)!;
     expect(trigger.sequence).toBe(seq);
-    const original = (await lines("keeper-calls.jsonl")).find(call => call.trigger_id === trigger.eventId);
+    const historyCalls = await lines("keeper-calls.jsonl");
+    const isContinue = name === "survivor-reward";
+    const original = isContinue ? historyCalls.at(-1) : historyCalls.find(call => call.trigger_id === trigger.eventId);
+    if (isContinue) expect(original.trigger_kind).toBe("continue");
     const previous = (await lines("provider.jsonl")).find(call => call.id === original.request_id);
     const options = await readScenario();
-    const req = buildSoloKeeperTurnRequest(options, randomUUID(), { id: trigger.eventId, kind: "event", eventId: trigger.eventId }, deriveRoomWorldStateV2(events), events);
+    const req = buildSoloKeeperTurnRequest(options, randomUUID(), isContinue ? { id: original.trigger_id, kind: "continue" }
+      : { id: trigger.eventId, kind: "event", eventId: trigger.eventId }, deriveRoomWorldStateV2(events), events);
     const keeper = events.find(e => e.sender.seatId.startsWith("ai:"))!.sender;
     req.context.tableRole = { seatId: keeper.seatId, displayName: keeper.displayName, mode: "multiplayer" };
     const result = await draftSoloKeeperTurn(req, AbortSignal.timeout(280_000), { native: false, runWeb: async (_route, payload, signal) => {
       const stdout = await new Promise<string>((ok, fail) => {
-        const proc = execFile(binary ?? join(root, "services/module-parser/.venv-windows-f/Scripts/python.exe"), binary ? [] : ["-m", "coc_module_parser"],
+        const proc = execFile(binary ?? process.env.COC_QA_PYTHON ?? join(root, "services/module-parser/.venv-windows-f/Scripts/python.exe"), binary ? [] : ["-m", "coc_module_parser"],
           { cwd: join(root, "services/module-parser"), env, signal, windowsHide: true, encoding: "utf8" },
           (err, out) => err ? fail(err) : ok(out));
         proc.stdin!.on("error", fail);
@@ -55,6 +67,7 @@ describe.skipIf(process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")("按原现场复
     await writeFile(join(dir, "result.json"), JSON.stringify({ run, seq, triggerId: trigger.eventId, oldRequest: original.request_id,
       newRequest: req.requestId, skillSha256: createHash("sha256").update(skill).digest("hex"),
       binarySha256: binary ? createHash("sha256").update(await readFile(binary)).digest("hex") : undefined, before: previous.turn, after: result,
+      ...(sceneReplay ? { fieldsBytes: Object.fromEntries(Object.entries(req.context).map(([k,v]) => [k, Buffer.byteLength(JSON.stringify(v) ?? "")])) } : {}),
       platformEventsCommittedByReplay: 0 }, null, 2));
     if (name === "investigator-loss-die") {
       const answer = JSON.stringify(result);
