@@ -38,6 +38,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     const intentExample = process.env.COC_KEEPER_INTENT_EXAMPLE === "1";
     const activePlayer = process.env.COC_KEEPER_ACTIVE_PLAYER === "1";
     const oneShotPlayer = !!trial || process.env.COC_KEEPER_ONE_SHOT_PLAYER === "1";
+    const pacedFollowup = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_FOLLOWUP === "1";
+    const actionLimit = pacedFollowup ? 120 : 70;
     const manualChannels = correctedBranch || oneShotPlayer;
     const playerGuidance = oneShotPlayer ? [
       "这是一次短团。我会依据已经公开的信息主动调查，并亲自处理或应对眼前的危险，不预知未发现的线索。",
@@ -48,6 +50,10 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       "勇敢但会权衡风险；面对已知危险，独立决定靠近、尝试、求助或撤退，不等待KP替自己选。",
       "只依据本人实际可见的信息决定行动；若决定等待，明确等待到事情变化，不重复上一轮问题。",
     ] : [];
+    if (pacedFollowup) playerGuidance.push(
+      "我愿意把已经宣布的等待或例行交谈快进到下一个能察觉的变化。如果事情还在进行，我直接说愿意等到谁来、或等到什么事发生，推动这一桌继续。我只依据已经公开的现场，自主决定去留。",
+      "暂停眼前这一幕和结束整次调查是两种选择。若我真愿在已经做到的事上结团，我会明确告诉主持人愿意进入这次冒险的尾声。",
+    );
     const output = trial ? join(root, ".tmp/keeper-scene-trials", trial, runId)
       : join(root, "qa/keeper-real-module-20261128", correctedBranch ? "corrected-run" : intentExample ? "intent-checks" : "runs", runId);
     await mkdir(output, { recursive: true });
@@ -73,7 +79,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
       await writeFile(join(output, `before-resume-${Date.now()}.json`), JSON.stringify({ report: previous, eventsSha256: hash(await readFile(join(output, "events.jsonl"))), eventCount: restoredEvents.length }, null, 2));
     }
     const report = { runId, ...(trial ? { trial, commit: process.env.COC_KEEPER_TRIAL_COMMIT } : {}), scope: correctedBranch ? "selected checkpoint replay branch; not independent whole-module sample" : intentExample ? "generic player question" : oneShotPlayer ? "independent one-shot blind campaign from empty room" : "blind campaign", activePlayer, playerGuidance, providerSource,
-      ...(oneShotPlayer ? { oneShotPlayer, guideHashes, preregisteredAt: stamp(), actionLimit: 70 } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
+      ...(oneShotPlayer ? { oneShotPlayer, guideHashes, preregisteredAt: previous?.preregisteredAt ?? stamp(), actionLimit,
+        ...(pacedFollowup ? { followupFrom: previous.followupFrom ?? { sequence: previous.lastSequence, actions: previous.actions, reason: "原场达到上限，调查员增加通用的快进等待和区分暂停与结团偏好" } } : {}) } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
       sourceTextSha256: hash(sourceText), status: "running", actions: 0, lastSequence: 0, finishedAt: "", error: "" };
     if (previous) { report.actions = previous.actions; report.lastSequence = restoredEvents.at(-1)!.sequence; }
     const save = () => writeFile(join(output, "run.json"), JSON.stringify(report, null, 2));
@@ -317,7 +324,7 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
         report.status = "answered";
         return;
       }
-      for (; report.actions < 70 && engine.snapshot.status !== "completed";) {
+      for (; report.actions < actionLimit && engine.snapshot.status !== "completed";) {
         if (manualChannels) {
           let applied = false;
           while (await performManual()) applied = true;
