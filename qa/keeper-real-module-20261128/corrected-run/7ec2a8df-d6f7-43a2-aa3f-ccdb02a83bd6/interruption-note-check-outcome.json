@@ -1,0 +1,13 @@
+{
+  "reason": "QA operator now also recognizes explicit public checkOutcome/card requests and polls queued manual commands each turn. Preserve every committed event and prior die.",
+  "eventsPreserved": 187,
+  "unmatchedProviderStarts": [
+    {
+      "route": "npc-reply",
+      "requestId": "87acee00-ecfa-492f-8903-0eb99da1b95a",
+      "count": 1
+    }
+  ],
+  "interruptedInFlightCallUsage": null,
+  "interruptedInFlightCallRoute": "npc-reply"
+}

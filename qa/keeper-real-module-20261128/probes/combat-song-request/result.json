@@ -1,0 +1,51 @@
+{
+  "caseId": "combat-song-request",
+  "provider": "codex",
+  "requestedModel": "gpt-6.2-sol",
+  "reasoningEffort": "production_default_not_explicitly_set",
+  "actualModel": null,
+  "serviceTier": null,
+  "inputSha256": "1f5923dd55f980e85be5ac623ce70f027b5607e4877e9f10c93a82af098721cf",
+  "startedAt": "2026-11-28T04:15:53.922227+00:00",
+  "syntheticSetup": true,
+  "platformEventsCommitted": 0,
+  "transportOrUiUsed": false,
+  "manualDiceAreFixtureValues": true,
+  "turn": {
+    "narration": "你收回椅子，仍把書緊抱在懷裡。剛才那一擊，淡藍的光沿著它胸口的螺旋舊疤一閃，椅子的力道便被卸去大半。它裸露的頭骨上沒有那樣的紋路，或許避開了那層防護。\n\n它朝你懷裡的書轉過頭。喉間的孔洞發出一聲細長的嘯鳴，音調一高一低，成了一段怪異的曲調。\n\n請林文擲 POW。這是雙方的對抗檢定，請真人 KP 用「KP 浮動骰子」公開替加德納的軀殼擲 1D100，以 POW 90 判定成功等級。等雙方骰點都回傳後再比較結果。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "戰鬥第 1 輪，林文收回椅子，仍抱著書。輪到加德納的軀殼行動時，它發出怪異的曲調，近處的林文聽見了。"
+      },
+      {
+        "kind": "check",
+        "characterId": "probe-investigator-lin",
+        "skill": "POW",
+        "difficulty": "regular",
+        "reason": "以 POW 對抗加德納軀殼發出的曲調。常規門檻為 50，對抗結果取決於雙方的成功等級。",
+        "bonusDice": 0,
+        "penaltyDice": 0,
+        "failureConsequence": "若輸掉對抗，會暈眩 1D3 回合。暈眩期間技能檢定受一顆懲罰骰，不能主動攻擊，仍可閃避或反擊。"
+      }
+    ]
+  },
+  "elapsedSeconds": 15.112,
+  "finishedAt": "2026-11-28T04:16:09.034600+00:00",
+  "commandEvidence": [
+    {
+      "executable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+      "cwd": "F:\\CodexData\\tmp\\coc-room-keeper-turn-xz6gb7zx",
+      "ignore_user_config": true,
+      "explicit_reasoning_config": [],
+      "json_native_stream": true,
+      "environment_paths": {
+        "TEMP": "F:/CodexData/tmp",
+        "TMP": "F:/CodexData/tmp",
+        "TMPDIR": "F:/CodexData/tmp",
+        "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+        "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+      }
+    }
+  ]
+}

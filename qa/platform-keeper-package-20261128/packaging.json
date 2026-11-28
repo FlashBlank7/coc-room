@@ -1,0 +1,29 @@
+{
+  "completedUtc": "2026-11-28T04:15:00.8723835Z",
+  "artifacts": [
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-platform-keeper\\coc-room.exe",
+      "bytes": 19988480,
+      "sha256": "7e66c5cefca487c58e04fdc01fe841400d931b68653740fdc7667fba5982757a"
+    },
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-platform-keeper\\module-parser.exe",
+      "bytes": 39867179,
+      "sha256": "82b9e1156fd123f1fa2c04847b73454d8bede1b2cc5773761508b68b78f7b24c"
+    },
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-platform-keeper\\密斯卡托尼克终端_0.1.0_x64-setup.exe",
+      "bytes": 45048288,
+      "sha256": "4e26e7dd11604e244fd6f3a846eb842b393631a3b5c0a0d5d4b4ecd3d09f6fd1"
+    }
+  ],
+  "webviewInstallMode": "downloadBootstrapper",
+  "installationWizardTested": false,
+  "sourceHead": "850b4e9787144ad5caf88d17e95d90c64186f9e7",
+  "installerConfigurationEvidence": "installer.nsi:55; default product config, no WebView2 offline runtime download",
+  "nativeStorageDiagnosticPassed": true,
+  "nativeUserDatabaseUnchanged": true,
+  "frozenKeeperSmokePassed": true,
+  "frozenSkillResourceCount": 4,
+  "frozenPythonModuleCount": 18
+}

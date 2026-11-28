@@ -1,0 +1,114 @@
+{
+  "inheritedThrough": 0,
+  "matched": [
+    {
+      "playerEvent": 12,
+      "previousEvent": 11,
+      "investigatorRequest": "dc16d1e1-f73c-410e-8ac5-2f559986c493"
+    },
+    {
+      "playerEvent": 22,
+      "previousEvent": 21,
+      "investigatorRequest": "8341dbd9-9439-4786-bb88-d73986786aca"
+    },
+    {
+      "playerEvent": 25,
+      "previousEvent": 24,
+      "investigatorRequest": "24b804b0-f8c1-42d5-98db-19e42a678a0f"
+    },
+    {
+      "playerEvent": 28,
+      "previousEvent": 27,
+      "investigatorRequest": "b7cad92a-7efb-419e-a9e1-7ba0227939d3"
+    },
+    {
+      "playerEvent": 31,
+      "previousEvent": 30,
+      "investigatorRequest": "023d1a6b-4fac-48f5-a272-3469c4aba71a"
+    },
+    {
+      "playerEvent": 41,
+      "previousEvent": 40,
+      "investigatorRequest": "2617c092-5da7-4e04-9524-1766725e6d43"
+    },
+    {
+      "playerEvent": 43,
+      "previousEvent": 42,
+      "investigatorRequest": "88551d50-3b05-4276-b165-7dcd87cc4302"
+    },
+    {
+      "playerEvent": 55,
+      "previousEvent": 54,
+      "investigatorRequest": "d46a7356-8746-4bdf-b61d-bb11e85541de"
+    },
+    {
+      "playerEvent": 58,
+      "previousEvent": 57,
+      "investigatorRequest": "354485bc-7654-4c94-89d2-c10656708219"
+    },
+    {
+      "playerEvent": 71,
+      "previousEvent": 70,
+      "investigatorRequest": "e3dd18da-f1cf-41fa-8983-bc542a8d352a"
+    },
+    {
+      "playerEvent": 74,
+      "previousEvent": 73,
+      "investigatorRequest": "b701a39e-9e84-4a08-9c2f-2d25aed7da54"
+    },
+    {
+      "playerEvent": 86,
+      "previousEvent": 85,
+      "investigatorRequest": "0807a445-2282-4faf-a35e-db51689b9635"
+    },
+    {
+      "playerEvent": 89,
+      "previousEvent": 88,
+      "investigatorRequest": "1e09a268-dd80-43ef-93a4-2709df7433f0"
+    },
+    {
+      "playerEvent": 92,
+      "previousEvent": 91,
+      "investigatorRequest": "02bd795c-f56a-410d-b82e-9517ca6313e2"
+    },
+    {
+      "playerEvent": 95,
+      "previousEvent": 94,
+      "investigatorRequest": "afe58aaf-0c92-4ecb-aff0-c7fed98aed6f"
+    },
+    {
+      "playerEvent": 98,
+      "previousEvent": 97,
+      "investigatorRequest": "7a1b0b51-6e50-4495-b3be-f3d6da30855d"
+    },
+    {
+      "playerEvent": 102,
+      "previousEvent": 101,
+      "investigatorRequest": "fdb845ce-3280-4552-a963-eb268c22ef45"
+    },
+    {
+      "playerEvent": 107,
+      "previousEvent": 106,
+      "investigatorRequest": "95eb1b2f-c6b2-4a91-b15c-26037817f927"
+    },
+    {
+      "playerEvent": 110,
+      "previousEvent": 109,
+      "investigatorRequest": "478b0f32-7689-4633-8f5f-096fa9656d4f"
+    },
+    {
+      "playerEvent": 113,
+      "previousEvent": 112,
+      "investigatorRequest": "84e4ab6e-76c7-4c6d-a8cc-d21db5069aeb"
+    },
+    {
+      "playerEvent": 116,
+      "previousEvent": 115,
+      "investigatorRequest": "a0513a5b-5318-446a-85f7-8b2897eb2ce0"
+    }
+  ],
+  "unpublished": [],
+  "operatorChat": [],
+  "playerInputs": 21,
+  "publishedPlayerInputs": 21
+}

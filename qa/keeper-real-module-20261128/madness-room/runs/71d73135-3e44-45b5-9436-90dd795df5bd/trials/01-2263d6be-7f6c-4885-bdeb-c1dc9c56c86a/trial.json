@@ -1,0 +1,14 @@
+{
+  "trialId": "2263d6be-7f6c-4885-bdeb-c1dc9c56c86a",
+  "ordinal": 1,
+  "roomId": "53aab820-8a31-43c3-8db2-fcdfa1aee713",
+  "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+  "prefixThrough": 139,
+  "status": "discarded: SAN succeeded",
+  "sanRoll": 10,
+  "sanSuccess": true,
+  "loss": 0,
+  "intRoll": null,
+  "intSuccess": null,
+  "finishedAt": "2026-11-28T05:03:41.398Z"
+}

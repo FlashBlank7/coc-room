@@ -1,0 +1,124 @@
+{
+  "runId": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+  "status": "ended",
+  "scope": "selected checkpoint replay branch; not independent whole-module sample",
+  "inheritedPrefixRange": [
+    1,
+    130
+  ],
+  "inheritedPrefixExact": true,
+  "newRoomEventCount": 148,
+  "newNaturalInvestigatorActions": 35,
+  "testerWrapupEventSequence": 277,
+  "testerWrapupCommandId": "dc46048c-5662-4460-9d7d-e9552909dba8",
+  "endingEventSequence": 278,
+  "endingEventId": "ee7e1180-3018-4c7f-a8de-eaad020c47f1",
+  "endingTitle": "艾特威爾斯大道的尾聲",
+  "endingCauseEventId": "69d0e0b7-5174-40d6-8f59-f4fb23929b71",
+  "endingCauseSequence": 215,
+  "endingCauseText": "林默帶小湯米、管理人和跟上的房客撤到街角。加德納的遺體離開公寓，拐進另一側的窄巷，消失在林默的視線中。",
+  "endingProducedByActualProviderRequest": "244ebf65-b102-4afc-94d2-6eead9b16c29",
+  "nativeKpReceiptCount": 41,
+  "tokens": {
+    "input_tokens": {
+      "known_sum": 4462301,
+      "known_calls": 41,
+      "unknown_calls": 0,
+      "total": 4462301
+    },
+    "cached_input_tokens": {
+      "known_sum": 393600,
+      "known_calls": 41,
+      "unknown_calls": 0,
+      "total": 393600
+    },
+    "uncached_input_tokens": {
+      "known_sum": 4068701,
+      "known_calls": 41,
+      "unknown_calls": 0,
+      "total": 4068701
+    },
+    "output_tokens": {
+      "known_sum": 9596,
+      "known_calls": 41,
+      "unknown_calls": 0,
+      "total": 9596
+    },
+    "reasoning_tokens": {
+      "known_sum": null,
+      "known_calls": 0,
+      "unknown_calls": 41,
+      "total": null
+    }
+  },
+  "elapsed": {
+    "n": 41,
+    "sum": 440.80686,
+    "min": 6.909733,
+    "p50": 9.683609,
+    "p90": 13.414631,
+    "p95": 15.773491,
+    "max": 24.896488
+  },
+  "reconciliation": {
+    "run_metadata_error": null,
+    "provider_kp_terminal_rows": 41,
+    "provider_other_route_rows_excluded": 32,
+    "provider_start_rows": 75,
+    "provider_starts_without_terminal": [
+      {
+        "route": "npc-reply",
+        "request_id": "87acee00-ecfa-492f-8903-0eb99da1b95a",
+        "count": 1
+      },
+      {
+        "route": "npc-reply",
+        "request_id": "ef6b92d4-4238-48e1-a268-228e2ed7ca65",
+        "count": 1
+      }
+    ],
+    "provider_start_logging_coverage": "observed_starts_only",
+    "terminal_counts": {
+      "result": 41
+    },
+    "meter_request_id_missing": 0,
+    "provider_request_id_missing": 0,
+    "provider_requests_missing_meter": [],
+    "meter_requests_missing_provider_terminal": [],
+    "status_mismatches": [],
+    "duplicate_meter_request_ids": {},
+    "provider_process_elapsed_seconds": {
+      "n": 41,
+      "sum": 602.757,
+      "min": 10.581,
+      "p50": 13.743,
+      "p90": 17.324,
+      "p95": 21.317,
+      "max": 28.564
+    },
+    "engine_interruptions": 3,
+    "malformed_lines": {
+      "keeper-calls": [],
+      "provider": [],
+      "provider-starts": [],
+      "events": [],
+      "interruptions": []
+    },
+    "warnings": [
+      "known killed in-flight call has no usage receipt; KP receipt sums are lower bounds, and unresolved call roles are not assigned to KP",
+      "provider start records have no terminal receipt; unreceipted calls remain after the run stopped"
+    ],
+    "complete_for_observed_terminal_requests": true
+  },
+  "interruptionReceiptLimits": {
+    "sources": [
+      "interruption-note-check-outcome.json",
+      "interruption-note-wrapup.json"
+    ],
+    "unreceipted_interrupted_calls_lower_bound": 2,
+    "explicit_keeper_calls": 0,
+    "explicit_investigator_calls": 2,
+    "role_unresolved_calls": 0,
+    "malformed_files": []
+  }
+}

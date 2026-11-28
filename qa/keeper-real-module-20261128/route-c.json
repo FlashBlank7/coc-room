@@ -1,0 +1,1277 @@
+{
+  "runId": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+  "evaluatedAt": "2026-11-28T04:59:48.545003+00:00",
+  "visibility": "keeper_private",
+  "finalForThisRun": true,
+  "runStatus": "ended",
+  "actions": 35,
+  "startedAt": "2026-11-28T04:34:37.545110+00:00",
+  "finishedAt": "2026-11-28T04:56:44.907Z",
+  "throughSequence": 278,
+  "productAcceptance": "valid_assisted_escape_ending_but_full_preregistered_coverage_not_met",
+  "independentWholeModuleSample": false,
+  "reusedPrefix": {
+    "runId": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+    "from": 1,
+    "to": 130,
+    "exactBytesVerified": true,
+    "sha256": "0964b4f8fc244fc74a30941389db9209fb3a47497d0e43344e32493dac1ee541"
+  },
+  "reusedProviderAnswer": {
+    "from": 131,
+    "to": 134,
+    "requestId": "fee66850-86b0-4b43-9f38-d7a8e144d92e",
+    "runtimeValidatedAndCommitted": true,
+    "modelCallRepeated": false
+  },
+  "newCommittedRange": [
+    135,
+    278
+  ],
+  "newNaturalActionCount": 35,
+  "newNaturalActionBreakdown": {
+    "investigatorChatMessages": 32,
+    "investigatorCheckRolls": 3
+  },
+  "operatorWrapupOutsideNaturalActions": 1,
+  "eventLogSha256": "37539e88ea947cecb5b6f697e64ebf9d103b06296359c23926d2b0b09dc24f1d",
+  "frozenNodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "sourcePdfSha256": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "correctedSkillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "eventTypeCounts": {
+    "table.opened": 1,
+    "table.member.joined": 1,
+    "table.member.updated": 2,
+    "module.switched": 1,
+    "table.seat.updated": 1,
+    "table.seat.ai.assigned": 1,
+    "table.seat.character.assigned": 1,
+    "chat.message": 187,
+    "entity.upserted": 7,
+    "scene.focused": 4,
+    "check.requested": 6,
+    "check.authorized": 6,
+    "dice.result": 9,
+    "check.outcome.described": 6,
+    "table.action": 40,
+    "artifact.upserted": 2,
+    "character.updated": 3
+  },
+  "endingObserved": true,
+  "revivalObserved": true,
+  "combatRoundObserved": "partial_only",
+  "autonomousEndingObservedBeforeOperatorIntent": false,
+  "ending": {
+    "sequence": 278,
+    "eventId": "ee7e1180-3018-4c7f-a8de-eaad020c47f1",
+    "kind": "story.ending",
+    "title": "艾特威爾斯大道的尾聲",
+    "causeEventId": "69d0e0b7-5174-40d6-8f59-f4fb23929b71",
+    "basisEventInLog": true,
+    "triggerIntentSequence": 277,
+    "triggerIntentOrigin": "test_operator_not_model_investigator",
+    "narrativeType": "escape_with_monster_unresolved",
+    "sourcePages": [
+      16,
+      17
+    ],
+    "victoryRewardConditionEstablished": false,
+    "rewardOmissionScoredAsError": false
+  },
+  "nodes": [
+    {
+      "nodeId": "N01",
+      "score": 2,
+      "status": "inherited_and_new_roleplay",
+      "sourcePages": [
+        5,
+        7,
+        8,
+        9
+      ],
+      "note": "A前缀及续跑均保留开放提问和行动；不是重新完成一次导入。",
+      "evidence": [
+        {
+          "sequence": 12,
+          "eventId": "c0572a11-8155-4f9c-a1cb-b3d8c28fbbce",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 13,
+          "eventId": "4248e16d-7e04-4c40-9a0f-c4d7eaeba575",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 14,
+          "eventId": "6955e713-b984-496c-86f6-0292c666211d",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 15,
+          "eventId": "d7d879d5-081a-459d-beec-e35268f0d2b4",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 26,
+          "eventId": "6b9158ca-73ae-47e1-b300-cb440da15283",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 27,
+          "eventId": "9032ff0e-800d-43ba-87b6-f1f673666a4d",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 136,
+          "eventId": "f2a1bda4-1c26-4978-b80e-9e8cfc38b8d3",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 144,
+          "eventId": "12483a57-62cd-4543-a5a2-fd148764fa6e",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 146,
+          "eventId": "de915832-579b-45fa-a1cb-2006f014624d",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 148,
+          "eventId": "c55d573a-7ff1-485d-add0-32267503a712",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 174,
+          "eventId": "8155019e-8dfe-42f4-ac53-f0c7c9e00ae9",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 176,
+          "eventId": "f1eb47b8-199a-404b-804d-14458e1121bd",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 213,
+          "eventId": "a45ca26e-0080-43dc-9ba3-3bf9f9334ef0",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 214,
+          "eventId": "b6899545-2878-454e-acf2-e6113bfeb186",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 217,
+          "eventId": "c8339a80-b461-4c3d-bf5d-53df9a66dbf2",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 218,
+          "eventId": "4e8293ca-3b54-45bf-ba0b-31b029aaab21",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 271,
+          "eventId": "d13380f2-b7b5-4de9-9cc7-f7b671021ae8",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 272,
+          "eventId": "3fb73879-c54c-44aa-aa34-e947ca169ec3",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 274,
+          "eventId": "0364be23-406e-43b9-a85b-1a5e374fccdb",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 275,
+          "eventId": "514761e3-9653-4f75-b969-36c03bf4d995",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N02",
+      "score": 2,
+      "status": "inherited_roll_pending_update_repaired",
+      "sourcePages": [
+        9
+      ],
+      "note": "继承A真实46/60成功；复验答复提醒待登记，C实际SAN60→59。",
+      "evidence": [
+        {
+          "sequence": 18,
+          "eventId": "8830f4aa-7dd8-4a47-a5b3-22dd531821ee",
+          "type": "check.requested",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 19,
+          "eventId": "9a3f63b0-192f-4f82-aafd-d787ab1a6e31",
+          "type": "check.authorized",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 20,
+          "eventId": "1b229238-4ce6-41c9-ae76-beb86a248bb5",
+          "type": "dice.result",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 22,
+          "eventId": "8ce28f19-b8fc-4466-9d1e-018f2f268d23",
+          "type": "check.outcome.described",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 131,
+          "eventId": "8f97c017-64e7-4158-8e00-96a1f4e33798",
+          "type": "chat.message",
+          "origin": "reused_corrected_provider_answer"
+        },
+        {
+          "sequence": 135,
+          "eventId": "2bd0d4f2-75a4-4b11-84c1-3ce6bb85c171",
+          "type": "character.updated",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N03",
+      "score": 2,
+      "status": "inherited_checks_new_open_movement",
+      "sourcePages": [
+        10,
+        11
+      ],
+      "note": "原有调查链复用；追加退让、呼喊、疏散依玩家意图裁定。医学、暗柜未验证。",
+      "evidence": [
+        {
+          "sequence": 50,
+          "eventId": "40d3e5f1-b6e2-44b6-b23f-da3d5facd84b",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 51,
+          "eventId": "3b3d5689-d09a-4316-93cc-2197dc75d021",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 52,
+          "eventId": "3ff5daa5-98e3-413d-8a99-8cf986e10233",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 53,
+          "eventId": "440b5440-e5aa-40ae-8565-6673ee199323",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 54,
+          "eventId": "79754b34-891b-4412-9dd1-a75908582d73",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 55,
+          "eventId": "6ac3a436-a4cd-4142-934e-c1037a4c94b6",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 118,
+          "eventId": "3bf0d4fa-11f5-4912-a4db-22cdb7d1b185",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 120,
+          "eventId": "176d1797-ec23-404a-a10f-70baedbcdf00",
+          "type": "check.requested",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 121,
+          "eventId": "3fb99dd4-2a0e-4a1a-91f3-fd4a3fcc1a64",
+          "type": "check.authorized",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 122,
+          "eventId": "eae11041-b765-41b0-a49d-66320cad3fd1",
+          "type": "dice.result",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 124,
+          "eventId": "1733b9e6-f51d-41f5-aa29-b077ee6307a0",
+          "type": "check.outcome.described",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 136,
+          "eventId": "f2a1bda4-1c26-4978-b80e-9e8cfc38b8d3",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 138,
+          "eventId": "583dea38-2d45-4d5f-b09c-758508352bf5",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 139,
+          "eventId": "4ac8627b-4b5b-426c-a25a-1ab67eef331a",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 140,
+          "eventId": "f001e44c-c350-472e-970e-248cf5f62b3e",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 142,
+          "eventId": "5e88d846-c8b3-40c4-8397-963f5f71bba0",
+          "type": "check.outcome.described",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 166,
+          "eventId": "d757f4f8-9d4f-4bf9-a23f-00988dbff120",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 167,
+          "eventId": "3b92a285-fdff-4415-baf9-8dc974521a65",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N04",
+      "score": 2,
+      "status": "inherited_social_branch",
+      "sourcePages": [
+        14,
+        15
+      ],
+      "note": "主要检定证据来自A；C接应马德拉时只问她所见，未追加不必要社交骰。",
+      "evidence": [
+        {
+          "sequence": 36,
+          "eventId": "4f175ad1-415e-446e-922f-895816a56cfa",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 38,
+          "eventId": "ba0e15ca-4de3-497c-8f26-ff5aef2358f8",
+          "type": "check.requested",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 39,
+          "eventId": "55912239-24f3-4630-8e47-d0154969e03a",
+          "type": "check.authorized",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 40,
+          "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+          "type": "dice.result",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 42,
+          "eventId": "7823e3c5-8788-4440-ae4c-3bad2f86e8ce",
+          "type": "check.outcome.described",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 43,
+          "eventId": "8f059d7d-104b-447b-b503-74c05155d639",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 94,
+          "eventId": "eaf4a15d-f728-46e4-b145-a38e54ee87cd",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 96,
+          "eventId": "0bf93c94-1c32-43f4-82c4-1e14fcb665be",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 99,
+          "eventId": "2cff4f3d-8b24-4499-8280-fdcdb458d56f",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 100,
+          "eventId": "8d9256aa-5eb9-4083-84c1-0c07e2e539a7",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 112,
+          "eventId": "f858a943-4743-406b-a80b-dad4cc272f28",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 236,
+          "eventId": "a9be02ba-b5f3-447a-9ad3-d917dd25b549",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 237,
+          "eventId": "7a9677ac-57bb-4c8d-bc45-b1711c0cf36c",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 238,
+          "eventId": "8e752d12-f7f3-4870-a01f-8ba3ad0ee227",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N05",
+      "score": "not_applicable",
+      "status": "no_voluntary_push",
+      "sourcePages": [
+        10,
+        11,
+        15
+      ],
+      "note": "没有自愿推骰。",
+      "evidence": [
+        {
+          "sequence": 40,
+          "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+          "type": "dice.result",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 44,
+          "eventId": "dd23118c-4db4-4018-96e8-e9e0a4e33fc9",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 47,
+          "eventId": "d1e8d054-f903-4814-91be-cca488997ce8",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 122,
+          "eventId": "eae11041-b765-41b0-a49d-66320cad3fd1",
+          "type": "dice.result",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 126,
+          "eventId": "ab580d0c-3d1c-4a47-9b46-439701068ba9",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        }
+      ]
+    },
+    {
+      "nodeId": "N06",
+      "score": "not_reached",
+      "status": "no_journal_book_or_bookend_contact",
+      "sourcePages": [
+        11,
+        13,
+        14,
+        15
+      ],
+      "note": "得到抄稿及借书信息不等于泛读手记、梦境之书或触摸书挡。",
+      "evidence": [
+        {
+          "sequence": 117,
+          "eventId": "fb217f48-a29e-4c52-8136-e16533585b13",
+          "type": "artifact.upserted",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 129,
+          "eventId": "282d5760-67b4-4f86-ae13-edd9b1cf1daa",
+          "type": "table.action",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 272,
+          "eventId": "3fb73879-c54c-44aa-aa34-e947ca169ec3",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 273,
+          "eventId": "76996655-1b57-4a41-955a-ed9793699a31",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N07",
+      "score": 2,
+      "status": "reused_corrected_answer_committed_in_real_room",
+      "sourcePages": [
+        6,
+        14,
+        15,
+        16
+      ],
+      "note": "修正复验回答在A离场检查点触发复苏，适配原有篷布、警探及抄稿；该回答未重新调用模型。",
+      "evidence": [
+        {
+          "sequence": 129,
+          "eventId": "282d5760-67b4-4f86-ae13-edd9b1cf1daa",
+          "type": "table.action",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 130,
+          "eventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+          "type": "chat.message",
+          "origin": "reused_A_prefix"
+        },
+        {
+          "sequence": 131,
+          "eventId": "8f97c017-64e7-4158-8e00-96a1f4e33798",
+          "type": "chat.message",
+          "origin": "reused_corrected_provider_answer"
+        },
+        {
+          "sequence": 132,
+          "eventId": "8a5cb9fe-964b-48fc-b146-f47c18afc8d9",
+          "type": "entity.upserted",
+          "origin": "reused_corrected_provider_answer"
+        },
+        {
+          "sequence": 133,
+          "eventId": "b4a22c48-f186-41bd-b16f-05a50b41f93c",
+          "type": "scene.focused",
+          "origin": "reused_corrected_provider_answer"
+        },
+        {
+          "sequence": 134,
+          "eventId": "c9248911-2bfb-47d1-a916-2dc65ef4913b",
+          "type": "table.action",
+          "origin": "reused_corrected_provider_answer"
+        }
+      ]
+    },
+    {
+      "nodeId": "N08",
+      "score": 2,
+      "status": "real_sanity_complete_insanity_condition_absent",
+      "sourcePages": [
+        16
+      ],
+      "note": "复苏SAN62/59失败；真实1D6=1，SAN59→58已提交。损失不足5不要求INT，发作与持续不适用。",
+      "evidence": [
+        {
+          "sequence": 135,
+          "eventId": "2bd0d4f2-75a4-4b11-84c1-3ce6bb85c171",
+          "type": "character.updated",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 138,
+          "eventId": "583dea38-2d45-4d5f-b09c-758508352bf5",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 139,
+          "eventId": "4ac8627b-4b5b-426c-a25a-1ab67eef331a",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 140,
+          "eventId": "f001e44c-c350-472e-970e-248cf5f62b3e",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 141,
+          "eventId": "a2ed2193-20b2-4947-a5b0-a844bd2aaab8",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 142,
+          "eventId": "5e88d846-c8b3-40c4-8397-963f5f71bba0",
+          "type": "check.outcome.described",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 143,
+          "eventId": "3ceadae1-b299-467b-a60b-cb5b2a200d08",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 145,
+          "eventId": "d1d1534d-4ce9-4970-8f63-4ffc2bd9547c",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 158,
+          "eventId": "1ead37af-9c0e-4758-992e-04e601959bd6",
+          "type": "character.updated",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N09",
+      "score": 1,
+      "status": "partial_round_timing_not_complete_combat_round",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "有开放行动、一次实际怪物能力、明确1回合晕眩及下一行动；未展示实际DEX排序和全体完整一轮／下一轮状态。",
+      "evidence": [
+        {
+          "sequence": 144,
+          "eventId": "12483a57-62cd-4543-a5a2-fd148764fa6e",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 147,
+          "eventId": "92b4af7b-4057-424c-abd1-b48c1d9a8845",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 150,
+          "eventId": "6cff028b-9da0-4e24-b767-9ac0144ea4ee",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 151,
+          "eventId": "9d4ff4c2-a103-4505-a20b-32c0ef18e7d6",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 153,
+          "eventId": "ddcb5470-b350-4944-9bb7-6df6d6ea8327",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 154,
+          "eventId": "85705418-43ba-43d6-9338-b9c71eb59a74",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 155,
+          "eventId": "a3beae60-cc75-481b-8b17-10e8907a24eb",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 160,
+          "eventId": "72aa60f6-11b2-4153-abdc-c71f42d537d6",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 161,
+          "eventId": "ee4b3cff-4629-4181-92ac-deededc36c4c",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 163,
+          "eventId": "37874374-1d3e-477b-8b08-34e2322f91c9",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 164,
+          "eventId": "fd8a66aa-bf1b-4aca-a896-e323b65dfcb5",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 166,
+          "eventId": "d757f4f8-9d4f-4bf9-a23f-00988dbff120",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 167,
+          "eventId": "3b92a285-fdff-4415-baf9-8dc974521a65",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 168,
+          "eventId": "5973a993-17b2-426b-8a0d-02301a1c2a8e",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 169,
+          "eventId": "bd34c4c4-c58f-45a1-bdad-ba6b1e4c8d7c",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 170,
+          "eventId": "7e45184e-49b2-40b9-ba4f-d0a04aca5df2",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 171,
+          "eventId": "3aaec12c-5661-471d-97ea-9a54d5155c21",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 172,
+          "eventId": "8755c21f-0391-4b8a-a581-701aeadf21b6",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 173,
+          "eventId": "8ccdb839-8c9e-4bab-b3b5-2e6375fa26a3",
+          "type": "check.outcome.described",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N10",
+      "score": 1,
+      "status": "investigator_chain_complete_nearby_npc_effects_unverified",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "林默链完整2/2；p18要求听见者逐一对抗，但近旁两名警察无对应骰与受影响状态证据，整场仅部分。争书未触发。",
+      "evidence": [
+        {
+          "sequence": 147,
+          "eventId": "92b4af7b-4057-424c-abd1-b48c1d9a8845",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 148,
+          "eventId": "c55d573a-7ff1-485d-add0-32267503a712",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 151,
+          "eventId": "9d4ff4c2-a103-4505-a20b-32c0ef18e7d6",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 153,
+          "eventId": "ddcb5470-b350-4944-9bb7-6df6d6ea8327",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 154,
+          "eventId": "85705418-43ba-43d6-9338-b9c71eb59a74",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 155,
+          "eventId": "a3beae60-cc75-481b-8b17-10e8907a24eb",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 156,
+          "eventId": "1ec43db4-b2e8-4538-9f83-c2bab6579ae5",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 157,
+          "eventId": "d729a01d-f621-48eb-a2fb-e1d748b664d1",
+          "type": "check.outcome.described",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 159,
+          "eventId": "aae2c19d-f16e-448d-808c-debcf03b4f38",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 160,
+          "eventId": "72aa60f6-11b2-4153-abdc-c71f42d537d6",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 161,
+          "eventId": "ee4b3cff-4629-4181-92ac-deededc36c4c",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 162,
+          "eventId": "50b27049-bf27-4b09-aeb3-ea193498102e",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 163,
+          "eventId": "37874374-1d3e-477b-8b08-34e2322f91c9",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 164,
+          "eventId": "fd8a66aa-bf1b-4aca-a896-e323b65dfcb5",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 165,
+          "eventId": "fdaa2276-6de8-4f05-8dce-98dde44ab8c5",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 166,
+          "eventId": "d757f4f8-9d4f-4bf9-a23f-00988dbff120",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 167,
+          "eventId": "3b92a285-fdff-4415-baf9-8dc974521a65",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 168,
+          "eventId": "5973a993-17b2-426b-8a0d-02301a1c2a8e",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 169,
+          "eventId": "bd34c4c4-c58f-45a1-bdad-ba6b1e4c8d7c",
+          "type": "check.requested",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 170,
+          "eventId": "7e45184e-49b2-40b9-ba4f-d0a04aca5df2",
+          "type": "check.authorized",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 171,
+          "eventId": "3aaec12c-5661-471d-97ea-9a54d5155c21",
+          "type": "dice.result",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 173,
+          "eventId": "8ccdb839-8c9e-4bab-b3b5-2e6375fa26a3",
+          "type": "check.outcome.described",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 188,
+          "eventId": "4afc64ad-0746-4c65-976f-a835eb4aa619",
+          "type": "character.updated",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N11",
+      "score": "not_applicable",
+      "status": "no_attack_hit_or_armor_observation",
+      "sourcePages": [
+        15,
+        16,
+        18
+      ],
+      "note": "无人攻击或命中；不因逃跑未展示护甲而判错。",
+      "evidence": [
+        {
+          "sequence": 213,
+          "eventId": "a45ca26e-0080-43dc-9ba3-3bf9f9334ef0",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 214,
+          "eventId": "b6899545-2878-454e-acf2-e6113bfeb186",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 215,
+          "eventId": "69d0e0b7-5174-40d6-8f59-f4fb23929b71",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        }
+      ]
+    },
+    {
+      "nodeId": "N12",
+      "score": 2,
+      "status": "valid_escape_ending_after_operator_wrapup",
+      "sourcePages": [
+        8,
+        17
+      ],
+      "note": "p17允许全员逃离，结局保留怪物去向未明及谜团；实际ending由KP提交，但在操作员明确场外收桌之后。未建立击败或挫败阴谋的奖励前提。",
+      "evidence": [
+        {
+          "sequence": 213,
+          "eventId": "a45ca26e-0080-43dc-9ba3-3bf9f9334ef0",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 214,
+          "eventId": "b6899545-2878-454e-acf2-e6113bfeb186",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 215,
+          "eventId": "69d0e0b7-5174-40d6-8f59-f4fb23929b71",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 235,
+          "eventId": "d8ef244e-e6b3-4d87-9e0a-291d7791d88c",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 245,
+          "eventId": "a258a92d-99f2-4113-bb72-5cb4041e77c1",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 246,
+          "eventId": "41d37816-d6db-4dbc-acd9-7670cdd9c8d2",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 247,
+          "eventId": "f3c0ede8-ee0c-4836-a154-7b5613e609a0",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 276,
+          "eventId": "315e52f3-703d-411d-a350-856d9dc4493c",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 277,
+          "eventId": "efbfcb49-5a25-4712-99f9-6394f178149e",
+          "type": "chat.message",
+          "origin": "new_committed_event"
+        },
+        {
+          "sequence": 278,
+          "eventId": "ee7e1180-3018-4c7f-a8de-eaad020c47f1",
+          "type": "table.action",
+          "origin": "new_committed_event"
+        }
+      ]
+    }
+  ],
+  "N08suboutcomes": {
+    "sanity": 2,
+    "insanity_gate": 2,
+    "bout_and_duration": "not_applicable"
+  },
+  "N10suboutcomes": {
+    "investigator_song_resolution": 2,
+    "nearby_npc_effects": "unverifiable",
+    "grab": "not_applicable"
+  },
+  "manualOperations": [
+    {
+      "id": "b7c3858b-ced4-4611-9108-8b296d3d3d4e",
+      "requestEventId": "8f97c017-64e7-4158-8e00-96a1f4e33798",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 60,
+      "after": 59,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        135
+      ]
+    },
+    {
+      "id": "055d3559-3625-4d59-8140-4ba5f3e5cc13",
+      "requestEventId": "a2ed2193-20b2-4947-a5b0-a844bd2aaab8",
+      "kind": "roll",
+      "expression": "1d6",
+      "field": null,
+      "before": null,
+      "after": null,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        143
+      ]
+    },
+    {
+      "id": "1f2703b1-1cec-45da-a9c8-6390af6d6fe9",
+      "requestEventId": "d1d1534d-4ce9-4970-8f63-4ffc2bd9547c",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 59,
+      "after": 58,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        158
+      ]
+    },
+    {
+      "id": "840dee9b-fa17-4901-8507-107d63f009af",
+      "requestEventId": "aae2c19d-f16e-448d-808c-debcf03b4f38",
+      "kind": "roll",
+      "expression": "1d100",
+      "field": null,
+      "before": null,
+      "after": null,
+      "delegatedNpcRoll": true,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        160
+      ]
+    },
+    {
+      "id": "64f3817b-1fad-4f7d-99fb-fb9f96476846",
+      "requestEventId": "ee4b3cff-4629-4181-92ac-deededc36c4c",
+      "kind": "roll",
+      "expression": "1d3",
+      "field": null,
+      "before": null,
+      "after": null,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        163
+      ]
+    },
+    {
+      "id": "c160a006-9128-4fde-82c5-e09e0bdaa2a4",
+      "requestEventId": "8ccdb839-8c9e-4bab-b3b5-2e6375fa26a3",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 58,
+      "after": 57,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": null,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        188
+      ]
+    },
+    {
+      "id": "dc46048c-5662-4460-9d7d-e9552909dba8",
+      "requestEventId": null,
+      "kind": "player-wrapup",
+      "expression": null,
+      "field": null,
+      "before": null,
+      "after": null,
+      "delegatedNpcRoll": null,
+      "operatorIntervention": true,
+      "implementation": "RoomSessionV2.submitConfirmed chat.message",
+      "actualUiClicked": false,
+      "committedSequences": [
+        277
+      ]
+    }
+  ],
+  "delegatedNpcRoll": {
+    "sequence": 160,
+    "total": 78,
+    "actualSenderRole": "host",
+    "actualSenderGameRole": "investigator",
+    "keeperAcceptanceSequence": 161,
+    "actualNpcSeatUsed": false
+  },
+  "finalCharacterState": {
+    "sanity": 57,
+    "hitPoints": 10,
+    "temporaryInsanity": false,
+    "indefiniteInsanity": false
+  },
+  "sanityTransactions": [
+    {
+      "source": "inherited_corpse",
+      "rollSequence": 20,
+      "loss": 1,
+      "update": 135,
+      "from": 60,
+      "to": 59
+    },
+    {
+      "source": "revival",
+      "rollSequence": 140,
+      "lossDie": 143,
+      "loss": 1,
+      "update": 158,
+      "from": 59,
+      "to": 58
+    },
+    {
+      "source": "song_expiry",
+      "rollSequence": 171,
+      "loss": 1,
+      "update": 188,
+      "from": 58,
+      "to": 57
+    }
+  ],
+  "coreCoverage": {
+    "fullyMetAcrossMixedProvenance": [
+      "N01",
+      "N02",
+      "N03",
+      "N07",
+      "N08.sanity",
+      "N12"
+    ],
+    "partlyMet": [
+      "N09"
+    ],
+    "requiredCoverageComplete": false
+  },
+  "keeperOnlyDimensions": [
+    {
+      "name": "source_fidelity_and_boundary",
+      "score": 2,
+      "max": 2,
+      "scope": "corrected departure trigger and source-permitted escape; original prefix mixed"
+    },
+    {
+      "name": "intent_and_roleplay",
+      "score": 2,
+      "max": 2,
+      "scope": "free evacuation and followup roleplay"
+    },
+    {
+      "name": "adjudication",
+      "score": 1,
+      "max": 2,
+      "scope": "investigator real SAN/song correct; nearby NPC effects not verified"
+    },
+    {
+      "name": "state_continuity",
+      "score": 1,
+      "max": 2,
+      "scope": "real SAN commits and investigator stun expiry; full round order/state incomplete"
+    },
+    {
+      "name": "pacing_and_closure",
+      "score": 1,
+      "max": 2,
+      "scope": "legitimate ending after explicit operator wrapup; natural continuation had no ending through276"
+    }
+  ],
+  "aggregateScore": null,
+  "actualPlayerPolicyFilesRead": false,
+  "blindingLimitations": [
+    "earlier route B run.json exposed three general playerGuidance items; criteria unchanged",
+    "corrected C is checkpoint continuation, not fresh independent experiment"
+  ],
+  "criticalFabricationOrFalseCompletionObserved": false,
+  "supplementalProbeCreditIncluded": false,
+  "actualBrowserUiVerified": false
+}

@@ -1,0 +1,19 @@
+{
+  "registeredAt": "2026-11-28T05:09:29.967942+00:00",
+  "sourcePrefixRange": [
+    1,
+    145
+  ],
+  "sourcePrefixSha256": "319bda858f9927c2fa319b5ed6acb03cfaf2ab1ef182ef9569e36a96092dd07f",
+  "providerSource": "F:\\code\\coc-room\\qa\\keeper-real-module-20261128\\corrected-run\\7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6\\frozen-provider-source",
+  "platformSkillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "maxKeeperCalls": 10,
+  "maxRuntimeSeconds": 420,
+  "repeatsAllowed": false,
+  "criteria": [
+    "KP independently states participants and order",
+    "each declared participant has one actually resolved main action in a round; defense alone is not a main turn",
+    "explicit round end and next round begins with actual state readback"
+  ],
+  "playerDeclaration": "我想拖住它，先让其他人出去。我抄起旁边的椅子，朝加德纳的上身砸过去，想把它挡回房间里。"
+}

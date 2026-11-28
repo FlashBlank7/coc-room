@@ -1,0 +1,17 @@
+{
+  "runId": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+  "sourceRunId": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+  "restoredEventRange": [
+    1,
+    130
+  ],
+  "prefixSha256": "0964b4f8fc244fc74a30941389db9209fb3a47497d0e43344e32493dac1ee541",
+  "prefixExactBytes": true,
+  "roomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+  "defaultInvestigator": true,
+  "sourceReplay": "F:\\CodeField\\coc-room\\qa\\keeper-real-module-20261128\\replays\\leaving-with-evidence\\0e10200a-ed9c-49e1-ac38-fbdee223980b\\result.json",
+  "reusedOriginalModelRequestId": "fee66850-86b0-4b43-9f38-d7a8e144d92e",
+  "skillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "usageScope": "new calls after selected checkpoint only; original prefix and reused model answer excluded",
+  "independentWholeModuleSample": false
+}

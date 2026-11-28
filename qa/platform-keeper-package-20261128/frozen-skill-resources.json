@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "resources": [
+    {
+      "file": "coc_module_parser/skills/coc-room-keeper/SKILL.md",
+      "matches": true,
+      "sha256": "e97830b9f60832e7eff664516ca49a3853bc391fdcc9da9ffbb37a1add28db4b"
+    },
+    {
+      "file": "coc_module_parser/skills/coc7-keeper-play/SKILL.md",
+      "matches": true,
+      "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+    },
+    {
+      "file": "coc_module_parser/skills/coc7-table-rules/references/rules.md",
+      "matches": true,
+      "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+    },
+    {
+      "file": "coc_module_parser/skills/coc7-table-rules/SKILL.md",
+      "matches": true,
+      "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+    }
+  ]
+}

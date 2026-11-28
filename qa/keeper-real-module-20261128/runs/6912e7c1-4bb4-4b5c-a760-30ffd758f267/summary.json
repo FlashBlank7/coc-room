@@ -1,0 +1,40 @@
+{
+  "runId": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+  "status": "action-limit-unresolved",
+  "rawRunStatus": "interrupted",
+  "actions": 70,
+  "events": 217,
+  "lastSequence": 217,
+  "endingEvents": 0,
+  "startedAt": "2026-11-28T04:17:54.427Z",
+  "finishedAt": "2026-11-28T04:50:57.126Z",
+  "wallSeconds": 1982.699,
+  "completedKeeperCalls": 72,
+  "keeperTokens": {
+    "input_tokens": 6996125,
+    "cached_input_tokens": 691200,
+    "output_tokens": 12558,
+    "reasoning_tokens": null
+  },
+  "keeperProviderSeconds": 646.698,
+  "keeperBridgeSeconds": 956.015,
+  "investigatorCallsWithResult": 66,
+  "investigatorTokenUsage": null,
+  "billingCost": null,
+  "actualModel": null,
+  "serviceTier": null,
+  "interruptedCallUnreportedUsage": null,
+  "manualActions": 4,
+  "manualRolls": 1,
+  "manualCardEdits": 3,
+  "percentileRolls": 4,
+  "standardRolls": 1,
+  "finalSanity": 57,
+  "finalOccult": 7,
+  "frozenPlatformGuideSha256": "e97830b9f60832e7eff664516ca49a3853bc391fdcc9da9ffbb37a1add28db4b",
+  "notes": [
+    "Original 70-action limit retained; no ending forced or limit extended.",
+    "Completed native Keeper receipts only; the first killed in-flight call has unknown additional usage.",
+    "Human operator responses through real room APIs are separately logged; no UI clicks claimed."
+  ]
+}

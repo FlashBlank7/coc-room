@@ -1,0 +1,15 @@
+{
+  "registeredAt": "2026-11-28T05:01:45.382649+00:00",
+  "sourceRunId": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+  "prefixRange": [
+    1,
+    139
+  ],
+  "sourcePrefixSha256": "31cf415fcb0b9ff646e9b76effa78dd6d78e67ab67478b2b27b999fd9ea81475",
+  "platformSkillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "maxTrials": 24,
+  "maxRuntimeSeconds": 840,
+  "selection": "actual SAN failure followed by actual 1d6 loss >=5; continue after actual INT failure until first INT success or limit",
+  "independentNaturalSample": false,
+  "mainlineEndingRequired": false
+}

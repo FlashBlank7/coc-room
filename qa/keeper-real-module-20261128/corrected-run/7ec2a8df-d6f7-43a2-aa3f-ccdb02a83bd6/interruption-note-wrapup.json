@@ -1,0 +1,16 @@
+{
+  "reason": "Preserved completed public KP boundary after natural bookshop questions were answered; reload to accept explicitly authorized tester out-of-character wrapup message.",
+  "eventsPreserved": 276,
+  "unmatchedProviderStarts": [
+    {
+      "route": "npc-reply",
+      "requestId": "ef6b92d4-4238-48e1-a268-228e2ed7ca65",
+      "count": 1
+    }
+  ],
+  "interruptedInFlightCallUsage": null,
+  "interruptedInFlightCallRoute": "npc-reply",
+  "unknownCallsPreviouslyRecordedNotCountedAgain": [
+    "87acee00-ecfa-492f-8903-0eb99da1b95a"
+  ]
+}

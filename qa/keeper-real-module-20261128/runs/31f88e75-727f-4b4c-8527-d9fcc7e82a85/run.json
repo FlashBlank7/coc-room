@@ -1,0 +1,13 @@
+{
+  "runId": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+  "startedAt": "2026-11-28T04:08:49.086Z",
+  "model": "gpt-6.2-sol",
+  "module": "死去的房客",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "status": "interrupted",
+  "actions": 70,
+  "lastSequence": 215,
+  "finishedAt": "2026-11-28T04:35:34.772Z",
+  "error": "该路线到达行动上限时仍无真实结局事件: expected undefined to be truthy"
+}

@@ -1,0 +1,20 @@
+{
+  "scope": "Operator-only source check, never added to investigator inputs",
+  "physicalPage": 18,
+  "rulesConfirmed": [
+    "Song causes opposed POW; source POW90 means 45 is hard, beating same-tier POW60.",
+    "Losing opposition gives 1D3 rounds of dizziness, penalty die on skills and no proactive attacks.",
+    "After dizziness ends, mandatory SAN loss1/1D3."
+  ],
+  "observedEventRange": [
+    59,
+    85
+  ],
+  "actualRolls": {
+    "investigatorPOW": 21,
+    "sourcePOWDie": 45,
+    "dizzinessRounds": 2,
+    "postDizzinessSAN": 56,
+    "postDizzinessLoss": 1
+  }
+}

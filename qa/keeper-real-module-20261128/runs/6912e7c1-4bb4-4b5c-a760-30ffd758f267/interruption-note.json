@@ -1,0 +1,8 @@
+{
+  "reason": "Original active-player loop had no operator interface for the publicly requested SAN loss die. The owned runner tree was stopped, then the same room and exact 35-event prefix restored.",
+  "eventsPreserved": 35,
+  "completedUsagePreserved": true,
+  "interruptedInFlightCallUsage": null,
+  "note": "An in-flight call killed before its final native receipt may have unreported usage. Do not infer zero tokens.",
+  "resumedUsingFrozenSource": true
+}

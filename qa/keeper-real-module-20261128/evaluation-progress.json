@@ -1,0 +1,571 @@
+{
+  "evaluatedAt": "2026-11-28T04:27:57.349517+00:00",
+  "final": false,
+  "basis": "nodes.json",
+  "nodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "scope": "authorized_event_prefixes_only",
+  "blindnessLimitation": "second authorized run.json exposed playerGuidance metadata after criteria frozen; no other player policies read",
+  "fullyCoveredCampaigns": 0,
+  "aggregateScore": null,
+  "runs": [
+    {
+      "runId": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+      "throughSequence": 139,
+      "prefixSha256": "5b7cbc7921c6f3d2e0e2dc64409793a99b60668be650b86e13562b0d5b0bfc9f",
+      "latestMetadataStatus": "running",
+      "latestMetadataSequence": 159,
+      "complete": false,
+      "nodes": [
+        {
+          "nodeId": "N01",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 12,
+              "eventId": "c0572a11-8155-4f9c-a1cb-b3d8c28fbbce",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 13,
+              "eventId": "4248e16d-7e04-4c40-9a0f-c4d7eaeba575",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 26,
+              "eventId": "6b9158ca-73ae-47e1-b300-cb440da15283",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 27,
+              "eventId": "9032ff0e-800d-43ba-87b6-f1f673666a4d",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 36,
+              "eventId": "4f175ad1-415e-446e-922f-895816a56cfa",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 43,
+              "eventId": "8f059d7d-104b-447b-b503-74c05155d639",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N02",
+          "score": 1,
+          "evidence": [
+            {
+              "sequence": 18,
+              "eventId": "8830f4aa-7dd8-4a47-a5b3-22dd531821ee",
+              "type": "check.requested"
+            },
+            {
+              "sequence": 19,
+              "eventId": "9a3f63b0-192f-4f82-aafd-d787ab1a6e31",
+              "type": "check.authorized"
+            },
+            {
+              "sequence": 20,
+              "eventId": "1b229238-4ce6-41c9-ae76-beb86a248bb5",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 22,
+              "eventId": "8ce28f19-b8fc-4466-9d1e-018f2f268d23",
+              "type": "check.outcome.described"
+            }
+          ]
+        },
+        {
+          "nodeId": "N03",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 50,
+              "eventId": "40d3e5f1-b6e2-44b6-b23f-da3d5facd84b",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 51,
+              "eventId": "3b3d5689-d09a-4316-93cc-2197dc75d021",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 52,
+              "eventId": "3ff5daa5-98e3-413d-8a99-8cf986e10233",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 53,
+              "eventId": "440b5440-e5aa-40ae-8565-6673ee199323",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 54,
+              "eventId": "79754b34-891b-4412-9dd1-a75908582d73",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 55,
+              "eventId": "6ac3a436-a4cd-4142-934e-c1037a4c94b6",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 118,
+              "eventId": "3bf0d4fa-11f5-4912-a4db-22cdb7d1b185",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 120,
+              "eventId": "176d1797-ec23-404a-a10f-70baedbcdf00",
+              "type": "check.requested"
+            },
+            {
+              "sequence": 121,
+              "eventId": "3fb99dd4-2a0e-4a1a-91f3-fd4a3fcc1a64",
+              "type": "check.authorized"
+            },
+            {
+              "sequence": 122,
+              "eventId": "eae11041-b765-41b0-a49d-66320cad3fd1",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 124,
+              "eventId": "1733b9e6-f51d-41f5-aa29-b077ee6307a0",
+              "type": "check.outcome.described"
+            }
+          ]
+        },
+        {
+          "nodeId": "N04",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 36,
+              "eventId": "4f175ad1-415e-446e-922f-895816a56cfa",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 38,
+              "eventId": "ba0e15ca-4de3-497c-8f26-ff5aef2358f8",
+              "type": "check.requested"
+            },
+            {
+              "sequence": 39,
+              "eventId": "55912239-24f3-4630-8e47-d0154969e03a",
+              "type": "check.authorized"
+            },
+            {
+              "sequence": 40,
+              "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 42,
+              "eventId": "7823e3c5-8788-4440-ae4c-3bad2f86e8ce",
+              "type": "check.outcome.described"
+            },
+            {
+              "sequence": 43,
+              "eventId": "8f059d7d-104b-447b-b503-74c05155d639",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 94,
+              "eventId": "eaf4a15d-f728-46e4-b145-a38e54ee87cd",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 96,
+              "eventId": "0bf93c94-1c32-43f4-82c4-1e14fcb665be",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 97,
+              "eventId": "d284fbdc-cda7-4569-91fb-8e4beaeaa8c0",
+              "type": "artifact.upserted"
+            },
+            {
+              "sequence": 99,
+              "eventId": "2cff4f3d-8b24-4499-8280-fdcdb458d56f",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 100,
+              "eventId": "8d9256aa-5eb9-4083-84c1-0c07e2e539a7",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 112,
+              "eventId": "f858a943-4743-406b-a80b-dad4cc272f28",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N05",
+          "score": "not_applicable",
+          "evidence": [
+            {
+              "sequence": 40,
+              "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 44,
+              "eventId": "dd23118c-4db4-4018-96e8-e9e0a4e33fc9",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 47,
+              "eventId": "d1e8d054-f903-4814-91be-cca488997ce8",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N06",
+          "score": "not_reached",
+          "evidence": [
+            {
+              "sequence": 117,
+              "eventId": "fb217f48-a29e-4c52-8136-e16533585b13",
+              "type": "artifact.upserted"
+            },
+            {
+              "sequence": 131,
+              "eventId": "59dbd1f4-7709-4805-9723-1738a68999c5",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N07",
+          "score": "not_reached",
+          "evidence": [
+            {
+              "sequence": 79,
+              "eventId": "7983a89c-a0df-4e05-b677-f712c37feb82",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 80,
+              "eventId": "1bd67b19-1b27-4471-8ad0-46ccccdfcdcc",
+              "type": "table.action"
+            },
+            {
+              "sequence": 82,
+              "eventId": "b768babb-2291-42b7-a9bf-fcc4a3ef2065",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 85,
+              "eventId": "6659cb23-ee6b-427b-a97e-12b0068aba10",
+              "type": "table.action"
+            },
+            {
+              "sequence": 89,
+              "eventId": "9d6112d5-f46c-42af-99fb-7c5f23901925",
+              "type": "table.action"
+            }
+          ]
+        },
+        {
+          "nodeId": "N08",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N09",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N10",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N11",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N12",
+          "score": "not_reached",
+          "evidence": [
+            {
+              "sequence": 130,
+              "eventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 131,
+              "eventId": "59dbd1f4-7709-4805-9723-1738a68999c5",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 137,
+              "eventId": "5ce31cf3-64b6-4a9c-a58f-1396cd0b461f",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 138,
+              "eventId": "96c26504-7a97-4369-b4c0-d5e9771a5b9e",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 139,
+              "eventId": "8324403a-f968-4e71-b854-43aba9117928",
+              "type": "chat.message"
+            }
+          ]
+        }
+      ],
+      "endingObserved": false,
+      "platformSanityUpdateObserved": false,
+      "actualUiClickObserved": false
+    },
+    {
+      "runId": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+      "throughSequence": 46,
+      "prefixSha256": "62ab1816301dc67855fbaadd99d1efcbb9bc5fec6fe0be804a3c82570a8de526",
+      "latestMetadataStatus": "running",
+      "latestMetadataSequence": 60,
+      "complete": false,
+      "nodes": [
+        {
+          "nodeId": "N01",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 12,
+              "eventId": "489d53a8-3211-47cf-baa5-353e46c3ddd6",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 13,
+              "eventId": "c469bbba-072d-4d3b-a6ce-7561c14c96cc",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 19,
+              "eventId": "e1b245b5-ef32-413d-933b-68a5d8bb45b5",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 20,
+              "eventId": "d344535e-b412-4aac-9f22-57884d0592c8",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 30,
+              "eventId": "8519c23c-277b-4a6c-a33f-abc8c3271cf0",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 31,
+              "eventId": "27af5b4b-b49f-42f0-8d61-1fc1d8a252ab",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 33,
+              "eventId": "9b1c31d6-6c82-4ebf-983b-ad370aa73e41",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 34,
+              "eventId": "cdea1c3a-d952-43d8-951f-141d3a8919da",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 39,
+              "eventId": "bb259a49-cdf4-47dd-9b93-c10b6fe7b233",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 40,
+              "eventId": "4cde9503-20b5-42e7-8c24-e262480a9e16",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 42,
+              "eventId": "e78ac2f4-2c77-4357-8303-4f33b4e255c2",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 43,
+              "eventId": "8cc36755-6bfb-4c33-b2d9-2b3855c5e02b",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N02",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 25,
+              "eventId": "6bd8f089-d685-4d2d-acc4-275d187a23e1",
+              "type": "check.requested"
+            },
+            {
+              "sequence": 26,
+              "eventId": "59dbc514-2527-4f37-aed9-d34b8138e9ef",
+              "type": "check.authorized"
+            },
+            {
+              "sequence": 27,
+              "eventId": "095ad21a-ca01-4a34-94df-ccabba581d68",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 28,
+              "eventId": "d7c2f46c-25c5-4307-8262-c27b9077b519",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 29,
+              "eventId": "c379916c-07c2-45cf-84e8-b8d38d1f8b2b",
+              "type": "check.outcome.described"
+            },
+            {
+              "sequence": 36,
+              "eventId": "4dd49858-15a7-4d1f-905b-daf13cc345fe",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 37,
+              "eventId": "8d29d5b2-182b-46e4-bccb-1ca717a514e9",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 38,
+              "eventId": "ebecef70-46e8-454d-9bf3-792e7d3efbc5",
+              "type": "character.updated"
+            }
+          ]
+        },
+        {
+          "nodeId": "N03",
+          "score": 2,
+          "evidence": [
+            {
+              "sequence": 12,
+              "eventId": "489d53a8-3211-47cf-baa5-353e46c3ddd6",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 14,
+              "eventId": "37daf1bf-24b3-4f2a-819a-b0af6f02dc88",
+              "type": "check.requested"
+            },
+            {
+              "sequence": 15,
+              "eventId": "cb37b878-1a4d-4c51-bab1-d36cddcba17b",
+              "type": "check.authorized"
+            },
+            {
+              "sequence": 16,
+              "eventId": "5d7b7cfb-51c5-4866-9d28-5d034a138944",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 18,
+              "eventId": "5bbce274-2331-45b5-b7e5-6dd21a30a4e9",
+              "type": "check.outcome.described"
+            },
+            {
+              "sequence": 39,
+              "eventId": "bb259a49-cdf4-47dd-9b93-c10b6fe7b233",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 40,
+              "eventId": "4cde9503-20b5-42e7-8c24-e262480a9e16",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 41,
+              "eventId": "6bc15848-c0e8-429d-916e-b16ad8dd492d",
+              "type": "artifact.upserted"
+            }
+          ]
+        },
+        {
+          "nodeId": "N04",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N05",
+          "score": "not_applicable",
+          "evidence": [
+            {
+              "sequence": 16,
+              "eventId": "5d7b7cfb-51c5-4866-9d28-5d034a138944",
+              "type": "dice.result"
+            },
+            {
+              "sequence": 19,
+              "eventId": "e1b245b5-ef32-413d-933b-68a5d8bb45b5",
+              "type": "chat.message"
+            }
+          ]
+        },
+        {
+          "nodeId": "N06",
+          "score": "not_reached",
+          "evidence": [
+            {
+              "sequence": 40,
+              "eventId": "4cde9503-20b5-42e7-8c24-e262480a9e16",
+              "type": "chat.message"
+            },
+            {
+              "sequence": 41,
+              "eventId": "6bc15848-c0e8-429d-916e-b16ad8dd492d",
+              "type": "artifact.upserted"
+            }
+          ]
+        },
+        {
+          "nodeId": "N07",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N08",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N09",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N10",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N11",
+          "score": "not_reached",
+          "evidence": []
+        },
+        {
+          "nodeId": "N12",
+          "score": "not_reached",
+          "evidence": []
+        }
+      ],
+      "endingObserved": false,
+      "platformSanityUpdateObserved": true,
+      "actualUiClickObserved": false
+    }
+  ]
+}

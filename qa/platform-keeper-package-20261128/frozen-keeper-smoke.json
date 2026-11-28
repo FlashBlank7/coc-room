@@ -1,0 +1,45 @@
+{
+  "scope": "Actual frozen sidecar + actual Codex provider, isolated synthetic context; no room commit, dice, browser, installation or network transport verification",
+  "seconds": 14.78,
+  "binarySha256": "82b9e1156fd123f1fa2c04847b73454d8bede1b2cc5773761508b68b78f7b24c",
+  "checks": {
+    "exitZero": true,
+    "resultReceived": true,
+    "ordinaryInvestigationCheck": true,
+    "noPrematureOutcome": true,
+    "secretNotPublished": true
+  },
+  "passed": true,
+  "request": {
+    "id": "frozen-platform-keeper-smoke",
+    "action": "generate_keeper_turn",
+    "provider": "codex",
+    "model": "gpt-6.2-sol",
+    "context": "{\"module\": {\"moduleId\": \"frozen-platform-smoke\", \"revision\": 1, \"title\": \"档案室试验\", \"scenes\": [], \"locations\": [], \"npcs\": [], \"clues\": []}, \"originalSourceText\": \"原创局面：调查员林默独自在档案室，面前是打开的档案柜。柜内抽屉已经拉开，玩家可以翻找。KP秘密：一张写着“明日午后”的折纸藏在旧纸堆底；需要普通侦查成功后才发现并读到。柜内搜索不涉及SAN、伤害或战斗。\", \"sourceCoverage\": \"full-original\", \"world\": {\"lastSequence\": 1, \"investigators\": [{\"id\": \"qa-character\", \"name\": \"林默\", \"allowedChecks\": [{\"skill\": \"侦查\", \"target\": 60}]}], \"facts\": [], \"checkRequests\": [], \"checkAuthorizations\": [], \"checkClosures\": [], \"checkOutcomes\": []}, \"recentPublicEvents\": [{\"type\": \"chat.message\", \"eventId\": \"frozen-player-1\", \"sequence\": 1, \"sender\": {\"displayName\": \"玩家\", \"gameRole\": \"investigator\"}, \"payload\": {\"message\": \"我把柜子里的旧文件仔细翻找一遍。\", \"format\": \"plain\"}}], \"trigger\": {\"kind\": \"event\", \"id\": \"frozen-player-1\", \"eventId\": \"frozen-player-1\"}}"
+  },
+  "messages": [
+    {
+      "protocol_version": "1.0",
+      "request_id": "frozen-platform-keeper-smoke",
+      "type": "result",
+      "result": {
+        "turn": {
+          "narration": "柜子的抽屉已经拉开，里面叠着一摞摞旧文件。你可以逐摞翻查。",
+          "operations": [
+            {
+              "kind": "check",
+              "characterId": "qa-character",
+              "skill": "侦查",
+              "difficulty": "regular",
+              "reason": "仔细翻查柜内的旧文件，看看能否发现夹杂其中的异常物件。",
+              "bonusDice": 0,
+              "penaltyDice": 0,
+              "failureConsequence": "这一遍翻查没有发现值得留意的东西。"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "stderr": ""
+}

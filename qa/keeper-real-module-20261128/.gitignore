@@ -1,0 +1,13 @@
+# Evaluation inputs contain the user's local copy of the scenario.
+probes/**/input.json
+probes/**/native-events.jsonl
+# Replays stay available locally; published reports use excerpts and event numbers.
+runs/*/investigator-inputs.jsonl
+runs/*/*.before-resume
+runs/*/frozen-provider-source/
+corrected-run/*/frozen-provider-source/
+corrected-run/*/investigator-inputs.jsonl
+corrected-run/*/*.before-resume
+tools-ui/profile-*/
+package/tool-bin/
+__pycache__/

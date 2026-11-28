@@ -1,0 +1,34 @@
+{
+  "run": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+  "parent": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+  "throughEvent": 130,
+  "scope": "native KP receipts for this reconstructed route; shared stages are already counted in other experiments",
+  "parentBeforeDecision": {
+    "calls": 41,
+    "input_tokens": 3610920,
+    "cached_input_tokens": 364800,
+    "output_tokens": 6669,
+    "rowsWithoutUsage": 0
+  },
+  "selectedDecisionOnce": {
+    "calls": 1,
+    "input_tokens": 104387,
+    "cached_input_tokens": 9600,
+    "output_tokens": 485,
+    "rowsWithoutUsage": 0
+  },
+  "newAfterDecision": {
+    "calls": 41,
+    "input_tokens": 4462301,
+    "cached_input_tokens": 393600,
+    "output_tokens": 9596,
+    "rowsWithoutUsage": 0
+  },
+  "routeKnownSubtotal": {
+    "calls": 83,
+    "input_tokens": 8177608,
+    "cached_input_tokens": 768000,
+    "output_tokens": 16750,
+    "rowsWithoutUsage": 0
+  }
+}

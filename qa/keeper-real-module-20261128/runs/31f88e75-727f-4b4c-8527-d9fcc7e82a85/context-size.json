@@ -1,0 +1,1283 @@
+{
+  "scope": "UTF-8 byte counts of compact JSON values before bridge escaping. Native tokens are for each entire provider request.",
+  "rows": [
+    {
+      "sequence": 8,
+      "requestId": "0568ce22-faf7-4521-ba6f-180adb1d975d",
+      "wireBytes": 165339,
+      "contextJsonBytes": 157727,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 2796,
+        "trigger": 29,
+        "recentPublicEvents": 2,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 73555,
+      "nativeCachedInputTokens": 0,
+      "nativeOutputTokens": 269
+    },
+    {
+      "sequence": 12,
+      "requestId": "934d8d74-8870-419e-be85-faf935185300",
+      "wireBytes": 168119,
+      "contextJsonBytes": 160276,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 3311,
+        "trigger": 109,
+        "recentPublicEvents": 1956,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 74534,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 117
+    },
+    {
+      "sequence": 14,
+      "requestId": "5214fba6-adac-4c9c-920b-63d3c9272cbc",
+      "wireBytes": 169526,
+      "contextJsonBytes": 161558,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 3311,
+        "trigger": 109,
+        "recentPublicEvents": 3238,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 74993,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 369
+    },
+    {
+      "sequence": 20,
+      "requestId": "756fd602-bb5d-489d-99bb-698b947d0b4d",
+      "wireBytes": 174914,
+      "contextJsonBytes": 166444,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 4765,
+        "trigger": 109,
+        "recentPublicEvents": 6670,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 76852,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 181
+    },
+    {
+      "sequence": 23,
+      "requestId": "bb886192-b039-48e1-aba8-a0295e502a1a",
+      "wireBytes": 177492,
+      "contextJsonBytes": 168807,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5290,
+        "trigger": 109,
+        "recentPublicEvents": 8508,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 77759,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 189
+    },
+    {
+      "sequence": 26,
+      "requestId": "bfe29af3-bb6d-4102-b93f-016fc050fc86",
+      "wireBytes": 179864,
+      "contextJsonBytes": 170982,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5468,
+        "trigger": 109,
+        "recentPublicEvents": 10505,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 78556,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 104
+    },
+    {
+      "sequence": 28,
+      "requestId": "f53e83d7-a197-46ad-a43e-e87ba05ca0f1",
+      "wireBytes": 181280,
+      "contextJsonBytes": 172273,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5468,
+        "trigger": 109,
+        "recentPublicEvents": 11796,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 79038,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 109
+    },
+    {
+      "sequence": 30,
+      "requestId": "1c609cdf-e07d-4072-885e-338394521f63",
+      "wireBytes": 182732,
+      "contextJsonBytes": 173600,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5468,
+        "trigger": 109,
+        "recentPublicEvents": 13123,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 79500,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 109
+    },
+    {
+      "sequence": 32,
+      "requestId": "51d52dfa-7a6f-4e52-8839-39182746e211",
+      "wireBytes": 184244,
+      "contextJsonBytes": 174987,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5468,
+        "trigger": 109,
+        "recentPublicEvents": 14510,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 79992,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 180
+    },
+    {
+      "sequence": 36,
+      "requestId": "bdf57db9-a757-42b2-80fd-45e6eb4bcc32",
+      "wireBytes": 186636,
+      "contextJsonBytes": 177152,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 5682,
+        "trigger": 109,
+        "recentPublicEvents": 16461,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 80792,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 210
+    },
+    {
+      "sequence": 40,
+      "requestId": "706831b9-cbeb-4332-9657-20fa46fea81f",
+      "wireBytes": 191120,
+      "contextJsonBytes": 181230,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 6751,
+        "trigger": 109,
+        "recentPublicEvents": 19470,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 82273,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 217
+    },
+    {
+      "sequence": 44,
+      "requestId": "44613c1b-bc57-4da4-aa3a-9f1d03820a46",
+      "wireBytes": 194393,
+      "contextJsonBytes": 184218,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 21952,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 83424,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 145
+    },
+    {
+      "sequence": 47,
+      "requestId": "b7f3fe50-0a03-4b44-a6e0-0765359e2e0a",
+      "wireBytes": 196419,
+      "contextJsonBytes": 186049,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 23783,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 84094,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 150
+    },
+    {
+      "sequence": 50,
+      "requestId": "83d9f87b-a3d3-4273-996c-6aad2b33b961",
+      "wireBytes": 198487,
+      "contextJsonBytes": 187922,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 25656,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 84810,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 92
+    },
+    {
+      "sequence": 52,
+      "requestId": "03dff285-26d9-4f51-b2e3-6e8e554f788a",
+      "wireBytes": 199897,
+      "contextJsonBytes": 189207,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 26941,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 85279,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 105
+    },
+    {
+      "sequence": 54,
+      "requestId": "1d91d178-97a6-4a89-8b4a-7fadf977bf20",
+      "wireBytes": 201283,
+      "contextJsonBytes": 190468,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 28202,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 85741,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 101
+    },
+    {
+      "sequence": 56,
+      "requestId": "fc6e253c-81c9-4774-ae13-5477bf2a5c81",
+      "wireBytes": 202672,
+      "contextJsonBytes": 191732,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 29466,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 86220,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 99
+    },
+    {
+      "sequence": 58,
+      "requestId": "e59ba1d7-227a-468e-a87a-43fe5c18a033",
+      "wireBytes": 204058,
+      "contextJsonBytes": 192993,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 30727,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 86687,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 94
+    },
+    {
+      "sequence": 60,
+      "requestId": "c40afbea-01b4-43c7-b05e-39bded430a9c",
+      "wireBytes": 205465,
+      "contextJsonBytes": 194275,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 32009,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 87155,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 97
+    },
+    {
+      "sequence": 62,
+      "requestId": "d4a0e954-bf0c-4742-b944-68d4a833aaf3",
+      "wireBytes": 206911,
+      "contextJsonBytes": 195596,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 33330,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 87620,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 70
+    },
+    {
+      "sequence": 64,
+      "requestId": "ccfb612c-b470-4882-9e32-cf86dcc6807f",
+      "wireBytes": 208246,
+      "contextJsonBytes": 196806,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 34540,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 88068,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 85
+    },
+    {
+      "sequence": 66,
+      "requestId": "bdb64cda-0bc4-46b3-9658-2183354e6c12",
+      "wireBytes": 209626,
+      "contextJsonBytes": 198061,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 35795,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 88523,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 70
+    },
+    {
+      "sequence": 68,
+      "requestId": "ff2cea4a-073a-4429-a640-fb5ed3919bff",
+      "wireBytes": 210976,
+      "contextJsonBytes": 199286,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 37020,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 88968,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 76
+    },
+    {
+      "sequence": 70,
+      "requestId": "6b87dfe7-f069-44ca-b1f2-95b2b00ed2b3",
+      "wireBytes": 212305,
+      "contextJsonBytes": 200490,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 38224,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 89402,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 72
+    },
+    {
+      "sequence": 72,
+      "requestId": "928dccf9-af05-4e92-8186-14d7e0dbf0c6",
+      "wireBytes": 213640,
+      "contextJsonBytes": 201700,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 39434,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 89824,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 75
+    },
+    {
+      "sequence": 74,
+      "requestId": "6c08d45c-b828-4cd4-b2c1-2514ee24f183",
+      "wireBytes": 214969,
+      "contextJsonBytes": 202904,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 40638,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 90274,
+      "nativeCachedInputTokens": 0,
+      "nativeOutputTokens": 89
+    },
+    {
+      "sequence": 76,
+      "requestId": "b4a7883a-a363-4693-833a-d2a503b44106",
+      "wireBytes": 216358,
+      "contextJsonBytes": 204168,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 41902,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 90737,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 85
+    },
+    {
+      "sequence": 78,
+      "requestId": "c1cd75fb-23ac-4c43-83f1-872e7c621013",
+      "wireBytes": 217747,
+      "contextJsonBytes": 205432,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7257,
+        "trigger": 109,
+        "recentPublicEvents": 43166,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 91196,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 140
+    },
+    {
+      "sequence": 81,
+      "requestId": "7dab73df-ee13-4bee-9cb2-f0b5acd6f953",
+      "wireBytes": 219945,
+      "contextJsonBytes": 207433,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7393,
+        "trigger": 109,
+        "recentPublicEvents": 45031,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 91942,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 258
+    },
+    {
+      "sequence": 86,
+      "requestId": "88d90f10-455f-4e27-b5ab-4173ab399d57",
+      "wireBytes": 223224,
+      "contextJsonBytes": 210415,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7791,
+        "trigger": 109,
+        "recentPublicEvents": 47615,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 93040,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 232
+    },
+    {
+      "sequence": 90,
+      "requestId": "884d837b-e460-436b-99d3-b9a749d348fc",
+      "wireBytes": 226182,
+      "contextJsonBytes": 213108,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7942,
+        "trigger": 109,
+        "recentPublicEvents": 50157,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 94045,
+      "nativeCachedInputTokens": 0,
+      "nativeOutputTokens": 173
+    },
+    {
+      "sequence": 93,
+      "requestId": "409282a1-f0d3-41b4-ad38-914aa773776f",
+      "wireBytes": 228298,
+      "contextJsonBytes": 215029,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 7942,
+        "trigger": 109,
+        "recentPublicEvents": 52078,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 94757,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 449
+    },
+    {
+      "sequence": 98,
+      "requestId": "61f8fff8-225a-41af-b44c-df47d6c09118",
+      "wireBytes": 231773,
+      "contextJsonBytes": 218199,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8444,
+        "trigger": 109,
+        "recentPublicEvents": 54746,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 95930,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 160
+    },
+    {
+      "sequence": 101,
+      "requestId": "405a724a-ffca-4dac-bc70-5b59aa3acac9",
+      "wireBytes": 233805,
+      "contextJsonBytes": 220036,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8445,
+        "trigger": 109,
+        "recentPublicEvents": 56582,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 96612,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 125
+    },
+    {
+      "sequence": 104,
+      "requestId": "175eac06-7c68-428e-a8cd-c00750c8eff1",
+      "wireBytes": 235753,
+      "contextJsonBytes": 221789,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8445,
+        "trigger": 109,
+        "recentPublicEvents": 58335,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 97261,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 143
+    },
+    {
+      "sequence": 107,
+      "requestId": "fbb8d54a-59fe-4375-9f95-445ab6a13603",
+      "wireBytes": 237815,
+      "contextJsonBytes": 223656,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8445,
+        "trigger": 109,
+        "recentPublicEvents": 60202,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 97952,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 138
+    },
+    {
+      "sequence": 110,
+      "requestId": "c5c3fda7-bc4c-465e-b0dc-5af1c59345ef",
+      "wireBytes": 239829,
+      "contextJsonBytes": 225475,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8445,
+        "trigger": 109,
+        "recentPublicEvents": 62021,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 98628,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 214
+    },
+    {
+      "sequence": 114,
+      "requestId": "adbb2e2b-62b6-4c9f-abdd-11eea29d80fe",
+      "wireBytes": 242595,
+      "contextJsonBytes": 227976,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8445,
+        "trigger": 109,
+        "recentPublicEvents": 64522,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 99566,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 356
+    },
+    {
+      "sequence": 118,
+      "requestId": "149629e4-4051-4bd3-b301-058a3381d271",
+      "wireBytes": 245269,
+      "contextJsonBytes": 230415,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 8948,
+        "trigger": 109,
+        "recentPublicEvents": 66458,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 100488,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 247
+    },
+    {
+      "sequence": 122,
+      "requestId": "389ddbe8-b2b1-492e-8d60-f718dc5267b3",
+      "wireBytes": 249505,
+      "contextJsonBytes": 234245,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 9858,
+        "trigger": 109,
+        "recentPublicEvents": 69378,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 101859,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 229
+    },
+    {
+      "sequence": 126,
+      "requestId": "847e7f18-4f6c-4e1b-86d0-657b90bd19b8",
+      "wireBytes": 252662,
+      "contextJsonBytes": 237117,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 10322,
+        "trigger": 109,
+        "recentPublicEvents": 71786,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 102974,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 246
+    },
+    {
+      "sequence": 130,
+      "requestId": "4ced2833-89e7-46cc-bfdf-7efdcf86ddac",
+      "wireBytes": 255597,
+      "contextJsonBytes": 239787,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 10491,
+        "trigger": 109,
+        "recentPublicEvents": 74287,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 103989,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 219
+    },
+    {
+      "sequence": 133,
+      "requestId": "0af79795-e431-435e-a083-237fea164ca6",
+      "wireBytes": 258038,
+      "contextJsonBytes": 242033,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 10678,
+        "trigger": 109,
+        "recentPublicEvents": 76346,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 104828,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 204
+    },
+    {
+      "sequence": 137,
+      "requestId": "a73c921f-ad03-4a27-896a-64294982accb",
+      "wireBytes": 258955,
+      "contextJsonBytes": 242841,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 10889,
+        "trigger": 109,
+        "recentPublicEvents": 76943,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105131,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 181
+    },
+    {
+      "sequence": 140,
+      "requestId": "afa6bc30-03f0-4ba7-a341-c5332a021af1",
+      "wireBytes": 259026,
+      "contextJsonBytes": 242907,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 10889,
+        "trigger": 109,
+        "recentPublicEvents": 77009,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105167,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 186
+    },
+    {
+      "sequence": 143,
+      "requestId": "3a68493f-7bfc-44e7-b4e4-a10a0e998fa2",
+      "wireBytes": 259341,
+      "contextJsonBytes": 243217,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11103,
+        "trigger": 109,
+        "recentPublicEvents": 77105,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105253,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 216
+    },
+    {
+      "sequence": 146,
+      "requestId": "c2e17d04-d998-4da5-b466-993836390b5f",
+      "wireBytes": 259306,
+      "contextJsonBytes": 243233,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11290,
+        "trigger": 109,
+        "recentPublicEvents": 76934,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105262,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 243
+    },
+    {
+      "sequence": 150,
+      "requestId": "c5bf66ec-ec46-405b-ad96-ee680b2dc542",
+      "wireBytes": 259421,
+      "contextJsonBytes": 243332,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11495,
+        "trigger": 109,
+        "recentPublicEvents": 76828,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105286,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 217
+    },
+    {
+      "sequence": 153,
+      "requestId": "6577764f-930c-443b-b298-2fdad2be4d53",
+      "wireBytes": 259569,
+      "contextJsonBytes": 243475,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11495,
+        "trigger": 109,
+        "recentPublicEvents": 76971,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105367,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 103
+    },
+    {
+      "sequence": 155,
+      "requestId": "d085b375-eae8-4148-8264-7ee17848d8d9",
+      "wireBytes": 259626,
+      "contextJsonBytes": 243532,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11495,
+        "trigger": 109,
+        "recentPublicEvents": 77028,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105391,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 208
+    },
+    {
+      "sequence": 159,
+      "requestId": "b10b8a55-21e3-4597-85b0-2caac37b538b",
+      "wireBytes": 259698,
+      "contextJsonBytes": 243594,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 11713,
+        "trigger": 109,
+        "recentPublicEvents": 76872,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105446,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 250
+    },
+    {
+      "sequence": 163,
+      "requestId": "00bdd9b6-626f-41c9-a19c-5549c14aac3c",
+      "wireBytes": 261253,
+      "contextJsonBytes": 245020,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 12773,
+        "trigger": 109,
+        "recentPublicEvents": 77238,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 105963,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 197
+    },
+    {
+      "sequence": 166,
+      "requestId": "3327cbf5-31bc-4872-a249-b81197069eca",
+      "wireBytes": 261741,
+      "contextJsonBytes": 245523,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13345,
+        "trigger": 109,
+        "recentPublicEvents": 77169,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106166,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 177
+    },
+    {
+      "sequence": 169,
+      "requestId": "e849e4e3-1f1d-4d54-8eb6-0c2e10a9924e",
+      "wireBytes": 261849,
+      "contextJsonBytes": 245631,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13345,
+        "trigger": 109,
+        "recentPublicEvents": 77277,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106198,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 185
+    },
+    {
+      "sequence": 172,
+      "requestId": "8264788b-980b-4cdc-8bc7-36aec5692fdb",
+      "wireBytes": 261953,
+      "contextJsonBytes": 245735,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13345,
+        "trigger": 109,
+        "recentPublicEvents": 77381,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106243,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 195
+    },
+    {
+      "sequence": 175,
+      "requestId": "79cb6431-cbd0-4717-82f7-bb97cca86f1b",
+      "wireBytes": 262289,
+      "contextJsonBytes": 246069,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13570,
+        "trigger": 109,
+        "recentPublicEvents": 77490,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106338,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 89
+    },
+    {
+      "sequence": 177,
+      "requestId": "52278ce7-be8c-4763-b4ad-d58628b1faf0",
+      "wireBytes": 262266,
+      "contextJsonBytes": 246046,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13570,
+        "trigger": 109,
+        "recentPublicEvents": 77467,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106320,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 95
+    },
+    {
+      "sequence": 179,
+      "requestId": "0e7effef-c757-4879-9b97-8d20ebbf81da",
+      "wireBytes": 262274,
+      "contextJsonBytes": 246054,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13570,
+        "trigger": 109,
+        "recentPublicEvents": 77475,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106313,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 126
+    },
+    {
+      "sequence": 181,
+      "requestId": "47dc9cd0-27db-455f-b274-d621f65cc391",
+      "wireBytes": 262330,
+      "contextJsonBytes": 246110,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13570,
+        "trigger": 109,
+        "recentPublicEvents": 77531,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106321,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 63
+    },
+    {
+      "sequence": 183,
+      "requestId": "13f80f9b-9004-4556-a1d8-4b29e145b042",
+      "wireBytes": 262309,
+      "contextJsonBytes": 246089,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13570,
+        "trigger": 109,
+        "recentPublicEvents": 77510,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106309,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 250
+    },
+    {
+      "sequence": 186,
+      "requestId": "48242e4f-e3a5-4d1b-9c15-ff3d6a9aae76",
+      "wireBytes": 262929,
+      "contextJsonBytes": 246702,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13794,
+        "trigger": 109,
+        "recentPublicEvents": 77899,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106519,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 110
+    },
+    {
+      "sequence": 188,
+      "requestId": "a79ae462-8c73-4b43-b828-edc7c27d46ed",
+      "wireBytes": 263096,
+      "contextJsonBytes": 246869,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13794,
+        "trigger": 109,
+        "recentPublicEvents": 78066,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106578,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 110
+    },
+    {
+      "sequence": 190,
+      "requestId": "b9435a9e-27cc-4f2b-bef1-8f4648fd7df4",
+      "wireBytes": 263167,
+      "contextJsonBytes": 246940,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13794,
+        "trigger": 109,
+        "recentPublicEvents": 78137,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106589,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 112
+    },
+    {
+      "sequence": 192,
+      "requestId": "a4b155ae-24eb-41b3-b730-a46382b01204",
+      "wireBytes": 263289,
+      "contextJsonBytes": 247062,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13794,
+        "trigger": 109,
+        "recentPublicEvents": 78259,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106618,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 95
+    },
+    {
+      "sequence": 194,
+      "requestId": "82e21912-fb58-47dd-8ea3-4fe62b94ad60",
+      "wireBytes": 263417,
+      "contextJsonBytes": 247190,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13794,
+        "trigger": 109,
+        "recentPublicEvents": 78387,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106646,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 124
+    },
+    {
+      "sequence": 197,
+      "requestId": "ef74d267-8645-4ec7-9cbb-8587962ca001",
+      "wireBytes": 263590,
+      "contextJsonBytes": 247353,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 13969,
+        "trigger": 109,
+        "recentPublicEvents": 78375,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 106723,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 321
+    },
+    {
+      "sequence": 202,
+      "requestId": "6a4d018c-540c-4095-84df-02091b180163",
+      "wireBytes": 264305,
+      "contextJsonBytes": 248025,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 14613,
+        "trigger": 109,
+        "recentPublicEvents": 78403,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 107002,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 162
+    },
+    {
+      "sequence": 204,
+      "requestId": "6d88c296-0dc4-42ce-8ee5-f10dbf82046d",
+      "wireBytes": 264484,
+      "contextJsonBytes": 248204,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 14613,
+        "trigger": 109,
+        "recentPublicEvents": 78582,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 107073,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 224
+    },
+    {
+      "sequence": 207,
+      "requestId": "c31f6115-7af3-478a-bc4e-8d6e0f068a60",
+      "wireBytes": 264990,
+      "contextJsonBytes": 248702,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 14822,
+        "trigger": 109,
+        "recentPublicEvents": 78871,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 107199,
+      "nativeCachedInputTokens": 0,
+      "nativeOutputTokens": 116
+    },
+    {
+      "sequence": 209,
+      "requestId": "94c663a3-e297-4db8-bf55-ad987186318f",
+      "wireBytes": 265076,
+      "contextJsonBytes": 248795,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 14822,
+        "trigger": 109,
+        "recentPublicEvents": 78964,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 107222,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 187
+    },
+    {
+      "sequence": 212,
+      "requestId": "f447327d-8923-4f11-b5f2-0a835361a118",
+      "wireBytes": 265187,
+      "contextJsonBytes": 248904,
+      "fields": {
+        "module": 83298,
+        "sourceCoverage": 15,
+        "originalSourceText": 71386,
+        "world": 14822,
+        "trigger": 109,
+        "recentPublicEvents": 79073,
+        "tableRole": 95
+      },
+      "nativeInputTokens": 107266,
+      "nativeCachedInputTokens": 9600,
+      "nativeOutputTokens": 272
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "run": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+  "seq": 27,
+  "triggerId": "095ad21a-ca01-4a34-94df-ccabba581d68",
+  "oldRequest": "d6ca1bb6-dac9-4e3e-8612-eea13d102d9a",
+  "newRequest": "1735bda3-ea13-47a2-bc38-fdf2ab1ca050",
+  "skillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "before": {
+    "narration": "请用浮动骰子公开掷一次 1D4，确定林默损失多少心智。等骰点回传后，再按结果人工登记 SAN。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "SAN 检定失败（87＞60）。看清篷布上的人是加德纳时，你猛地倒吸一口气，肩膀撞了一下门框。你仍站在门槛外。"
+      }
+    ]
+  },
+  "after": {
+    "narration": "那股甜腥味让你猛地干呕了一下。管理人闻声转过头，手还搭在门把上。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "SAN 检定失败（87＞60）。请打开扳手菜单的「我的工具 → 自由掷骰」，在「骰式」填入 1D4，点击「掷骰并记录」。掷出的点数就是这次的心智损失，等结果出来后再手动登记到角色卡。"
+      }
+    ]
+  },
+  "platformEventsCommittedByReplay": 0
+}

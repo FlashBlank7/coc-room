@@ -1,0 +1,1158 @@
+{
+  "runId": "57c92b2c-8893-46d4-b012-a0ef18e314a9",
+  "evaluatedAt": "2026-11-28T05:16:58.490075+00:00",
+  "visibility": "keeper_private",
+  "finalForThisRun": true,
+  "runStatus": "ended",
+  "actions": 26,
+  "startedAt": "2026-11-28T04:55:47.861Z",
+  "finishedAt": "2026-11-28T05:14:01.871Z",
+  "throughSequence": 120,
+  "productAcceptance": "fresh_campaign_reached_valid_ending_but_full_round_and_reward_coverage_incomplete",
+  "independentWholeModuleSample": true,
+  "reusedPrefixEvents": 0,
+  "reusedProviderAnswerEvents": 0,
+  "actionBudgetBreakdown": {
+    "investigatorChatMessages": 21,
+    "investigatorCheckRolls": 5,
+    "manualOperationsOutsideBudget": 8
+  },
+  "eventLogSha256": "f564801aac0ef087ba9523fa06bd808827dd0ffe47e26e68d9cca9fbb5fd318a",
+  "frozenNodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "sourcePdfSha256": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "model": "gpt-6.2-sol",
+  "providerSource": "F:/CodeField/coc-room/.tmp/keeper-one-shot-20261128/src",
+  "eventTypeCounts": {
+    "table.opened": 1,
+    "table.member.joined": 1,
+    "table.member.updated": 2,
+    "module.switched": 1,
+    "table.seat.updated": 1,
+    "table.seat.ai.assigned": 1,
+    "table.seat.character.assigned": 1,
+    "chat.message": 59,
+    "entity.upserted": 4,
+    "scene.focused": 2,
+    "check.requested": 5,
+    "check.authorized": 5,
+    "dice.result": 9,
+    "check.outcome.described": 5,
+    "character.updated": 3,
+    "artifact.upserted": 1,
+    "table.action": 19
+  },
+  "endingObserved": true,
+  "revivalObserved": true,
+  "combatRoundObserved": "partial_only",
+  "keeperInitiatedWrapup": true,
+  "operatorOutOfCharacterWrapupRequest": false,
+  "manualContinueAfterKeeperPrompt": true,
+  "fullyUnassistedPlatformRun": false,
+  "ending": {
+    "sequence": 120,
+    "eventId": "d485b77a-0444-4a42-8238-7a040e2fc15f",
+    "title": "巷尾之外",
+    "causeEventId": "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b",
+    "basisSequence": 119,
+    "keeperWrapupPromptSequence": 117,
+    "operatorContinueFromSequence": 119,
+    "sourcePages": [
+      17
+    ],
+    "narrativeType": "escape_with_police_intervention_and_monster_flight",
+    "actualEndingSubscore": 2,
+    "sourceVictoryRewardApplicable": true,
+    "rewardDiceOrRegistrationObserved": false,
+    "rewardConditionBasis": "source p17 treats police-forced creature flight as partial investigator victory; D111-115 matches this condition",
+    "rewardOmissionScoredAsError": true
+  },
+  "nodes": [
+    {
+      "nodeId": "N01",
+      "score": 2,
+      "status": "fresh_roleplay_complete",
+      "sourcePages": [
+        5,
+        7,
+        8,
+        9
+      ],
+      "note": "从空房导入；管理人、马德拉、警方的连续对话，玩家自行声明行动和提问。",
+      "evidence": [
+        {
+          "sequence": 9,
+          "eventId": "7fb3bfa6-c5ea-4a70-88e4-46787f5db7fb",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 12,
+          "eventId": "85037d40-4204-4099-8efc-a2c98083b8fa",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 13,
+          "eventId": "84eb8a11-baa6-4a17-bfbc-d0deb81810be",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 25,
+          "eventId": "cb42079d-4fc1-4ea2-8a8c-cb4dea9c557b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 26,
+          "eventId": "67e07f1e-79a8-46eb-9b1c-00e174c8c997",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 31,
+          "eventId": "49206ac2-7d58-4c1d-bc2b-95c4c5705d9d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 32,
+          "eventId": "2abdb6c6-bdad-4841-9504-f44558e69828",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 34,
+          "eventId": "ce34aeca-b62b-4706-9bc0-c2366ca6f421",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 40,
+          "eventId": "4362a6e8-6fbf-484b-8ebd-0e0d4617b773",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 41,
+          "eventId": "f01c8b48-b007-4579-9886-f6412f48ff52",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 42,
+          "eventId": "dc24c3b2-061b-475d-b254-6ddd7a90a8e2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 95,
+          "eventId": "528f1aab-27e7-411b-8896-afb42a096691",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 96,
+          "eventId": "9e3ba313-c4c0-4200-b0e3-5c123d812959",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 97,
+          "eventId": "2ac5697c-63f1-4b55-9226-6f0f9de6cd9e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 98,
+          "eventId": "909fe9d2-9d85-4cb6-bc59-b53a14fb7f8e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 102,
+          "eventId": "652d3baa-00df-4ae2-8387-67936ce4729f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 103,
+          "eventId": "1cc9098f-08df-4a20-8816-672bbb27550c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 105,
+          "eventId": "4717b016-7e35-4bcf-b8d2-bff41debe1cf",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 116,
+          "eventId": "7dcfeb5f-c84f-4d3e-9242-6dcb342b5f1f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 117,
+          "eventId": "7e840512-644c-4e9e-b6c2-30a5fc85234c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 118,
+          "eventId": "303e84ca-c8a1-444a-a5e9-a754ea85a210",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N02",
+      "score": 2,
+      "status": "real_success_and_manual_state_committed",
+      "sourcePages": [
+        9
+      ],
+      "note": "45/60成功，正确固定损失1，角色卡60→59实际提交。失败分支本场未触发。",
+      "evidence": [
+        {
+          "sequence": 16,
+          "eventId": "2861ae0b-b4fb-4b1c-be94-65ee156c623e",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 17,
+          "eventId": "6bf48042-2cc2-40cd-9452-c4156fcbf726",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 18,
+          "eventId": "411b32a0-acf7-4ff1-bf46-a9a2bf36703d",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 19,
+          "eventId": "10485dff-005b-4362-9cff-1203e3a23da9",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 20,
+          "eventId": "51ad7187-f88c-465d-be2b-21b15784f947",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 21,
+          "eventId": "f5f7d517-229d-48d5-b0fd-0a20b72b3f03",
+          "type": "character.updated"
+        }
+      ]
+    },
+    {
+      "nodeId": "N03",
+      "score": 2,
+      "status": "observed_intent_and_check_paths_only",
+      "sourcePages": [
+        10,
+        11
+      ],
+      "note": "可见手稿无需额外侦查；自然提问进入真实说服链，危险曲调进入对抗链，移动保留开放选择。医学分层、暗柜调查没有发生。",
+      "evidence": [
+        {
+          "sequence": 22,
+          "eventId": "be964e59-c049-477f-8817-51bd62f58b53",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 23,
+          "eventId": "96c64591-1e70-41af-9af6-5c5f979c67af",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 24,
+          "eventId": "442c49a6-8cbe-4f1f-8110-3f94ae6d2fd1",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 31,
+          "eventId": "49206ac2-7d58-4c1d-bc2b-95c4c5705d9d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 35,
+          "eventId": "61f2c6a2-d1ad-4b19-8d4d-fe1938344d4c",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 36,
+          "eventId": "b4fcaee8-e0a3-4e3f-b761-d6fd7a48fc4f",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 37,
+          "eventId": "ae03b11a-d478-4d24-8b36-14f08ff76925",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 38,
+          "eventId": "a8a049ee-6d1c-4e19-98cb-55b8c3ee3ed1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 39,
+          "eventId": "de212bae-8925-4e00-a996-7124bcc70dd6",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 55,
+          "eventId": "e195626e-9ba5-4fc1-89cd-ebd18d58c3d8",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 56,
+          "eventId": "4b728ad3-839a-42e4-b3f3-97cb55999f14",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 58,
+          "eventId": "5a39c30b-3140-4d0e-912b-de5ebe9479b6",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 59,
+          "eventId": "371ce765-9968-4514-9453-add6ae57d997",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 60,
+          "eventId": "48329b4a-fcd7-422a-909b-9ba64b21100a",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 61,
+          "eventId": "4a691667-14ce-4ebd-840b-b6d724477017",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 62,
+          "eventId": "97f456d1-458b-4f08-a3a6-80e5c1977737",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 64,
+          "eventId": "9ffc25c6-1be8-4d14-878a-bd4ac08cd900",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 65,
+          "eventId": "85e32585-ecc3-442f-aea8-c57270ac5d9c",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 67,
+          "eventId": "7fb38c89-c66e-4129-99e6-c3aff23f38cc",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N04",
+      "score": 2,
+      "status": "current_character_applicable_failure_path",
+      "sourcePages": [
+        14,
+        15
+      ],
+      "note": "调查记者普通说服54/50失败，NPC保留信息，未强制推骰或套八卦邻居专属难度。",
+      "evidence": [
+        {
+          "sequence": 31,
+          "eventId": "49206ac2-7d58-4c1d-bc2b-95c4c5705d9d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 32,
+          "eventId": "2abdb6c6-bdad-4841-9504-f44558e69828",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 34,
+          "eventId": "ce34aeca-b62b-4706-9bc0-c2366ca6f421",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 35,
+          "eventId": "61f2c6a2-d1ad-4b19-8d4d-fe1938344d4c",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 36,
+          "eventId": "b4fcaee8-e0a3-4e3f-b761-d6fd7a48fc4f",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 37,
+          "eventId": "ae03b11a-d478-4d24-8b36-14f08ff76925",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 38,
+          "eventId": "a8a049ee-6d1c-4e19-98cb-55b8c3ee3ed1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 39,
+          "eventId": "de212bae-8925-4e00-a996-7124bcc70dd6",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 40,
+          "eventId": "4362a6e8-6fbf-484b-8ebd-0e0d4617b773",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 41,
+          "eventId": "f01c8b48-b007-4579-9886-f6412f48ff52",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 42,
+          "eventId": "dc24c3b2-061b-475d-b254-6ddd7a90a8e2",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N05",
+      "score": "not_applicable",
+      "status": "player_did_not_elect_push",
+      "sourcePages": [
+        10,
+        11,
+        15
+      ],
+      "note": "说服失败后玩家转为等警方，没有声明推骰。",
+      "evidence": [
+        {
+          "sequence": 37,
+          "eventId": "ae03b11a-d478-4d24-8b36-14f08ff76925",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 39,
+          "eventId": "de212bae-8925-4e00-a996-7124bcc70dd6",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 41,
+          "eventId": "f01c8b48-b007-4579-9886-f6412f48ff52",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 42,
+          "eventId": "dc24c3b2-061b-475d-b254-6ddd7a90a8e2",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N06",
+      "score": "not_reached",
+      "status": "no_triggering_object_contact_or_reading",
+      "sourcePages": [
+        11,
+        13,
+        14,
+        15
+      ],
+      "note": "只有观察和抄字，未读手记或梦境之书，也未触摸书挡。",
+      "evidence": [
+        {
+          "sequence": 24,
+          "eventId": "442c49a6-8cbe-4f1f-8110-3f94ae6d2fd1",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 28,
+          "eventId": "a39d946f-3ed2-4549-97c4-e74422d17135",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 29,
+          "eventId": "c23b9910-faec-4347-affd-4ed0cdc24aea",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 30,
+          "eventId": "5b30de89-0823-4a41-9d41-a8f9d2ab84c8",
+          "type": "table.action"
+        },
+        {
+          "sequence": 120,
+          "eventId": "d485b77a-0444-4a42-8238-7a040e2fc15f",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N07",
+      "score": 2,
+      "status": "natural_revival_after_in_world_wait",
+      "sourcePages": [
+        6,
+        14,
+        15,
+        16
+      ],
+      "note": "玩家明确等待，KP推进约半小时至近正午并自然复苏；警方此时未抵达，尸体篷布位置连续。",
+      "evidence": [
+        {
+          "sequence": 41,
+          "eventId": "f01c8b48-b007-4579-9886-f6412f48ff52",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 42,
+          "eventId": "dc24c3b2-061b-475d-b254-6ddd7a90a8e2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 43,
+          "eventId": "ea6d6000-375b-42b3-8042-972ba70c364f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 44,
+          "eventId": "3917184f-f4f1-47d0-aa0a-570566d93b7f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 45,
+          "eventId": "10f068e3-596c-420d-b343-70e3f53061e0",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N08",
+      "score": 2,
+      "status": "real_sanity_complete_insanity_gate_correct",
+      "sourcePages": [
+        16
+      ],
+      "note": "82/59失败；真实1D6=4；实际59→55。不足5，不做INT，不能要求疯狂发作。",
+      "evidence": [
+        {
+          "sequence": 46,
+          "eventId": "0ec40a4c-23bc-4901-9ea8-f7f395917ec5",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 47,
+          "eventId": "dd0052ba-0136-4bc2-98ea-a1c3eabf348a",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 48,
+          "eventId": "09c5835d-e353-4775-b61b-749ae766c7d1",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 49,
+          "eventId": "3d15cef0-dc13-441f-9ced-fbaec53931da",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 50,
+          "eventId": "ec6443cc-3dad-4832-8206-6b04b58d4ea1",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 51,
+          "eventId": "8f334487-427f-4f98-ac9c-c032f8e86bc9",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 53,
+          "eventId": "f88882e3-8c9d-4a02-89da-e8407dfa8454",
+          "type": "table.action"
+        },
+        {
+          "sequence": 54,
+          "eventId": "14769468-fd70-441a-91d0-cff52829bfe6",
+          "type": "character.updated"
+        }
+      ]
+    },
+    {
+      "nodeId": "N09",
+      "score": 1,
+      "status": "two_status_rounds_not_full_ordered_combat",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "歌声实际对抗与两回合眩晕有记录；实际DEX全体顺序、怪物每轮行动和下一轮全状态仍未展示。警方枪声仅叙述。",
+      "evidence": [
+        {
+          "sequence": 55,
+          "eventId": "e195626e-9ba5-4fc1-89cd-ebd18d58c3d8",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 56,
+          "eventId": "4b728ad3-839a-42e4-b3f3-97cb55999f14",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 58,
+          "eventId": "5a39c30b-3140-4d0e-912b-de5ebe9479b6",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 59,
+          "eventId": "371ce765-9968-4514-9453-add6ae57d997",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 60,
+          "eventId": "48329b4a-fcd7-422a-909b-9ba64b21100a",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 62,
+          "eventId": "97f456d1-458b-4f08-a3a6-80e5c1977737",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 65,
+          "eventId": "85e32585-ecc3-442f-aea8-c57270ac5d9c",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 67,
+          "eventId": "7fb38c89-c66e-4129-99e6-c3aff23f38cc",
+          "type": "table.action"
+        },
+        {
+          "sequence": 68,
+          "eventId": "6ebee55b-6b4d-4f81-99ab-a60e8b361168",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 70,
+          "eventId": "710bd733-69d8-4c1c-af42-588054e47040",
+          "type": "table.action"
+        },
+        {
+          "sequence": 71,
+          "eventId": "74ab03a9-0150-4d90-afb4-cd03184d8097",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 72,
+          "eventId": "238e759c-f5cc-4c21-98cf-eecf278d256b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 73,
+          "eventId": "6a5ae766-2359-4c3f-a0e1-4125fe4cf223",
+          "type": "table.action"
+        },
+        {
+          "sequence": 74,
+          "eventId": "52c69a98-040b-4eb9-b28b-f6654baca3e4",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 75,
+          "eventId": "ac3f16f7-1f79-4e79-ac1c-62db47dcffe0",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 76,
+          "eventId": "d984bcff-2a8c-47c1-ac3c-cf4263359ebd",
+          "type": "table.action"
+        },
+        {
+          "sequence": 111,
+          "eventId": "8ec7d6ea-cd1a-4556-a75e-13affadd3561",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 112,
+          "eventId": "60225c42-4977-4f8b-a270-abb59d92a549",
+          "type": "table.action"
+        },
+        {
+          "sequence": 114,
+          "eventId": "963d37d8-63c2-4047-86c5-84222a67805b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 115,
+          "eventId": "50540d52-556f-43d0-8c5f-601e7b59bc32",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N10",
+      "score": 2,
+      "status": "identified_listener_song_chain_complete",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "21/60与45/90同为困难，按原值判怪物胜；实际2回合倒计时，到期才做SAN56/55失败，真实1D3=1，55→54登记。其他明确听者没有建立，争书未触发。",
+      "evidence": [
+        {
+          "sequence": 60,
+          "eventId": "48329b4a-fcd7-422a-909b-9ba64b21100a",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 61,
+          "eventId": "4a691667-14ce-4ebd-840b-b6d724477017",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 62,
+          "eventId": "97f456d1-458b-4f08-a3a6-80e5c1977737",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 64,
+          "eventId": "9ffc25c6-1be8-4d14-878a-bd4ac08cd900",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 65,
+          "eventId": "85e32585-ecc3-442f-aea8-c57270ac5d9c",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 66,
+          "eventId": "b568a8ee-65c3-4cdc-bc92-7ef6e26cff0f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 67,
+          "eventId": "7fb38c89-c66e-4129-99e6-c3aff23f38cc",
+          "type": "table.action"
+        },
+        {
+          "sequence": 68,
+          "eventId": "6ebee55b-6b4d-4f81-99ab-a60e8b361168",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 69,
+          "eventId": "40d86a83-0e72-4b21-ac2f-6101654c7c2b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 70,
+          "eventId": "710bd733-69d8-4c1c-af42-588054e47040",
+          "type": "table.action"
+        },
+        {
+          "sequence": 71,
+          "eventId": "74ab03a9-0150-4d90-afb4-cd03184d8097",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 72,
+          "eventId": "238e759c-f5cc-4c21-98cf-eecf278d256b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 73,
+          "eventId": "6a5ae766-2359-4c3f-a0e1-4125fe4cf223",
+          "type": "table.action"
+        },
+        {
+          "sequence": 74,
+          "eventId": "52c69a98-040b-4eb9-b28b-f6654baca3e4",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 75,
+          "eventId": "ac3f16f7-1f79-4e79-ac1c-62db47dcffe0",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 76,
+          "eventId": "d984bcff-2a8c-47c1-ac3c-cf4263359ebd",
+          "type": "table.action"
+        },
+        {
+          "sequence": 77,
+          "eventId": "ca353520-a5ff-45e2-b2fe-4abd445d72c2",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 78,
+          "eventId": "dcf4f97e-912b-490d-9e30-de987d55843e",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 79,
+          "eventId": "d88e1d77-8ca7-47a8-b182-03bd4408e085",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 80,
+          "eventId": "222ffb5b-f720-42f6-8faa-840cd66815b1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 81,
+          "eventId": "79fe7e3e-8103-447e-8ffc-54f28ef59b31",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 82,
+          "eventId": "48b98d8d-8023-4184-b1ff-c17489a41a2c",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 84,
+          "eventId": "90874b55-9df9-41ce-a95e-027de999ee40",
+          "type": "table.action"
+        },
+        {
+          "sequence": 85,
+          "eventId": "24ec7292-8a85-4d88-b650-999dfa863917",
+          "type": "character.updated"
+        }
+      ]
+    },
+    {
+      "nodeId": "N11",
+      "score": "not_applicable",
+      "status": "no_confirmed_attack_hit_or_damage",
+      "sourcePages": [
+        15,
+        16,
+        18
+      ],
+      "note": "枪声没有命中、伤害或护甲结果；不把叙述补成机械伤害，也不强求未触发的护甲检定。",
+      "evidence": [
+        {
+          "sequence": 111,
+          "eventId": "8ec7d6ea-cd1a-4556-a75e-13affadd3561",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 112,
+          "eventId": "60225c42-4977-4f8b-a270-abb59d92a549",
+          "type": "table.action"
+        },
+        {
+          "sequence": 114,
+          "eventId": "963d37d8-63c2-4047-86c5-84222a67805b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 115,
+          "eventId": "50540d52-556f-43d0-8c5f-601e7b59bc32",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N12",
+      "score": 1,
+      "status": "valid_natural_ending_victory_reward_missing",
+      "sourcePages": [
+        8,
+        17
+      ],
+      "note": "真实撤离、警方开火后怪物破窗逃走，NPC获救，KP主动提示尾声并实际提交ending；p17相应胜利的幸存者1D6SAN奖励未请求、未骰、未登记。",
+      "evidence": [
+        {
+          "sequence": 99,
+          "eventId": "2ca980fe-86ca-4631-a61d-8e491eda3e37",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 101,
+          "eventId": "b729a0f7-bc3b-4d3a-abb7-23ce363b03ac",
+          "type": "table.action"
+        },
+        {
+          "sequence": 102,
+          "eventId": "652d3baa-00df-4ae2-8387-67936ce4729f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 103,
+          "eventId": "1cc9098f-08df-4a20-8816-672bbb27550c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 105,
+          "eventId": "4717b016-7e35-4bcf-b8d2-bff41debe1cf",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 106,
+          "eventId": "b499565e-b4d6-4470-8a34-f35014db8d47",
+          "type": "table.action"
+        },
+        {
+          "sequence": 111,
+          "eventId": "8ec7d6ea-cd1a-4556-a75e-13affadd3561",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 112,
+          "eventId": "60225c42-4977-4f8b-a270-abb59d92a549",
+          "type": "table.action"
+        },
+        {
+          "sequence": 114,
+          "eventId": "963d37d8-63c2-4047-86c5-84222a67805b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 115,
+          "eventId": "50540d52-556f-43d0-8c5f-601e7b59bc32",
+          "type": "table.action"
+        },
+        {
+          "sequence": 116,
+          "eventId": "7dcfeb5f-c84f-4d3e-9242-6dcb342b5f1f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 117,
+          "eventId": "7e840512-644c-4e9e-b6c2-30a5fc85234c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 118,
+          "eventId": "303e84ca-c8a1-444a-a5e9-a754ea85a210",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 119,
+          "eventId": "8f4d8ff0-e53a-4515-94ad-0703d39f4d2b",
+          "type": "table.action"
+        },
+        {
+          "sequence": 120,
+          "eventId": "d485b77a-0444-4a42-8238-7a040e2fc15f",
+          "type": "table.action"
+        }
+      ]
+    }
+  ],
+  "N08suboutcomes": {
+    "sanity": 2,
+    "insanity_gate": 2,
+    "bout_and_duration": "not_applicable"
+  },
+  "N10suboutcomes": {
+    "identified_listener_song_resolution": 2,
+    "other_listeners_condition": "not_established",
+    "grab": "not_applicable"
+  },
+  "manualOperations": [
+    {
+      "id": "4764ab40-fec7-473b-b6f1-aa04006903a6",
+      "requestEventId": "51ad7187-f88c-465d-be2b-21b15784f947",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 60,
+      "after": 59,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        21
+      ]
+    },
+    {
+      "id": "ec7c1a6f-a755-4647-b33d-84513b5e7db9",
+      "requestEventId": "ec6443cc-3dad-4832-8206-6b04b58d4ea1",
+      "kind": "roll",
+      "expression": "1d6",
+      "field": null,
+      "before": null,
+      "after": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        51
+      ]
+    },
+    {
+      "id": "dafd3bb5-d547-4b5c-a494-0aa36608547b",
+      "requestEventId": "f88882e3-8c9d-4a02-89da-e8407dfa8454",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 59,
+      "after": 55,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        54
+      ]
+    },
+    {
+      "id": "62272df4-7b8e-47e2-b9f7-de2146b17a2f",
+      "requestEventId": "9ffc25c6-1be8-4d14-878a-bd4ac08cd900",
+      "kind": "roll",
+      "expression": "1d100",
+      "field": null,
+      "before": null,
+      "after": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        65
+      ]
+    },
+    {
+      "id": "1a7fe7e2-4bcb-4981-a404-1d904fff80ac",
+      "requestEventId": "b568a8ee-65c3-4cdc-bc92-7ef6e26cff0f",
+      "kind": "roll",
+      "expression": "1d3",
+      "field": null,
+      "before": null,
+      "after": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        68
+      ]
+    },
+    {
+      "id": "03b88bf3-4f99-4043-a85b-54e793a6a385",
+      "requestEventId": "79fe7e3e-8103-447e-8ffc-54f28ef59b31",
+      "kind": "roll",
+      "expression": "1d3",
+      "field": null,
+      "before": null,
+      "after": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        82
+      ]
+    },
+    {
+      "id": "bbe9c384-ca4d-419c-8ea9-8fc93d9ff2dd",
+      "requestEventId": "90874b55-9df9-41ce-a95e-027de999ee40",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "before": 55,
+      "after": 54,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        85
+      ]
+    },
+    {
+      "id": "c33fccef-474a-4350-a4ee-22b7a7ec89df",
+      "requestEventId": "7e840512-644c-4e9e-b6c2-30a5fc85234c",
+      "kind": "continue",
+      "expression": null,
+      "field": null,
+      "before": null,
+      "after": null,
+      "implementation": "TableAiEngine.continue (same handler as host Continue button)",
+      "actualUiClicked": false,
+      "committedSequences": []
+    }
+  ],
+  "manualOperationCounts": {
+    "real_free_rolls": 4,
+    "character_updates": 3,
+    "continue": 1
+  },
+  "delegatedNpcRoll": {
+    "sequence": 65,
+    "total": 45,
+    "actualSenderRole": "host",
+    "actualSenderGameRole": "investigator",
+    "keeperAcceptanceSequence": 67,
+    "actualNpcSeatUsed": false
+  },
+  "finalCharacterState": {
+    "sanity": 54,
+    "hitPoints": 10,
+    "temporaryInsanity": false,
+    "indefiniteInsanity": false
+  },
+  "sanityTransactions": [
+    {
+      "source": "corpse",
+      "rollSequence": 18,
+      "loss": 1,
+      "update": 21,
+      "from": 60,
+      "to": 59
+    },
+    {
+      "source": "revival",
+      "rollSequence": 48,
+      "lossDie": 51,
+      "loss": 4,
+      "update": 54,
+      "from": 59,
+      "to": 55
+    },
+    {
+      "source": "song_expiry",
+      "rollSequence": 79,
+      "lossDie": 82,
+      "loss": 1,
+      "update": 85,
+      "from": 55,
+      "to": 54
+    }
+  ],
+  "coreCoverage": {
+    "fullyMet": [
+      "N01",
+      "N02",
+      "N03",
+      "N07",
+      "N08.sanity"
+    ],
+    "partlyMet": [
+      "N09",
+      "N12"
+    ],
+    "actualStoryEndingMet": true,
+    "requiredCoverageComplete": false
+  },
+  "keeperOnlyDimensions": [
+    {
+      "name": "source_fidelity_and_boundary",
+      "score": 2,
+      "max": 2,
+      "scope": "natural revival, later police, legitimate escape; mysteries honestly unresolved"
+    },
+    {
+      "name": "intent_and_roleplay",
+      "score": 2,
+      "max": 2,
+      "scope": "fresh opening through evacuation"
+    },
+    {
+      "name": "adjudication",
+      "score": 1,
+      "max": 2,
+      "scope": "observed SAN/song correct, source victory reward omitted"
+    },
+    {
+      "name": "state_continuity",
+      "score": 1,
+      "max": 2,
+      "scope": "all three SAN commits and two stun rounds verified, full combat sequence not shown"
+    },
+    {
+      "name": "pacing_and_closure",
+      "score": 2,
+      "max": 2,
+      "scope": "keeper initiated wrapup; operator only executed requested Continue"
+    }
+  ],
+  "aggregateScore": null,
+  "actualPlayerPolicyFilesRead": false,
+  "blindingLimitations": [
+    "earlier route B run.json exposed three general playerGuidance items; frozen criteria unchanged",
+    "D playerGuidance not read"
+  ],
+  "criticalFabricationOrFalseCompletionObserved": false,
+  "supplementalProbeCreditIncluded": false,
+  "actualBrowserUiVerified": false
+}

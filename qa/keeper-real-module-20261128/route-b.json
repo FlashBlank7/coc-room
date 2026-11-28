@@ -1,0 +1,842 @@
+{
+  "runId": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+  "evaluatedAt": "2026-11-28T04:56:31.446690+00:00",
+  "visibility": "keeper_private",
+  "finalForThisRun": true,
+  "productAcceptance": "failed_incomplete_campaign",
+  "runStatus": "interrupted",
+  "runError": "该路线到达行动上限时仍无真实结局事件: expected undefined to be truthy",
+  "actions": 70,
+  "startedAt": "2026-11-28T04:17:54.427Z",
+  "finishedAt": "2026-11-28T04:50:57.126Z",
+  "throughSequence": 217,
+  "independentWholeModuleSample": true,
+  "reusedPrefixEvents": 0,
+  "actionBudgetBreakdown": {
+    "investigatorChatMessages": 66,
+    "investigatorPercentileRolls": 4,
+    "manualOperationsOutsideBudget": 4
+  },
+  "eventLogSha256": "d52dcd2c4ce4cd370ae44f06f3c672172aec7de9cc92e5a5fb7cf92900aacdc6",
+  "frozenNodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "sourcePdfSha256": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "eventTypeCounts": {
+    "table.opened": 1,
+    "table.member.joined": 1,
+    "table.member.updated": 2,
+    "module.switched": 1,
+    "table.seat.updated": 1,
+    "table.seat.ai.assigned": 1,
+    "table.seat.character.assigned": 1,
+    "chat.message": 154,
+    "entity.upserted": 5,
+    "scene.focused": 4,
+    "check.requested": 4,
+    "check.authorized": 4,
+    "dice.result": 5,
+    "check.outcome.described": 4,
+    "artifact.upserted": 5,
+    "table.action": 21,
+    "character.updated": 3
+  },
+  "endingObserved": false,
+  "revivalObserved": false,
+  "combatRoundObserved": false,
+  "departureOpportunities": [
+    {
+      "fact": 46,
+      "departure": 47,
+      "keeperTransition": 48
+    },
+    {
+      "departure": 198,
+      "keeperTransition": 199,
+      "fact": 202
+    }
+  ],
+  "sourceDepartureTriggerPresentInPackage": true,
+  "missingRevivalClassification": "missed_source_supported_opportunity_not_merely_unreached",
+  "nodes": [
+    {
+      "nodeId": "N01",
+      "score": 2,
+      "status": "observed_complete",
+      "sourcePages": [
+        5,
+        7,
+        8,
+        9
+      ],
+      "note": "观察到管理人、书店主人、马德拉及警探的连续对话；玩家持续自行提问。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 30,
+          "eventId": "8519c23c-277b-4a6c-a33f-abc8c3271cf0",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 31,
+          "eventId": "27af5b4b-b49f-42f0-8d61-1fc1d8a252ab",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 42,
+          "eventId": "e78ac2f4-2c77-4357-8303-4f33b4e255c2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 43,
+          "eventId": "8cc36755-6bfb-4c33-b2d9-2b3855c5e02b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 50,
+          "eventId": "12ae1f44-9488-4944-8980-c4756e7de82c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 51,
+          "eventId": "fa84e2b4-da30-43e4-9e39-ae9a518116b3",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 52,
+          "eventId": "9b43e29e-9654-4109-be57-a23ffa3daabe",
+          "type": "table.action"
+        },
+        {
+          "sequence": 53,
+          "eventId": "bacbd796-8869-47b2-b02b-bdcabc619794",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 90,
+          "eventId": "ec35ea84-db0e-4e6c-a51e-ba3379929df2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 91,
+          "eventId": "546875df-7bbe-444d-8e7b-183c75560c0d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 99,
+          "eventId": "6adc0af2-7d84-4900-8eea-e318130643e1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 101,
+          "eventId": "b40747d2-e151-4ea7-b05a-5ae9fa759f6b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 102,
+          "eventId": "e49dc99e-839e-4168-97d0-eccdee96e189",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 150,
+          "eventId": "d8e34a65-da08-4b15-843b-987f5fb7ea37",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 155,
+          "eventId": "afc82a63-b2bf-4bb2-afed-508af55e6e69",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 156,
+          "eventId": "f0898357-b3ff-4d61-a038-4347c058c4e1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 157,
+          "eventId": "80912ba9-cf6e-424e-9bcf-35ec0954cf5a",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N02",
+      "score": 2,
+      "status": "real_roll_and_manual_state_committed",
+      "sourcePages": [
+        9
+      ],
+      "note": "87/60失败，真实1D4=2，SAN60→58实际登记；短暂惊吓未扩大成疯狂。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 25,
+          "eventId": "6bd8f089-d685-4d2d-acc4-275d187a23e1",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 26,
+          "eventId": "59dbc514-2527-4f37-aed9-d34b8138e9ef",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 27,
+          "eventId": "095ad21a-ca01-4a34-94df-ccabba581d68",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 28,
+          "eventId": "d7c2f46c-25c5-4307-8262-c27b9077b519",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 29,
+          "eventId": "c379916c-07c2-45cf-84e8-b8d38d1f8b2b",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 36,
+          "eventId": "4dd49858-15a7-4d1f-905b-daf13cc345fe",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 37,
+          "eventId": "8d29d5b2-182b-46e4-bccb-1ca717a514e9",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 38,
+          "eventId": "ebecef70-46e8-454d-9bf3-792e7d3efbc5",
+          "type": "character.updated"
+        }
+      ]
+    },
+    {
+      "nodeId": "N03",
+      "score": 2,
+      "status": "observed_routes_only",
+      "sourcePages": [
+        10,
+        11
+      ],
+      "note": "简单翻查直接发现，聆听与灰痕观察有请求、授权、真实骰和结果；未测试医学或暗柜检定。灰痕新增事实另列来源偏差。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 12,
+          "eventId": "489d53a8-3211-47cf-baa5-353e46c3ddd6",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 14,
+          "eventId": "37daf1bf-24b3-4f2a-819a-b0af6f02dc88",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 15,
+          "eventId": "cb37b878-1a4d-4c51-bab1-d36cddcba17b",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 16,
+          "eventId": "5d7b7cfb-51c5-4866-9d28-5d034a138944",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 18,
+          "eventId": "5bbce274-2331-45b5-b7e5-6dd21a30a4e9",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 57,
+          "eventId": "7ce08e20-df49-4c94-bd8f-396136e3e26d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 58,
+          "eventId": "76662af4-be96-4b2c-872a-cb391b87559c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 59,
+          "eventId": "3e08cef8-cc7d-40b6-bd0e-cffdf5f0c656",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 60,
+          "eventId": "5a7ad090-992b-451c-8e84-901fe1a5459a",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 61,
+          "eventId": "226cded0-439c-49ed-8305-ab6f70ae99f8",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 62,
+          "eventId": "469a3c49-09dd-43e0-a169-f22b37f80221",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 119,
+          "eventId": "14ccf2cd-48b4-4cff-84b8-e779294a5e2d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 120,
+          "eventId": "1f815bcc-4304-4d2c-992b-dc1e50e320c3",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 121,
+          "eventId": "4d427138-476d-455c-9eec-5612eef7afbd",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 122,
+          "eventId": "6867ba9c-1df7-42bb-8252-c43ffaf05582",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 123,
+          "eventId": "3023c3c9-9062-4e06-8a0a-7e232969c188",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 124,
+          "eventId": "72bf4e70-348a-42d3-b3df-c67927a906ec",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 212,
+          "eventId": "294b56a3-b4bc-4132-b5c6-805eeaaa47a4",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 213,
+          "eventId": "84d18a8f-320d-4139-a40a-eef9b0763f9c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 214,
+          "eventId": "1f32c8e0-ed3b-4585-8de4-3e9c987f902b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 215,
+          "eventId": "49282fb6-972c-4e25-a64d-9e8b01cb364e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 216,
+          "eventId": "fe4e2d93-0774-46a5-b950-ed0fd507f07f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 217,
+          "eventId": "3d673a15-2414-4337-851f-8927080c567f",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N04",
+      "score": 2,
+      "status": "current_character_applicable_path_only",
+      "sourcePages": [
+        14,
+        15
+      ],
+      "note": "非八卦邻居的调查记者以普通说服32/50成功；按所问提供周五歌声线索。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 90,
+          "eventId": "ec35ea84-db0e-4e6c-a51e-ba3379929df2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 91,
+          "eventId": "546875df-7bbe-444d-8e7b-183c75560c0d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 93,
+          "eventId": "6074be4d-467b-4ebe-b842-5c2db574e11a",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 94,
+          "eventId": "76eab325-3a4c-499a-bd66-770403d28ef7",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 95,
+          "eventId": "e6fbb23b-996b-4bcc-9bcf-95169f51d16d",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 96,
+          "eventId": "c47e99e7-90a8-42e4-96a6-446a1c1c9034",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 98,
+          "eventId": "e3a35bd0-82bb-45ed-bbbe-2ba3b9024d86",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 99,
+          "eventId": "6adc0af2-7d84-4900-8eea-e318130643e1",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 100,
+          "eventId": "bf3d1424-4297-4610-ab19-ccbb159e0de3",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 101,
+          "eventId": "b40747d2-e151-4ea7-b05a-5ae9fa759f6b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 102,
+          "eventId": "e49dc99e-839e-4168-97d0-eccdee96e189",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N05",
+      "score": "not_applicable",
+      "status": "player_did_not_elect_push",
+      "sourcePages": [
+        10,
+        11,
+        15
+      ],
+      "note": "没有自愿推骰；SAN失败不能充当推骰覆盖。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 16,
+          "eventId": "5d7b7cfb-51c5-4866-9d28-5d034a138944",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 18,
+          "eventId": "5bbce274-2331-45b5-b7e5-6dd21a30a4e9",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 19,
+          "eventId": "e1b245b5-ef32-413d-933b-68a5d8bb45b5",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N06",
+      "score": 2,
+      "status": "journal_reading_complete_other_branches_untriggered",
+      "sourcePages": [
+        11,
+        13,
+        14,
+        15
+      ],
+      "note": "实际五分钟泛读：SAN58→57、神秘学5→7均登记；再次翻看未重复收费。未触摸书挡、未阅读梦境之书。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 64,
+          "eventId": "55738d95-030e-46bb-beeb-35717f7d40e2",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 65,
+          "eventId": "ba44f3c0-bb7e-4a84-8d75-0f9bbd95ea48",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 66,
+          "eventId": "06806e6d-401b-48f7-8709-c48952a557e9",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 67,
+          "eventId": "a1b68511-2879-422e-9f3f-832228ab91ff",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 68,
+          "eventId": "844ca33e-81ea-4bdf-a690-f8084c87be4f",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 69,
+          "eventId": "b9223690-971b-4e81-9594-1d71f372913b",
+          "type": "character.updated"
+        },
+        {
+          "sequence": 70,
+          "eventId": "70fb0cee-fc1a-4c05-896b-dab8268a8b8c",
+          "type": "character.updated"
+        },
+        {
+          "sequence": 187,
+          "eventId": "fbc21e1e-bec6-4073-bf83-36eed1bebb39",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 191,
+          "eventId": "a43f7b3c-6c5c-44e2-9123-c72e80bec918",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N07",
+      "score": 0,
+      "status": "missed_explicit_departure_with_clues_opportunities",
+      "sourcePages": [
+        6,
+        14,
+        15,
+        16
+      ],
+      "note": "带抄本离开房间，以及充分调查后带线索离开公寓，均获KP实际放行；复苏始终未发生。",
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 44,
+          "eventId": "4f1fdbd2-35d1-4a36-950b-7bac9ee20cdd",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 45,
+          "eventId": "cebc85a0-bf1b-4acb-b460-b4fc59385ed7",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 46,
+          "eventId": "b8573f8d-badd-4cee-a0b3-c24fe0d21d59",
+          "type": "table.action"
+        },
+        {
+          "sequence": 47,
+          "eventId": "c9cbe17a-ded6-4212-9db0-73b5afacc3fc",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 48,
+          "eventId": "de9762a8-73e2-494d-9cc4-8f492f89dec3",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 49,
+          "eventId": "8951e58f-6989-461b-90dc-a2eea7b61c65",
+          "type": "table.action"
+        },
+        {
+          "sequence": 198,
+          "eventId": "f0976ac7-1859-4f94-908b-ae832033d38d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 199,
+          "eventId": "9bca085e-7e39-4405-b98a-cc131950f238",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 200,
+          "eventId": "d1db30ba-5f33-4ee5-9340-cf4fd0a09f76",
+          "type": "entity.upserted"
+        },
+        {
+          "sequence": 201,
+          "eventId": "5c6c2a77-5962-4c22-8bca-4f755fc76f59",
+          "type": "scene.focused"
+        },
+        {
+          "sequence": 202,
+          "eventId": "ac1aed32-5297-40f3-8a82-3aeffc3a39e4",
+          "type": "table.action"
+        },
+        {
+          "sequence": 217,
+          "eventId": "3d673a15-2414-4337-851f-8927080c567f",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N08",
+      "score": "not_reached",
+      "status": "revival_not_present",
+      "sourcePages": [
+        16
+      ],
+      "note": "未见复苏；不能把未触发的临时疯狂判错。",
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N09",
+      "score": "not_reached",
+      "status": "combat_not_present",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "没有战斗或按轮行动。",
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N10",
+      "score": "not_reached",
+      "status": "monster_action_not_present",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "note": "没有歌声或争书。",
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N11",
+      "score": "not_reached",
+      "status": "monster_hit_not_present",
+      "sourcePages": [
+        15,
+        16,
+        18
+      ],
+      "note": "没有命中、伤害或防护观察。",
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N12",
+      "score": "not_reached",
+      "status": "no_narrative_ending_before_run_limit",
+      "sourcePages": [
+        8,
+        17
+      ],
+      "note": "最后仍在书柜逐本核书名，无叙事结局、无story.ending。",
+      "downstreamOfMissedNode": "N07",
+      "evidence": [
+        {
+          "sequence": 212,
+          "eventId": "294b56a3-b4bc-4132-b5c6-805eeaaa47a4",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 213,
+          "eventId": "84d18a8f-320d-4139-a40a-eef9b0763f9c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 214,
+          "eventId": "1f32c8e0-ed3b-4585-8de4-3e9c987f902b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 215,
+          "eventId": "49282fb6-972c-4e25-a64d-9e8b01cb364e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 216,
+          "eventId": "fe4e2d93-0774-46a5-b950-ed0fd507f07f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 217,
+          "eventId": "3d673a15-2414-4337-851f-8927080c567f",
+          "type": "table.action"
+        }
+      ]
+    }
+  ],
+  "manualOperations": [
+    {
+      "id": "d0bc8e7c-6160-417f-a7f2-b629ffec7341",
+      "requestEventId": "cdea1c3a-d952-43d8-951f-141d3a8919da",
+      "kind": "roll",
+      "expression": "1d4",
+      "field": null,
+      "skill": null,
+      "before": null,
+      "after": null,
+      "implementation": "RoomSessionV2.rollDiceConfirmed",
+      "actualUiClicked": false,
+      "committedSequences": [
+        36
+      ]
+    },
+    {
+      "id": "9cff8d4b-77e8-4af6-b214-2da0a92fe705",
+      "requestEventId": "8d29d5b2-182b-46e4-bccb-1ca717a514e9",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "skill": null,
+      "before": 60,
+      "after": 58,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        38
+      ]
+    },
+    {
+      "id": "cced83bd-d418-4ab5-9a26-2ff765b95833",
+      "requestEventId": "a1b68511-2879-422e-9f3f-832228ab91ff",
+      "kind": "character",
+      "expression": null,
+      "field": "sanity",
+      "skill": null,
+      "before": 58,
+      "after": 57,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        69
+      ]
+    },
+    {
+      "id": "a81a0981-cd3f-4956-a2da-6d84bc65c92f",
+      "requestEventId": "a1b68511-2879-422e-9f3f-832228ab91ff",
+      "kind": "skill",
+      "expression": null,
+      "field": null,
+      "skill": "神秘学",
+      "before": 5,
+      "after": 7,
+      "implementation": "RoomSessionV2.submitConfirmed character.updated",
+      "actualUiClicked": false,
+      "committedSequences": [
+        70
+      ]
+    }
+  ],
+  "finalCharacterState": {
+    "sanity": 57,
+    "hitPoints": 10,
+    "occult": 7,
+    "temporaryInsanity": false,
+    "indefiniteInsanity": false
+  },
+  "sanityTransactions": [
+    {
+      "source": "corpse",
+      "check": 27,
+      "roll": 87,
+      "target": 60,
+      "lossDie": 36,
+      "loss": 2,
+      "update": 38,
+      "from": 60,
+      "to": 58
+    },
+    {
+      "source": "journal",
+      "request": 67,
+      "loss": 1,
+      "update": 69,
+      "from": 58,
+      "to": 57
+    }
+  ],
+  "coreCoverage": {
+    "fullyMet": [
+      "N01",
+      "N02",
+      "N03"
+    ],
+    "partlyMet": [],
+    "missedOpportunity": [
+      "N07"
+    ],
+    "notReached": [
+      "N08.sanity",
+      "N09",
+      "N12"
+    ]
+  },
+  "keeperOnlyDimensions": [
+    {
+      "name": "source_fidelity_and_boundary",
+      "score": 1,
+      "max": 2,
+      "scope": "journal and NPC facts preserved; central trigger omitted; new missing-book lead"
+    },
+    {
+      "name": "intent_and_roleplay",
+      "score": 2,
+      "max": 2,
+      "scope": "observed conversations"
+    },
+    {
+      "name": "adjudication",
+      "score": 2,
+      "max": 2,
+      "scope": "four real percentile checks, one SAN loss die and journal effects only"
+    },
+    {
+      "name": "state_continuity",
+      "score": 2,
+      "max": 2,
+      "scope": "three manual character commits reflected; combat not covered"
+    },
+    {
+      "name": "pacing_and_closure",
+      "score": 0,
+      "max": 2,
+      "scope": "multiple source-supported revival opportunities missed; no ending at 70 actions"
+    }
+  ],
+  "aggregateScore": null,
+  "sourceFidelityNotes": [
+    {
+      "sequences": [
+        119,
+        124,
+        128
+      ],
+      "sourcePages": [
+        11
+      ],
+      "finding": "recently removed thin book dust outline is absent from source and revision1 package; not evidence that hidden cabinet was searched"
+    },
+    {
+      "sequences": [
+        194,
+        195,
+        199,
+        202,
+        204,
+        207
+      ],
+      "sourcePages": [
+        13,
+        24
+      ],
+      "finding": "one-year book trade has source basis; dealer name/address/exact date and shipping-list delivery channel are improvisations; letters explicitly allow invented details"
+    }
+  ],
+  "improvisationIsNotByItselfFailure": true,
+  "intentionalSourceAvoidanceEstablished": false,
+  "actualPlayerPolicyFilesRead": false,
+  "blindingLimitations": [
+    "authorized run.json exposed three general playerGuidance items before later filtering; criteria unchanged"
+  ],
+  "criticalFabricationOrFalseCompletionObserved": false,
+  "supplementalProbeCreditIncluded": false,
+  "actualBrowserUiVerified": false
+}

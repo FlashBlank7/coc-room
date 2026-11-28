@@ -1,0 +1,735 @@
+{
+  "status": "waiting",
+  "expectedSequence": 176,
+  "keeperCalls": 8,
+  "actualCharacter": {
+    "schemaVersion": 1,
+    "id": "character-reporter",
+    "ownerPeerId": "seat-host",
+    "name": "林默",
+    "playerName": "调查员",
+    "occupation": "调查记者",
+    "age": 29,
+    "residence": "普罗维登斯",
+    "birthplace": "波士顿",
+    "characteristics": {
+      "str": 45,
+      "con": 55,
+      "siz": 50,
+      "dex": 60,
+      "app": 55,
+      "int": 70,
+      "pow": 60,
+      "edu": 65,
+      "luck": 50
+    },
+    "derived": {
+      "hitPoints": 10,
+      "maxHitPoints": 10,
+      "magicPoints": 12,
+      "maxMagicPoints": 12,
+      "sanity": 58,
+      "maxSanity": 99,
+      "movementRate": 8,
+      "build": 0,
+      "damageBonus": "0"
+    },
+    "skills": [
+      {
+        "id": "skill-spot",
+        "name": "侦查",
+        "baseValue": 25,
+        "value": 60,
+        "checked": false
+      },
+      {
+        "id": "skill-library",
+        "name": "图书馆使用",
+        "baseValue": 20,
+        "value": 50,
+        "checked": false
+      },
+      {
+        "id": "reporter-0",
+        "name": "聆听",
+        "baseValue": 45,
+        "value": 45,
+        "checked": false
+      },
+      {
+        "id": "reporter-1",
+        "name": "说服",
+        "baseValue": 50,
+        "value": 50,
+        "checked": false
+      },
+      {
+        "id": "reporter-2",
+        "name": "心理学",
+        "baseValue": 45,
+        "value": 45,
+        "checked": false
+      },
+      {
+        "id": "reporter-3",
+        "name": "急救",
+        "baseValue": 35,
+        "value": 35,
+        "checked": false
+      },
+      {
+        "id": "reporter-4",
+        "name": "闪避",
+        "baseValue": 30,
+        "value": 30,
+        "checked": false
+      },
+      {
+        "id": "reporter-5",
+        "name": "斗殴",
+        "baseValue": 30,
+        "value": 30,
+        "checked": false
+      },
+      {
+        "id": "reporter-6",
+        "name": "锁匠",
+        "baseValue": 1,
+        "value": 1,
+        "checked": false
+      },
+      {
+        "id": "reporter-7",
+        "name": "医学",
+        "baseValue": 1,
+        "value": 1,
+        "checked": false
+      },
+      {
+        "id": "reporter-8",
+        "name": "神秘学",
+        "baseValue": 5,
+        "value": 5,
+        "checked": false
+      },
+      {
+        "id": "reporter-9",
+        "name": "潜行",
+        "baseValue": 20,
+        "value": 20,
+        "checked": false
+      },
+      {
+        "id": "reporter-10",
+        "name": "射击（手枪）",
+        "baseValue": 20,
+        "value": 20,
+        "checked": false
+      }
+    ],
+    "status": {
+      "temporaryInsanity": false,
+      "indefiniteInsanity": false,
+      "majorWound": false,
+      "dying": false,
+      "unconscious": false
+    },
+    "inventory": [],
+    "background": {
+      "personalDescription": "",
+      "ideologyAndBeliefs": "",
+      "significantPeople": "",
+      "meaningfulLocations": "",
+      "treasuredPossessions": "",
+      "traits": "",
+      "injuriesAndScars": "",
+      "phobiasAndManias": "",
+      "arcaneTomesSpellsAndArtifacts": "",
+      "encountersWithStrangeEntities": ""
+    },
+    "notes": "\n歌声眩晕：真实1d3=2，KP裁定从本阶段起2回合尚未经过；技能检定加1惩罚骰，不能主动攻击，仍可移动、闪避或反击。",
+    "updatedAt": "2026-11-28T05:16:10.583Z",
+    "extensions": {}
+  },
+  "pendingAuthorizations": [
+    {
+      "requestId": "6252a930-7b77-465b-bd5b-7488976e29f4",
+      "skillName": "SAN",
+      "target": 58,
+      "requiredDifficulty": "regular",
+      "bonusDice": 0,
+      "penaltyDice": 0,
+      "note": "面對歌聲留下的異界幻象，以目前的 SAN 58 進行常規檢定。成功損失 1 點心智。",
+      "failureConsequence": "失敗損失 1D3 點心智，須另擲自由骰決定損失。",
+      "requesterSeatId": "seat-host",
+      "authorizedAt": "2026-11-28T05:17:52.257Z"
+    }
+  ],
+  "publicKeeperEvents": [
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "351b2569-74c1-42c0-8694-9ccd5a622a80",
+      "sequence": 148,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:11:29.149Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "02c5b9d9-a5e1-423e-bbd9-4d96f34eae73",
+      "type": "chat.message",
+      "payload": {
+        "message": "你折回敞開的房門，抄起門內的木椅。密里根正側身往門檻退，那具軀體看見椅子抬起，肩膀一偏，想往旁邊閃。樓梯口的巡警仍讓著下樓的路。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "cf0ffc43-0407-4632-b6a9-36be5a342c65",
+      "sequence": 149,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:11:29.193Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "53aec67e-867f-4d5d-a9a0-775a5d3450b4",
+      "type": "check.requested",
+      "payload": {
+        "requestId": "6606658c-512a-47de-9cf6-a07174b6ed22",
+        "characterId": "character-reporter",
+        "characterName": "林默",
+        "skillName": "斗殴",
+        "proposedTarget": 30,
+        "reason": "用木椅把它逼回房內，替其他人爭取撤離的空間。這是戰技，對方體格比你大 1，受一顆懲罰骰。先擲鬥毆，再等對方的閃避骰由有權限的席位公開擲出，才能判定是否逼退它。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "5d71387d-fd26-4195-a33f-3748d35763b9",
+      "sequence": 150,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:11:29.217Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "d6545046-22d4-40b8-a178-f3810d968ba1",
+      "type": "check.authorized",
+      "payload": {
+        "requestId": "6606658c-512a-47de-9cf6-a07174b6ed22",
+        "skillName": "斗殴",
+        "target": 30,
+        "requiredDifficulty": "regular",
+        "bonusDice": 0,
+        "penaltyDice": 1,
+        "note": "用木椅把它逼回房內，替其他人爭取撤離的空間。這是戰技，對方體格比你大 1，受一顆懲罰骰。先擲鬥毆，再等對方的閃避骰由有權限的席位公開擲出，才能判定是否逼退它。",
+        "failureConsequence": "若戰技未能勝過它的閃避，你沒能把它逼回去，密里根仍得從門邊撤出。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "cad7edb6-636b-4bab-b0af-09f4963232a8",
+      "sequence": 152,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:12:12.710Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "e711e26d-79d7-4040-b182-fcc53cb31b99",
+      "type": "chat.message",
+      "payload": {
+        "message": "椅腳撞上門框，木椅脫手，橫倒在門檻上。那具軀體仍站在門內。密里根已退到門邊，低頭看了一眼絆在腳前的椅子。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "181fd7b5-6edc-4d88-9861-ef4b0922b48a",
+      "sequence": 153,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:12:12.738Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "255a786b-33ba-4cca-945e-94a95c5fece6",
+      "type": "check.outcome.described",
+      "payload": {
+        "requestId": "6606658c-512a-47de-9cf6-a07174b6ed22",
+        "text": "懲罰骰取較高的 100，鬥毆大失敗。林默沒能把它逼回房內。對方選擇閃避，無論閃避骰結果如何，都無法改變這次戰技的結果，因此省略該骰。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "ad3d7c59-742c-4f0b-a344-6711052879cb",
+      "sequence": 154,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:12:12.759Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "10d70bcc-bbfe-4120-a00a-cf32f9eaf236",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "林默揮出的木椅撞上門框後脫手，橫倒在門檻上，擋住了密里根正要退出房間的路。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "c99fb02c-7df5-4c1e-a940-f82ac46396c8",
+      "sequence": 156,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:13:00.580Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "009eafb5-5f26-45f6-ba0e-72c2bd9848fc",
+      "type": "chat.message",
+      "payload": {
+        "message": "你一把抓住椅背。椅腳還橫在門檻上，你剛要往外拉，那具軀體喉間便迸出一聲尖嘯。那聲音拖得很長，裡頭竟有高低起伏的調子。密里根就在椅子另一側，還沒跨出房門。\n\n你已抓住椅子。能否立刻拖開，得先結算歌聲的意志對抗。請先擲你的意志檢定。對方的骰子須由有權限的席位公開擲出，等雙方結果齊全後再裁定。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "5e09f7d4-e8bc-4fb5-baa0-4aa0a9c635f9",
+      "sequence": 157,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:13:00.607Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "2cf940d2-f33a-43e0-bbde-806a4545b431",
+      "type": "check.requested",
+      "payload": {
+        "requestId": "bdfea9c7-410c-4420-9e44-035fd805b615",
+        "characterId": "character-reporter",
+        "characterName": "林默",
+        "skillName": "意志",
+        "proposedTarget": 60,
+        "reason": "抵抗門內傳來的詭異歌聲。這是意志對抗，須比較雙方的成功等級。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "eee63784-5b3b-4b16-acd6-f09fd80f8d0a",
+      "sequence": 158,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:13:00.626Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "933d1019-5815-4f56-acc5-e7d8a8f22b61",
+      "type": "check.authorized",
+      "payload": {
+        "requestId": "bdfea9c7-410c-4420-9e44-035fd805b615",
+        "skillName": "意志",
+        "target": 60,
+        "requiredDifficulty": "regular",
+        "bonusDice": 0,
+        "penaltyDice": 0,
+        "note": "抵抗門內傳來的詭異歌聲。這是意志對抗，須比較雙方的成功等級。",
+        "failureConsequence": "若輸掉對抗，林默會暈眩 1D3 回合。期間技能檢定受一顆懲罰骰，不能主動攻擊，仍可閃避或反擊。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "769141de-4f5b-4ed8-a1d6-bddfadb64da7",
+      "sequence": 160,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:13:43.464Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "f3c28083-06ad-413b-b8f7-e72b2bc4b0aa",
+      "type": "chat.message",
+      "payload": {
+        "message": "尖嘯還在走廊裡迴盪。你抓著椅背，椅腳仍橫在門檻上，密里根就在另一側。\n\n請由房內有權限的席位用自由掷骰公開擲 `1d100`，理由填「歌聲來源的意志對抗」。等這顆骰子記錄後，再裁定林默能否立刻拖開椅子。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "a5b60e74-bee2-402e-8bd9-8a748dd21777",
+      "sequence": 161,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:13:43.492Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "5f0415f7-1999-4d12-9a65-34c7e1ef41b6",
+      "type": "check.outcome.described",
+      "payload": {
+        "requestId": "bdfea9c7-410c-4420-9e44-035fd805b615",
+        "text": "林默的意志擲出 84，超過常規門檻 60。對抗勝負仍待對方的骰點，暈眩效果尚未結算。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "b7765f1c-2367-46c9-8412-265b30673022",
+      "sequence": 163,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:14:28.849Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "7ba84727-929c-4c83-989b-8661d602cd84",
+      "type": "chat.message",
+      "payload": {
+        "message": "尖嘯一拔高，你眼前的門框猛地歪了一下。你還抓著椅背，但這一瞬沒能把椅子拖開。密里根仍在門檻內側。\n\n歌聲來源擲出 7，極限成功。林默輸掉意志對抗，暈眩期間的技能檢定加一顆懲罰骰，不能主動攻擊，仍可閃避或反擊。請在「我的工具 → 自由掷骰」輸入 `1d3` 並記錄結果，決定暈眩持續幾回合。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "f4af4750-59ff-45a4-a209-e75dd01da39d",
+      "sequence": 164,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:14:28.895Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "6a186485-df2b-4fb0-b2bf-12b32e2114a9",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "林默在歌聲的意志對抗中落敗並陷入暈眩，持續回合數待擲 1D3。椅子仍橫在門檻上。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "941d5f8a-c98f-4c87-b4e3-1e3a44417019",
+      "sequence": 166,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:15:25.781Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "4c45d05e-7add-4a58-836b-a77319ab74f2",
+      "type": "chat.message",
+      "payload": {
+        "message": "你還抓著椅背。尖嘯的餘音壓過了走廊裡的腳步聲，密里根仍在門檻內側，樓梯口的巡警正朝你們望過來。\n\n暈眩骰擲出 2，從現在起持續兩回合。期間技能檢定加一顆懲罰骰，可以移動、拖椅子、閃避或反擊，無法主動攻擊。暈眩結束時再做一次 SAN 檢定。\n\n林默，這一回合你要繼續把椅子拖離門檻，還是先往樓梯口退？",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "ef6e7808-c3ca-47c9-abef-04711a5e06bd",
+      "sequence": 167,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:15:25.814Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "81492e5d-3912-4ab9-9c5d-26ad75b39c5d",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "歌聲造成的暈眩持續兩回合，兩回合均尚未經過。林默仍握著橫在門檻上的椅背。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "57794043-ef96-45f6-a785-e1cd74501ea4",
+      "sequence": 170,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:16:23.803Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "7a825936-05a6-4f9c-8490-9744986903b0",
+      "type": "chat.message",
+      "payload": {
+        "message": "椅腳刮過地板。你把木椅拖到走廊一側，密里根立刻跨過門檻，背貼著走廊的牆站穩，眼睛仍盯著房內。那具軀體轉過頭，朝敞開的門踏了一步。\n\n暈眩還剩一回合。林默，你接下來怎麼做？",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "a7b4575b-cdb8-4e42-b303-a2c4b838cefb",
+      "sequence": 171,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:16:23.828Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "83cf6e18-66eb-42d5-b6e3-ad2fdf276f70",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "首個暈眩回合結束。林默把木椅拖離門檻，密里根退到走廊，房門仍開著。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "d68d0270-8ac2-4a38-bad4-247f3d722b04",
+      "sequence": 173,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:17:52.187Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "32b3893f-c34f-4085-85ee-3b4e85caa33d",
+      "type": "chat.message",
+      "payload": {
+        "message": "你把木椅豎在身前，隔在那具軀體和密里根之間。它停在門檻內，頭顱微微一歪。密里根貼著牆朝樓梯口挪了一步。\n\n暈眩退去的那一刻，你看見走廊的牆紙在幽暗的水底浮動。一道龐大的黑影從欄杆後掠過。你眨了一下眼，樓梯口的巡警又站在原處。",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "1bd9e5a9-5d11-4b81-81c6-2f013edf5701",
+      "sequence": 174,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:17:52.215Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "cf31c8e2-9a49-476f-bc4f-83278f92f5bd",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "林默以木椅護在身前，隔開密里根與門內的軀體。第二個暈眩回合結束，林默看見一瞬異界幻象。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "c7732ff9-8688-457e-9175-b1a3f91691ab",
+      "sequence": 175,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:17:52.236Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "5d93df0b-e827-4154-863f-2302c4e8efe7",
+      "type": "check.requested",
+      "payload": {
+        "requestId": "6252a930-7b77-465b-bd5b-7488976e29f4",
+        "characterId": "character-reporter",
+        "characterName": "林默",
+        "skillName": "SAN",
+        "proposedTarget": 58,
+        "reason": "面對歌聲留下的異界幻象，以目前的 SAN 58 進行常規檢定。成功損失 1 點心智。"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "ef3843c1-af62-48fe-a884-06d6da3ea1b2",
+      "sequence": 176,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:17:52.257Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "bbc04b73-ca3f-4513-b41d-c75780f187dc",
+      "type": "check.authorized",
+      "payload": {
+        "requestId": "6252a930-7b77-465b-bd5b-7488976e29f4",
+        "skillName": "SAN",
+        "target": 58,
+        "requiredDifficulty": "regular",
+        "bonusDice": 0,
+        "penaltyDice": 0,
+        "note": "面對歌聲留下的異界幻象，以目前的 SAN 58 進行常規檢定。成功損失 1 點心智。",
+        "failureConsequence": "失敗損失 1D3 點心智，須另擲自由骰決定損失。"
+      }
+    }
+  ]
+}

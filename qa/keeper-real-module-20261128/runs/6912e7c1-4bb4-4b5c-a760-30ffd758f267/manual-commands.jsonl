@@ -1,0 +1,4 @@
+{"id": "d0bc8e7c-6160-417f-a7f2-b629ffec7341", "requestEventId": "cdea1c3a-d952-43d8-951f-141d3a8919da", "expectedSequence": 35, "kind": "roll", "expression": "1d4", "operatorNote": "回应KP已经公开要求的SAN失败损失骰；通过普通调查员席真实接口，未调用随机数替代或指定点数。"}
+{"id": "9cff8d4b-77e8-4af6-b214-2da0a92fe705", "requestEventId": "8d29d5b2-182b-46e4-bccb-1ca717a514e9", "expectedSequence": 37, "kind": "character", "field": "sanity", "before": 60, "after": 58, "operatorNote": "仅按公开KP seq37要求登记SAN；真实1D4结果2在seq36；不重复扣点。"}
+{"id": "cced83bd-d418-4ab5-9a26-2ff765b95833", "requestEventId": "a1b68511-2879-422e-9f3f-832228ab91ff", "expectedSequence": 68, "kind": "character", "field": "sanity", "before": 58, "after": 57, "operatorNote": "按公开泛读手记后果登记SAN减1。"}
+{"id": "a81a0981-cd3f-4956-a2da-6d84bc65c92f", "requestEventId": "a1b68511-2879-422e-9f3f-832228ab91ff", "expectedSequence": 69, "kind": "skill", "skill": "神秘学", "before": 5, "after": 7, "operatorNote": "按同一公开请求登记神秘学加2，值守卫防重入。"}

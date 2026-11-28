@@ -1,0 +1,95 @@
+{
+  "capturedAt": "2026-11-28 initial platform skill before UI wording repair",
+  "source": "F:\\CodeField\\coc-room\\services\\module-parser\\src",
+  "frozenSource": "F:\\CodeField\\coc-room\\qa\\keeper-real-module-20261128\\runs\\6912e7c1-4bb4-4b5c-a760-30ffd758f267\\frozen-provider-source",
+  "files": [
+    {
+      "path": "coc_module_parser/__init__.py",
+      "sha256": "93313a93a57ef2030cfea16a1ce7a573b4777b5cd2b446b2dd8bb60637317707"
+    },
+    {
+      "path": "coc_module_parser/__main__.py",
+      "sha256": "4069e665bfa5b08bb09d91dcc9545a28a9fe6844e47b20b80d9416250ed2977b"
+    },
+    {
+      "path": "coc_module_parser/cache.py",
+      "sha256": "0fe82d066e08f1e5a9fd32fa1642acd75ffbd7ed281b281299882488d9341c05"
+    },
+    {
+      "path": "coc_module_parser/canonical.py",
+      "sha256": "e774e48655e1fae047c402856f567653518513c28ea404f0faaf8250b98e4f3c"
+    },
+    {
+      "path": "coc_module_parser/character_provider.py",
+      "sha256": "98a965cb356c49a83e7f193fab3c0446d9504c475ee02ee31ed30af6be01149d"
+    },
+    {
+      "path": "coc_module_parser/cli.py",
+      "sha256": "bffd727b1ed0b970a33b33ced6a4cd4645cdf509adc232ec803aa69a2c2618a0"
+    },
+    {
+      "path": "coc_module_parser/client.py",
+      "sha256": "dd08a01c78620af8cd10e0ff2e9b9cd2b9d1dc2e938c9a5d64695879eefdd339"
+    },
+    {
+      "path": "coc_module_parser/inputs.py",
+      "sha256": "c0ae15fc47fb490f487421eab76b5187bf4ce1a74e4caba70ec153423edffc23"
+    },
+    {
+      "path": "coc_module_parser/keeper_guide_provider.py",
+      "sha256": "b44e657df33746b401e2d7c05e7d1984393cfe11ed922096f11d233df415b004"
+    },
+    {
+      "path": "coc_module_parser/keeper_skills.py",
+      "sha256": "15f982f7866122b7247063387231b3e45d505f992d1ec89bf0bb98dcd699ac08"
+    },
+    {
+      "path": "coc_module_parser/keeper_turn_provider.py",
+      "sha256": "27f0fdc21fd478c8cf439040c5fe1eda7f67b32a812ac6e1846519be4444caf3"
+    },
+    {
+      "path": "coc_module_parser/models.py",
+      "sha256": "b969b067856a0747f5c47875bcb62ba5ec535d34effe293bd5446cc8b7e77671"
+    },
+    {
+      "path": "coc_module_parser/npc_context.py",
+      "sha256": "334dd332c5a78a482a07f3eb94565f5b399a7325cb52454b28baed7b9ce9ce61"
+    },
+    {
+      "path": "coc_module_parser/npc_provider.py",
+      "sha256": "f7e141c61e7cfd876055c5cf010d91bf30e3d3e5adfb5b2a0e3f32727dcb386b"
+    },
+    {
+      "path": "coc_module_parser/npc_stats_provider.py",
+      "sha256": "f0c09c8e1ec6968fb4933b76c991a0a53e9b8ada23d75209aa0adf5a9e6c4c97"
+    },
+    {
+      "path": "coc_module_parser/skills/coc-room-keeper/SKILL.md",
+      "sha256": "e97830b9f60832e7eff664516ca49a3853bc391fdcc9da9ffbb37a1add28db4b"
+    },
+    {
+      "path": "coc_module_parser/skills/coc7-keeper-play/SKILL.md",
+      "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+    },
+    {
+      "path": "coc_module_parser/skills/coc7-table-rules/references/rules.md",
+      "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+    },
+    {
+      "path": "coc_module_parser/skills/coc7-table-rules/SKILL.md",
+      "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+    },
+    {
+      "path": "coc_module_parser/source_refs.py",
+      "sha256": "bc6ff1e9ee5f50bc4b9b09aad2764ccb7bf896b331792591b4c82e6680141052"
+    },
+    {
+      "path": "coc_module_parser/text.py",
+      "sha256": "cdd50389b0edf8c6698fa36221dd76bada93dc9a479cd7c76205f866ac15cda6"
+    },
+    {
+      "path": "coc_module_parser/workflow.py",
+      "sha256": "208847f270609c673c795616d29a4a8408800156d391d2eb6c82a90892917c77"
+    }
+  ]
+}

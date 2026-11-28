@@ -1,0 +1,8 @@
+{
+  "reason": "QA manual operator recognized chat only, but the public SAN59-to58 request was in an already committed story.incident. Stopped only this owned runner tree to resume with public fact support; no events removed or rerolled.",
+  "eventsPreserved": 157,
+  "unmatchedProviderStarts": [],
+  "interruptedInFlightCallUsage": "no unmatched started calls observed",
+  "interruptedInFlightCallRoute": null,
+  "note": "Unknown usage is not inferred as zero; route attribution comes only from provider-starts."
+}

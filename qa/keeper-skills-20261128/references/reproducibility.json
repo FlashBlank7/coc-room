@@ -1,0 +1,7 @@
+{
+  "historicalSource": "d83a93d",
+  "recordsChecked": 142,
+  "inputAndInstructionsMatch": true,
+  "errors": [],
+  "scope": "Reconstructs prompts and instructions without model calls or score changes; external arm files read from existing pinned vendor checkout."
+}

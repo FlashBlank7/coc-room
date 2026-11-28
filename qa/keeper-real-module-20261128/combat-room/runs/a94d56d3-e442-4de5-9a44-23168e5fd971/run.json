@@ -1,0 +1,15 @@
+{
+  "runId": "a94d56d3-e442-4de5-9a44-23168e5fd971",
+  "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+  "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+  "sourcePrefixThrough": 145,
+  "startedAt": "2026-11-28T05:11:13.047Z",
+  "maxKeeperCalls": 10,
+  "maxRuntimeSeconds": 420,
+  "keeperCalls": 8,
+  "status": "registered_limit_reached",
+  "finishedAt": "2026-11-28T05:18:13.106Z",
+  "error": "REGISTERED_COMBAT_LIMIT",
+  "naturalWholeModuleSample": false,
+  "coverage": {}
+}

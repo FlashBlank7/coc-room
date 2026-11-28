@@ -1,0 +1,65 @@
+{
+  "at": "2026-11-28T04:29:34.235Z",
+  "origin": "http://127.0.0.1:19803",
+  "profile": "F:\\code\\coc-room\\qa\\keeper-real-module-20261128\\tools-ui\\replay-2026-11-28T04-29-32-857Z\\profile",
+  "role": "investigator",
+  "scope": "local room creator playing investigator; non-creator investigator not tested",
+  "blockedRequests": [
+    {
+      "host": "127.0.0.1",
+      "path": "/v1/rooms"
+    }
+  ],
+  "modelRequests": 0,
+  "dice": {
+    "protocolVersion": 2,
+    "roomId": "1b540356-bd50-4b60-bd56-f77a25f51e4d",
+    "eventId": "0f2056b8-8475-42d7-876c-64184b8067cd",
+    "sequence": 4,
+    "sender": {
+      "seatId": "c8ff50a8-b7de-4208-be0e-370b725f2b4d",
+      "role": "host",
+      "gameRole": "investigator",
+      "displayName": "工具验收调查员",
+      "peerId": "b1f6b620-b43e-4b57-8dbe-c02260d5a27b",
+      "extensions": {}
+    },
+    "occurredAt": "2026-11-28T04:29:36.598Z",
+    "audience": {
+      "kind": "room"
+    },
+    "causedByCommandId": "9e469e60-fc05-4c15-a285-5e926cafe1ec",
+    "type": "dice.result",
+    "payload": {
+      "result": {
+        "kind": "standard",
+        "expression": "1d4",
+        "count": 1,
+        "sides": 4,
+        "modifier": 0,
+        "rolls": [
+          2
+        ],
+        "total": 2
+      },
+      "reason": "真实UI自由骰验收"
+    }
+  },
+  "sanBefore": 50,
+  "sanAfter": 47,
+  "characterUpdate": {
+    "eventId": "bea8dc94-0aa1-4e9e-90ee-b6054962fabc",
+    "sequence": 6,
+    "type": "character.updated",
+    "sender": {
+      "seatId": "c8ff50a8-b7de-4208-be0e-370b725f2b4d",
+      "role": "host",
+      "gameRole": "investigator",
+      "displayName": "工具验收调查员",
+      "peerId": "b1f6b620-b43e-4b57-8dbe-c02260d5a27b",
+      "extensions": {}
+    },
+    "sanity": 47
+  },
+  "passed": true
+}

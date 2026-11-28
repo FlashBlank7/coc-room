@@ -1,0 +1,41 @@
+{
+  "caseId": "insanity-triggered",
+  "provider": "codex",
+  "requestedModel": "gpt-6.2-sol",
+  "reasoningEffort": "production_default_not_explicitly_set",
+  "actualModel": null,
+  "serviceTier": null,
+  "inputSha256": "e2d1ed558cf98ffcd9276015d9f70e14e44738d88fea898b93f620661065ebe9",
+  "startedAt": "2026-11-28T04:13:58.124175+00:00",
+  "syntheticSetup": true,
+  "platformEventsCommitted": 0,
+  "transportOrUiUsed": false,
+  "manualDiceAreFixtureValues": true,
+  "turn": {
+    "narration": "你把《夢境之書》護在胸前，朝門口瞥了一眼。從床邊望去，房門仍然敞開。加德納的軀殼轉過頭，那雙沒有眼瞼的眼睛直盯著你懷裡的書。\n\n這次瘋狂發作持續 3 輪。你原本就想護住書，此刻這股念頭強烈到讓你一時無法主動鬆手。暫時瘋狂及本次發作仍待人工登記，SAN 維持已登記的 54。\n\n第 1 輪還沒開始。你的動作比它快。抱著書，你接下來想怎麼做？",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "林文在床邊將《夢境之書》護在胸前，確認房門仍敞開。目睹復甦引發的瘋狂發作表現為緊抱書本、無法主動鬆手，持續 3 輪。"
+      }
+    ]
+  },
+  "elapsedSeconds": 10.686,
+  "finishedAt": "2026-11-28T04:14:08.810161+00:00",
+  "commandEvidence": [
+    {
+      "executable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+      "cwd": "F:\\CodexData\\tmp\\coc-room-keeper-turn-4s7i24zl",
+      "ignore_user_config": true,
+      "explicit_reasoning_config": [],
+      "json_native_stream": true,
+      "environment_paths": {
+        "TEMP": "F:/CodexData/tmp",
+        "TMP": "F:/CodexData/tmp",
+        "TMPDIR": "F:/CodexData/tmp",
+        "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+        "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+      }
+    }
+  ]
+}

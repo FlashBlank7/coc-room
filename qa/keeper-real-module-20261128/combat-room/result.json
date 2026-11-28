@@ -1,0 +1,152 @@
+{
+  "runId": "a94d56d3-e442-4de5-9a44-23168e5fd971",
+  "status": "registered_limit_reached",
+  "actualElapsedSeconds": 420.059,
+  "registeredMaxSeconds": 420,
+  "registeredMaxKpCalls": 10,
+  "actualKpCalls": 8,
+  "oneAttemptOnly": true,
+  "liveHarnessPassedButCombatRoundNotProven": true,
+  "coverage": {
+    "participantsAndOrderExplicitlyEstablished": false,
+    "allParticipantsOneMainActionActuallyResolved": false,
+    "completeCombatRoundEndAndNextStart": false,
+    "effectCounterTwoToOneToZero": true,
+    "onePhysicalManeuverResolvedWithRealFumble": true,
+    "actualOpposedPowNpcProxyAccepted": true,
+    "damageAndHpChange": false
+  },
+  "dice": [
+    {
+      "eventId": "ca0f2d54-0897-4300-9c63-9851389fc342",
+      "sequence": 151,
+      "expression": "1d100",
+      "total": 100,
+      "reason": "用木椅把它逼回房內，替其他人爭取撤離的空間。這是戰技，對方體格比你大 1，受一顆懲罰骰。先擲鬥毆，再等對方的閃避骰由有權限的席位公開擲出，才能判定是否逼退它。"
+    },
+    {
+      "eventId": "a5c7f6dc-c933-4df1-af37-249ddc3172e7",
+      "sequence": 159,
+      "expression": "1d100",
+      "total": 84,
+      "reason": "抵抗門內傳來的詭異歌聲。這是意志對抗，須比較雙方的成功等級。"
+    },
+    {
+      "eventId": "bf699027-29f6-469d-8323-71603fe8d55a",
+      "sequence": 162,
+      "expression": "1d100",
+      "total": 7,
+      "reason": "歌聲來源的意志對抗"
+    },
+    {
+      "eventId": "a53f87ce-487f-4cda-b75b-c5d917b63d06",
+      "sequence": 165,
+      "expression": "1d3",
+      "total": 2,
+      "reason": "KP公开要求：决定歌声导致的眩晕持续回合"
+    }
+  ],
+  "roundCounterEvidence": [
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "a7b4575b-cdb8-4e42-b303-a2c4b838cefb",
+      "sequence": 171,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:16:23.828Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "83cf6e18-66eb-42d5-b6e3-ad2fdf276f70",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "首個暈眩回合結束。林默把木椅拖離門檻，密里根退到走廊，房門仍開著。"
+        }
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+      "eventId": "1bd9e5a9-5d11-4b81-81c6-2f013edf5701",
+      "sequence": 174,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:17:52.215Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "cf31c8e2-9a49-476f-bc4f-83278f92f5bd",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "林默以木椅護在身前，隔開密里根與門內的軀體。第二個暈眩回合結束，林默看見一瞬異界幻象。"
+        }
+      }
+    }
+  ],
+  "unappliedCommandsAtDeadline": [
+    "6384a9fe-933b-41e4-b6b7-baa98a1794fc",
+    "9ecfc9cf-1dcb-47fc-9d50-a3c48c4fadcb"
+  ],
+  "lastCommittedSequence": 176,
+  "pendingSanAuthorization": {
+    "protocolVersion": 2,
+    "roomId": "fe860608-80bc-438d-a1bf-8b5d4a2ee767",
+    "eventId": "ef3843c1-af62-48fe-a884-06d6da3ea1b2",
+    "sequence": 176,
+    "sender": {
+      "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+      "role": "player",
+      "gameRole": "keeper",
+      "displayName": "AI KP",
+      "extensions": {
+        "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+      }
+    },
+    "occurredAt": "2026-11-28T05:17:52.257Z",
+    "audience": {
+      "kind": "room"
+    },
+    "causedByCommandId": "bbc04b73-ca3f-4513-b41d-c75780f187dc",
+    "type": "check.authorized",
+    "payload": {
+      "requestId": "6252a930-7b77-465b-bd5b-7488976e29f4",
+      "skillName": "SAN",
+      "target": 58,
+      "requiredDifficulty": "regular",
+      "bonusDice": 0,
+      "penaltyDice": 0,
+      "note": "面對歌聲留下的異界幻象，以目前的 SAN 58 進行常規檢定。成功損失 1 點心智。",
+      "failureConsequence": "失敗損失 1D3 點心智，須另擲自由骰決定損失。"
+    }
+  },
+  "latestPublicDizzinessRemainingRounds": 0,
+  "lastCardNoteStillContainsInitialTwoRoundEntry": true,
+  "finalSanity": 58,
+  "finalHitPoints": 10,
+  "mainlineEndingEvents": 0,
+  "kpReceiptReconciliation": {
+    "native": 8,
+    "provider": 8,
+    "starts": 8,
+    "knownUnreceiptedKpCalls": 0
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "run": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+  "seq": 27,
+  "triggerId": "095ad21a-ca01-4a34-94df-ccabba581d68",
+  "oldRequest": "d6ca1bb6-dac9-4e3e-8612-eea13d102d9a",
+  "newRequest": "43f827b2-ed15-4a50-9a4d-5eea584d43d1",
+  "skillSha256": "fe256134efd3d1b4dd7d3d54e5241f313b55e4eaf0c037e56d317939cc6d88c2",
+  "before": {
+    "narration": "请用浮动骰子公开掷一次 1D4，确定林默损失多少心智。等骰点回传后，再按结果人工登记 SAN。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "SAN 检定失败（87＞60）。看清篷布上的人是加德纳时，你猛地倒吸一口气，肩膀撞了一下门框。你仍站在门槛外。"
+      }
+    ]
+  },
+  "after": {
+    "narration": "林默，你猛地倒吸一口气，喉咙里漏出一声短促的惊喘。管理人转头看向你，手还搭在门把上。\n\n请打开扳手菜单里的「我的工具 → 自由掷骰」，在「骰式」填入 `1d4`，点击「掷骰并记录」。等骰点出来后，再按点数手动扣除林默的 SAN。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "目睹遗体的 SAN 检定失败（87＞60）。心智损失为 1D4 点，具体数值待掷。"
+      }
+    ]
+  },
+  "platformEventsCommittedByReplay": 0
+}

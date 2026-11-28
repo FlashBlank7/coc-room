@@ -1,0 +1,30 @@
+{
+  "providerSource": "F:\\code\\coc-room\\qa\\keeper-real-module-20261128\\corrected-run\\7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6\\frozen-provider-source",
+  "loadedKeeperSkillsModule": "F:\\code\\coc-room\\qa\\keeper-real-module-20261128\\corrected-run\\7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6\\frozen-provider-source\\coc_module_parser\\keeper_skills.py",
+  "loadedGuideCount": 4,
+  "loadedPlatformGuideSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "sourceFiles": {
+    "coc_module_parser\\cache.py": "0fe82d066e08f1e5a9fd32fa1642acd75ffbd7ed281b281299882488d9341c05",
+    "coc_module_parser\\canonical.py": "e774e48655e1fae047c402856f567653518513c28ea404f0faaf8250b98e4f3c",
+    "coc_module_parser\\character_provider.py": "98a965cb356c49a83e7f193fab3c0446d9504c475ee02ee31ed30af6be01149d",
+    "coc_module_parser\\cli.py": "bffd727b1ed0b970a33b33ced6a4cd4645cdf509adc232ec803aa69a2c2618a0",
+    "coc_module_parser\\client.py": "dd08a01c78620af8cd10e0ff2e9b9cd2b9d1dc2e938c9a5d64695879eefdd339",
+    "coc_module_parser\\inputs.py": "c0ae15fc47fb490f487421eab76b5187bf4ce1a74e4caba70ec153423edffc23",
+    "coc_module_parser\\keeper_guide_provider.py": "b44e657df33746b401e2d7c05e7d1984393cfe11ed922096f11d233df415b004",
+    "coc_module_parser\\keeper_skills.py": "15f982f7866122b7247063387231b3e45d505f992d1ec89bf0bb98dcd699ac08",
+    "coc_module_parser\\keeper_turn_provider.py": "27f0fdc21fd478c8cf439040c5fe1eda7f67b32a812ac6e1846519be4444caf3",
+    "coc_module_parser\\models.py": "b969b067856a0747f5c47875bcb62ba5ec535d34effe293bd5446cc8b7e77671",
+    "coc_module_parser\\npc_context.py": "334dd332c5a78a482a07f3eb94565f5b399a7325cb52454b28baed7b9ce9ce61",
+    "coc_module_parser\\npc_provider.py": "f7e141c61e7cfd876055c5cf010d91bf30e3d3e5adfb5b2a0e3f32727dcb386b",
+    "coc_module_parser\\npc_stats_provider.py": "f0c09c8e1ec6968fb4933b76c991a0a53e9b8ada23d75209aa0adf5a9e6c4c97",
+    "coc_module_parser\\source_refs.py": "bc6ff1e9ee5f50bc4b9b09aad2764ccb7bf896b331792591b4c82e6680141052",
+    "coc_module_parser\\text.py": "cdd50389b0edf8c6698fa36221dd76bada93dc9a479cd7c76205f866ac15cda6",
+    "coc_module_parser\\workflow.py": "208847f270609c673c795616d29a4a8408800156d391d2eb6c82a90892917c77",
+    "coc_module_parser\\__init__.py": "93313a93a57ef2030cfea16a1ce7a573b4777b5cd2b446b2dd8bb60637317707",
+    "coc_module_parser\\__main__.py": "4069e665bfa5b08bb09d91dcc9545a28a9fe6844e47b20b80d9416250ed2977b",
+    "coc_module_parser\\skills\\coc-room-keeper\\SKILL.md": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+    "coc_module_parser\\skills\\coc7-keeper-play\\SKILL.md": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a",
+    "coc_module_parser\\skills\\coc7-table-rules\\SKILL.md": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0",
+    "coc_module_parser\\skills\\coc7-table-rules\\references\\rules.md": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+  }
+}

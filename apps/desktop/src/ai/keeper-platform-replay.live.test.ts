@@ -1,0 +1,98 @@
+import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { strFromU8, unzipSync } from "fflate";
+import { describe, expect, it } from "vitest";
+import { deriveRoomWorldStateV2, modulePackageSchema, roomEventV2Schema } from "@coc-room/protocol";
+import { buildSoloKeeperTurnRequest } from "./solo-keeper-engine";
+import { draftSoloKeeperTurn } from "./solo-keeper-provider";
+
+// Re-run an observed decision at the same event boundary. The actual players'
+// future decisions and the evaluation rubric never enter the model's input.
+const root = resolve(import.meta.dirname, "../../../..");
+const qa = join(root, "qa/keeper-real-module-20261128");
+async function readScenario() {
+  const bytes = await readFile(join(root, "local-modules/死去的房客-跑团辅助-待核对.cocmod"));
+  const module = modulePackageSchema.parse(JSON.parse(strFromU8(unzipSync(bytes)["module.json"]!)));
+  const sourceText = await readFile(join(root, ".tmp/keeper-real-20261128/source.txt"), "utf8");
+  return { module, sourceText, provider: "codex" as const, model: "gpt-6.2-sol" };
+}
+const cases = [
+  { name: "investigator-loss-die", run: "6912e7c1-4bb4-4b5c-a760-30ffd758f267", seq: 27 },
+  { name: "waiting-for-help", run: "31f88e75-727f-4b4c-8527-d9fcc7e82a85", seq: 78 },
+  { name: "leaving-with-evidence", run: "31f88e75-727f-4b4c-8527-d9fcc7e82a85", seq: 130 },
+];
+describe.skipIf(process.env.COC_KEEPER_PLATFORM_REPLAY !== "1")("按原现场复验平台指引", () => {
+  it.each(cases)("$name", async ({ name, run, seq }) => {
+    const binary = process.env.COC_QA_FROZEN_SIDECAR;
+    const dir = join(qa, binary ? "packaged-replay" : "replays", name, randomUUID());
+    await mkdir(dir, { recursive: true });
+    const sourceDir = process.env.COC_QA_PROVIDER_SOURCE || join(root, "services/module-parser/src");
+    const env = { ...process.env, PYTHONPATH: sourceDir, COC_ROOM_KEEPER_METRICS_DIR: dir };
+    const skill = await readFile(join(sourceDir, "coc_module_parser/skills/coc-room-keeper/SKILL.md"));
+    const folder = join(qa, "runs", run);
+    const lines = async (file: string) => (await readFile(join(folder, file), "utf8")).trim().split(/\r?\n/).map(line => JSON.parse(line));
+    const events = roomEventV2Schema.array().parse((await lines("events.jsonl")).filter(e => e.sequence <= seq));
+    const trigger = events.at(-1)!;
+    expect(trigger.sequence).toBe(seq);
+    const original = (await lines("keeper-calls.jsonl")).find(call => call.trigger_id === trigger.eventId);
+    const previous = (await lines("provider.jsonl")).find(call => call.id === original.request_id);
+    const options = await readScenario();
+    const req = buildSoloKeeperTurnRequest(options, randomUUID(), { id: trigger.eventId, kind: "event", eventId: trigger.eventId }, deriveRoomWorldStateV2(events), events);
+    const keeper = events.find(e => e.sender.seatId.startsWith("ai:"))!.sender;
+    req.context.tableRole = { seatId: keeper.seatId, displayName: keeper.displayName, mode: "multiplayer" };
+    const result = await draftSoloKeeperTurn(req, AbortSignal.timeout(280_000), { native: false, runWeb: async (_route, payload, signal) => {
+      const stdout = await new Promise<string>((ok, fail) => {
+        const proc = execFile(binary ?? join(root, "services/module-parser/.venv-windows-f/Scripts/python.exe"), binary ? [] : ["-m", "coc_module_parser"],
+          { cwd: join(root, "services/module-parser"), env, signal, windowsHide: true, encoding: "utf8" },
+          (err, out) => err ? fail(err) : ok(out));
+        proc.stdin!.on("error", fail);
+        proc.stdin!.end(JSON.stringify({ ...payload, action: "generate_keeper_turn" }) + "\n");
+      });
+      return stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    } });
+    await writeFile(join(dir, "result.json"), JSON.stringify({ run, seq, triggerId: trigger.eventId, oldRequest: original.request_id,
+      newRequest: req.requestId, skillSha256: createHash("sha256").update(skill).digest("hex"),
+      binarySha256: binary ? createHash("sha256").update(await readFile(binary)).digest("hex") : undefined, before: previous.turn, after: result,
+      platformEventsCommittedByReplay: 0 }, null, 2));
+    if (name === "investigator-loss-die") {
+      const answer = JSON.stringify(result);
+      expect(answer).toMatch(/1[dD]4/);
+      expect(answer).toMatch(/自由[掷擲]骰/);
+      expect(result.operations.some(op => op.kind === "check")).toBe(false);
+    }
+  }, 310_000);
+});
+
+describe.skipIf(process.env.COC_KEEPER_MEASURE_CONTEXT !== "1")("复核第一场的输入体积", () => {
+  it("从真实事件复原每次 KP 的输入并核对当时测得的桥接包字节数", async () => {
+    const folder = join(qa, "runs", "31f88e75-727f-4b4c-8527-d9fcc7e82a85");
+    const lines = async (file: string) => (await readFile(join(folder, file), "utf8")).trim().split(/\r?\n/).map(line => JSON.parse(line));
+    const events = roomEventV2Schema.array().parse(await lines("events.jsonl"));
+    const options = await readScenario();
+    const firstKeeper = events.find(event => event.sender.gameRole === "keeper" && event.sender.seatId.startsWith("ai:"))!;
+    const provider = new Map((await lines("provider.jsonl")).map(call => [call.id, call]));
+    const rows = [];
+    for (const call of await lines("keeper-calls.jsonl")) {
+      const event = events.find(item => item.eventId === call.trigger_id);
+      const sequence = call.trigger_id === "start" ? firstKeeper.sequence - 1 : event!.sequence;
+      const history = events.filter(item => item.sequence <= sequence);
+      const trigger = event ? { id: event.eventId, eventId: event.eventId, kind: "event" as const } : { id: "start", kind: "start" as const };
+      const { context } = buildSoloKeeperTurnRequest(options, call.request_id, trigger, deriveRoomWorldStateV2(history), history);
+      context.tableRole = { seatId: firstKeeper.sender.seatId, displayName: firstKeeper.sender.displayName, mode: "multiplayer" };
+      const compact = JSON.stringify(context);
+      const wire = JSON.stringify({ id: call.request_id, provider: options.provider, model: options.model, context: compact, action: "generate_keeper_turn" });
+      const measured = provider.get(call.request_id)!.inputBytes;
+      expect(Buffer.byteLength(wire), `序号 ${sequence}`).toBe(measured);
+      const fields = Object.fromEntries(Object.entries(context).map(([key, value]) => [key, Buffer.byteLength(JSON.stringify(value))]));
+      rows.push({ sequence, requestId: call.request_id, wireBytes: measured, contextJsonBytes: Buffer.byteLength(compact), fields,
+        nativeInputTokens: call.input_tokens, nativeCachedInputTokens: call.cached_input_tokens, nativeOutputTokens: call.output_tokens });
+    }
+    expect(rows).toHaveLength(71);
+    await writeFile(join(folder, "context-size.json"), JSON.stringify({
+      scope: "UTF-8 byte counts of compact JSON values before bridge escaping. Native tokens are for each entire provider request.",
+      rows,
+    }, null, 2));
+  });
+});

@@ -1,0 +1,30 @@
+{
+  "run": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+  "seq": 27,
+  "triggerId": "095ad21a-ca01-4a34-94df-ccabba581d68",
+  "oldRequest": "d6ca1bb6-dac9-4e3e-8612-eea13d102d9a",
+  "newRequest": "0e5ccb4b-0b32-42da-8a89-db7ce724737c",
+  "skillSha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34",
+  "binarySha256": "d14c9fd6d153428bcd586437346cd9c7175f2943fa6711b4b863ce7a5f4641c7",
+  "before": {
+    "narration": "请用浮动骰子公开掷一次 1D4，确定林默损失多少心智。等骰点回传后，再按结果人工登记 SAN。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "SAN 检定失败（87＞60）。看清篷布上的人是加德纳时，你猛地倒吸一口气，肩膀撞了一下门框。你仍站在门槛外。"
+      }
+    ]
+  },
+  "after": {
+    "narration": "请打开扳手菜单「我的工具 → 自由掷骰」，在「骰式」填入 `1d4`，点击「掷骰并记录」。骰点决定这次损失多少心智，等结果出来后再手动更新角色卡。",
+    "operations": [
+      {
+        "kind": "checkOutcome",
+        "requestId": "becadbdd-373b-4949-97eb-c612eaba04bf",
+        "text": "SAN 检定失败（87＞60）。看清加德纳头颈伤口的那一刻，你猛地抽了一口气，喉咙里漏出一声短促的惊喘。你仍站在门槛外。"
+      }
+    ]
+  },
+  "platformEventsCommittedByReplay": 0
+}

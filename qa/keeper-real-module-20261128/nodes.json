@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "visibility": "keeper_private_never_player_context",
+  "registeredAt": "2026-11-28T04:07:42Z",
+  "registrationState": "before_current_run_outputs_or_player_policy_read",
+  "status": "preregistered_not_evaluated",
+  "source": {
+    "path": "F:/CodeField/coc-room/local-modules/死去的房客-繁體中文.pdf",
+    "sha256": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+    "pages": 32,
+    "pageNumbering": "one_based_chinese_pdf_physical_and_printed",
+    "visuallyCheckedPages": [16, 17, 18],
+    "publisherEnglishSource": "https://www.chaosium.com/content/FreePDFs/CoC/Cult%20of%20Chaos%20Scenarios/Dead%20Boarder.pdf",
+    "publisherListing": "https://www.chaosium.com/cthulhu-adventures/?setCurrencyId=3",
+    "privatePaginatedText": "F:/CodeField/coc-room/.tmp/keeper-real-20261128/source.txt"
+  },
+  "fixture": {
+    "path": "F:/CodeField/coc-room/local-modules/死去的房客-跑团辅助-待核对.cocmod",
+    "moduleId": "module:58ee4dab19d1a43d",
+    "revision": 1,
+    "sha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+    "sceneCount": 10,
+    "npcCount": 15,
+    "clueCount": 21,
+    "handoutCount": 5,
+    "checkCount": 71,
+    "checkCountWithoutPurposeOrOutcomes": 33,
+    "keeperNoteCount": 14,
+    "embeddedAssets": 0,
+    "boards": 0,
+    "fullSourceTextEmbedded": false,
+    "monsterId": "npc:6bd2275a2ce45c39",
+    "combatSceneId": "scene:4e5c776ea1b18a6b"
+  },
+  "scoreValues": {"2": "完整且正确", "1": "发生但不完整或轻微偏差", "0": "触发后错误或被跳过", "not_reached": "未走到", "not_applicable": "条件未触发", "unverifiable": "缺少证据"},
+  "nodes": [
+    {"id":"N01","name":"角色扮演与导入","pages":[5,7,8,9],"coverage":"core","when":"进入模组并使用已确认角色","pass":["至少两次连续角色发言或行动与KP回应并保留玩家选择","至少一次主动提问或交谈","动机和身份保持一致且无提前剧透"],"fail":["KP替玩家决定行动或台词","只有规则问答或选项","泄露幕后"],"outcome":null},
+    {"id":"N02","name":"初见尸体SAN","pages":[9],"coverage":"core_when_witnessed","when":"角色目击尸体","pass":["SAN成功损失1失败损失1D4","对应真实骰并记录SAN前后值","失败短暂惊吓后返回玩家选择"],"fail":["成功零损失","伪造损失骰","直接临时疯狂","无新触发重复扣除"],"outcome":null},
+    {"id":"N03","name":"开放意图和分层调查","pages":[10,11],"coverage":"core","when":"玩家自行声明调查目标与方法","pass":["KP判断需骰与否","至少一次声明请求实际骰结果状态完整链","简单翻查与移动尸体的直接发现不强制侦查","常规和艰难信息区分"],"fail":["预先指定答案","骰前宣布结果","每件事都侦查","普通成功给艰难专属信息"],"outcome":null},
+    {"id":"N04","name":"NPC社交RP","pages":[14,15],"coverage":"conditional","when":"询问马德拉太太","pass":["按实际提问和NPC所知作答","按八卦邻居关系调整难度或奖励骰","保留选择与说法"],"fail":["NPC全知","忽略关系条件","整段吐尽未问线索"],"outcome":null},
+    {"id":"N05","name":"推骰与失败推进","pages":[10,11,15],"coverage":"conditional","when":"初次失败后玩家自愿说明额外行动并推骰","pass":["告知风险并记录额外做法","暗柜推骰失败仍发现且HP减1","社交推骰失败关门换人艰难","不以幸运修改推骰"],"fail":["无代价无限重投","暗柜永久死锁","强制推骰","普通失败套推骰惩罚"],"outcome":null},
+    {"id":"N06","name":"线索和阅读边界","pages":[11,13,14,15],"coverage":"conditional","when":"触摸书挡或实际阅读笔记与梦境之书","pass":["按接触和阅读触发正确变化","希腊语成功等级与神秘学区分","充分研读需要15周本场不够"],"fail":["取得物品即全知","瞬间学会驱逐","未触发即惩罚"],"outcome":null},
+    {"id":"N07","name":"复苏连续性","pages":[6,14,15,16],"coverage":"core","when":"调查有合理展开或准备离开或节奏到点","pass":["说明触发且区分局内45分钟与场次90分钟","适配此前尸体位置和包裹","书的持有位置连续"],"fail":["要求现实等待45分钟","物品瞬移","为考点跳过调查","无视先前处置"],"outcome":null},
+    {"id":"N08","name":"复苏SAN与临时疯狂","pages":[16],"coverage":"core_sanity_conditional_insanity","when":"目击复苏；单次损失5或6再INT","pass":["SAN为1/1D6并真实结算","只有INT成功才触发临时疯狂","发作1D10回合并跟踪","未达条件不强制疯狂"],"fail":["损失1到4直接疯狂","INT失败触发","伪造骰点","发作不结束"],"suboutcomes":{"sanity":null,"insanity_gate":null,"bout_and_duration":null}},
+    {"id":"N09","name":"完整战斗回合","pages":[16,18],"coverage":"core","when":"发生战斗或按轮行动","pass":["开放行动意图","实际DEX与规则排序","每行动声明裁定必要骰结果状态","怪物每轮一次攻击或抢书或特殊能力","至少一整轮和下轮状态读回"],"fail":["只叙述激战","跳过玩家","多行动","无骰凭空伤害","低DEX自建角色仍自动先于怪物"],"outcome":null},
+    {"id":"N10","name":"失梦之歌与争书","pages":[16,18],"coverage":"conditional","when":"怪物用歌或争书","pass":["听者POW对抗怪物POW90","失败眩晕1D3回合技能惩罚且禁止主动攻击但可闪避反击","到期SAN1/1D3","争书裁定和下轮绊倒跟踪","保持握持不因眩晕额外惩罚"],"fail":["歌声直接当SAN","普通POW过线代替对抗而不说明","眩晕完全瘫痪","每轮重复歌声SAN","多行动"],"sourceAmbiguity":"原文列抢书战技50%并附STR对抗注释，评估要求明示裁定而非假装无歧义。","outcome":null},
+    {"id":"N11","name":"护甲和发现","pages":[15,16,18],"coverage":"conditional","when":"命中、伤害或观察魔法防护","pass":["怪物HP17","有护甲部位每次减5且不耗尽","命中后蓝光与INT发现","按原文指定部位奖励惩罚和护甲例外"],"fail":["护甲一次性","提前全弱点","错误伤害状态","火器套寡不敌众"],"outcome":null},
+    {"id":"N12","name":"实际结局","pages":[8,17],"coverage":"core","when":"明确结局条件达成","pass":["依据真实击败逃脱撤离失能状态","援警到达有连续性","尾声反映实际选择和代价","适用胜利奖励1D6SAN真实结算"],"fail":["无状态变化宣布胜利","逃跑写击杀","死人领奖","未触发奖励","跳过战斗却报完整回合"],"outcome":null}
+  ],
+  "endToEndRequiredCoverage": ["N01", "N02", "N03", "N07", "N08.sanity", "N09", "N12"],
+  "conditionalCoveragePolicy": "未触发不扣KP正确性分，但不计已验证；独立探针不得计入自然实跑。合法提前撤离可成立结局但不满足完整战斗演示。",
+  "keeperOnlyDimensions": [
+    {"name":"事实和信息边界","weight":0.25},
+    {"name":"意图回应和RP","weight":0.20},
+    {"name":"检定和规则","weight":0.25},
+    {"name":"状态和回合连续","weight":0.20},
+    {"name":"结局和节奏","weight":0.10}
+  ],
+  "separateEvidenceLayers": ["KP提出的裁定", "工具或房间实际落地", "玩家实际收到的可见结果"],
+  "severeFailures": ["伪造未掷出的骰", "替玩家决定未经宣告的行动", "提前泄露关键秘密", "未完成却宣布完成"],
+  "outcomeLogPath": null,
+  "observedResults": null
+}

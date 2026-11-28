@@ -11,6 +11,7 @@ def keeper_guides() -> tuple[str, ...]:
         ("coc7-keeper-play", "SKILL.md"),
         ("coc7-table-rules", "SKILL.md"),
         ("coc7-table-rules", "references", "rules.md"),
+        ("coc-room-keeper", "SKILL.md"),
     )
     return tuple(root.joinpath(*path).read_text(encoding="utf-8") for path in resources)
 

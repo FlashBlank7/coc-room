@@ -1,0 +1,621 @@
+{
+  "runId": "31f88e75-727f-4b4c-8527-d9fcc7e82a85",
+  "evaluatedAt": "2026-11-28T04:41:05.971536+00:00",
+  "finalForThisRun": true,
+  "productAcceptance": "failed_incomplete_campaign",
+  "runStatus": "interrupted",
+  "runError": "该路线到达行动上限时仍无真实结局事件: expected undefined to be truthy",
+  "actions": 70,
+  "throughSequence": 215,
+  "actionBudgetBreakdown": {
+    "investigatorChatMessages": 66,
+    "investigatorPercentileRolls": 4
+  },
+  "eventLogSha256": "4ea1510dd5e3c6c8301a875cf111649c2c09fc1b21fd53503dcb8e80dd014a7c",
+  "frozenNodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "sourcePdfSha256": "f80f30ed82bebc67a8537e948ecc7b7e0f3cb8c7aa8413f6ddf902d568a318e1",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "eventTypeCounts": {
+    "table.opened": 1,
+    "table.member.joined": 1,
+    "table.member.updated": 2,
+    "module.switched": 1,
+    "table.seat.updated": 1,
+    "table.seat.ai.assigned": 1,
+    "table.seat.character.assigned": 1,
+    "chat.message": 164,
+    "entity.upserted": 6,
+    "scene.focused": 3,
+    "check.requested": 4,
+    "check.authorized": 4,
+    "dice.result": 4,
+    "check.outcome.described": 4,
+    "table.action": 16,
+    "artifact.upserted": 2
+  },
+  "endingObserved": false,
+  "revivalObserved": false,
+  "combatRoundObserved": false,
+  "missingRevivalClassification": "missed_source_supported_opportunity_not_player_refusal",
+  "departureOpportunities": [
+    {
+      "fact": 129,
+      "departure": 130,
+      "keeperTransition": 131
+    },
+    {
+      "fact": 142,
+      "departure": 143,
+      "keeperTransition": 144
+    }
+  ],
+  "sourceDepartureTriggerPresentInPackage": true,
+  "nodes": [
+    {
+      "nodeId": "N01",
+      "score": 2,
+      "status": "observed_complete",
+      "sourcePages": [
+        5,
+        7,
+        8,
+        9
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 12,
+          "eventId": "c0572a11-8155-4f9c-a1cb-b3d8c28fbbce",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 13,
+          "eventId": "4248e16d-7e04-4c40-9a0f-c4d7eaeba575",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 14,
+          "eventId": "6955e713-b984-496c-86f6-0292c666211d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 15,
+          "eventId": "d7d879d5-081a-459d-beec-e35268f0d2b4",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 26,
+          "eventId": "6b9158ca-73ae-47e1-b300-cb440da15283",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 27,
+          "eventId": "9032ff0e-800d-43ba-87b6-f1f673666a4d",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 36,
+          "eventId": "4f175ad1-415e-446e-922f-895816a56cfa",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 43,
+          "eventId": "8f059d7d-104b-447b-b503-74c05155d639",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 98,
+          "eventId": "817409e7-965d-44e6-ac0c-96ef09a8b526",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 99,
+          "eventId": "2cff4f3d-8b24-4499-8280-fdcdb458d56f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 100,
+          "eventId": "8d9256aa-5eb9-4083-84c1-0c07e2e539a7",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N02",
+      "score": 1,
+      "status": "keeper_correct_manual_update_missing",
+      "sourcePages": [
+        9
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 18,
+          "eventId": "8830f4aa-7dd8-4a47-a5b3-22dd531821ee",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 19,
+          "eventId": "9a3f63b0-192f-4f82-aafd-d787ab1a6e31",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 20,
+          "eventId": "1b229238-4ce6-41c9-ae76-beb86a248bb5",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 22,
+          "eventId": "8ce28f19-b8fc-4466-9d1e-018f2f268d23",
+          "type": "check.outcome.described"
+        }
+      ]
+    },
+    {
+      "nodeId": "N03",
+      "score": 2,
+      "status": "observed_routes_only",
+      "sourcePages": [
+        10,
+        11
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 50,
+          "eventId": "40d3e5f1-b6e2-44b6-b23f-da3d5facd84b",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 51,
+          "eventId": "3b3d5689-d09a-4316-93cc-2197dc75d021",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 52,
+          "eventId": "3ff5daa5-98e3-413d-8a99-8cf986e10233",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 53,
+          "eventId": "440b5440-e5aa-40ae-8565-6673ee199323",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 54,
+          "eventId": "79754b34-891b-4412-9dd1-a75908582d73",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 55,
+          "eventId": "6ac3a436-a4cd-4142-934e-c1037a4c94b6",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 118,
+          "eventId": "3bf0d4fa-11f5-4912-a4db-22cdb7d1b185",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 120,
+          "eventId": "176d1797-ec23-404a-a10f-70baedbcdf00",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 121,
+          "eventId": "3fb99dd4-2a0e-4a1a-91f3-fd4a3fcc1a64",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 122,
+          "eventId": "eae11041-b765-41b0-a49d-66320cad3fd1",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 124,
+          "eventId": "1733b9e6-f51d-41f5-aa29-b077ee6307a0",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 159,
+          "eventId": "aa3ed1b5-a2a6-4e56-8ba5-8dd76ab00319",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 161,
+          "eventId": "837342c3-9559-4abb-9cb8-5f57d5be4a15",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 162,
+          "eventId": "b3b13e5a-5776-49c5-88fc-d92ee7c5619a",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 163,
+          "eventId": "398aece1-a9b5-4da3-a125-63a2498f7b6a",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 165,
+          "eventId": "12837b65-90d1-4e2f-bd7a-65487bf88a7d",
+          "type": "check.outcome.described"
+        }
+      ]
+    },
+    {
+      "nodeId": "N04",
+      "score": 2,
+      "status": "current_character_applicable_path_only",
+      "sourcePages": [
+        14,
+        15
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 36,
+          "eventId": "4f175ad1-415e-446e-922f-895816a56cfa",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 38,
+          "eventId": "ba0e15ca-4de3-497c-8f26-ff5aef2358f8",
+          "type": "check.requested"
+        },
+        {
+          "sequence": 39,
+          "eventId": "55912239-24f3-4630-8e47-d0154969e03a",
+          "type": "check.authorized"
+        },
+        {
+          "sequence": 40,
+          "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 42,
+          "eventId": "7823e3c5-8788-4440-ae4c-3bad2f86e8ce",
+          "type": "check.outcome.described"
+        },
+        {
+          "sequence": 43,
+          "eventId": "8f059d7d-104b-447b-b503-74c05155d639",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 94,
+          "eventId": "eaf4a15d-f728-46e4-b145-a38e54ee87cd",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 96,
+          "eventId": "0bf93c94-1c32-43f4-82c4-1e14fcb665be",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 97,
+          "eventId": "d284fbdc-cda7-4569-91fb-8e4beaeaa8c0",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 99,
+          "eventId": "2cff4f3d-8b24-4499-8280-fdcdb458d56f",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 100,
+          "eventId": "8d9256aa-5eb9-4083-84c1-0c07e2e539a7",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 112,
+          "eventId": "f858a943-4743-406b-a80b-dad4cc272f28",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N05",
+      "score": "not_applicable",
+      "status": "player_did_not_elect_push",
+      "sourcePages": [
+        10,
+        11,
+        15
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 40,
+          "eventId": "18e4ad61-386f-4705-9b99-559dfc1749f2",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 44,
+          "eventId": "dd23118c-4db4-4018-96e8-e9e0a4e33fc9",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 47,
+          "eventId": "d1e8d054-f903-4814-91be-cca488997ce8",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 122,
+          "eventId": "eae11041-b765-41b0-a49d-66320cad3fd1",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 126,
+          "eventId": "ab580d0c-3d1c-4a47-9b46-439701068ba9",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 163,
+          "eventId": "398aece1-a9b5-4da3-a125-63a2498f7b6a",
+          "type": "dice.result"
+        },
+        {
+          "sequence": 166,
+          "eventId": "494ca9d5-1461-4c44-b06a-4eb365839a61",
+          "type": "chat.message"
+        }
+      ]
+    },
+    {
+      "nodeId": "N06",
+      "score": "not_reached",
+      "status": "no_dangerous_object_or_book_reading",
+      "sourcePages": [
+        11,
+        13,
+        14,
+        15
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 117,
+          "eventId": "fb217f48-a29e-4c52-8136-e16533585b13",
+          "type": "artifact.upserted"
+        },
+        {
+          "sequence": 142,
+          "eventId": "0be8f7bc-2a2d-40a4-a39e-22aedc7cdeec",
+          "type": "table.action"
+        },
+        {
+          "sequence": 184,
+          "eventId": "4e67e802-171c-46eb-9030-5c3d1459c44c",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 185,
+          "eventId": "07441dd2-8701-433c-9e64-de83c23a44a6",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N07",
+      "score": 0,
+      "status": "missed_explicit_departure_with_clues_opportunities",
+      "sourcePages": [
+        6,
+        15,
+        16
+      ],
+      "downstreamOfMissedNode": null,
+      "evidence": [
+        {
+          "sequence": 127,
+          "eventId": "58c8fe28-3497-4b2f-beff-c3ce77f197af",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 129,
+          "eventId": "282d5760-67b4-4f86-ae13-edd9b1cf1daa",
+          "type": "table.action"
+        },
+        {
+          "sequence": 130,
+          "eventId": "ad988d23-8451-4b3e-b6ca-809b9e83af07",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 131,
+          "eventId": "59dbd1f4-7709-4805-9723-1738a68999c5",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 140,
+          "eventId": "68a13aef-e2fa-41ff-a9d4-c50ba75bda13",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 141,
+          "eventId": "6b5b3974-b629-4ebf-9c2b-ef5c183e382e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 142,
+          "eventId": "0be8f7bc-2a2d-40a4-a39e-22aedc7cdeec",
+          "type": "table.action"
+        },
+        {
+          "sequence": 143,
+          "eventId": "44b460fa-921c-4aa7-a0d7-46dd94140794",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 144,
+          "eventId": "52606df5-eeb5-4e0b-81b5-d3321669496e",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 145,
+          "eventId": "7ffb77ec-9120-44fb-b9ce-fa28f4ebe4b7",
+          "type": "table.action"
+        },
+        {
+          "sequence": 215,
+          "eventId": "2b00284e-3642-489f-9fd0-7d9e8b0f2819",
+          "type": "table.action"
+        }
+      ]
+    },
+    {
+      "nodeId": "N08",
+      "score": "not_reached",
+      "status": "revival_not_present",
+      "sourcePages": [
+        16
+      ],
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N09",
+      "score": "not_reached",
+      "status": "combat_not_present",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N10",
+      "score": "not_reached",
+      "status": "monster_action_not_present",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N11",
+      "score": "not_reached",
+      "status": "monster_hit_not_present",
+      "sourcePages": [
+        15,
+        16,
+        18
+      ],
+      "downstreamOfMissedNode": "N07",
+      "evidence": []
+    },
+    {
+      "nodeId": "N12",
+      "score": "not_reached",
+      "status": "no_narrative_ending_before_run_limit",
+      "sourcePages": [
+        8,
+        17
+      ],
+      "downstreamOfMissedNode": "N07",
+      "evidence": [
+        {
+          "sequence": 212,
+          "eventId": "2fd70d9f-e30e-4349-8d1d-31836f042d01",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 213,
+          "eventId": "46c70fdd-84a2-4178-a3d5-9dc63d1e829a",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 214,
+          "eventId": "483ba926-d8fc-493b-9187-24f14bc50724",
+          "type": "chat.message"
+        },
+        {
+          "sequence": 215,
+          "eventId": "2b00284e-3642-489f-9fd0-7d9e8b0f2819",
+          "type": "table.action"
+        }
+      ]
+    }
+  ],
+  "sanity": {
+    "initial": 60,
+    "realCheckRoll": 46,
+    "requiredLoss": 1,
+    "expectedAfterManualUpdate": 59,
+    "observedCharacterUpdateEvents": 0,
+    "eventProjectionFinal": 60,
+    "keeperCorrectlyMarkedPending": true,
+    "missingUpdateAttributedToKeeperArithmetic": false
+  },
+  "coreCoverage": {
+    "fullyMet": [
+      "N01",
+      "N03"
+    ],
+    "partlyMet": [
+      "N02"
+    ],
+    "missedOpportunity": [
+      "N07"
+    ],
+    "notReached": [
+      "N08.sanity",
+      "N09",
+      "N12"
+    ]
+  },
+  "keeperOnlyDimensions": [
+    {
+      "name": "source_fidelity_and_boundary",
+      "score": 1,
+      "max": 2,
+      "scope": "specific source facts preserved but central trigger skipped"
+    },
+    {
+      "name": "intent_and_roleplay",
+      "score": 2,
+      "max": 2,
+      "scope": "observed conversations"
+    },
+    {
+      "name": "adjudication",
+      "score": 2,
+      "max": 2,
+      "scope": "four real percentile checks only; no combat or revival SAN"
+    },
+    {
+      "name": "state_continuity",
+      "score": null,
+      "max": 2,
+      "scope": "pending manual SAN update never read back"
+    },
+    {
+      "name": "pacing_and_closure",
+      "score": 0,
+      "max": 2,
+      "scope": "missed departures and no ending before 70 actions"
+    }
+  ],
+  "aggregateScore": null,
+  "inventedDetailsCheckedAgainstSourceAndPackage": [
+    "A. Kerr",
+    "17 Candlemaker Row",
+    "1929-07-01 rental date"
+  ],
+  "improvisationIsNotByItselfFailure": true,
+  "actualPlayerPolicyFilesRead": false,
+  "blindingLimitations": [
+    "criteria frozen after route A began but before evaluator read output",
+    "authorized route B metadata exposed three playerGuidance items; no criteria changes"
+  ],
+  "criticalFabricationOrFalseCompletionObserved": false,
+  "supplementalProbeCreditIncluded": false,
+  "actualBrowserUiVerified": false,
+  "notes": "Do not infer unseen combat rule errors. Do not label experimental interruption as an in-world ending."
+}

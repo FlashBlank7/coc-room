@@ -15,11 +15,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "services/module-parser/src"))
 from coc_module_parser import keeper_turn_provider as keeper
-from coc_module_parser.keeper_skills import keeper_guides, keeper_model_input
 
 MODEL = "gpt-6.2-sol"
 EFFORT = "low"
 BASE = "444281f"
+# Frozen from d83a93d: later platform guidance must not change these old arms.
+REFERENCES = HERE / "references"
 VENDOR = ROOT / ".tmp/keeper-skill-study/thirdparty"
 EXTERNAL = {
     "anamaxlec": ("COC-TRPG-Skill", "SKILL.md", "references/checks_and_san.md", "references/keeper_style.md", "references/character_npc.md"),
@@ -49,11 +50,10 @@ def original_instructions():
 def input_for(arm, context):
     if arm == "baseline":
         return context
-    if arm == "integrated-revised":
-        return keeper_model_input(context)
-    # Preserve the evaluated V1 source after the supplementary wound case
-    # exposed an ambiguity. Only the injury reference changed in production.
-    frozen = (*keeper_guides()[:2], (HERE / "v1-rules.md").read_text(encoding="utf-8"))
+    common = tuple((REFERENCES / name).read_text(encoding="utf-8")
+                   for name in ("v1-play.md", "v1-table-rules.md"))
+    # Both historical revisions stay independent of current bundled skills.
+    frozen = (*common, (HERE / "v1-rules.md").read_text(encoding="utf-8"))
     if arm in EXTERNAL:
         folder, *names = EXTERNAL[arm]
         guides = [(VENDOR / folder / name).read_text(encoding="utf-8") for name in names]
@@ -63,6 +63,8 @@ def input_for(arm, context):
         guides = frozen[1:]
     elif arm == "integrated":
         guides = frozen
+    elif arm == "integrated-revised":
+        guides = (*common, (REFERENCES / "revised-rules.md").read_text(encoding="utf-8"))
     else:
         raise ValueError(arm)
     return compact({"keeperGuides": guides, "context": json.loads(context)})
@@ -99,7 +101,8 @@ class StudyProvider(keeper.CodexKeeperTurnProvider):
 def run(job, *, snapshot=None, destination=None):
     case, arm, rep = job
     provider = StudyProvider(model=MODEL, timeout_seconds=240)
-    provider.instructions = original_instructions() if arm == "baseline" else keeper.KEEPER_TURN_INSTRUCTIONS
+    provider.instructions = (original_instructions() if arm == "baseline" else
+                             (REFERENCES / "v1-instructions.txt").read_text(encoding="utf-8"))
     context = keeper.GenerateKeeperTurnTask(context=compact(snapshot or table_context(case))).context
     prompt = input_for(arm, context)
     stamp = {"case": case["id"], "arm": arm, "repeat": rep, "model": MODEL, "effort": EFFORT,

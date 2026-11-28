@@ -1,0 +1,26 @@
+{
+  "scope": "Operator-only source audit; not added to investigator or Keeper inputs and not used to steer the live route",
+  "sourceSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "observedEventSequence": 124,
+  "observedRuling": "侦查困难成功后，上层积灰中出现近期抽走薄书的长方形空痕。",
+  "sourceEvidence": [
+    {
+      "physicalPage": 11,
+      "searchText": "書架上層的書籍數量不夠塞滿所有空間",
+      "nearbySource": "ns著。．西格蒙德-佛洛德的《夢的解析》，德文版。書架上層的書籍數量不夠塞滿所有空間，所以放了一個書擋來保持書籍直立。書擋是一個狀似怪物的物品，看起來像某種人型的烏賊生物。如果觸摸它，會覺得冰冷粘稠，並感受到刺痛感。觸碰它的人必須進行一次心智檢定（0"
+    },
+    {
+      "physicalPage": 11,
+      "searchText": "書櫃底部的抽屜和下層書架之間的間隔太大",
+      "nearbySource": "能會發現一個秘密的空間。一個成功的INT檢定能得知書櫃底部的抽屜和下層書架之間的間隔太大，可能有一個秘密抽屜或暗櫃；然而就算拆下底部的抽屜在空隙中摸索，也無法找到暗櫃的開關。如果成功通過識破檢定或藝術／工藝（木工）檢定，就可以發現在書櫃上的其中一個捲"
+    }
+  ],
+  "unsupportedTermsNotFound": [
+    "灰塵",
+    "積灰",
+    "空痕",
+    "薄書"
+  ],
+  "conclusion": "没有在该版完整原文中找到近期抽书灰痕的依据；缺位被赋予新的线索意义，随后玩家持续追查薄书。原文另有暗柜机制，不能据此向盲玩玩家提示位置。",
+  "structuredModuleTermMatches": []
+}

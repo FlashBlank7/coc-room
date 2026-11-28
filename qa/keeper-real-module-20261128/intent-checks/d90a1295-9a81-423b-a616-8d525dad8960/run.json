@@ -1,0 +1,14 @@
+{
+  "runId": "d90a1295-9a81-423b-a616-8d525dad8960",
+  "scope": "generic player question",
+  "startedAt": "2026-11-28T04:12:50.152Z",
+  "model": "gpt-6.2-sol",
+  "module": "死去的房客",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "status": "answered",
+  "actions": 1,
+  "lastSequence": 17,
+  "finishedAt": "2026-11-28T04:13:37.033Z",
+  "error": ""
+}

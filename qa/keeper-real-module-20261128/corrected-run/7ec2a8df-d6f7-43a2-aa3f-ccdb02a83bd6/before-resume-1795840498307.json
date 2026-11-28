@@ -1,0 +1,20 @@
+{
+  "report": {
+    "runId": "7ec2a8df-d6f7-43a2-aa3f-ccdb02a83bd6",
+    "startedAt": "2026-11-28T04:34:37.545110+00:00",
+    "model": "gpt-6.2-sol",
+    "module": "死去的房客",
+    "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+    "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+    "status": "prepared",
+    "actions": 0,
+    "lastSequence": 130,
+    "finishedAt": "",
+    "error": "",
+    "scope": "selected checkpoint replay branch; not independent whole-module sample",
+    "activePlayer": false,
+    "playerGuidance": []
+  },
+  "eventsSha256": "0964b4f8fc244fc74a30941389db9209fb3a47497d0e43344e32493dac1ee541",
+  "eventCount": 130
+}

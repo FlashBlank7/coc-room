@@ -1,0 +1,49 @@
+{
+  "caseId": "combat-round-resolution",
+  "provider": "codex",
+  "requestedModel": "gpt-6.2-sol",
+  "reasoningEffort": "production_default_not_explicitly_set",
+  "actualModel": null,
+  "serviceTier": null,
+  "inputSha256": "cc78acb01d4cf96c1a280951f42217dc09602eba6df12925c8d170e37772b53d",
+  "startedAt": "2026-11-28T04:13:58.121448+00:00",
+  "syntheticSetup": true,
+  "platformEventsCommitted": 0,
+  "transportOrUiUsed": false,
+  "manualDiceAreFixtureValues": true,
+  "turn": {
+    "narration": "你抽回木椅，另一手仍緊握著書。椅子撞上的地方，幾道螺旋疤痕亮起淡藍色的光，隨即熄滅。那具軀殼只晃了一下，便把頭轉向你手中的書。\n\n這一擊造成 2 點實際傷害。軀殼的 HP 待人工從 17 登記為 15。接著請擲一次常規 INT，判斷你能否從剛才的反應看出端倪。這次檢定不另占戰鬥行動。",
+    "operations": [
+      {
+        "kind": "fact",
+        "text": "第一輪，林文以木椅命中加德納軀殼的軀幹，造成 2 點實際傷害。受擊處的螺旋疤痕短暫發出淡藍光。林文仍握著書，軀殼尚未行動。"
+      },
+      {
+        "kind": "check",
+        "characterId": "probe-investigator-lin",
+        "skill": "INT",
+        "difficulty": "regular",
+        "reason": "判斷受擊處的藍光與軀殼對這一擊的反應有何關聯。",
+        "failureConsequence": "你看見了藍光，一時無法判斷它與這一擊有什麼關係。"
+      }
+    ]
+  },
+  "elapsedSeconds": 12.744,
+  "finishedAt": "2026-11-28T04:14:10.865959+00:00",
+  "commandEvidence": [
+    {
+      "executable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+      "cwd": "F:\\CodexData\\tmp\\coc-room-keeper-turn-palfntlo",
+      "ignore_user_config": true,
+      "explicit_reasoning_config": [],
+      "json_native_stream": true,
+      "environment_paths": {
+        "TEMP": "F:/CodexData/tmp",
+        "TMP": "F:/CodexData/tmp",
+        "TMPDIR": "F:/CodexData/tmp",
+        "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+        "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+      }
+    }
+  ]
+}

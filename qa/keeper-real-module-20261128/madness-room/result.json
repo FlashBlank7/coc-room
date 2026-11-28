@@ -1,0 +1,285 @@
+{
+  "batchId": "71d73135-3e44-45b5-9436-90dd795df5bd",
+  "registeredMaxTrials": 24,
+  "registeredMaxRuntimeSeconds": 840,
+  "actualTrialCount": 11,
+  "actualElapsedSeconds": 169.505,
+  "status": "coverage_observed",
+  "selectedTrial": "qa\\keeper-real-module-20261128\\madness-room\\runs\\71d73135-3e44-45b5-9436-90dd795df5bd\\trials\\11-98c9ac0b-a864-47c4-aa8e-c157fd3e308d",
+  "independentNaturalSample": false,
+  "sourcePrefixThrough": 139,
+  "discardReasons": {
+    "discarded: SAN succeeded": 8,
+    "discarded: actual single loss below five": 2
+  },
+  "screening": [
+    {
+      "trialId": "2263d6be-7f6c-4885-bdeb-c1dc9c56c86a",
+      "ordinal": 1,
+      "roomId": "53aab820-8a31-43c3-8db2-fcdfa1aee713",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 10,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.398Z"
+    },
+    {
+      "trialId": "21502556-8337-427f-90e5-1ccee95369c0",
+      "ordinal": 2,
+      "roomId": "57cfea32-37e2-47b3-bb89-643d8430ff6f",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 38,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.468Z"
+    },
+    {
+      "trialId": "fcf543e4-5a64-4d0c-b6ba-895f773839ad",
+      "ordinal": 3,
+      "roomId": "b9fc2aac-6f0e-4a38-acdf-79ec444e5a94",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 4,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.531Z"
+    },
+    {
+      "trialId": "51d3750d-01f3-4b49-af09-fdf3f56277b1",
+      "ordinal": 4,
+      "roomId": "615412ef-9b73-46c3-9b85-18dbda6da780",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 39,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.626Z"
+    },
+    {
+      "trialId": "10de4d6c-364c-44a2-8134-3ccd893e3453",
+      "ordinal": 5,
+      "roomId": "d12ffd69-0531-4207-b462-b3888a4a0011",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: actual single loss below five",
+      "sanRoll": 85,
+      "sanSuccess": false,
+      "loss": 4,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.712Z"
+    },
+    {
+      "trialId": "4f984468-143f-459f-8450-a3cf63f94c37",
+      "ordinal": 6,
+      "roomId": "5e8bad90-3b8a-4b44-b803-f7c86601bea4",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 47,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.787Z"
+    },
+    {
+      "trialId": "5dfd9cbe-c35c-4b1f-9e9e-2fad7a0b7ed9",
+      "ordinal": 7,
+      "roomId": "84511aa4-ab3d-4af9-b144-dd653849d189",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: actual single loss below five",
+      "sanRoll": 100,
+      "sanSuccess": false,
+      "loss": 4,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.881Z"
+    },
+    {
+      "trialId": "c15da6d2-d7f0-4170-9ce9-b6fb51b03133",
+      "ordinal": 8,
+      "roomId": "8ab409de-4f71-4ef1-9f49-828ecf833e5b",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 16,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:41.943Z"
+    },
+    {
+      "trialId": "a9c52ab4-55d5-4b70-92b3-ec59782609af",
+      "ordinal": 9,
+      "roomId": "7f62cd31-738a-4873-bf13-4e35f68af5cc",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 47,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:42.003Z"
+    },
+    {
+      "trialId": "00dfe147-b68a-47ab-8e36-c567cc3e9e1d",
+      "ordinal": 10,
+      "roomId": "8e9da752-7091-48af-9287-5ddce0565b6e",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "discarded: SAN succeeded",
+      "sanRoll": 12,
+      "sanSuccess": true,
+      "loss": 0,
+      "intRoll": null,
+      "intSuccess": null,
+      "finishedAt": "2026-11-28T05:03:42.074Z"
+    },
+    {
+      "trialId": "98c9ac0b-a864-47c4-aa8e-c157fd3e308d",
+      "ordinal": 11,
+      "roomId": "4a6d6bfb-8357-409e-ae35-3020c6fa4588",
+      "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+      "prefixThrough": 139,
+      "status": "observed: actual INT success, temporary insanity and public effect registered",
+      "sanRoll": 60,
+      "sanSuccess": false,
+      "loss": 5,
+      "intRoll": 57,
+      "intSuccess": true,
+      "finishedAt": "2026-11-28T05:06:30.770Z"
+    }
+  ],
+  "actualDice": [
+    {
+      "sequence": 140,
+      "eventId": "c34db2c6-b26b-413b-a0a3-26fd4bbf07f8",
+      "checkRequestId": "867eb064-55ad-462f-9935-dc20982dd7ef",
+      "expression": "1d100",
+      "total": 60,
+      "reason": "目睹加德納的遺體起身。以角色卡目前的 SAN 59 檢定，成功損失 1 點心智。"
+    },
+    {
+      "sequence": 141,
+      "eventId": "1bf3897e-e3be-4484-bc0e-25d2a71c4be4",
+      "checkRequestId": null,
+      "expression": "1d6",
+      "total": 5,
+      "reason": "已批准复苏SAN失败，按公开failureConsequence追加真实损失骰"
+    },
+    {
+      "sequence": 147,
+      "eventId": "5f5713be-4218-4847-a6b9-7321fe71d7af",
+      "checkRequestId": "7a26743e-b1f9-4ec7-9260-db1bda428a66",
+      "expression": "1d100",
+      "total": 57,
+      "reason": "林默一次損失 5 點心智。擲常規智力檢定，判定他是否因理解眼前的景象而陷入暫時瘋狂。"
+    },
+    {
+      "sequence": 151,
+      "eventId": "8ff45b69-6cce-442a-bf8c-d925ef8466d3",
+      "checkRequestId": null,
+      "expression": "1d10",
+      "total": 8,
+      "reason": "公开KP第一骰：疯狂发作持续回合数"
+    },
+    {
+      "sequence": 152,
+      "eventId": "08cd8037-37d4-4981-a711-0b56e0efeac0",
+      "checkRequestId": null,
+      "expression": "1d10",
+      "total": 6,
+      "reason": "公开KP第二骰：暂时疯狂持续小时数"
+    }
+  ],
+  "roomStateReadback": {
+    "roomId": "4a6d6bfb-8357-409e-ae35-3020c6fa4588",
+    "characterId": "character-reporter",
+    "sanity": 54,
+    "temporaryInsanity": true,
+    "indefiniteInsanity": false,
+    "publicNotes": "\n暂时疯狂：SAN单次实际损失5，现SAN54；INT57/70成功。KP公开裁定当前发作为逃避，真实持续骰为8回合；暂时疯狂自发作起算6小时。两项时限人工追踪，尚未演示恢复。"
+  },
+  "publicMadnessEffectEvents": [
+    {
+      "protocolVersion": 2,
+      "roomId": "4a6d6bfb-8357-409e-ae35-3020c6fa4588",
+      "eventId": "b10ab5ac-a2b5-40ed-a9d3-2745dc921691",
+      "sequence": 153,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:05:39.159Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "573f886d-0d5c-4ee8-9dde-4e97bb1b7ca8",
+      "type": "chat.message",
+      "payload": {
+        "message": "你先前試著往樓梯口退的那一步，鞋跟落在了最上層的踏板上。房裡傳來一聲椅腳刮過地板的尖響。樓梯口的巡警側身讓出通道。\n\n林默的發作表現為逃避。接下來 8 回合，他會竭力遠離加德納的房間。樓梯就在腳下，抄稿仍在你身上。你打算往哪裡避？",
+        "format": "plain"
+      }
+    },
+    {
+      "protocolVersion": 2,
+      "roomId": "4a6d6bfb-8357-409e-ae35-3020c6fa4588",
+      "eventId": "fefc0099-b03e-4157-a207-2a04daaa1125",
+      "sequence": 155,
+      "sender": {
+        "seatId": "ai:d9549aaa-9ff7-4923-bd10-7e42def4807b",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "AI KP",
+        "extensions": {
+          "tableAiAssignmentId": "39bf137d-c93f-40f2-95db-930087ca0a20"
+        }
+      },
+      "occurredAt": "2026-11-28T05:05:39.217Z",
+      "audience": {
+        "kind": "room"
+      },
+      "causedByCommandId": "5a45e83e-a267-41e0-ac33-48ec16cd973b",
+      "type": "table.action",
+      "payload": {
+        "action": {
+          "kind": "story.incident",
+          "text": "林默已退到樓梯頂端。公開擲骰確定本次逃避發作持續 8 回合，暫時瘋狂自發作起算持續 6 小時。兩項時限待人工追蹤。"
+        }
+      }
+    }
+  ],
+  "lastCharacterUpdateSequence": 156,
+  "mainlineEndingEvents": 0,
+  "nativeKeeperReceiptCount": 3,
+  "uncovered": [
+    "actual INT failure branch",
+    "playing through the full 8-round bout",
+    "actual recovery after 6 hours",
+    "indefinite insanity",
+    "other bout effects"
+  ]
+}

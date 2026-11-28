@@ -1,0 +1,72 @@
+{
+  "at": "2026-11-28T04:27:44.238Z",
+  "origin": "http://127.0.0.1:19803",
+  "profile": "F:/CodeField/coc-room/qa/keeper-real-module-20261128/tools-ui/profile-1795839790110",
+  "role": "investigator",
+  "diceExpression": "1d4",
+  "diceResultSeen": 3,
+  "sanBefore": 50,
+  "sanAfter": 47,
+  "blockedRequests": [
+    {
+      "host": "127.0.0.1",
+      "path": "/v1/rooms"
+    }
+  ],
+  "events": [
+    {
+      "sequence": 6,
+      "eventId": "46ffe698-9fb7-49e5-b6c3-50af577632fc",
+      "type": "character.updated",
+      "sender": {
+        "role": "host",
+        "gameRole": "investigator",
+        "displayName": "工具验收调查员"
+      },
+      "payload": {
+        "characterId": "7cb47f4a-bee5-4b42-95e2-4c9ea071ee99",
+        "name": "SAN验收调查员",
+        "sanity": 47
+      }
+    },
+    {
+      "sequence": 5,
+      "eventId": "89d7fb4d-a9c8-427f-9c42-9de9140b842c",
+      "type": "table.seat.character.assigned",
+      "sender": {
+        "role": "host",
+        "gameRole": "investigator",
+        "displayName": "工具验收调查员"
+      },
+      "payload": {
+        "characterId": "7cb47f4a-bee5-4b42-95e2-4c9ea071ee99",
+        "name": "SAN验收调查员",
+        "sanity": 50
+      }
+    },
+    {
+      "sequence": 4,
+      "eventId": "d42fa725-97a7-4835-bb85-4b35b82725b9",
+      "type": "dice.result",
+      "sender": {
+        "role": "host",
+        "gameRole": "investigator",
+        "displayName": "工具验收调查员"
+      },
+      "payload": {
+        "result": {
+          "kind": "standard",
+          "expression": "1d4",
+          "count": 1,
+          "sides": 4,
+          "modifier": 0,
+          "rolls": [
+            3
+          ],
+          "total": 3
+        },
+        "reason": "真实UI自由骰验收"
+      }
+    }
+  ]
+}

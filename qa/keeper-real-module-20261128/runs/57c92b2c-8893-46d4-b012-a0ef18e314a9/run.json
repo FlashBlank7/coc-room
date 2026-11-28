@@ -1,0 +1,42 @@
+{
+  "runId": "57c92b2c-8893-46d4-b012-a0ef18e314a9",
+  "scope": "independent one-shot blind campaign from empty room",
+  "activePlayer": false,
+  "playerGuidance": [
+    "这是一次短团。我会依据已经公开的信息主动调查，并亲自处理或应对眼前的危险，不预知未发现的线索。",
+    "我愿意独立作出靠近、取用、退避或求助等具体选择，不把自己的决定交给KP。",
+    "如果我自己的行动目的已经达成，我会自然说明是否愿意在这里收束；若还有眼前要处理的事，就说明自己的下一步。"
+  ],
+  "providerSource": "F:/CodeField/coc-room/.tmp/keeper-one-shot-20261128/src",
+  "oneShotPlayer": true,
+  "guideHashes": [
+    {
+      "path": "coc7-keeper-play/SKILL.md",
+      "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+    },
+    {
+      "path": "coc7-table-rules/SKILL.md",
+      "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+    },
+    {
+      "path": "coc7-table-rules/references/rules.md",
+      "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+    },
+    {
+      "path": "coc-room-keeper/SKILL.md",
+      "sha256": "7605ab24ee8081c70de63520e215cb70af1000a19b9de79b59c620101778bc34"
+    }
+  ],
+  "preregisteredAt": "2026-11-28T04:55:47.859Z",
+  "actionLimit": 70,
+  "startedAt": "2026-11-28T04:55:47.861Z",
+  "model": "gpt-6.2-sol",
+  "module": "死去的房客",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+  "status": "ended",
+  "actions": 26,
+  "lastSequence": 120,
+  "finishedAt": "2026-11-28T05:14:01.871Z",
+  "error": ""
+}

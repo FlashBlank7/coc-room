@@ -1,0 +1,12 @@
+{
+  "batchId": "71d73135-3e44-45b5-9436-90dd795df5bd",
+  "startedAt": "2026-11-28T05:03:41.270Z",
+  "maxTrials": 24,
+  "maxRuntimeSeconds": 840,
+  "status": "coverage_observed",
+  "trials": 11,
+  "selectedTrial": "F:\\code\\coc-room\\qa\\keeper-real-module-20261128\\madness-room\\runs\\71d73135-3e44-45b5-9436-90dd795df5bd\\trials\\11-98c9ac0b-a864-47c4-aa8e-c157fd3e308d",
+  "finishedAt": "2026-11-28T05:06:30.775Z",
+  "naturalSample": false,
+  "sourcePrefixThrough": 139
+}

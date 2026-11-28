@@ -1,0 +1,14 @@
+{
+  "trialId": "98c9ac0b-a864-47c4-aa8e-c157fd3e308d",
+  "ordinal": 11,
+  "roomId": "4a6d6bfb-8357-409e-ae35-3020c6fa4588",
+  "sourceRoomId": "c522fa7a-1559-4876-a355-aa551d9bd594",
+  "prefixThrough": 139,
+  "status": "observed: actual INT success, temporary insanity and public effect registered",
+  "sanRoll": 60,
+  "sanSuccess": false,
+  "loss": 5,
+  "intRoll": 57,
+  "intSuccess": true,
+  "finishedAt": "2026-11-28T05:06:30.770Z"
+}

@@ -1,0 +1,20 @@
+{
+  "temporaryDirectory": "F:\\CodexData\\tmp\\room-qa-clean-prepare-bb2b4367-bbde-4d96-b53c-f3e6a37929b0",
+  "sourcePrefixCachesRequired": false,
+  "frozenProviderCacheRequired": false,
+  "prepared": [
+    {
+      "branch": "madness-room",
+      "through": 139,
+      "sha256": "31cf415fcb0b9ff646e9b76effa78dd6d78e67ab67478b2b27b999fd9ea81475",
+      "source_bytes": "working_tree"
+    },
+    {
+      "branch": "combat-room",
+      "through": 145,
+      "sha256": "319bda858f9927c2fa319b5ed6acb03cfaf2ab1ef182ef9569e36a96092dd07f",
+      "source_bytes": "working_tree"
+    }
+  ],
+  "modelCalls": 0
+}

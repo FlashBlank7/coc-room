@@ -1,0 +1,338 @@
+{
+  "inheritedThrough": 0,
+  "matched": [
+    {
+      "playerEvent": 12,
+      "previousEvent": 11,
+      "investigatorRequest": "ab740d37-eefb-4002-be73-d75035454a69"
+    },
+    {
+      "playerEvent": 14,
+      "previousEvent": 13,
+      "investigatorRequest": "b5841aea-0c31-400a-9682-77dc44a9b515"
+    },
+    {
+      "playerEvent": 23,
+      "previousEvent": 22,
+      "investigatorRequest": "2222b8b8-4f64-463f-828d-e188bf601eae"
+    },
+    {
+      "playerEvent": 26,
+      "previousEvent": 25,
+      "investigatorRequest": "c3a284dd-cdbf-43bb-a58c-734daec05f1c"
+    },
+    {
+      "playerEvent": 28,
+      "previousEvent": 27,
+      "investigatorRequest": "706d1122-3394-423c-85c8-93da8a2beabd"
+    },
+    {
+      "playerEvent": 30,
+      "previousEvent": 29,
+      "investigatorRequest": "2b192f87-ab37-4a73-99f8-a3cbd2a0fbdb"
+    },
+    {
+      "playerEvent": 32,
+      "previousEvent": 31,
+      "investigatorRequest": "98ae36f1-b0d1-4e65-86c8-bb7c54ca874b"
+    },
+    {
+      "playerEvent": 36,
+      "previousEvent": 35,
+      "investigatorRequest": "50e5e99e-add0-4529-89ff-b33f57ec0783"
+    },
+    {
+      "playerEvent": 44,
+      "previousEvent": 43,
+      "investigatorRequest": "177be000-098c-4eaf-8ebd-250982b9ed1a"
+    },
+    {
+      "playerEvent": 47,
+      "previousEvent": 46,
+      "investigatorRequest": "8594b58e-9f7b-464e-a186-70f038468745"
+    },
+    {
+      "playerEvent": 50,
+      "previousEvent": 49,
+      "investigatorRequest": "e58284b9-ff69-481d-8c9d-5f75cef0e915"
+    },
+    {
+      "playerEvent": 52,
+      "previousEvent": 51,
+      "investigatorRequest": "6815785f-a7d1-4eea-8510-a2a709268599"
+    },
+    {
+      "playerEvent": 54,
+      "previousEvent": 53,
+      "investigatorRequest": "5eb40a5c-8008-41ee-af9e-5c68edc51bdb"
+    },
+    {
+      "playerEvent": 56,
+      "previousEvent": 55,
+      "investigatorRequest": "db5a6c1a-95e9-48f0-aa22-75662be3fed1"
+    },
+    {
+      "playerEvent": 58,
+      "previousEvent": 57,
+      "investigatorRequest": "215b7ac8-20fb-499b-802e-3ff6134acaa8"
+    },
+    {
+      "playerEvent": 60,
+      "previousEvent": 59,
+      "investigatorRequest": "a81a7f84-9689-478a-b162-5833a429ce8e"
+    },
+    {
+      "playerEvent": 62,
+      "previousEvent": 61,
+      "investigatorRequest": "53ffeaf4-c4a1-4b8c-bf3d-d15f9f13cf41"
+    },
+    {
+      "playerEvent": 64,
+      "previousEvent": 63,
+      "investigatorRequest": "e22118fe-f7be-46be-a3aa-16342a74771c"
+    },
+    {
+      "playerEvent": 66,
+      "previousEvent": 65,
+      "investigatorRequest": "0f424aff-e01e-45e3-aa9d-e377454be55d"
+    },
+    {
+      "playerEvent": 68,
+      "previousEvent": 67,
+      "investigatorRequest": "b6b379ac-c6a0-412f-bdab-445e052abe7e"
+    },
+    {
+      "playerEvent": 70,
+      "previousEvent": 69,
+      "investigatorRequest": "df71f6ee-8737-410b-aca6-e18809de4c78"
+    },
+    {
+      "playerEvent": 72,
+      "previousEvent": 71,
+      "investigatorRequest": "22eb177a-b367-4d30-b133-219ca2ecc30a"
+    },
+    {
+      "playerEvent": 74,
+      "previousEvent": 73,
+      "investigatorRequest": "2d3b6116-8b74-418e-a199-ffa0e368c843"
+    },
+    {
+      "playerEvent": 76,
+      "previousEvent": 75,
+      "investigatorRequest": "a40870c2-8850-402b-b6b1-f428d7e0996c"
+    },
+    {
+      "playerEvent": 78,
+      "previousEvent": 77,
+      "investigatorRequest": "5ed89303-d004-489b-8563-9f2cedc8d259"
+    },
+    {
+      "playerEvent": 81,
+      "previousEvent": 80,
+      "investigatorRequest": "a10c8eee-9dfc-4cda-9db7-9cac2b80c6ec"
+    },
+    {
+      "playerEvent": 86,
+      "previousEvent": 85,
+      "investigatorRequest": "4a1b5630-9dcb-4832-8218-78a3d2f98612"
+    },
+    {
+      "playerEvent": 90,
+      "previousEvent": 89,
+      "investigatorRequest": "e7c18441-4b3b-4f3f-9461-7c446a139851"
+    },
+    {
+      "playerEvent": 93,
+      "previousEvent": 92,
+      "investigatorRequest": "c67f9d29-5acf-49ac-9b85-ffb596f8f810"
+    },
+    {
+      "playerEvent": 98,
+      "previousEvent": 97,
+      "investigatorRequest": "1c69b160-af20-42f9-b81d-3753b17c708b"
+    },
+    {
+      "playerEvent": 101,
+      "previousEvent": 100,
+      "investigatorRequest": "551b904c-1c70-4852-9b65-357271f22035"
+    },
+    {
+      "playerEvent": 104,
+      "previousEvent": 103,
+      "investigatorRequest": "7b6c072f-3bb0-4032-a673-712c60ff8702"
+    },
+    {
+      "playerEvent": 107,
+      "previousEvent": 106,
+      "investigatorRequest": "0c176d09-8713-4bbb-9abb-33f90730ef0c"
+    },
+    {
+      "playerEvent": 110,
+      "previousEvent": 109,
+      "investigatorRequest": "4047597a-d15b-4092-b937-90e7c189b509"
+    },
+    {
+      "playerEvent": 114,
+      "previousEvent": 113,
+      "investigatorRequest": "063b3f49-bd5a-434e-a1fb-b3bd9e7cff81"
+    },
+    {
+      "playerEvent": 118,
+      "previousEvent": 117,
+      "investigatorRequest": "2574774f-2914-4749-b89a-70f2df8ef8b4"
+    },
+    {
+      "playerEvent": 126,
+      "previousEvent": 125,
+      "investigatorRequest": "a589c904-c3cc-45b0-92c2-50a3908f9096"
+    },
+    {
+      "playerEvent": 130,
+      "previousEvent": 129,
+      "investigatorRequest": "43ccc2f5-3f3e-4e16-b83a-e5625ee26042"
+    },
+    {
+      "playerEvent": 133,
+      "previousEvent": 132,
+      "investigatorRequest": "ca572268-4e80-4d2a-a610-d80eaa9f842d"
+    },
+    {
+      "playerEvent": 137,
+      "previousEvent": 136,
+      "investigatorRequest": "059beea2-16ba-4ee6-bd98-b8bfa7fce5a8"
+    },
+    {
+      "playerEvent": 140,
+      "previousEvent": 139,
+      "investigatorRequest": "c841b722-7cae-42af-ab42-2c7c0a8887b0"
+    },
+    {
+      "playerEvent": 143,
+      "previousEvent": 142,
+      "investigatorRequest": "da37f517-837f-4a4d-a3bd-023c4dfb23b3"
+    },
+    {
+      "playerEvent": 146,
+      "previousEvent": 145,
+      "investigatorRequest": "3117bd95-125e-4f27-81ce-7fc5336ff204"
+    },
+    {
+      "playerEvent": 150,
+      "previousEvent": 149,
+      "investigatorRequest": "badd36cb-7b33-491d-8b3c-6eebc7843bee"
+    },
+    {
+      "playerEvent": 153,
+      "previousEvent": 152,
+      "investigatorRequest": "d28cd53a-98d4-487b-aa5f-c7a72c304cd8"
+    },
+    {
+      "playerEvent": 155,
+      "previousEvent": 154,
+      "investigatorRequest": "558dec0b-dc51-442a-8751-729bd6a7301c"
+    },
+    {
+      "playerEvent": 159,
+      "previousEvent": 158,
+      "investigatorRequest": "7002984e-a5ea-4678-828a-75481e75944f"
+    },
+    {
+      "playerEvent": 166,
+      "previousEvent": 165,
+      "investigatorRequest": "9af53bed-f427-4e80-a166-5789a02a3313"
+    },
+    {
+      "playerEvent": 169,
+      "previousEvent": 168,
+      "investigatorRequest": "25add8b2-fee8-4736-8a22-16e66dfd0bf6"
+    },
+    {
+      "playerEvent": 172,
+      "previousEvent": 171,
+      "investigatorRequest": "5a9d620d-802a-4e35-8e68-8e1f33257d8c"
+    },
+    {
+      "playerEvent": 175,
+      "previousEvent": 174,
+      "investigatorRequest": "c142f33b-2877-490c-963b-2ccd68ef62c5"
+    },
+    {
+      "playerEvent": 177,
+      "previousEvent": 176,
+      "investigatorRequest": "a14456ab-a566-4356-ac9a-437bb4164e4f"
+    },
+    {
+      "playerEvent": 179,
+      "previousEvent": 178,
+      "investigatorRequest": "ef987dff-9cad-44e3-bc6c-82d2b311279e"
+    },
+    {
+      "playerEvent": 181,
+      "previousEvent": 180,
+      "investigatorRequest": "6528ce58-dd76-456b-84e9-d5f5813ad6af"
+    },
+    {
+      "playerEvent": 183,
+      "previousEvent": 182,
+      "investigatorRequest": "b2748eb5-94ff-48ef-9dc6-160ef9f2e469"
+    },
+    {
+      "playerEvent": 186,
+      "previousEvent": 185,
+      "investigatorRequest": "219e6204-e259-4592-b06c-d4ad48534471"
+    },
+    {
+      "playerEvent": 188,
+      "previousEvent": 187,
+      "investigatorRequest": "c4ec6613-4a83-49ed-82bb-4217a673550d"
+    },
+    {
+      "playerEvent": 190,
+      "previousEvent": 189,
+      "investigatorRequest": "aaecdb25-1882-4769-adeb-a822509b8851"
+    },
+    {
+      "playerEvent": 192,
+      "previousEvent": 191,
+      "investigatorRequest": "8d3c1f8d-7608-40c2-b3ce-b597e9acb998"
+    },
+    {
+      "playerEvent": 194,
+      "previousEvent": 193,
+      "investigatorRequest": "1c0f1126-5c8e-4284-8731-d41be0191555"
+    },
+    {
+      "playerEvent": 197,
+      "previousEvent": 196,
+      "investigatorRequest": "e0cf6683-c76d-4943-97aa-10f5c11c791b"
+    },
+    {
+      "playerEvent": 202,
+      "previousEvent": 201,
+      "investigatorRequest": "be226a54-bc56-4acd-954f-da682afcd1ed"
+    },
+    {
+      "playerEvent": 204,
+      "previousEvent": 203,
+      "investigatorRequest": "5459a01a-f38d-4c94-87be-cee88dfa6e87"
+    },
+    {
+      "playerEvent": 207,
+      "previousEvent": 206,
+      "investigatorRequest": "54ef3fb3-b76a-4112-b211-5cd14beea346"
+    },
+    {
+      "playerEvent": 209,
+      "previousEvent": 208,
+      "investigatorRequest": "4dd20344-33a0-4fb3-9010-cb42d32cdda9"
+    },
+    {
+      "playerEvent": 212,
+      "previousEvent": 211,
+      "investigatorRequest": "3943b802-4d06-40bd-8eb7-33c1db052457"
+    }
+  ],
+  "unpublished": [],
+  "playerInputs": 66,
+  "publishedPlayerInputs": 66
+}

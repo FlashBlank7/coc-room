@@ -534,7 +534,7 @@ def process_request(raw: Any, emit: Emit) -> None:
         try:
             transport_fields = {"id", "request_id", "type", "action", "operation", "payload"}
             task = GenerateKeeperTurnTask.model_validate({key: value for key, value in payload.items() if key not in transport_fields})
-            output = generate_keeper_turn(task)
+            output = generate_keeper_turn(task, request_id=request_id)
             emit({"protocol_version": PROTOCOL_VERSION, "request_id": request_id, "type": "result",
                   "result": {"turn": output.model_dump(mode="json", exclude_none=True)}})
         except ValidationError:

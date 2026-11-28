@@ -1,0 +1,5 @@
+# The run receipts and frozen criteria identify the captured bytes by SHA-256.
+*.json -text whitespace=trailing-space,space-before-tab,cr-at-eol
+*.jsonl -text whitespace=trailing-space,space-before-tab,cr-at-eol
+nodes.md text eol=lf
+platform-*.md text eol=lf

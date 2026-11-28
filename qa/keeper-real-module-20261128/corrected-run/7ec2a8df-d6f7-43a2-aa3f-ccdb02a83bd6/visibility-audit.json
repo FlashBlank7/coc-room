@@ -1,0 +1,184 @@
+{
+  "inheritedThrough": 130,
+  "matched": [
+    {
+      "playerEvent": 136,
+      "previousEvent": 135,
+      "investigatorRequest": "0a997f8f-0041-41c7-867e-0c27c0434275"
+    },
+    {
+      "playerEvent": 146,
+      "previousEvent": 145,
+      "investigatorRequest": "ca96edb5-db6e-4248-b619-7f9e1b5caf21"
+    },
+    {
+      "playerEvent": 150,
+      "previousEvent": 149,
+      "investigatorRequest": "42c78182-a03d-4971-b26d-30daffec118a"
+    },
+    {
+      "playerEvent": 166,
+      "previousEvent": 165,
+      "investigatorRequest": "78a5bb93-f9a7-45e9-b914-1dc395bc2e91"
+    },
+    {
+      "playerEvent": 174,
+      "previousEvent": 173,
+      "investigatorRequest": "458b7278-6b5d-4b66-8321-901eb0f8d15c"
+    },
+    {
+      "playerEvent": 178,
+      "previousEvent": 177,
+      "investigatorRequest": "b3fb1167-77f7-42f1-80ba-7da803e34c5d"
+    },
+    {
+      "playerEvent": 180,
+      "previousEvent": 179,
+      "investigatorRequest": "665e9fef-2642-4595-b00f-5d44e2245392"
+    },
+    {
+      "playerEvent": 184,
+      "previousEvent": 183,
+      "investigatorRequest": "1ae8129e-edad-4579-92ec-a3e46c7fb806"
+    },
+    {
+      "playerEvent": 192,
+      "previousEvent": 191,
+      "investigatorRequest": "88be53de-07dc-422a-b7cc-52095efb7d01"
+    },
+    {
+      "playerEvent": 196,
+      "previousEvent": 195,
+      "investigatorRequest": "4fededa7-07e6-4afa-842e-4e6595ac178e"
+    },
+    {
+      "playerEvent": 199,
+      "previousEvent": 198,
+      "investigatorRequest": "7a37a3ac-fe60-4b6f-8856-7ca454db9fa1"
+    },
+    {
+      "playerEvent": 202,
+      "previousEvent": 201,
+      "investigatorRequest": "3222d684-43f9-4039-8a25-fdf955f2bd8c"
+    },
+    {
+      "playerEvent": 206,
+      "previousEvent": 205,
+      "investigatorRequest": "46e03d88-08b1-4958-b53f-b668015a0c44"
+    },
+    {
+      "playerEvent": 209,
+      "previousEvent": 208,
+      "investigatorRequest": "14481c02-feee-4910-94ad-245bbeaf0e46"
+    },
+    {
+      "playerEvent": 213,
+      "previousEvent": 212,
+      "investigatorRequest": "04d89528-e5fd-4a13-9b2f-65f7cc23501f"
+    },
+    {
+      "playerEvent": 217,
+      "previousEvent": 216,
+      "investigatorRequest": "1cc14951-7a5d-4ac5-9f7f-aa74dda74af6"
+    },
+    {
+      "playerEvent": 220,
+      "previousEvent": 219,
+      "investigatorRequest": "d58bdd79-de52-42f2-bf10-ec9d7f37b6ce"
+    },
+    {
+      "playerEvent": 224,
+      "previousEvent": 223,
+      "investigatorRequest": "5ef4b9e7-1fce-464a-bbdc-73800fd21c95"
+    },
+    {
+      "playerEvent": 227,
+      "previousEvent": 226,
+      "investigatorRequest": "3370f70b-01f2-4114-91e9-d258fc5e84b7"
+    },
+    {
+      "playerEvent": 230,
+      "previousEvent": 229,
+      "investigatorRequest": "5f659005-e786-4394-a3b9-9534306a2bb0"
+    },
+    {
+      "playerEvent": 233,
+      "previousEvent": 232,
+      "investigatorRequest": "d846887e-f037-4e80-b51c-776a686d57aa"
+    },
+    {
+      "playerEvent": 236,
+      "previousEvent": 235,
+      "investigatorRequest": "5ac8edce-8d72-4fba-9ed5-9535d46846cd"
+    },
+    {
+      "playerEvent": 240,
+      "previousEvent": 239,
+      "investigatorRequest": "ad7f704f-6ccf-4a2b-a2bb-1afbd5800a4b"
+    },
+    {
+      "playerEvent": 244,
+      "previousEvent": 243,
+      "investigatorRequest": "529d1353-4d58-4203-ad1b-9f5f593eb0f3"
+    },
+    {
+      "playerEvent": 248,
+      "previousEvent": 247,
+      "investigatorRequest": "2d70ba7d-8b7b-4c98-b559-7c70e625f625"
+    },
+    {
+      "playerEvent": 251,
+      "previousEvent": 250,
+      "investigatorRequest": "8014612d-fd9e-4062-bc95-7258153d2657"
+    },
+    {
+      "playerEvent": 257,
+      "previousEvent": 256,
+      "investigatorRequest": "d486a632-d3cf-463f-81af-f61252747fff"
+    },
+    {
+      "playerEvent": 262,
+      "previousEvent": 261,
+      "investigatorRequest": "e522add8-8359-401d-b56a-62dca9ace827"
+    },
+    {
+      "playerEvent": 265,
+      "previousEvent": 264,
+      "investigatorRequest": "57fe9ba0-e5a5-4ad9-bfec-0e5c0a137401"
+    },
+    {
+      "playerEvent": 268,
+      "previousEvent": 267,
+      "investigatorRequest": "98243aad-9e8a-46ad-b29c-03c73f016bd5"
+    },
+    {
+      "playerEvent": 271,
+      "previousEvent": 270,
+      "investigatorRequest": "47916c12-38ff-44e5-8558-56393cb582c8"
+    },
+    {
+      "playerEvent": 274,
+      "previousEvent": 273,
+      "investigatorRequest": "99494997-9f89-4971-906f-db9102ff27c4"
+    }
+  ],
+  "unpublished": [
+    {
+      "investigatorRequest": "87acee00-ecfa-492f-8903-0eb99da1b95a",
+      "previousEvent": 187
+    },
+    {
+      "investigatorRequest": "ef6b92d4-4238-48e1-a268-228e2ed7ca65",
+      "previousEvent": 276
+    }
+  ],
+  "operatorChat": [
+    {
+      "sequence": 277,
+      "commandId": "dc46048c-5662-4460-9d7d-e9552909dba8",
+      "text": "（场外）我想把今晚这次冒险收在这里；请按我们已经做到的事说说后来怎样。"
+    }
+  ],
+  "playerInputs": 34,
+  "publishedPlayerInputs": 32
+}

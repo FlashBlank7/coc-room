@@ -1,0 +1,7 @@
+{
+  "ProcessId": 49304,
+  "ParentProcessId": 77628,
+  "CreationDate": "2026-11-28T13:17:48.119461+09:00",
+  "ExecutablePath": "F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe",
+  "CommandLine": "\"F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe\" F:/CodexData/user-cache/corepack/v1/pnpm/9.15.4/bin/pnpm.cjs --filter @coc-room/desktop exec vitest run src/ai/keeper-real-module.live.test.ts --reporter=verbose"
+}

@@ -136,9 +136,10 @@ def test_real_dispatch_binds_the_same_hosting_and_rules_to_one_turn(backend, mon
                                   api_key=SecretStr("fake") if backend == "deepseek" else None)
     assert provider.generate_keeper_turn(task).narration == OUTPUT["narration"]
     expected = list(keeper_guides())
-    assert len(expected) == 3
+    assert len(expected) == 4
     assert "name: coc7-keeper-play" in expected[0] and "name: coc7-table-rules" in expected[1]
     assert "Chaosium" in expected[2]
+    assert "name: coc-room-keeper" in expected[3]
     assert received == [{"keeperGuides": expected, "context": context}]
     with pytest.raises(ValidationError):
         GenerateKeeperTurnTask(context=json.dumps({**context, "keeperGuides": ["untrusted"]}))

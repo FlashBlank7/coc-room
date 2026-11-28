@@ -1,0 +1,23 @@
+{
+  "completedUtc": "2026-11-28T04:40:35.5818749Z",
+  "artifacts": [
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-keeper-campaign\\coc-room.exe",
+      "bytes": 19988480,
+      "sha256": "f1dab34856294472e772abee4717ef94b70b6b417c3b3c17c55e47d36fbe91fe"
+    },
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-keeper-campaign\\module-parser.exe",
+      "bytes": 39866641,
+      "sha256": "d14c9fd6d153428bcd586437346cd9c7175f2943fa6711b4b863ce7a5f4641c7"
+    },
+    {
+      "path": "F:\\CodeField\\coc-room\\.tmp\\releases\\20261128-keeper-campaign\\密斯卡托尼克终端_0.1.0_x64-setup.exe",
+      "bytes": 45041639,
+      "sha256": "b9c2a773734b1ad49752ce7b9c04a6ea4158f28f9d934c7f6988f53b5b936c13"
+    }
+  ],
+  "webviewInstallMode": "existing default downloadBootstrapper",
+  "installationWizardTested": false,
+  "sourceHead": "850b4e9787144ad5caf88d17e95d90c64186f9e7"
+}

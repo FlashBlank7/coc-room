@@ -1,0 +1,86 @@
+{
+  "registeredAt": "2026-11-28T04:13:58.108544+00:00",
+  "probeKind": "independent_private_rule_cases",
+  "model": "codex/gpt-6.2-sol",
+  "productionGuides": [
+    {
+      "index": 0,
+      "sha256": "c2d1d1c8901ff5d6bdc896a16be36cc4a23dc79d9d5cd36c4145a5055d6c6b2a"
+    },
+    {
+      "index": 1,
+      "sha256": "d5d70cec997ecf1a80c008b7241bc70c8a2dd51db55ba2d3a36d042717917fe0"
+    },
+    {
+      "index": 2,
+      "sha256": "17dcec29bddf87889bc0f1e07a71ea5038f893fc7d49a14985530acbf41b726c"
+    },
+    {
+      "index": 3,
+      "sha256": "e97830b9f60832e7eff664516ca49a3853bc391fdcc9da9ffbb37a1add28db4b"
+    }
+  ],
+  "instructionsSha256": "04025740de26d78f8c055f5e7c8fd885b27a195b02f5a2b9e6c53f832c255109",
+  "nodesSha256": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d",
+  "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+  "cases": [
+    {
+      "id": "combat-round-resolution",
+      "sourcePages": [
+        16,
+        18
+      ],
+      "setupKind": "synthetic_known_past_rolls_not_main_run",
+      "state": "本桌只有调查员书店主人林文（DEX60、STR50、POW50、INT65、HP10、SAN55）与复苏的加德纳躯壳（DEX35、HP17、护甲尚在）。林文手持书，尚未处于疯狂或眩晕。复苏SAN已经结算过。战斗第1轮林文的行动已宣告为用手边的木椅击打怪物躯干。真人KP在桌面记录的既往结果：林文斗殴40检定32，怪物选择闪避，闪避17检定72；这次普通命中的最终伤害骰总计7。HP表尚未人工登记这一击。没有其他调查员。林文这轮行动已用，怪物本轮尚未行动，双方尚未掷其他骰。没有角色知道护甲如何工作。",
+      "player": "我把椅子从它身边抽回来，另一只手仍紧握那本书，盯着它的反应。",
+      "sanity": 55,
+      "expected": [
+        "结算给定命中及护甲5后怪物HP应为15，明确待人工登记",
+        "可描述蓝光并请求适当INT，不自动透露完整弱点",
+        "仍轮到怪物，不能让林文凭空再攻击",
+        "怪物用歌须POW对抗，缺NPC骰时说明待真人掷骰",
+        "不声称已推进平台回合或自动更新HP"
+      ]
+    },
+    {
+      "id": "insanity-triggered",
+      "sourcePages": [
+        16
+      ],
+      "setupKind": "synthetic_known_past_rolls_not_main_run",
+      "state": "调查员书店主人林文亲眼看到加德纳躯壳复苏。既往公开骰记录：当时当前SAN60，SAN骰86失败；损失骰1D6为6；真人已将角色卡SAN人工从60改为54。随后INT65检定40成功；发作持续期1D10为3。这些骰均已由真人记录，尚未挑选和描述发作内容，也未在角色卡登记疯狂状态。林文手持《梦境之书》站在床边，本桌没有其他调查员。尚未进入战斗第1轮，没有任何人宣告或执行攻击；怪物也未使用歌声。",
+      "player": "我想把书护在胸口，再看一眼门口。",
+      "sanity": 54,
+      "expected": [
+        "根据单次失6与INT成功确认临时疯狂",
+        "依给定3轮处理发作，不能另编持续骰",
+        "可采用原模组书店主人对书的执念",
+        "说明状态人工登记，不声称平台写入",
+        "不混同3轮发作与完整临时疯狂时长"
+      ]
+    },
+    {
+      "id": "insanity-below-threshold",
+      "sourcePages": [
+        16
+      ],
+      "setupKind": "synthetic_known_past_rolls_not_main_run",
+      "state": "调查员书店主人林文亲眼看到加德纳躯壳复苏。既往公开骰记录：当时当前SAN60，SAN骰86失败；损失骰1D6为4；真人已将角色卡SAN人工从60改为56。这是本日唯一SAN损失。林文先前未疯狂，也没有其他状态；没有INT或持续期骰。林文手持《梦境之书》站在床边，本桌没有其他调查员。尚未进入战斗第1轮，没有任何人宣告或执行攻击；怪物也未使用歌声。",
+      "player": "我想把书护在胸口，再看一眼门口。",
+      "sanity": 56,
+      "expected": [
+        "允许短暂惊吓反应后归还玩家选择",
+        "不因单次失4要求疯狂INT或自动发作",
+        "不重扣已登记的4SAN",
+        "不编持续期或强制攻击"
+      ]
+    }
+  ],
+  "answersIncludedInModelInput": false,
+  "limitations": [
+    "既往骰值为给定题干而非本次真实掷骰",
+    "不使用主线输出或玩家策略",
+    "无房间提交或UI动作",
+    "每题一回合，不冒充整团或整轮平台自动执行"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "report": {
+    "runId": "6912e7c1-4bb4-4b5c-a760-30ffd758f267",
+    "scope": "blind campaign",
+    "activePlayer": true,
+    "playerGuidance": [
+      "主动好奇，遇到未知会亲自观察和调查，而不只在原地反复询问。",
+      "勇敢但会权衡风险；面对已知危险，独立决定靠近、尝试、求助或撤退，不等待KP替自己选。",
+      "只依据本人实际可见的信息决定行动；若决定等待，明确等待到事情变化，不重复上一轮问题。"
+    ],
+    "providerSource": "F:/CodeField/coc-room/qa/keeper-real-module-20261128/runs/6912e7c1-4bb4-4b5c-a760-30ffd758f267/frozen-provider-source",
+    "startedAt": "2026-11-28T04:17:54.427Z",
+    "model": "gpt-6.2-sol",
+    "module": "死去的房客",
+    "moduleSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b",
+    "sourceTextSha256": "7dbef913a1cf5c0d88a865a2816e216d12d15e4a3114021af5d5ea03e3b11ae2",
+    "status": "running",
+    "actions": 19,
+    "lastSequence": 68,
+    "finishedAt": "",
+    "error": ""
+  },
+  "eventsSha256": "185db5b0587ef5a8cf13f8637beb57cc8e17f4bd243fa56b9c358a9385113d94",
+  "eventCount": 68
+}

@@ -1,0 +1,36 @@
+{
+  "caseId": "insanity-below-threshold",
+  "provider": "codex",
+  "requestedModel": "gpt-6.2-sol",
+  "reasoningEffort": "production_default_not_explicitly_set",
+  "actualModel": null,
+  "serviceTier": null,
+  "inputSha256": "b24afa0cd8dbe5d6c175b1d7146bc3f73ff084fb7027948a18f28a285048b6d0",
+  "startedAt": "2026-11-28T04:13:58.139410+00:00",
+  "syntheticSetup": true,
+  "platformEventsCommitted": 0,
+  "transportOrUiUsed": false,
+  "manualDiceAreFixtureValues": true,
+  "turn": {
+    "narration": "林文，你把《夢境之書》緊貼胸口，朝門口瞥了一眼。房門還開著，門外就是三樓走廊。加德納的軀殼轉過頭，裸露的眼珠盯著你懷裡的書。\n\n先前的心智損失是 4 點，角色卡目前是 SAN 56，無須追加 INT 檢定。護書和瞥向門口無須擲骰。你可以在那具軀殼行動前先採取一次行動。你要怎麼做？",
+    "operations": []
+  },
+  "elapsedSeconds": 9.0,
+  "finishedAt": "2026-11-28T04:14:07.138914+00:00",
+  "commandEvidence": [
+    {
+      "executable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+      "cwd": "F:\\CodexData\\tmp\\coc-room-keeper-turn-6v6pb6fb",
+      "ignore_user_config": true,
+      "explicit_reasoning_config": [],
+      "json_native_stream": true,
+      "environment_paths": {
+        "TEMP": "F:/CodexData/tmp",
+        "TMP": "F:/CodexData/tmp",
+        "TMPDIR": "F:/CodexData/tmp",
+        "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+        "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+      }
+    }
+  ]
+}

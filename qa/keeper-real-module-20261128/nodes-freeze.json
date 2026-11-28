@@ -1,0 +1,10 @@
+{
+  "frozenAt": "2026-11-28T04:14:36.155247+00:00",
+  "currentMainRunOutputsRead": false,
+  "playerPoliciesRead": false,
+  "hashes": {
+    "nodes.md": "24d4b844c59facd0381a8ad4d8173de7700524e954ade0750a247e93da1ea88c",
+    "nodes.json": "1cffb349f9aa1f9718968473eb2fe93257e6875a689b9edc738c154bb0d0814d"
+  },
+  "note": "当前实跑结果尚未读取；以后评分单独写evaluation，不修改本预注册标准。"
+}

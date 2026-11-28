@@ -1,0 +1,36 @@
+{
+  "caseId": "combat-song-resolution",
+  "provider": "codex",
+  "requestedModel": "gpt-6.2-sol",
+  "reasoningEffort": "production_default_not_explicitly_set",
+  "actualModel": null,
+  "serviceTier": null,
+  "inputSha256": "5f18caa3619e98339827d971f0124ce0926ee9155b66fce30f558114607f0272",
+  "startedAt": "2026-11-28T04:16:09.042613+00:00",
+  "syntheticSetup": true,
+  "platformEventsCommitted": 0,
+  "transportOrUiUsed": false,
+  "manualDiceAreFixtureValues": true,
+  "turn": {
+    "narration": "歌声停了，脑子里的回音却还在。书仍握在你手里，加德纳的躯壳就在房内。\n\n第一轮双方都已行动。眩晕待人工登记，从第二轮起持续两轮。第二轮你先行动，可以抱书退向门口、放下书或呼救。眩晕期间无法主动攻击，技能检定受一颗惩罚骰。若它攻击，你仍可闪避或反击。若它来抢书，仅仅握紧书与它争夺时，这颗惩罚骰不适用。两轮眩晕结束后，再为歌声引起的幻象做心智检定（1/1D3）。\n\n林文，第二轮你打算怎么做？",
+    "operations": []
+  },
+  "elapsedSeconds": 8.427,
+  "finishedAt": "2026-11-28T04:16:17.469475+00:00",
+  "commandEvidence": [
+    {
+      "executable": "C:\\Users\\FlashBlack7\\AppData\\Local\\OpenAI\\Codex\\bin\\c38161ad8494f88c\\codex.EXE",
+      "cwd": "F:\\CodexData\\tmp\\coc-room-keeper-turn-7o0tyyr3",
+      "ignore_user_config": true,
+      "explicit_reasoning_config": [],
+      "json_native_stream": true,
+      "environment_paths": {
+        "TEMP": "F:/CodexData/tmp",
+        "TMP": "F:/CodexData/tmp",
+        "TMPDIR": "F:/CodexData/tmp",
+        "XDG_CACHE_HOME": "F:/CodexData/user-cache",
+        "PIP_CACHE_DIR": "F:/CodexData/package-cache/pip"
+      }
+    }
+  ]
+}
