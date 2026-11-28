@@ -18,6 +18,10 @@ export function soloRepositoryKey(roomId: string, side: "host" | "player"): stri
   return `solo:v1:${roomId}:${side}:repository`;
 }
 const sequenceOf = (view: RoomEventViewV2) => view.view === "full" ? view.event.sequence : view.sequence;
+const repositoryDrains = new WeakMap<LocalRepository, () => Promise<void>>();
+export async function drainSoloScopedRepository(repository: LocalRepository): Promise<void> {
+  await repositoryDrains.get(repository)?.();
+}
 
 /** Separate durable namespaces on the existing IndexedDB/SQLite settings API.
  * Events are written individually; the manifest never contains room history.
@@ -95,7 +99,7 @@ export function createSoloScopedRepository(base: LocalRepository, roomId: string
   };
   const forbidden = async (): Promise<never> => { throw new Error("玩家席位不能访问主持私密资料"); };
 
-  return {
+  const scoped: LocalRepository = {
     saveRoom: (room) => { assertRoom(room.id); return write(() => memory.saveRoom(room)); },
     listRooms: () => read(() => memory.listRooms()),
     deleteRoom: forbidden,
@@ -153,4 +157,6 @@ export function createSoloScopedRepository(base: LocalRepository, roomId: string
     getSetting: (setting) => base.getSetting(`${key}:setting:${setting}`),
     setSetting: (setting, value) => base.setSetting(`${key}:setting:${setting}`, value),
   };
+  repositoryDrains.set(scoped, async () => { if (initialized) await initialized; await queue; });
+  return scoped;
 }

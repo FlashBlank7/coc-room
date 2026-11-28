@@ -1,6 +1,6 @@
 import { coc7CharacterSchema, type Coc7Character, type ModulePackageV1, type RoomWorldStateV2 } from "@coc-room/protocol";
 import type { LocalRepository, PersonalCharacterV2, RoomRecord } from "../data/repository";
-import { createSoloScopedRepository } from "../data/solo-scoped-repository";
+import { createSoloScopedRepository, drainSoloScopedRepository } from "../data/solo-scoped-repository";
 import { computeSeatProof, randomSeatCredential, saveLocalSeatSecret } from "../lib/seat-credentials";
 import { RoomSessionV2 } from "./RoomSessionV2";
 import { SoloLocalTransportHub } from "./solo-local-transport";
@@ -18,6 +18,7 @@ export interface SoloRoomMetadata {
 }
 export const soloRoomMetadataKey = (roomId: string) => `solo:v1:${roomId}:metadata`;
 const activeSoloAuthorities = new Set<string>();
+const closingSoloAuthorities = new Map<string, Promise<void>>();
 
 export async function getSoloRoomMetadata(repository: LocalRepository, roomId: string): Promise<SoloRoomMetadata | undefined> {
   const stored = await repository.getSetting(soloRoomMetadataKey(roomId));
@@ -182,6 +183,7 @@ export class SoloRoomRuntime {
 
   private async acquireAuthority(): Promise<void> {
     const id = this.options.room.id;
+    await closingSoloAuthorities.get(id);
     if (activeSoloAuthorities.has(id)) throw new Error("这局单人调查已经在另一个窗口运行，请先关闭那里的调查");
     activeSoloAuthorities.add(id);
     let releaseLock: (() => void) | undefined;
@@ -208,6 +210,12 @@ export class SoloRoomRuntime {
     this.host.stop();
     const release = this.releaseAuthority;
     this.releaseAuthority = undefined;
-    if (release) void this.host.whenCommandsIdle().then(release, release);
+    if (release) {
+      const finish = () => { release(); closingSoloAuthorities.delete(this.options.room.id); };
+      const closing = this.host.whenCommandsIdle()
+        .then(() => Promise.all([drainSoloScopedRepository(this.hostRepository), drainSoloScopedRepository(this.playerRepository)]))
+        .then(finish, finish);
+      closingSoloAuthorities.set(this.options.room.id, closing);
+    }
   }
 }
