@@ -69,6 +69,7 @@ export function applyCheckTableAction(state: CheckTableState, candidate: CheckTa
     for (const entry of action.participants) {
       const character = context.world.latestCharacters.get(entry.characterId);
       const seat = [...context.world.tableSeats.values()].find((item) => item.characterId === entry.characterId);
+      if (context.world.sharedTable && (!seat?.occupantSeatId || seat.gameRole !== "investigator")) throw new Error("检定只能选择已入座的调查员");
       const owner = seat ? seat.occupantSeatId ?? seat.keeperSeatId : character?.ownerPeerId;
       if (!character || owner !== entry.seatId || character.name !== entry.characterName) throw new Error("检定调查员与座位不匹配");
       if (entry.bonusDice && entry.penaltyDice) throw new Error("奖励骰与惩罚骰不能同时使用");

@@ -1,4 +1,5 @@
 import {
+  isKeeperV2,
   reduceRoomWorldStateV2,
   type Coc7Character,
   type ModulePackageV1,
@@ -386,7 +387,7 @@ export async function planSoloKeeperActions(
   sender: HostSeat,
 ): Promise<PlannedAction[]> {
   const output = soloKeeperTurnOutputSchema.parse(candidate);
-  if (sender.role !== "host") throw new Error("只有 KP 能主持单人游戏");
+  if (!isKeeperV2(sender)) throw new Error("只有 KP 能主持游戏");
   assertSoloKeeperModuleIdentity(module, initialWorld);
   let world = initialWorld;
   const actions: PlannedAction[] = [];

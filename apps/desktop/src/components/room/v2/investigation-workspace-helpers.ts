@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import {
   isAudienceSubsetV2,
   isSameAudienceV2,
@@ -101,7 +102,7 @@ export async function placeModuleSceneOnBoardV2(
   boardId: string,
   point: BoardPointV1,
 ): Promise<void> {
-  if (!session.isHost) throw new Error("只有 KP 可以放置场景");
+  if (!sessionCanKeep(session)) throw new Error("只有 KP 可以放置场景");
   const board = session.world.boards.get(boardId);
   if (!board || board.archived) throw new Error("当前画面已经关闭或被 KP 收起，请选择仍在使用的画面");
   // Each drop is a site instance. The source reference retains the local
@@ -128,7 +129,7 @@ export async function presentModuleSceneV2(
   scene: ModuleSceneV1,
   publicOpening: string,
 ): Promise<RoomEntityV2> {
-  if (!session.isHost) throw new Error("只有 KP 可以呈现场景");
+  if (!sessionCanKeep(session)) throw new Error("只有 KP 可以呈现场景");
   const description = publicOpening.trim();
   if (!description) throw new Error("请先写下玩家能看到的场景描述");
 

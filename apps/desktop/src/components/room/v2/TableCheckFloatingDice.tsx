@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Dice5 } from "lucide-react";
 import { tableCheckTarget, type ChatEventReferenceV2, type RoomEventViewV2, type RoomWorldStateV2 } from "@coc-room/protocol";
@@ -14,7 +15,7 @@ export function TableCheckFloatingDice({ session, world, views = [], onReference
   const drag = useRef<{ pointer: number; x: number; y: number; originX: number; originY: number; moved: boolean }>();
   const suppressClick = useRef(false);
   const [open, setOpen] = useState(false);
-  const inbox = useDiceInboxV2(world.roomId ?? session.room?.id ?? "local", session.localSeat.seatId, views, open && session.isHost);
+  const inbox = useDiceInboxV2(world.roomId ?? session.room?.id ?? "local", session.localSeat.seatId, views, open && sessionCanKeep(session));
   const [expression, setExpression] = useState("1d100");
   const [busy, setBusy] = useState(false);
   const flight = useRef(false);
@@ -27,7 +28,7 @@ export function TableCheckFloatingDice({ session, world, views = [], onReference
     const resize = () => setPosition((current) => ({ x: Math.max(8, Math.min(innerWidth - (open ? 264 : 64), current.x)), y: Math.max(8, Math.min(innerHeight - (open ? 160 : 64), current.y)) }));
     resize(); addEventListener("resize", resize); return () => removeEventListener("resize", resize);
   }, [open]);
-  if (!session.isHost) return null;
+  if (!sessionCanKeep(session)) return null;
   const run = async (work: () => Promise<unknown>) => {
     if (flight.current || disabled) return;
     flight.current = true; setBusy(true);

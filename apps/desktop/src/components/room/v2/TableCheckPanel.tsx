@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { currentTableCheckParticipant, tableCheckTarget, type AudienceV2, type CheckDifficulty, type CheckTableAction, type RoomEventViewV2, type RoomWorldStateV2, type TableCheck, type TableCheckRoll } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
@@ -57,10 +58,10 @@ export function TableCheckCard({ session, world, checkId, disabled, onError, onR
     {current && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-sm text-zinc-200">轮到 {current.characterName}{rollPending ? " · 正在掷骰" : ""}</span>{current.seatId === session.localSeat.seatId && <Button disabled={disabled || busy || rollPending} onClick={() => void run(async () => {
       await confirmedCheckRoll(session, check.id, { expression: "1d100", reason: check.reason.slice(0, 500), target: current.target, requiredDifficulty: current.difficulty, bonusDice: current.bonusDice, penaltyDice: current.penaltyDice, tableCheckId: check.id });
       onReturnToChat?.(check.id);
-    })}>掷骰并回到聊天</Button>}{session.isHost && <Button variant="secondary" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.skip", id: check.id, note: "KP 跳过此位：断线或不再参与" })}>跳过此位</Button>}</div>}
+    })}>掷骰并回到聊天</Button>}{sessionCanKeep(session) && <Button variant="secondary" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.skip", id: check.id, note: "KP 跳过此位：断线或不再参与" })}>跳过此位</Button>}</div>}
     {check.rolls.map((roll) => <p key={roll.eventId} className={`mt-2 text-xs ${roll.success ? "text-emerald-300" : "text-amber-200"}`}>{check.participants.find((entry) => entry.seatId === roll.seatId)?.characterName}：{roll.skipped ? roll.outcome : `${roll.total} · ${roll.success ? "成功" : "失败"}（${roll.outcome}）`}</p>)}
     {check.phase === "cancelled" && <p className="mt-2 text-xs text-zinc-500">本次检定已停止，可由 KP 重新发起。</p>}
-    {session.isHost && !["complete", "cancelled"].includes(check.phase) && <button className="mt-3 text-xs text-zinc-500 underline" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.cancel", id: check.id })}>停止本次检定</button>}
+    {sessionCanKeep(session) && !["complete", "cancelled"].includes(check.phase) && <button className="mt-3 text-xs text-zinc-500 underline" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.cancel", id: check.id })}>停止本次检定</button>}
   </article>{stageOpen && canOpenStage && <TableCheckStage check={check} world={world} localSeatId={session.localSeat.seatId} remainingSeconds={check.deadline ? Math.max(0, Math.ceil((Date.parse(check.deadline) - now) / 1000)) : undefined} disabled={disabled || busy} onClose={() => setStageOpen(false)} onReady={() => void action({kind:"checkTable.ready",id:check.id})} onChoose={position => void action({kind:"checkTable.choose",id:check.id,position})}/>}</>;
 }
 /** Mount once to submit each local investigator's authorized roll. Phase
@@ -112,7 +113,7 @@ export function TableCheckRequestCard({ session, world, requestId, disabled, onE
     <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{request.approach ?? request.reason}</p>
     {authorization && <p className="mt-1 text-xs text-zinc-400">检定值 {authorization.target} · {{ regular: "常规", hard: "困难", extreme: "极难" }[authorization.requiredDifficulty]}{authorization.note && ` · ${authorization.note}`}</p>}
     {closure && <p className="mt-1 text-xs text-zinc-400">{closure.note}</p>}
-    {!authorization && !closure && session.isHost && <div className="mt-2 grid gap-2">
+    {!authorization && !closure && sessionCanKeep(session) && <div className="mt-2 grid gap-2">
       <label className="text-xs">检定项目<input aria-label="批准检定项目" className="ml-2 rounded bg-zinc-900 p-1" value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setTarget(tableCheckTarget(world, request.characterId, event.target.value) ?? 0); }} /></label>
       <div className="flex gap-2"><label className="text-xs">检定值 <input aria-label="批准检定值" className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} value={target || ""} onChange={(event) => setTarget(Number(event.target.value))} /></label><select aria-label="批准检定难度" className="rounded bg-zinc-900 p-1 text-xs" value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></div>
       <div className="flex gap-2 text-xs"><label>奖励骰 <input aria-label="批准奖励骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={bonus} onChange={(event) => { setBonus(Math.min(2, Math.max(0, Number(event.target.value)))); setPenalty(0); }} /></label><label>惩罚骰 <input aria-label="批准惩罚骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={penalty} onChange={(event) => { setPenalty(Math.min(2, Math.max(0, Number(event.target.value)))); setBonus(0); }} /></label></div>

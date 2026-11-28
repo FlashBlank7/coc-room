@@ -4,6 +4,7 @@ import {
   createRoomWorldStateV2,
   coc7CharacterSchema,
   deriveRoomWorldStateFromViewsV2,
+  projectRoomViewsForSeatV2,
   type ParticipantV1,
   type AssetDescriptorV1,
   type RoomCommandV1,
@@ -30,6 +31,8 @@ import type { CharacterDraftExecutionRequest, RoomAiJobCoordinator } from "./ai/
 import type { SoloRoomRuntime } from "./network/solo-session";
 import type { SoloKeeperEngine } from "./ai/solo-keeper-engine";
 import { SoloKeeperControls } from "./components/SoloKeeperControls";
+import { useTableAi } from "./components/useTableAi";
+import { createRelayRoom, localTableUrl } from "./lib/room-relay";
 
 // The lobby is the only unconditional first screen. Preparation, character
 // management, settings, and both room generations are fetched when the user
@@ -97,10 +100,6 @@ export function App() {
   const setActiveView = useAppStore((state) => state.setActiveView);
   const currentRoom = useAppStore((state) => state.currentRoom);
   const connectionPhase = useAppStore((state) => state.connectionPhase);
-  const visibleNavigation = navigation
-    .filter(({ id }) => id !== "room" || (currentRoom && connectionPhase !== "connecting"))
-    .filter(({ id }) => id !== "modules" || !currentRoom || currentRoom.localRole === "host")
-    .map((item) => item.id === "lobby" && currentRoom && connectionPhase !== "connecting" ? { ...item, label: "大厅" } : item);
   const participants = useAppStore((state) => state.participants);
   const paths = useAppStore((state) => state.paths);
   const relayConnected = useAppStore((state) => state.relayConnected);
@@ -115,6 +114,19 @@ export function App() {
   const [sessionV2, setSessionV2] = useState<RoomSessionV2>();
   const [viewsV2, setViewsV2] = useState<RoomEventViewV2[]>([]);
   const [worldV2, setWorldV2] = useState<RoomWorldStateV2>(() => createRoomWorldStateV2());
+  const tableAi = useTableAi(sessionV2, worldV2);
+  const [enablingNetwork, setEnablingNetwork] = useState(false);
+  const gameRole = worldV2.sharedTable
+    ? worldV2.members.get(currentRoom?.localSeatId ?? "")?.gameRole ?? "unassigned"
+    : currentRoom?.localRole === "host" ? "keeper" : "investigator";
+  const canPrepare = !currentRoom || gameRole === "keeper";
+  const visibleNavigation = navigation
+    .filter(({ id }) => id !== "room" || (currentRoom && connectionPhase !== "connecting"))
+    .filter(({ id }) => id !== "modules" || canPrepare)
+    .map(item => item.id === "lobby" && currentRoom && connectionPhase !== "connecting" ? { ...item, label: "大厅" } : item);
+  useEffect(() => {
+    if (activeView === "modules" && !canPrepare) setActiveView("room");
+  }, [activeView, canPrepare, setActiveView]);
   const [seatsV2, setSeatsV2] = useState<SeatV2[]>([]);
   const [relayIngress, setRelayIngress] = useState<RelayIngress>();
   const [authenticationV2, setAuthenticationV2] = useState<V2AuthenticationState>("waiting");
@@ -287,7 +299,7 @@ export function App() {
     setRelayIngress(undefined);
   };
 
-  const connect = async (room: RoomRecord, nickname: string) => {
+  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable: boolean }) => {
     const attempt: PendingConnectionAttempt = {
       id: connectionAttemptIdRef.current + 1,
       disposed: false,
@@ -326,7 +338,12 @@ export function App() {
           : undefined;
         attempt.soloRuntime = soloRuntime;
         assertAttemptOwner();
-        const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl, repository });
+        const localTransport = room.relayUrl === localTableUrl
+          ? new (await import("./network/solo-local-transport")).SoloLocalTransportHub().create({
+              peerId: room.localPeerId, displayName: nickname, role: "host",
+            }, room.hostPeerId)
+          : undefined;
+        const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl, repository, transport: localTransport });
         attempt.session = next;
         let active = false;
         const settings = useAppStore.getState();
@@ -451,9 +468,18 @@ export function App() {
           if (active && sessionV2Ref.current === next) useAppStore.getState().setConnectionError(message);
         };
 
+        const setupKey = `shared-table-init:${room.id}`;
+        if (options?.initializeTable) await repository.setSetting(setupKey, "pending");
+        const finishSetup = options?.initializeTable || room.relayUrl === localTableUrl
+          || (next.isHost && await repository.getSetting(setupKey) === "pending");
         if (soloRuntime) await soloRuntime.start();
         else await next.start();
         assertAttemptOwner();
+        if (finishSetup) {
+          await next.initializeSharedTable();
+          await repository.setSetting(setupKey, "ready");
+          assertAttemptOwner();
+        }
         if (hasManagedAssetStore()) {
           const { RoomAssetCoordinator: RoomAssetCoordinatorRuntime } = await import("./network/RoomAssetCoordinator");
           assertAttemptOwner();
@@ -628,7 +654,10 @@ export function App() {
     const recordRepository = room.relayUrl === "local://solo"
       ? (await import("./data/solo-scoped-repository")).createSoloScopedRepository(repository, room.id, "player")
       : repository;
-    const localViewsV2 = isV2 ? await recordRepository.listEventViewsV2(room.id) : [];
+    const storedViews = isV2 ? await recordRepository.listEventViewsV2(room.id) : [];
+    const localViewsV2 = room.localSeatId
+      ? projectRoomViewsForSeatV2(storedViews, { seatId: room.localSeatId, role: room.localRole })
+      : storedViews;
     stopLiveRuntime();
     clearSessionPresentation();
     useAppStore.getState().setConnectionError(undefined);
@@ -682,7 +711,7 @@ export function App() {
           </div>
         </div>
         {currentRoom && <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3">
-          <div className="mb-1 flex items-center gap-2"><span className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${currentRoom.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{currentRoom.localRole === "host" ? "KP" : "调查员"}</span><span className="truncate text-xs font-medium text-zinc-300">{currentRoom.name}</span></div>
+          <div className="mb-1 flex items-center gap-2"><span className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${gameRole === "keeper" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{gameRole === "keeper" ? "KP" : gameRole === "investigator" ? "调查员" : "待选身份"}</span><span className="truncate text-xs font-medium text-zinc-300">{currentRoom.name}</span></div>
           <p className="text-[10px] leading-4 text-zinc-600">{connectionLabel}</p>
         </div>}
         <nav aria-label="主导航" className="grid w-full gap-1">
@@ -714,10 +743,42 @@ export function App() {
       <main className="min-w-0 flex-1 pb-16 md:pb-0">
         <ViewErrorBoundary resetKey={activeView}>
         <Suspense fallback={<AppViewLoading />}>
-          {activeView === "lobby" && <LobbyView onConnect={connect} onOpenLocalRecord={openLocalRecord} />}
+          {activeView === "lobby" && <LobbyView onConnect={connect} onOpenLocalRecord={openLocalRecord} sharedTable={worldV2.sharedTable} />}
           {activeView === "room" && currentRoom && (currentRoom.protocolVersion ?? 1) === 2
             ? <div className="flex h-full min-h-0 flex-col">
               {soloEngine && <SoloKeeperControls engine={soloEngine} />}
+              {!isViewingLocalRecord && sessionV2?.isHost && !worldV2.sharedTable && currentRoom.relayUrl !== "local://solo" &&
+                <div className="flex flex-wrap items-center gap-3 px-4 py-1 text-sm text-zinc-400">
+                  此房间使用旧版座位。<button type="button" className="text-brass underline" onClick={async () => {
+                    try { await sessionV2.initializeSharedTable(); }
+                    catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
+                  }}>启用席位分工</button><span>启用后，成员各自选择 KP 或调查员。</span>
+                </div>}
+              {tableAi.engine && <SoloKeeperControls shared engine={tableAi.engine} />}
+              {tableAi.failure && <p role="alert" className="px-4 py-1 text-sm text-red-300">{tableAi.failure}
+                <button className="ml-3 underline" onClick={tableAi.retry}>重新连接 AI</button></p>}
+              {tableAi.needsModule && <p className="px-4 py-1 text-sm text-brass">为这桌选一份模组后，AI KP 就能主持。</p>}
+              {currentRoom.relayUrl === localTableUrl && sessionV2 && <div className="flex items-center gap-3 px-4 py-1 text-sm text-zinc-400">
+                当前在本机开桌。<button type="button" disabled={enablingNetwork} className="text-brass underline"
+                  onClick={async () => {
+                    const current = sessionV2;
+                    setEnablingNetwork(true);
+                    try {
+                      const relay = await createRelayRoom(useAppStore.getState().relayUrl, currentRoom.localPeerId);
+                      if (sessionV2Ref.current !== current) return;
+                      const replacement = connectionAttemptIdRef.current + 1;
+                      try {
+                        await connect({ ...currentRoom, relayUrl: relay.websocketUrl, inviteToken: relay.hostToken,
+                          joinToken: relay.joinToken }, current.localSeat.displayName);
+                      } catch (error) {
+                        if (connectionAttemptIdRef.current !== replacement) return;
+                        await connect(currentRoom, current.localSeat.displayName);
+                        throw error;
+                      }
+                    } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
+                    finally { setEnablingNetwork(false); }
+                  }}>{enablingNetwork ? "正在连接…" : "启用联机，邀请朋友"}</button>
+              </div>}
               <div className="min-h-0 flex-1"><RoomViewV2
                 requestCharacterDraft={requestCharacterDraft}
                 aiDraftStage={aiDraftStage}
@@ -769,7 +830,7 @@ export function App() {
               setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
             }}
           />}
-          {activeView === "modules" && <ModulesView session={sessionV2 ?? session} />}
+          {activeView === "modules" && canPrepare && <ModulesView session={sessionV2 ?? session} />}
           {activeView === "settings" && <SettingsView />}
         </Suspense>
         </ViewErrorBoundary>

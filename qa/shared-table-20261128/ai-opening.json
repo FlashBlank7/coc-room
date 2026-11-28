@@ -1,0 +1,13 @@
+{
+  "title": "死去的房客",
+  "revision": 1,
+  "status": 200,
+  "provider": "codex",
+  "model": "(configured default)",
+  "matchingPublishedTextLengths": [
+    121,
+    37
+  ],
+  "ownerGameRole": "investigator",
+  "aiGameRole": "keeper"
+}

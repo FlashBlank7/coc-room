@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState } from "react";
 import type { CheckDifficulty, RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
@@ -33,7 +34,7 @@ export function DirectCheckComposer({ session, world, preset, disabled, onError 
       ?? character?.characteristics[characteristic as keyof typeof character.characteristics];
     setTarget(value !== undefined && value > 0 ? value : undefined);
   }, [character, skill]);
-  if (!session.isHost) return null;
+  if (!sessionCanKeep(session)) return null;
   const send = async () => {
     if (!character || !target || !skill.trim() || disabled || inFlight.current) return;
     inFlight.current = true; setBusy(true); onError?.(undefined);

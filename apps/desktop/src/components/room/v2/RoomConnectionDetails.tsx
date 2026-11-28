@@ -25,7 +25,7 @@ export function RoomConnectionDetails({ room, seats, paths, relayConnected, rela
       name: seat.displayName,
       path: seat.peerId ? paths[seat.peerId] : "offline" as const,
     }))
-    : [{ id: room.hostPeerId, name: "KP", path: paths[room.hostPeerId] }];
+    : [{ id: room.hostPeerId, name: "房间创建者", path: paths[room.hostPeerId] }];
 
   let gateway = "未知（信令未连接）";
   if (relayConnected) {
@@ -56,7 +56,7 @@ export function RoomConnectionDetails({ room, seats, paths, relayConnected, rela
         </dl>
         <section className="mt-3 border-t border-zinc-800 pt-3" aria-label="当前房间消息链路">
           <h2 className="font-medium text-zinc-300">当前房间消息链路</h2>
-          {peers.length === 0 ? <p className="mt-2 text-zinc-400">等待玩家加入</p> : (
+          {peers.length === 0 ? <p className="mt-2 text-zinc-400">等待朋友加入</p> : (
             <ul className="mt-2 grid gap-2">
               {peers.map(({ id, name, path }) => (
                 <li key={id} className="flex justify-between gap-3">

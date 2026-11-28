@@ -1,10 +1,50 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Coc7Character, ModulePackageV1 } from "@coc-room/protocol";
 import { MemoryRepository } from "../data/repository";
 import { soloRepositoryKey } from "../data/solo-scoped-repository";
 import { createSoloRoom, getSoloRoomMetadata, SoloRoomRuntime } from "./solo-session";
 
 describe("single-window solo room", () => {
+  it("waits for the lock manager to acknowledge release before an immediate reopen", async () => {
+    let held = false;
+    let delayRelease = false;
+    let acknowledge: (() => void) | undefined;
+    const request = vi.fn(async (_name: string, _options: unknown, callback: (lock: object | null) => Promise<unknown>) => {
+      if (held) return callback(null);
+      held = true;
+      await callback({});
+      if (delayRelease) await new Promise<void>(resolve => { acknowledge = resolve; });
+      held = false;
+    });
+    vi.stubGlobal("navigator", { locks: { request } });
+    const repository = new MemoryRepository();
+    const module = scenario();
+    await repository.saveModule({ package: module, sourceText: "source" });
+    const room = await createSoloRoom({ repository, module, nickname: "调查员", character: character(), provider: "codex", model: "" });
+    const original = await SoloRoomRuntime.create({ room, repository, displayName: "调查员" });
+    let restored: SoloRoomRuntime | undefined;
+    try {
+      await original.start();
+      delayRelease = true;
+      original.stop();
+      restored = await SoloRoomRuntime.create({ room, repository, displayName: "调查员" });
+      const starting = restored.start();
+      await vi.waitFor(() => expect(acknowledge).toBeTypeOf("function"));
+      // No second ifAvailable request may race the old request's completion.
+      expect(request).toHaveBeenCalledTimes(1);
+      delayRelease = false;
+      acknowledge!();
+      await starting;
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(restored.player.isAuthenticated).toBe(true);
+    } finally {
+      delayRelease = false;
+      acknowledge?.();
+      restored?.stop();
+      original.stop();
+      vi.unstubAllGlobals();
+    }
+  });
   it("retains an empty Codex model as the inherited local model", async () => {
     const repository = new MemoryRepository();
     const room = await createSoloRoom({ repository, module: scenario(), nickname: "调查员", character: character(), provider: "codex", model: "" });

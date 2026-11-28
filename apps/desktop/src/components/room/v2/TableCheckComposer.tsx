@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { tableCheckTarget, type CheckDifficulty, type CheckTableAction, type RoomWorldStateV2, type TableCheckParticipant } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
@@ -32,10 +33,10 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
   const returnFocus = useRef<HTMLElement | null>(null);
   const inFlight = useRef(false);
   const allowed = true;
-  const characters = tableCharacters(world).filter((character) => session.isHost || character.ownerPeerId === session.localSeat.seatId);
+  const characters = tableCharacters(world).filter((character) => sessionCanKeep(session) || character.ownerPeerId === session.localSeat.seatId);
   useEffect(() => { onAttachmentChange?.(attached); }, [attached, onAttachmentChange]);
   useEffect(() => { if (preset) { setAttached(true); setSkill(preset.skill); setDifficulty(preset.difficulty); } }, [preset]);
-  const participantsFor = (draft: Pick<CheckDraft, "skill" | "difficulty">): TableCheckParticipant[] => characters.filter((character) => selected.includes(character.id) || (!session.isHost && characters.length === 1 && selected.length === 0)).map((character) => {
+  const participantsFor = (draft: Pick<CheckDraft, "skill" | "difficulty">): TableCheckParticipant[] => characters.filter((character) => selected.includes(character.id) || (!sessionCanKeep(session) && characters.length === 1 && selected.length === 0)).map((character) => {
     const seat = [...world.tableSeats.values()].find((entry) => entry.characterId === character.id);
     return { seatId: seat ? seat.occupantSeatId ?? seat.keeperSeatId : character.ownerPeerId, characterId: character.id, characterName: character.name,
       target: overrides[character.id]?.target ?? tableCheckTarget(world, character.id, draft.skill) ?? 0,
@@ -50,12 +51,12 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     try {
       const entries = participantsFor(draft);
       if (!draft.skill.trim() || draft.skill.trim().length > 160 || !entries.length) throw new Error("请选择调查员与检定项目");
-      if ((session.isHost || world.tableChecks.autonomousChecks) && entries.some(entry => !Number.isInteger(entry.target) || entry.target < 1 || entry.target > 100)) throw new Error("每人检定值必须是 1 至 100 的整数");
+      if ((sessionCanKeep(session) || world.tableChecks.autonomousChecks) && entries.some(entry => !Number.isInteger(entry.target) || entry.target < 1 || entry.target > 100)) throw new Error("每人检定值必须是 1 至 100 的整数");
       if (entries.some(entry => !["regular", "hard", "extreme"].includes(entry.difficulty))) throw new Error("请选择有效的检定难度");
       if (new Set(entries.map(entry => entry.seatId)).size !== entries.length) throw new Error("每位参与者一次只能选择一名调查员");
-      if ((session.isHost || world.tableChecks.autonomousChecks) && draft.message.trim().length > 1000) throw new Error("检定说明最多 1000 字，请调整后发送");
+      if ((sessionCanKeep(session) || world.tableChecks.autonomousChecks) && draft.message.trim().length > 1000) throw new Error("检定说明最多 1000 字，请调整后发送");
       inFlight.current = true; setBusy(true); setError(undefined); onError?.(undefined);
-      if (!session.isHost && !world.tableChecks.autonomousChecks) {
+      if (!sessionCanKeep(session) && !world.tableChecks.autonomousChecks) {
         const participant = entries[0]!;
         await session.submitConfirmed({ type: "check.requested", audience: { kind: "room" }, payload: { requestId: crypto.randomUUID(), characterId: participant.characterId, characterName: participant.characterName, skillName: draft.skill.trim(), suggestedSkillName: draft.skill.trim(), suggestedDifficulty: draft.difficulty, ...(participant.target ? { proposedTarget: participant.target } : {}), reason: draft.message.trim() || `申请${{ regular: "常规", hard: "困难", extreme: "极难" }[draft.difficulty]}${draft.skill.trim()}检定` } });
       } else {
@@ -71,7 +72,7 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     if (pending) return true;
     if (disabled || busy || inFlight.current) throw new Error("当前不能发送检定");
     if (!skill.trim()) { const cause = new Error("请先选择检定项目"); reportError(cause); throw cause; }
-    if (session.isHost && !participants.length) {
+    if (sessionCanKeep(session) && !participants.length) {
       returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setError(undefined); onError?.(undefined); setPending({ message, skill, difficulty }); return true;
     }
@@ -82,8 +83,8 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     return <div className="space-y-2">{characters.length === 0 && <p className="text-xs text-amber-300">请先在桌上放置调查员角色卡。</p>}{characters.map(character => {
       const entry = entries.find(item => item.characterId === character.id);
       return <div key={character.id} className="flex flex-wrap items-center gap-2 text-xs">
-        <label><input type="checkbox" checked={Boolean(entry)} disabled={disabled || busy || !session.isHost && characters.length === 1} onChange={event => setSelected(event.target.checked ? session.isHost ? [...new Set([...selected, character.id])] : [character.id] : selected.filter(value => value !== character.id))} /> {character.name}</label>
-        {entry && <><label>检定值 <input aria-label={`${character.name}检定值`} className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} disabled={disabled || busy || !session.isHost} value={Number.isFinite(entry.target) && entry.target !== 0 ? entry.target : ""} onChange={event => setOverrides({ ...overrides, [character.id]: { ...overrides[character.id], target: event.target.value === "" ? NaN : Number(event.target.value) } })} /></label>{session.isHost && <select aria-label={`${character.name}检定难度`} className="rounded bg-zinc-900 p-1" disabled={disabled || busy} value={entry.difficulty} onChange={event => setOverrides({ ...overrides, [character.id]: { ...overrides[character.id], difficulty: event.target.value as CheckDifficulty } })}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select>}</>}
+        <label><input type="checkbox" checked={Boolean(entry)} disabled={disabled || busy || !sessionCanKeep(session) && characters.length === 1} onChange={event => setSelected(event.target.checked ? sessionCanKeep(session) ? [...new Set([...selected, character.id])] : [character.id] : selected.filter(value => value !== character.id))} /> {character.name}</label>
+        {entry && <><label>检定值 <input aria-label={`${character.name}检定值`} className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} disabled={disabled || busy || !sessionCanKeep(session)} value={Number.isFinite(entry.target) && entry.target !== 0 ? entry.target : ""} onChange={event => setOverrides({ ...overrides, [character.id]: { ...overrides[character.id], target: event.target.value === "" ? NaN : Number(event.target.value) } })} /></label>{sessionCanKeep(session) && <select aria-label={`${character.name}检定难度`} className="rounded bg-zinc-900 p-1" disabled={disabled || busy} value={entry.difficulty} onChange={event => setOverrides({ ...overrides, [character.id]: { ...overrides[character.id], difficulty: event.target.value as CheckDifficulty } })}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select>}</>}
       </div>;
     })}</div>;
   };
@@ -94,7 +95,7 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     {attached && !pending && <div className="mt-2 grid gap-2">
       <Input aria-label="附加检定项目" list="table-check-skills" disabled={disabled || busy} value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setOverrides({}); }} placeholder="技能或属性" />
       <datalist id="table-check-skills">{[...new Set(characters.flatMap((character) => character.skills.map((entry) => entry.name)))].map((name) => <option key={name} value={name} />)}</datalist>
-      <label className="text-xs">{session.isHost ? "统一难度" : "申请难度"} <select aria-label="附加检定难度" className="rounded bg-zinc-900 p-1" disabled={disabled || busy} value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></label>
+      <label className="text-xs">{sessionCanKeep(session) ? "统一难度" : "申请难度"} <select aria-label="附加检定难度" className="rounded bg-zinc-900 p-1" disabled={disabled || busy} value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></label>
       <div aria-label="可拖动检定技能" className="flex flex-wrap gap-1">{[...new Set(characters.flatMap((character) => character.skills.map((entry) => entry.name)))].map((name) => <button type="button" draggable key={name} className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300" onDragStart={(event) => { event.dataTransfer.setData(TABLE_SKILL_DRAG_MIME, JSON.stringify({ skill: name, difficulty })); event.dataTransfer.effectAllowed = "copy"; }} onClick={() => { setSkill(name); setOverrides({}); }}>{name}</button>)}</div>
       {participantFields({ skill, difficulty })}
     </div>}

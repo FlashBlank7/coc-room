@@ -513,6 +513,10 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
         paragraphs: [],
         fields: [["播放 ID", event.payload.cueId], ["淡出", `${event.payload.fadeOutMs} ms`]],
       };
+    case "table.opened": return { ...base, label: "开桌", paragraphs: [], fields: [] };
+    case "table.member.joined": return { ...base, label: "成员入座", paragraphs: [event.payload.displayName], fields: [] };
+    case "table.member.updated": return { ...base, label: "成员身份", paragraphs: [event.payload.gameRole], fields: [["成员", event.payload.seatId]] };
+    case "table.seat.ai.assigned": return { ...base, label: "AI 入座", paragraphs: [event.payload.displayName], fields: [["身份", event.payload.gameRole]] };
     default:
       return assertNever(event);
   }

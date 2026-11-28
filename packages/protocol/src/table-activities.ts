@@ -60,6 +60,7 @@ export function applyActivityAction(state: ActivityState, candidate: ActivityAct
     if (new Set(tableSeatIds).size !== tableSeatIds.length) throw new Error("不能重复选择座位");
     return tableSeatIds.map((tableSeatId): ActivityParticipant => {
       const seat = context.world.tableSeats.get(tableSeatId);
+      if (context.world.sharedTable && (!seat?.occupantSeatId || seat.gameRole !== "investigator")) throw new Error("活动只能选择已入座的调查员");
       const character = seat?.characterId ? context.world.latestCharacters.get(seat.characterId) : undefined;
       if (!seat || !character) throw new Error("请先为所有目标座位放置角色卡");
       id.parse(character.id);

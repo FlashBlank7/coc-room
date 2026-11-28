@@ -3,6 +3,9 @@ import {
   HostEventSequencerV2,
   createRoomCommandV2,
   isAudienceMemberV2,
+  isKeeperV2,
+  deriveRoomWorldStateFromViewsV2,
+  assertSharedTableCanOpenV2,
   projectRoomEventV2,
   roomCommandV2Schema,
   roomEventViewV2Schema,
@@ -20,8 +23,9 @@ import {
   type RoomInvitationPayloadV2,
   type RoomWorldStateV2,
   type SeatV2,
+  type GameRoleV2,
 } from "@coc-room/protocol";
-import type { LocalRepository, RoomRecord, RoomSeatRecordV2 } from "../data/repository";
+import type { LocalRepository, RoomRecord, RoomSeatRecordV2, StoredModule } from "../data/repository";
 import {
   computeSeatProof,
   randomSeatCredential,
@@ -30,6 +34,7 @@ import {
 } from "../lib/seat-credentials";
 import { RoomTransport, type ConnectionPath, type RoomWireMessage } from "./RoomTransport";
 import { SceneChangeDeliveryWindow } from "./SceneChangeDeliveryWindow";
+import { relayChannelId } from "../lib/room-relay";
 import {
   AssetTransferManager,
   type AssetTransferEvent,
@@ -152,6 +157,7 @@ export class RoomSessionV2 {
   private recentSyncAck?: { requestId: string; pageIndex: number; lastSequence: number; expiresAt: number };
   private repairTimer?: ReturnType<typeof globalThis.setTimeout>;
   private commandQueue: Promise<void> = Promise.resolve();
+  private readonly keeperModuleRequests = new Map<string, { resolve: (module: StoredModule | undefined) => void; reject: (error: Error) => void; timer: ReturnType<typeof globalThis.setTimeout>; offer: boolean }>();
   private authenticationState: V2AuthenticationState;
   private assetTransfers?: AssetTransferManager;
   private readonly uploadLeases = new Map<string, { expiresAt: number; descriptors: Map<string, string | undefined> }>();
@@ -203,7 +209,7 @@ export class RoomSessionV2 {
     this.replica = new EventViewReplicaV2(options.room.id);
     this.authenticationState = options.room.localRole === "host" ? "authenticated" : "waiting";
     this.transport = options.transport ?? new RoomTransport({
-      roomId: options.room.id,
+      roomId: relayChannelId(options.room.relayUrl, options.room.id),
       token: options.room.inviteToken,
       relayUrl: options.relayUrl ?? options.room.relayUrl,
       participant: {
@@ -216,7 +222,44 @@ export class RoomSessionV2 {
   }
 
   get isHost(): boolean {
-    return this.localSeat.role === "host";
+    return this.room.localRole === "host";
+  }
+
+  get gameRole(): GameRoleV2 {
+    const raw = this.sequencer?.world ?? this.replica.deriveWorld();
+    return raw.sharedTable ? raw.members.get(this.localSeat.seatId)?.gameRole ?? "unassigned" : this.isHost ? "keeper" : "investigator";
+  }
+
+  get canKeep(): boolean { return this.gameRole === "keeper"; }
+
+  async getKeeperModule(): Promise<StoredModule | undefined> {
+    if (!this.canKeep) throw new Error("只有 KP 可以读取主持模组资料");
+    const selected = this.world.activeModule;
+    if (!selected) return;
+    if (this.isHost) return this.repository.getModule(selected.moduleId, selected.revision);
+    return this.requestKeeperModule();
+  }
+
+  /** Explicitly supply the selected local revision to the room authority. */
+  async provideKeeperModule(module: StoredModule): Promise<void> {
+    if (!this.canKeep) throw new Error("只有 KP 可以提供主持模组资料");
+    if (this.isHost) { await this.repository.saveModule(module); return; }
+    await this.requestKeeperModule(module);
+  }
+
+  private requestKeeperModule(module?: StoredModule): Promise<StoredModule | undefined> {
+    const requestId = globalThis.crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = globalThis.setTimeout(() => { this.keeperModuleRequests.delete(requestId); reject(new Error("等待房间模组资料超时")); }, 30_000);
+      this.keeperModuleRequests.set(requestId, { resolve, reject, timer, offer: module !== undefined });
+      const sent = this.transport.sendToHost(module ? { kind: "v2.keeper.module.offer", requestId, module } : { kind: "v2.keeper.module.request", requestId });
+      if (!sent) { globalThis.clearTimeout(timer); this.keeperModuleRequests.delete(requestId); reject(new Error("房主当前离线")); }
+    });
+  }
+
+  get authorityWorld(): RoomWorldStateV2 {
+    if (!this.isHost) throw new Error("只有传输房主可以读取完整权威状态");
+    return this.requireSequencer().world;
   }
 
   get isAuthenticated(): boolean {
@@ -228,10 +271,106 @@ export class RoomSessionV2 {
   }
 
   get world(): RoomWorldStateV2 {
-    return this.replica.deriveWorld();
+    return this.localProjection().world;
+  }
+
+  projectForSeat(seatId: string): { world: RoomWorldStateV2; views: RoomEventViewV2[] } {
+    if (!this.isHost && seatId !== this.localSeat.seatId) throw new Error("只能读取自己的可见内容");
+    const raw = this.sequencer?.world ?? this.replica.deriveWorld();
+    const storedSeat = this.seats.get(seatId)?.seat;
+    const ai = [...raw.tableSeats.values()].find(seat => seat.occupantKind === "ai" && seat.occupantSeatId === seatId);
+    const member = {
+      seatId,
+      role: (seatId === this.room.hostSeatId ? "host" : "player") as "host" | "player",
+      ...(raw.sharedTable ? { gameRole: raw.members.get(seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" } : storedSeat?.gameRole ? { gameRole: storedSeat.gameRole } : {}),
+    };
+    const views = this.isHost
+      ? this.requireSequencer().viewsAfter(member, 0)
+      : this.replica.orderedViews().map(view => view.view === "full" ? projectRoomEventV2(view.event, member, raw.eventAudiences.get(view.event.eventId)) : view);
+    return { views, world: deriveRoomWorldStateFromViewsV2(views) };
+  }
+
+  private localProjection(): { world: RoomWorldStateV2; views: RoomEventViewV2[] } {
+    if (!this.sequencer && this.isHost) return { world: this.replica.deriveWorld(), views: this.replica.orderedViews() };
+    return this.projectForSeat(this.localSeat.seatId);
+  }
+
+  async initializeSharedTable(): Promise<void> {
+    this.requireHost();
+    const operation = this.commandQueue.then(async () => {
+      const occupiedIds = new Set([...this.authorityWorld.tableSeats.values()].flatMap(seat => seat.occupantSeatId ? [seat.occupantSeatId] : []));
+      const members = new Map<string, SeatV2>([
+        ...[...this.seats.values()].filter(record => !record.disabled && occupiedIds.has(record.seat.seatId)).map(record => [record.seat.seatId, record.seat] as const),
+        ...[...this.authenticatedByPeer.values()].map(seat => [seat.seatId, seat] as const),
+        [this.localSeat.seatId, this.localSeat],
+      ]);
+      if (!this.authorityWorld.sharedTable) {
+        assertSharedTableCanOpenV2(this.authorityWorld, [...members.keys()]);
+        await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, { type: "table.opened", audience: { kind: "room" }, payload: {} }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+      }
+      // Register occupied legacy seats before newcomers can consume vacancies.
+      const ordered = [...members.values()].sort((a, b) => Number(occupiedIds.has(b.seatId)) - Number(occupiedIds.has(a.seatId)));
+      for (const seat of ordered) {
+        if (this.authorityWorld.members.has(seat.seatId)) continue;
+        await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
+          type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+        }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+      }
+    });
+    this.commandQueue = operation.catch(() => undefined);
+    await operation;
+  }
+
+  async selectGameRole(gameRole: GameRoleV2): Promise<void> {
+    await this.submitConfirmed({ type: "table.member.updated", audience: { kind: "room" }, payload: { seatId: this.localSeat.seatId, gameRole } });
+  }
+
+  async createEmptyTableSeat(name: string): Promise<string> {
+    const tableSeatId = globalThis.crypto.randomUUID();
+    await this.submitConfirmed({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId, name } });
+    return tableSeatId;
+  }
+
+  async assignAiSeat(tableSeatId: string, gameRole: "keeper" | "investigator", displayName: string): Promise<void> {
+    await this.submitConfirmed({ type: "table.seat.ai.assigned", audience: { kind: "room" }, payload: { tableSeatId, gameRole, displayName } });
+  }
+
+  getAiSeat(tableSeatId: string): SeatV2 | undefined {
+    const seat = (this.sequencer?.world ?? this.world).tableSeats.get(tableSeatId);
+    if (seat?.occupantKind !== "ai" || !seat.occupantSeatId) return;
+    return { seatId: seat.occupantSeatId, role: "player", gameRole: seat.gameRole ?? "investigator", displayName: seat.name, extensions: { tableAiAssignmentId: seat.aiAssignmentId } };
+  }
+
+  async submitAsAiSeat(tableSeatId: string, proposal: RoomEventProposalV2, commandId = globalThis.crypto.randomUUID()): Promise<string> {
+    this.requireHost();
+    const actor = this.getAiSeat(tableSeatId);
+    if (!actor) throw new Error("AI 已离开这个座位");
+    await this.enqueueCommand(createRoomCommandV2(this.room.id, actor, proposal, commandId, this.clock().toISOString()), actor);
+    return commandId;
+  }
+
+  async rollAsAiSeat(tableSeatId: string, payload: Extract<RoomCommandV2, { type: "dice.roll" }>["payload"], commandId = globalThis.crypto.randomUUID()): Promise<string> {
+    this.requireHost();
+    const actor = this.getAiSeat(tableSeatId);
+    if (!actor) throw new Error("AI 已离开这个座位");
+    const command = roomCommandV2Schema.parse({ protocolVersion: 2, roomId: this.room.id, commandId, sender: actor, sentAt: this.clock().toISOString(), type: "dice.roll", audience: { kind: "room" }, payload });
+    await this.enqueueCommand(command, actor);
+    return commandId;
+  }
+
+  private ensureHumanTableSeat(seat: SeatV2): Promise<void> {
+    const operation = this.commandQueue.then(async () => {
+      if (!this.requireSequencer().world.sharedTable || this.requireSequencer().world.members.has(seat.seatId)) return;
+      await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
+        type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+      }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+    });
+    this.commandQueue = operation.catch(() => undefined);
+    return operation;
   }
 
   async start(): Promise<void> {
+    if (this.stopped && !this.isHost) this.authenticationState = "waiting";
     this.stopped = false;
     await this.repository.saveRoom(this.room);
     const storedViews = await this.repository.listEventViewsV2(this.room.id);
@@ -248,6 +387,7 @@ export class RoomSessionV2 {
       await this.ensureHostSeat();
       this.authenticatedByPeer.set(this.room.localPeerId, this.localSeat);
       this.peerBySeat.set(this.localSeat.seatId, this.room.localPeerId);
+      if (this.sequencer.world.sharedTable) await this.ensureHumanTableSeat(this.localSeat);
     }
 
     this.transport.onWireMessage = (fromPeerId, message) => {
@@ -267,6 +407,8 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    for (const pending of this.keeperModuleRequests.values()) { globalThis.clearTimeout(pending.timer); pending.reject(new Error("房间连接已关闭")); }
+    this.keeperModuleRequests.clear();
     this.sceneChangeDelivery.clear();
     if (this.checkPhaseTimer !== undefined) globalThis.clearTimeout(this.checkPhaseTimer);
     this.checkPhaseTimer = undefined;
@@ -804,30 +946,34 @@ export class RoomSessionV2 {
       this.sendAuthenticationFailure(peerId);
       return;
     }
-    const relayPeer = this.relayParticipants.get(peerId);
-    const seat: SeatV2 = {
-      ...record.seat,
-      displayName: record.seat.displayName,
-      peerId,
-      extensions: {},
-    };
-    if (!relayPeer || relayPeer.role !== "player") {
-      this.sendAuthenticationFailure(peerId);
-      return;
-    }
-    this.authenticatedByPeer.set(peerId, seat);
-    this.peerBySeat.set(seat.seatId, peerId);
-    const nextRecord = { ...record, seat, updatedAt: this.clock().toISOString() };
-    await this.repository.saveSeatV2(nextRecord);
-    this.seats.set(seat.seatId, nextRecord);
-    this.transport.sendToPeer(peerId, {
-      kind: "v2.auth.result",
-      protocolVersion: 2,
-      ok: true,
-      seat,
+    // Authentication and initial seating share the authority queue with role
+    // changes. Concurrent proofs cannot take the same identity twice.
+    const operation = this.commandQueue.then(async () => {
+      const current = this.seats.get(message.seatId);
+      const relayPeer = this.relayParticipants.get(peerId);
+      const occupied = this.peerBySeat.get(message.seatId);
+      if (!current || current.disabled || current.credentialVersion !== pending.credentialVersion
+        || !relayPeer || relayPeer.role !== "player" || (occupied !== undefined && occupied !== peerId)) {
+        this.sendAuthenticationFailure(peerId);
+        return;
+      }
+      const seat = this.effectiveSeat({ ...current.seat, peerId, extensions: {} });
+      const nextRecord = { ...current, seat, updatedAt: this.clock().toISOString() };
+      await this.repository.saveSeatV2(nextRecord);
+      this.seats.set(seat.seatId, nextRecord);
+      if (this.authorityWorld.sharedTable && !this.authorityWorld.members.has(seat.seatId)) {
+        await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
+          type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+        }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+      }
+      this.authenticatedByPeer.set(peerId, seat);
+      this.peerBySeat.set(seat.seatId, peerId);
+      this.transport.sendToPeer(peerId, { kind: "v2.auth.result", protocolVersion: 2, ok: true, seat });
+      this.emitPresence();
+      this.onSeatAuthenticated?.(seat.seatId);
     });
-    this.emitPresence();
-    this.onSeatAuthenticated?.(seat.seatId);
+    this.commandQueue = operation.catch(() => undefined);
+    try { await operation; } catch (error) { this.sendAuthenticationFailure(peerId); throw error; }
   }
 
   private handleAuthResult(message: Extract<RoomWireMessage, { kind: "v2.auth.result" }>): void {
@@ -864,6 +1010,25 @@ export class RoomSessionV2 {
       return;
     }
     switch (message.kind) {
+      case "v2.keeper.module.request":
+      case "v2.keeper.module.offer": {
+        try {
+          if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("只有 KP 可以使用主持模组资料");
+          if (message.kind === "v2.keeper.module.offer") {
+            await this.repository.saveModule(message.module);
+            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true });
+          } else {
+            const ref = this.authorityWorld.activeModule;
+            const module = ref && await this.repository.getModule(ref.moduleId, ref.revision);
+            // Recheck after I/O in case the requester changed role meanwhile.
+            if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("KP 身份已经变更");
+            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true, ...(module ? { module } : {}) });
+          }
+        } catch (error) {
+          this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: false, message: safeCommandError(error) });
+        }
+        return;
+      }
       case "v2.command":
         await this.prepareRemoteCommand(message.command, seat, peerId);
         return;
@@ -892,6 +1057,19 @@ export class RoomSessionV2 {
       return;
     }
     switch (message.kind) {
+      case "v2.keeper.module.result": {
+        const pending = this.keeperModuleRequests.get(message.requestId);
+        if (!pending) return;
+        this.keeperModuleRequests.delete(message.requestId);
+        globalThis.clearTimeout(pending.timer);
+        const selected = this.world.activeModule;
+        if (!message.ok || !this.canKeep) { pending.reject(new Error(message.message ?? "KP 身份已经变更")); return; }
+        if (!pending.offer && message.module && (selected?.moduleId !== message.module.package.moduleId || selected.revision !== message.module.package.revision)) {
+          pending.reject(new Error("房间当前模组已经变化")); return;
+        }
+        pending.resolve(message.module);
+        return;
+      }
       case "v2.event":
         await this.receiveView(message.view);
         return;
@@ -942,12 +1120,32 @@ export class RoomSessionV2 {
   private async commitCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string): Promise<void> {
     try {
       const sequencer = this.requireSequencer();
-      const { event, duplicate } = sequencer.commitCommand(command, seat);
+      // Revalidate the live identity inside the serialized queue. A preceding
+      // role change or AI removal must invalidate already prepared work.
+      if (peerId && this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId) throw new Error("Seat is no longer authenticated");
+      if (seat.seatId.startsWith("ai:") && ![...sequencer.world.tableSeats.values()].some(item => item.occupantKind === "ai" && item.occupantSeatId === seat.seatId && item.aiAssignmentId === seat.extensions.tableAiAssignmentId)) throw new Error("AI seat is no longer assigned");
+      const { event, duplicate } = sequencer.commitCommand(command, this.effectiveSeat(seat));
       if (!duplicate) {
         assertViewFitsSyncPage({ view: "full", event });
         await this.persistEventAssetReferences(event);
         await this.repository.saveAuthorityEventV2(event);
         this.replica.apply({ view: "full", event });
+        this.refreshGameplaySeats();
+        if (event.type === "table.member.updated") {
+          const changedPeer = this.peerBySeat.get(event.payload.seatId);
+          const changed = changedPeer && this.authenticatedByPeer.get(changedPeer);
+          if (changedPeer && changed && changedPeer !== this.room.localPeerId) {
+            const pending = this.syncByPeer.get(changedPeer);
+            if (pending?.timer) globalThis.clearTimeout(pending.timer);
+            this.syncByPeer.delete(changedPeer);
+            if (isKeeperV2(changed)) {
+              for (const view of sequencer.viewsAfter(changed, 0).filter(view => view.view === "full" && view.event.sequence < event.sequence)) {
+                await this.persistDeliveredAssetGrants(changed, view);
+                this.transport.sendToPeer(changedPeer, { kind: "v2.event", view });
+              }
+            }
+          }
+        }
         this.emitProjection();
         // Upgrade the target history before the expansion event itself. A
         // seat must never reduce an expansion against redacted prerequisites.
@@ -1016,7 +1214,7 @@ export class RoomSessionV2 {
       await this.persistDeliveredAssetGrants(seat, view);
       // A reconnect cursor can already be past an audience expansion. Replay
       // redacted-to-full upgrades independently of the forward-only cursor.
-      if (view.view === "full" && !isAudienceMemberV2(event.audience, seat)) {
+      if (view.view === "full" && (!isAudienceMemberV2(event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
         this.transport.sendToPeer(peerId, { kind: "v2.event", view });
       }
     }
@@ -1210,6 +1408,14 @@ export class RoomSessionV2 {
     if (!this.isHost) return false;
     const seat = this.authenticatedByPeer.get(peerId);
     if (!seat) return false;
+    if (this.requireSequencer().world.sharedTable) {
+      const member = this.effectiveSeat(seat);
+      const descriptor = JSON.stringify(asset);
+      const entitled = this.requireSequencer().eventsAfter(0).some(event =>
+        isAudienceMemberV2(this.requireSequencer().world.eventAudiences.get(event.eventId) ?? event.audience, member)
+        && assetDescriptorsInEvent(event).some(candidate => JSON.stringify(candidate) === descriptor));
+      if (!entitled) return false;
+    }
     return this.repository.hasAssetGrantV2(this.room.id, seat.seatId, asset);
   }
 
@@ -1286,15 +1492,30 @@ export class RoomSessionV2 {
       this.checkPhaseTimer = undefined;
       const active = this.sequencer?.world.tableChecks.checks.get(current.id);
       if (this.stopped || active?.phase !== current.phase || active.deadline !== current.deadline) return;
-      void this.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.advance", id: current.id, lottery: current.participants.map(p=>p.seatId) } } }).catch(error=>this.reportError(error));
+      const service: SeatV2 = { seatId: "system:table", role: "host", gameRole: "keeper", displayName: "桌上规则", extensions: {} };
+      const command = createRoomCommandV2(this.room.id, service, { type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.advance", id: current.id, lottery: current.participants.map(p=>p.seatId) } } }, globalThis.crypto.randomUUID(), this.clock().toISOString());
+      void this.enqueueCommand(command, service).catch(error=>this.reportError(error));
     }, delay);
   }
 
   private emitProjection(): void {
     this.scheduleCheckPhase();
-    const views = this.replica.orderedViews();
+    this.refreshGameplaySeats();
+    const { views, world } = this.localProjection();
     this.onViews?.(views);
-    this.onWorld?.(this.replica.deriveWorld());
+    this.onWorld?.(world);
+  }
+
+  private effectiveSeat(seat: SeatV2): SeatV2 {
+    const world = this.sequencer?.world ?? this.replica.deriveWorld();
+    if (!world.sharedTable) return seat;
+    const ai = [...world.tableSeats.values()].find(item => item.occupantKind === "ai" && item.occupantSeatId === seat.seatId);
+    return { ...seat, gameRole: world.members.get(seat.seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" };
+  }
+
+  private refreshGameplaySeats(): void {
+    Object.assign(this.localSeat, this.effectiveSeat(this.localSeat));
+    for (const [peerId, seat] of this.authenticatedByPeer) this.authenticatedByPeer.set(peerId, this.effectiveSeat(seat));
   }
 
   private emitPresence(): void {
@@ -1305,7 +1526,7 @@ export class RoomSessionV2 {
           // A stored seat may still contain the peer ID from its previous
           // connection. Presence is the live view: preserve the stable seat,
           // but only expose a peer ID while that seat is authenticated now.
-          const { peerId: _storedPeerId, ...stableSeat } = seat;
+          const { peerId: _storedPeerId, ...stableSeat } = this.effectiveSeat(seat);
           const peerId = this.peerBySeat.get(seat.seatId);
           return peerId === undefined ? stableSeat : { ...stableSeat, peerId };
         });

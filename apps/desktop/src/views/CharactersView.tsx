@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowLeft, Download, Loader2, LockKeyhole, Plus, Save, Sparkles, Trash2, Upload, UserRound } from "lucide-react";
 import { coc7CharacterSchema, type Coc7Character, type RoomWorldStateV2 } from "@coc-room/protocol";
@@ -127,6 +128,8 @@ export function CharactersView({
   const paths = useAppStore((state) => state.paths);
   const sessionV2 = session instanceof RoomSessionV2 ? session : undefined;
   const sessionV1 = session && !(session instanceof RoomSessionV2) ? session : undefined;
+  const canKeep = sessionV2 ? sessionCanKeep(sessionV2) : Boolean(sessionV1?.isHost);
+  const canManageTarget = Boolean(targetTableSeat && sessionV2 && (targetTableSeat.occupantSeatId === sessionV2.localSeat.seatId || ((sessionV2.isHost || canKeep) && (!worldV2?.sharedTable || targetTableSeat.occupantKind !== "human"))));
   const personalDraftOwnerRef = useRef(globalThis.crypto.randomUUID());
   const isV2 = (currentRoom?.protocolVersion ?? 1) === 2;
   const localOwnerId = isV2
@@ -212,10 +215,10 @@ export function CharactersView({
   const draftNameRef = useRef(draft.name);
   const selectedPersonalRecord = personalCharacters.find((record) => record.characterId === draft.id);
   const portraitAuthorization = useMemo(() => (
-    isV2 && currentRoom?.hostSeatId && sessionV2?.isHost && currentRoom.localSeatId === currentRoom.hostSeatId
-      ? { roomId: currentRoom.id, seatId: currentRoom.hostSeatId }
+    isV2 && currentRoom && canKeep && localOwnerId
+      ? { roomId: currentRoom.id, seatId: localOwnerId }
       : undefined
-  ), [currentRoom, isV2, sessionV2]);
+  ), [currentRoom, isV2, canKeep, localOwnerId]);
 
   useEffect(() => {
     let active = true;
@@ -294,7 +297,7 @@ export function CharactersView({
   const needsTablePlacement = Boolean(worldV2?.tableSeats?.size && !targetTableSeat
     && ![...worldV2.tableSeats.values()].some((seat) => seat.characterId === draft.id));
   const isLocallyOwnedDraft = !currentRoom
-    || Boolean(targetTableSeat && sessionV2?.isHost)
+    || canManageTarget
     || draft.ownerPeerId === effectiveLocalOwnerId
     || draft.ownerPeerId === localOwnerId
     || Boolean(selectedPersonalRecord);
@@ -367,8 +370,8 @@ export function CharactersView({
     currentRoom && sessionV1 && !isRoomHostAvailable(currentRoom, participants, paths[currentRoom.hostPeerId]),
   );
   const hasEditPermission = targetTableId
-    ? Boolean(targetTableSeat && (sessionV2?.isHost || targetTableSeat.occupantSeatId === localOwnerId))
-    : !currentRoom || isLocallyOwnedDraft || Boolean(session && !roomPaused && session.isHost);
+    ? canManageTarget
+    : !currentRoom || isLocallyOwnedDraft || Boolean(session && !roomPaused && canKeep);
   const canEdit = hasEditPermission && !recoverableDraft && savingTarget === undefined;
 
   const refreshPersonalLibrary = async () => {
@@ -399,7 +402,7 @@ export function CharactersView({
   useEffect(() => {
     if (targetTableId || !personalLibraryReady || !currentRoom || autoSelectedForRoomRef.current === currentRoom.id) return;
     autoSelectedForRoomRef.current = currentRoom.id;
-    if (session?.isHost || selectedRoomCharacter || selectedPersonalRecord || dirty) return;
+    if (canKeep || selectedRoomCharacter || selectedPersonalRecord || dirty) return;
     const recent = personalCharacters[0];
     if (!recent) return;
     setDraft(recent.character);
@@ -408,7 +411,7 @@ export function CharactersView({
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(roomCharacters.find((character) => character.id === recent.characterId)?.updatedAt ?? null);
     setError(undefined);
-  }, [currentRoom, dirty, personalCharacters, personalLibraryReady, roomCharacters, selectedPersonalRecord, selectedRoomCharacter, session?.isHost, targetTableId]);
+  }, [currentRoom, dirty, personalCharacters, personalLibraryReady, roomCharacters, selectedPersonalRecord, selectedRoomCharacter, canKeep, targetTableId]);
 
   useEffect(() => {
     draftStorageKeyRef.current = draftStorageKey;
@@ -721,9 +724,9 @@ export function CharactersView({
     try {
       if (!currentRoom || !session) throw new Error("当前没有可加入的房间");
       if (needsTablePlacement) throw new Error("请先保存到我的角色库，再回到现场选择座位放卡。");
-      if (targetTableId && (!targetTableSeat || (!session.isHost && targetTableSeat.occupantSeatId !== localOwnerId))) throw new Error("这个座位已不属于你，请回到现场重新选择座位。");
+      if (targetTableId && (!targetTableSeat || !canManageTarget)) throw new Error("这个座位已不属于你，请回到现场重新选择座位。");
       if (roomPaused) throw new Error("房主当前离线，房间已暂停");
-      if (!session.isHost && !isLocallyOwnedDraft) throw new Error("玩家只能把自己的角色带入房间");
+      if (!canManageTarget && !canKeep && !isLocallyOwnedDraft) throw new Error("玩家只能把自己的角色带入房间");
       if (roomVersionConflict) throw new Error("房间里的角色卡已经更新，不能用旧编辑稿直接覆盖。请先备份草稿，再改用房间最新版。");
       if (!selectedRoomCharacter && !characterReady) throw new Error(characterAudit.issues[0] ?? "请先填写姓名、职业、属性和至少一项常用技能");
       const prepared = prepareCharacterForSave(true);
@@ -752,7 +755,7 @@ export function CharactersView({
       setRoomEditBaseUpdatedAt(character.updatedAt);
       dirtyRef.current = false;
       setError(undefined);
-      if (!session.isHost || targetTableSeat) {
+      if (!canKeep || targetTableSeat) {
         saveInFlightRef.current = false;
         setSavingTarget(undefined);
         useAppStore.getState().setActiveView("room");
@@ -1049,7 +1052,7 @@ export function CharactersView({
               </details>
             )}
 
-            {isV2 && sessionV2?.isHost && <HostCharacterRequests requests={hostCharacterRequests} onApprove={onApproveHostCharacterRequest} onReject={onRejectHostCharacterRequest} />}
+            {isV2 && canKeep && <HostCharacterRequests requests={hostCharacterRequests} onApprove={onApproveHostCharacterRequest} onReject={onRejectHostCharacterRequest} />}
 
             {!editingCreation ? <details className="rounded border border-zinc-800 p-3"><summary className="cursor-pointer text-xs text-zinc-400">查看车卡时的点数参考</summary><p className="my-2 text-xs text-zinc-400">当前值可能包含成长或剧情变化。以下按当前属性核算，不限制本次修改。</p><CharacterCreationGuidance character={draft} briefing={characterBriefing} /></details> : <CharacterCreationGuidance character={draft} briefing={characterBriefing} />}
             <Section id="character-identity" title="1. 我是谁">

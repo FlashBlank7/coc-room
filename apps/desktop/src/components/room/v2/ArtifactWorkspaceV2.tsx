@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   type AssetDescriptorV1,
@@ -335,7 +336,7 @@ export function ArtifactWorkspaceV2({
     if (!title || (newKind !== "clue" && !hasArtifactContent(body, newAttachments))) {
       return onError?.("新资料需要标题，以及正文或至少一个附件");
     }
-    const audience = draftAudience(newSecret, session.localSeat);
+    const audience = draftAudience(newSecret, session.localSeat, sessionCanKeep(session));
     const artifactId = globalThis.crypto.randomUUID();
     setBusy(true);
     onError?.(undefined);
@@ -381,7 +382,7 @@ export function ArtifactWorkspaceV2({
   };
 
   const updateKeeperState = async (artifact: RoomArtifactV2, change: "locked" | "archived") => {
-    if (!session?.isHost || busy) return;
+    if (!sessionCanKeep(session) || busy) return;
     if (change === "archived" && !artifact.archived && !globalThis.confirm(
       `要把“${artifact.title}”从当前案卷中收起吗？\n\n内容不会删除，之后可以从“已收起的资料”恢复。`,
     )) return;
@@ -455,7 +456,7 @@ export function ArtifactWorkspaceV2({
           </label>
           <label className="flex items-center gap-2 text-xs text-zinc-300">
             <input type="radio" name="new-artifact-audience" checked={newSecret} onChange={() => setNewSecret(true)} />
-            {session?.isHost ? "只给 KP 看，不发给玩家" : "只给我和 KP 看"}
+            {sessionCanKeep(session) ? "只给 KP 看，不发给玩家" : "只给我和 KP 看"}
           </label>
         </fieldset>
         <Textarea aria-label="新资料正文" className="min-h-20 md:col-span-2" value={newBody} maxLength={50_000} onChange={(event) => setNewBody(event.target.value)} placeholder="写下线索内容、推理或需要记住的细节" />
@@ -482,7 +483,7 @@ export function ArtifactWorkspaceV2({
           {readOnly && <p className="mt-1 text-xs leading-5 text-zinc-600">之后公开或写下的内容会出现在这里。</p>}
         </div>}
         {artifacts.map((artifact) => {
-          const playerLocked = artifact.locked && !session?.isHost;
+          const playerLocked = artifact.locked && !sessionCanKeep(session);
           return <article key={artifact.artifactId} className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -495,7 +496,7 @@ export function ArtifactWorkspaceV2({
               </div>
               <div className="flex shrink-0 gap-2">
                 <button disabled={!canSubmit || playerLocked} className="text-xs text-brass disabled:text-zinc-700" onClick={(event) => startEdit(artifact, event.currentTarget)}>编辑内容</button>
-                {session?.isHost && !readOnly && <>
+                {sessionCanKeep(session) && !readOnly && <>
                   <button disabled={busy} className="text-xs text-zinc-400 disabled:opacity-40" onClick={() => void updateKeeperState(artifact, "locked")}>{artifact.locked ? "允许共同修改" : "设为只读"}</button>
                   <button disabled={busy} className="text-xs text-red-300 disabled:opacity-40" onClick={() => void updateKeeperState(artifact, "archived")}>从当前案卷收起</button>
                 </>}
@@ -508,7 +509,7 @@ export function ArtifactWorkspaceV2({
         })}
       </div>
 
-      {session?.isHost && archivedArtifacts.length > 0 && <details className="rounded-lg border border-zinc-800 bg-zinc-950/30 p-3">
+      {sessionCanKeep(session) && archivedArtifacts.length > 0 && <details className="rounded-lg border border-zinc-800 bg-zinc-950/30 p-3">
         <summary className="cursor-pointer text-xs text-zinc-400">已收起的资料 · {archivedArtifacts.length}</summary>
         <p className="mt-2 text-xs leading-5 text-zinc-600">这些内容没有删除，也不会出现在当前案卷中。需要时可以恢复。</p>
         <div className="mt-2 grid gap-2 md:grid-cols-2">
@@ -599,9 +600,9 @@ function VersionColumn({ label, title, body }: { label: string; title: string; b
   </div>;
 }
 
-function draftAudience(secret: boolean, seat: Pick<SeatV2, "seatId" | "role">): AudienceV2 {
+function draftAudience(secret: boolean, seat: Pick<SeatV2, "seatId" | "role">, canKeep: boolean): AudienceV2 {
   if (!secret) return { kind: "room" };
-  return seat.role === "host" ? { kind: "host" } : { kind: "seats", seatIds: [seat.seatId] };
+  return canKeep ? { kind: "host" } : { kind: "seats", seatIds: [seat.seatId] };
 }
 
 function isRevisionConflict(error: unknown): boolean {
@@ -660,7 +661,7 @@ function createActionLabel(kind: (typeof EDITABLE_KINDS)[number], secret: boolea
 function artifactAudienceLabel(audience: AudienceV2, localSeat?: Pick<SeatV2, "seatId" | "role">): string {
   if (audience.kind === "room") return "所有人可见";
   if (audience.kind === "host") return "仅 KP 可见";
-  if (localSeat?.role === "player" && audience.seatIds.includes(localSeat.seatId)) {
+  if (localSeat && audience.seatIds.includes(localSeat.seatId)) {
     return audience.seatIds.length === 1 ? "只给我和 KP 看" : "给我、指定玩家和 KP 看";
   }
   return "仅指定玩家和 KP 可见";

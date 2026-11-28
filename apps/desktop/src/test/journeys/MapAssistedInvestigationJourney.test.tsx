@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getRepository } from "../../data/repository";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
@@ -443,6 +444,7 @@ function mockSession(
     world,
     localSeat,
     isHost: localSeat.role === "host",
+    getKeeperModule: async () => world.activeModule ? (await getRepository()).getModule(world.activeModule.moduleId, world.activeModule.revision) : undefined,
     isAuthenticated: true,
     submit,
     submitConfirmed: submit,

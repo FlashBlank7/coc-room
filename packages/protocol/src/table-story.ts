@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { RoomWorldStateV2 } from "./room-world-v2.js";
-import type { RoomArtifactV2, RoomEventV2 } from "./schemas/room-v2.js";
+import { isKeeperV2, type RoomArtifactV2, type RoomEventV2 } from "./schemas/room-v2.js";
 import { entityIdSchema } from "./schemas/common.js";
 
 export const storyActionSchema = z.discriminatedUnion("kind", [
@@ -72,7 +72,7 @@ export function recordStoryFact(state: StoryState, event: RoomEventV2, world: Ro
   if (event.audience.kind !== "room") return state;
   let description: string | undefined;
   if (event.type === "scene.focused") description = world.entities.get(event.payload.sceneEntityId)?.name;
-  if (event.type === "artifact.upserted" && event.sender.role === "host" && !event.payload.artifact.archived && event.payload.artifact.kind === "clue") {
+  if (event.type === "artifact.upserted" && isKeeperV2(event.sender) && !event.payload.artifact.archived && event.payload.artifact.kind === "clue") {
     description = event.payload.artifact.title;
   }
   if (event.type === "check.outcome.described") description = event.payload.text;

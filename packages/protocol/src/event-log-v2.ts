@@ -4,6 +4,7 @@ import { rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
 import {
   audienceV2Schema,
   isAudienceMemberV2,
+  isKeeperV2,
   isSameAudienceV2,
   projectRoomEventV2,
   roomCommandV2Schema,
@@ -93,7 +94,7 @@ export class HostEventSequencerV2 {
       return { duplicate: false };
     }
 
-    const sender = seatV2Schema.parse(expectedSender);
+    const sender = authenticatedGameplaySeat(expectedSender, command.sender, this.state);
     const proposal = normalizeProposal(command.proposal as RoomEventProposalV2, sender, this.state);
     const preview = roomEventV2Schema.parse({
       protocolVersion: 2,
@@ -126,14 +127,14 @@ export class HostEventSequencerV2 {
     if (duplicate !== undefined) return { event: duplicate, duplicate: true };
     // Relay display names and command bodies are untrusted. Event audit fields
     // always come from the host's authenticated seat roster.
-    const sender = seatV2Schema.parse(expectedSender);
+    const sender = authenticatedGameplaySeat(expectedSender, command.sender, this.state);
     if (command.type === "dice.roll") validateDiceAuthorization(command, sender, this.state);
 
     const proposal = command.type === "dice.roll"
       ? {
           type: "dice.result" as const,
           audience: (command.payload.checkRequestId ? this.state.checkRequests.get(command.payload.checkRequestId)?.audience : undefined)
-            ?? (sender.role === "host" ? command.audience : { kind: "room" as const }),
+            ?? (isKeeperV2(sender) ? command.audience : { kind: "room" as const }),
           payload: {
             reason: command.payload.reason,
             ...(command.payload.tableCheckId ? { tableCheckId: command.payload.tableCheckId } : {}),
@@ -163,7 +164,7 @@ export class HostEventSequencerV2 {
     });
     authorizeEvent(event, this.state);
     this.validateChatReferences(event);
-    if (event.type === "scene.focused" && sender.role === "host" && event.payload.sceneEntityId === this.state.activeSceneEntityId) {
+    if (event.type === "scene.focused" && isKeeperV2(sender) && event.payload.sceneEntityId === this.state.activeSceneEntityId) {
       reduceRoomWorldStateV2(this.state, event); // still validate audience and target
       const previous = [...this.bySequence.values()].reverse().find((candidate) => candidate.type === "scene.focused" && candidate.payload.sceneEntityId === event.payload.sceneEntityId);
       if (previous) {
@@ -297,6 +298,14 @@ function viewSequenceV2(view: RoomEventViewV2): number {
   return view.view === "full" ? view.event.sequence : view.sequence;
 }
 
+function authenticatedGameplaySeat(expected: SeatV2, claimed: SeatV2, state: RoomWorldStateV2): SeatV2 {
+  if (!state.sharedTable) return seatV2Schema.parse(expected);
+  const ai = [...state.tableSeats.values()].find(seat => seat.occupantKind === "ai" && seat.occupantSeatId === expected.seatId);
+  const gameRole = expected.role === "host" && expected.seatId === "system:table" ? "keeper" : state.members.get(expected.seatId)?.gameRole ?? ai?.gameRole ?? "unassigned";
+  if (claimed.gameRole !== undefined && claimed.gameRole !== gameRole) throw new Error("Command game role does not match the authenticated member");
+  return seatV2Schema.parse({ ...expected, gameRole });
+}
+
 function normalizeProposal(
   proposal: RoomEventProposalV2,
   sender: SeatV2,
@@ -304,7 +313,7 @@ function normalizeProposal(
   rng?: RandomIntSource,
 ): RoomEventProposalV2 {
   if (proposal.type === "dice.result") throw new Error("骰子结果必须由房主通过掷骰命令生成");
-  if (proposal.type === "table.action" && proposal.payload?.action?.kind === "checkTable.advance" && sender.role === "host") {
+  if (proposal.type === "table.action" && proposal.payload?.action?.kind === "checkTable.advance" && isKeeperV2(sender)) {
     const { action } = proposal.payload;
     const check = state.tableChecks.checks.get(action.id);
     if (!check) throw new Error("检定不存在");
@@ -317,11 +326,12 @@ function normalizeProposal(
     }
     return { ...proposal, payload: { action: { ...action, lottery } } };
   }
-  if (sender.role === "host") return proposal;
+  if (isKeeperV2(sender)) return proposal;
   const defaultAudience: AudienceV2 = state.defaultVisibility === "public"
     ? { kind: "room" }
     : { kind: "seats", seatIds: [sender.seatId] };
   switch (proposal.type) {
+    case "table.member.updated":
     case "chat.message":
     case "character.updated":
     case "check.requested":
@@ -385,7 +395,12 @@ function normalizeProposal(
 }
 
 function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
-  if (event.sender.role === "host") return;
+  if (event.type === "module.switched" && event.sender.role === "host") return;
+  if (event.sender.role === "host" && (event.type === "table.seat.released" || event.type === "table.seat.character.assigned")) return;
+  if (["table.opened", "table.member.joined", "table.member.updated", "table.seat.ai.assigned", "table.seat.updated"].includes(event.type)) return; // reducer validates identity and capabilities
+  if (state.sharedTable && event.sender.gameRole === "unassigned") throw new Error("请先选择 KP 或调查员身份");
+
+  if (isKeeperV2(event.sender)) return;
   if (!isAudienceMemberV2(event.audience, event.sender)) {
     throw new Error("A player cannot submit content they cannot see");
   }

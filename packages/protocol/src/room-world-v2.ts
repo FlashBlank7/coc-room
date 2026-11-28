@@ -2,6 +2,10 @@ import {
   boardV1Schema,
   expandAudienceV2,
   isAudienceMemberV2,
+  isKeeperV2,
+  type TableMemberV2,
+  LEGACY_TABLE_SEAT_LIMIT,
+  SHARED_TABLE_SEAT_LIMIT,
   isAudienceSubsetV2,
   isSameAudienceV2,
   projectRoomEventV2,
@@ -82,6 +86,8 @@ export interface RoomWorldStateV2 {
   readonly npcMessages: ReadonlyMap<string, readonly NpcSessionMessageV2[]>;
   readonly latestCharacters: ReadonlyMap<string, Coc7Character>;
   readonly tableSeats: ReadonlyMap<string, TableSeatV2>;
+  readonly sharedTable: boolean;
+  readonly members: ReadonlyMap<string, TableMemberV2>;
   readonly checkRequests: ReadonlyMap<string, CheckRequestV2>;
   readonly checkAuthorizations: ReadonlyMap<string, CheckAuthorizationV2>;
   readonly checkClosures: ReadonlyMap<string, CheckClosureV2>;
@@ -114,6 +120,8 @@ export function createRoomWorldStateV2(roomId?: string): RoomWorldStateV2 {
     npcMessages: new Map(),
     latestCharacters: new Map(),
     tableSeats: new Map(),
+    sharedTable: false,
+    members: new Map(),
     checkRequests: new Map(),
     checkAuthorizations: new Map(),
     checkClosures: new Map(),
@@ -124,6 +132,25 @@ export function createRoomWorldStateV2(roomId?: string): RoomWorldStateV2 {
     eventAudiences: new Map(),
     eventAudienceTargets: new Map(),
   };
+}
+
+/** Refuse a conversion that would strand an existing turn or overflow seats. */
+export function assertSharedTableCanOpenV2(world: RoomWorldStateV2, joiningSeatIds: readonly string[] = []): void {
+  if (world.sharedTable) return;
+  if ([...world.tableChecks.checks.values()].some(check => check.phase !== "complete" && check.phase !== "cancelled")
+    || [...world.checkRequests.keys()].some(id => !world.checkClosures.has(id))) {
+    throw new Error("当前还有未完成的检定，请先完成或取消检定，再启用席位分工");
+  }
+  if (Object.values(world.tableActivities.entries).some(activity => activity.status === "preparing" || activity.status === "selecting")
+    || Object.values(world.tableActivities.investigations).some(activity => activity.status === "preparing" || activity.status === "active")) {
+    throw new Error("当前还有未完成的入场或调查活动，请先完成或取消活动，再启用席位分工");
+  }
+  const occupied = new Set([...world.tableSeats.values()].flatMap(seat => seat.occupantSeatId ? [seat.occupantSeatId] : []));
+  const vacant = [...world.tableSeats.values()].filter(seat => !seat.occupantSeatId).length;
+  const missing = new Set(joiningSeatIds.filter(seatId => !occupied.has(seatId))).size;
+  if (world.tableSeats.size + Math.max(0, missing - vacant) > SHARED_TABLE_SEAT_LIMIT) {
+    throw new Error(`启用后席位会超过 ${SHARED_TABLE_SEAT_LIMIT} 个，请先让多余成员离线或腾出座位；现有房间尚未更改`);
+  }
 }
 
 /**
@@ -165,6 +192,8 @@ export function reduceRoomWorldStateV2(
     ),
     latestCharacters: new Map(candidateState.latestCharacters),
     tableSeats: new Map(candidateState.tableSeats),
+    sharedTable: candidateState.sharedTable,
+    members: new Map(candidateState.members),
     checkRequests: new Map(candidateState.checkRequests),
     checkAuthorizations: new Map(candidateState.checkAuthorizations),
     checkClosures: new Map(candidateState.checkClosures),
@@ -183,11 +212,60 @@ export function reduceRoomWorldStateV2(
   };
 
   switch (event.type) {
+    case "table.opened": {
+      requirePublicTableEvent(event);
+      if (event.sender.role !== "host") throw new Error("Only the transport authority may initialize a table");
+      if (state.sharedTable) throw new Error("Table already initialized");
+      assertSharedTableCanOpenV2(candidateState, [event.sender.seatId]);
+      state.sharedTable = true;
+      break;
+    }
+    case "table.member.joined": {
+      requirePublicTableEvent(event);
+      if (!state.sharedTable || event.sender.role !== "host") throw new Error("Only the authority may register authenticated members");
+      if (state.members.has(event.payload.seatId)) throw new Error("Member already joined");
+      if (event.payload.gameRole !== "unassigned") throw new Error("Members choose their own gameplay role");
+      const occupied = [...state.tableSeats.values()].find(seat => seat.occupantSeatId === event.payload.seatId);
+      const vacant = occupied ?? [...state.tableSeats.values()].find(seat => !seat.occupantSeatId);
+      if (!vacant && state.tableSeats.size >= SHARED_TABLE_SEAT_LIMIT) throw new Error(`房间最多支持 ${SHARED_TABLE_SEAT_LIMIT} 个席位（包含 KP）`);
+      state.members.set(event.payload.seatId, event.payload);
+      const tableSeatId = vacant?.tableSeatId ?? `human:${event.payload.seatId}`;
+      if (vacant && !occupied) transferTableCharacter(state, vacant, event.payload.seatId, event.occurredAt, event.payload.displayName);
+      state.tableSeats.set(tableSeatId, {
+        ...vacant,
+        tableSeatId, name: occupied?.name ?? event.payload.displayName, keeperSeatId: occupied?.keeperSeatId ?? event.sender.seatId,
+        occupantSeatId: event.payload.seatId, occupantKind: "human", gameRole: event.payload.gameRole,
+      });
+      break;
+    }
+    case "table.member.updated": {
+      requirePublicTableEvent(event);
+      const member = state.members.get(event.payload.seatId);
+      if (!member || event.sender.seatId !== member.seatId) throw new Error("Members may only choose their own gameplay role");
+      if (event.payload.gameRole !== "investigator" && member.gameRole === "investigator") {
+        for (const seat of state.tableSeats.values()) if (seat.occupantSeatId === member.seatId) requireCharacterNotAwaitingRoll(state, seat.characterId);
+      }
+      state.members.set(member.seatId, { ...member, gameRole: event.payload.gameRole });
+      for (const [id, seat] of state.tableSeats) if (seat.occupantSeatId === member.seatId) {
+        state.tableSeats.set(id, { ...seat, gameRole: event.payload.gameRole });
+      }
+      break;
+    }
+    case "table.seat.ai.assigned": {
+      requirePublicTableEvent(event);
+      if (!state.sharedTable || (!isKeeperV2(event.sender) && event.sender.role !== "host")) throw new Error("Only a keeper or creator may assign AI");
+      const seat = requireTableSeat(state, event.payload.tableSeatId);
+      if (seat.occupantSeatId) throw new Error("AI requires an empty seat");
+      const actorId = `ai:${seat.tableSeatId}`;
+      transferTableCharacter(state, seat, actorId, event.occurredAt, event.payload.displayName);
+      state.tableSeats.set(seat.tableSeatId, { ...seat, occupantSeatId: actorId, occupantKind: "ai", gameRole: event.payload.gameRole, name: event.payload.displayName, aiAssignmentId: event.eventId });
+      break;
+    }
     case "table.action": {
       const { action } = event.payload;
       const privateAction = action.kind === "activity.day.set" || action.kind === "story.npc.place";
       if (event.audience.kind !== (privateAction ? "host" : "room")) throw new Error("这项操作使用了错误的可见范围");
-      const context = { ...event.sender, occurredAt: event.occurredAt, world: candidateState };
+      const context = { ...event.sender, role: isKeeperV2(event.sender) ? "host" as const : "player" as const, occurredAt: event.occurredAt, world: candidateState };
       if (isActivityAction(action)) state.tableActivities = applyActivityAction(state.tableActivities, action, context);
       else if (isTableCheckAction(action)) state.tableChecks = applyCheckTableAction(state.tableChecks, action, context);
       else {
@@ -197,7 +275,7 @@ export function reduceRoomWorldStateV2(
       break;
     }
     case "chat.message":
-      if (event.payload.persona !== undefined && event.sender.role !== "host") {
+      if (event.payload.persona !== undefined && !isKeeperV2(event.sender)) {
         throw new Error("only the host may speak as an NPC");
       }
       break;
@@ -237,9 +315,10 @@ export function reduceRoomWorldStateV2(
     }
     case "table.seat.updated": {
       requirePublicTableEvent(event);
-      if (event.sender.role !== "host") throw new Error("只有 KP 可以设置桌上座位");
+      if (!isKeeperV2(event.sender) && event.sender.role !== "host") throw new Error("只有 KP 或房间创建者可以设置桌上座位");
       const previous = state.tableSeats.get(event.payload.tableSeatId);
-      if (!previous && state.tableSeats.size >= 7) throw new Error("房间最多放置 7 个玩家座位");
+      const limit = state.sharedTable ? SHARED_TABLE_SEAT_LIMIT : LEGACY_TABLE_SEAT_LIMIT;
+      if (!previous && state.tableSeats.size >= limit) throw new Error(state.sharedTable ? `房间最多支持 ${limit} 个席位（包含 KP）` : `房间最多放置 ${limit} 个玩家座位`);
       state.tableSeats.set(event.payload.tableSeatId, { ...previous, ...event.payload, keeperSeatId: event.sender.seatId });
       break;
     }
@@ -249,16 +328,16 @@ export function reduceRoomWorldStateV2(
       if (seat.occupantSeatId) throw new Error("这个座位已经有人，请选择空位");
       if ([...state.tableSeats.values()].some((item) => item.occupantSeatId === event.sender.seatId)) throw new Error("你已经入座，请先离开原座位");
       transferTableCharacter(state, seat, event.sender.seatId, event.occurredAt, event.sender.displayName);
-      state.tableSeats.set(seat.tableSeatId, { ...seat, occupantSeatId: event.sender.seatId });
+      state.tableSeats.set(seat.tableSeatId, { ...seat, occupantSeatId: event.sender.seatId, occupantKind: "human", gameRole: event.sender.gameRole ?? (event.sender.role === "host" ? "keeper" : "investigator") });
       break;
     }
     case "table.seat.released": {
       requirePublicTableEvent(event);
       const seat = requireTableSeat(state, event.payload.tableSeatId);
-      requireTableControl(seat, event.sender);
+      if (seat.occupantKind !== "ai" || event.sender.role !== "host") requireTableControl(seat, event.sender);
       transferTableCharacter(state, seat, seat.keeperSeatId, event.occurredAt);
-      const { occupantSeatId: _occupant, ...vacant } = seat;
-      state.tableSeats.set(seat.tableSeatId, vacant);
+      const { occupantSeatId: _occupant, aiAssignmentId: _assignment, ...vacant } = seat;
+      state.tableSeats.set(seat.tableSeatId, { ...vacant, occupantKind: "empty", gameRole: "unassigned" });
       break;
     }
     case "table.seat.character.assigned": {
@@ -290,7 +369,7 @@ export function reduceRoomWorldStateV2(
       }
       if (
         existing === undefined
-        && event.sender.role !== "host"
+        && !isKeeperV2(event.sender)
         && [...state.entities.values()].some((entity) => entity.kind === "character"
           && typeof entity.data.ownerSeatId !== "string"
           && entity.data.characterId === character.id)
@@ -305,7 +384,7 @@ export function reduceRoomWorldStateV2(
         throw new Error(`duplicate check request ${event.payload.requestId}`);
       }
       const character = state.latestCharacters.get(event.payload.characterId);
-      if (character === undefined || (event.sender.role !== "host" && character.ownerPeerId !== event.sender.seatId)) {
+      if (character === undefined || (!isKeeperV2(event.sender) && character.ownerPeerId !== event.sender.seatId)) {
         throw new Error("a check request requires the requester's room character");
       }
       if (character.ownerPeerId !== event.sender.seatId && !isAudienceMemberV2(event.audience, { seatId: character.ownerPeerId, role: "player" })) {
@@ -373,7 +452,7 @@ export function reduceRoomWorldStateV2(
       break;
     }
     case "check.authorized": {
-      if (event.sender.role !== "host") throw new Error("only the host may authorize checks");
+      if (!isKeeperV2(event.sender)) throw new Error("only the host may authorize checks");
       if (state.checkClosures.has(event.payload.requestId)) {
         throw new Error(`check ${event.payload.requestId} was closed`);
       }
@@ -408,7 +487,7 @@ export function reduceRoomWorldStateV2(
         // have landed the check is terminal and only its outcome may follow.
         const cancelsUnrolledAuthorization = authorization.resolvedByEventId === undefined
           && event.payload.outcome === "cancelled"
-          && (event.sender.role === "host" || event.sender.seatId === request.requesterSeatId);
+          && (isKeeperV2(event.sender) || event.sender.seatId === request.requesterSeatId);
         if (!cancelsUnrolledAuthorization) {
           throw new Error(authorization.resolvedByEventId !== undefined
             ? `check ${event.payload.requestId} was already rolled`
@@ -422,7 +501,7 @@ export function reduceRoomWorldStateV2(
         throw new Error(`check ${event.payload.requestId} closure must use the request audience`);
       }
       if (
-        event.sender.role !== "host"
+        !isKeeperV2(event.sender)
         && (
           event.sender.seatId !== request.requesterSeatId
           || event.payload.outcome !== "cancelled"
@@ -439,7 +518,7 @@ export function reduceRoomWorldStateV2(
       break;
     }
     case "check.outcome.described": {
-      if (event.sender.role !== "host") {
+      if (!isKeeperV2(event.sender)) {
         throw new Error("only the host may describe a check outcome");
       }
       const request = state.checkRequests.get(event.payload.requestId);
@@ -503,7 +582,7 @@ export function reduceRoomWorldStateV2(
       if (character === undefined) {
         throw new Error(`clue claim character ${event.payload.characterId} does not exist`);
       }
-      if (event.sender.role !== "host" && character.ownerPeerId !== event.sender.seatId) {
+      if (!isKeeperV2(event.sender) && character.ownerPeerId !== event.sender.seatId) {
         throw new Error("a player may only remove their own clue claim");
       }
       if (character.name !== event.payload.characterName) {
@@ -525,7 +604,7 @@ export function reduceRoomWorldStateV2(
       state.activeModule = event.payload;
       break;
     case "room.settings.updated":
-      if (event.sender.role !== "host") throw new Error("only the host may change room settings");
+      if (!isKeeperV2(event.sender)) throw new Error("only the host may change room settings");
       if (event.payload.characterBriefing && event.audience.kind !== "room") throw new Error("character briefing must be public");
       if (event.payload.characterBriefing) state.characterBriefing = event.payload.characterBriefing;
       state.defaultVisibility = event.payload.defaultVisibility;
@@ -537,7 +616,7 @@ export function reduceRoomWorldStateV2(
       applyEntity(state, event.payload.entity, event.audience);
       break;
     case "scene.focused": {
-      if (event.sender.role !== "host") throw new Error("only the host may focus the current scene");
+      if (!isKeeperV2(event.sender)) throw new Error("only the host may focus the current scene");
       const scene = state.entities.get(event.payload.sceneEntityId);
       if (scene === undefined) {
         // Shared-table sites use independent instance IDs rather than room
@@ -720,6 +799,18 @@ export function projectRoomEventFromWorldV2(
   return projectRoomEventV2(event, member, effectiveAudience);
 }
 
+/** Reopens a local archive with the member's last selected gameplay role. */
+export function projectRoomViewsForSeatV2(
+  views: readonly RoomEventViewV2[], member: AudienceMemberV2,
+): RoomEventViewV2[] {
+  const raw = deriveRoomWorldStateFromViewsV2(views);
+  const ai = [...raw.tableSeats.values()].find(seat => seat.occupantKind === "ai" && seat.occupantSeatId === member.seatId);
+  const effective = raw.sharedTable
+    ? { ...member, gameRole: raw.members.get(member.seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" as const }
+    : member;
+  return views.map(view => view.view === "full" ? projectRoomEventV2(view.event, effective, raw.eventAudiences.get(view.event.eventId)) : view);
+}
+
 interface MutableRoomWorldStateV2 {
   tableActivities: ActivityState;
   tableChecks: CheckTableState;
@@ -733,6 +824,8 @@ interface MutableRoomWorldStateV2 {
   npcMessages: Map<string, NpcSessionMessageV2[]>;
   latestCharacters: Map<string, Coc7Character>;
   tableSeats: Map<string, TableSeatV2>;
+  sharedTable: boolean;
+  members: Map<string, TableMemberV2>;
   checkRequests: Map<string, CheckRequestV2>;
   checkAuthorizations: Map<string, CheckAuthorizationV2>;
   checkClosures: Map<string, CheckClosureV2>;
@@ -759,7 +852,8 @@ function requireTableSeat(state: MutableRoomWorldStateV2, id: string): TableSeat
 }
 
 function requireTableControl(seat: TableSeatV2, sender: RoomEventV2["sender"]): void {
-  if (sender.role !== "host" && seat.occupantSeatId !== sender.seatId) throw new Error("只能调整自己座位上的角色卡");
+  if (sender.role === "host" && seat.occupantKind !== "human") return;
+  if (!isKeeperV2(sender) && seat.occupantSeatId !== sender.seatId) throw new Error("只能调整自己座位上的角色卡");
 }
 
 function requireCharacterNotAwaitingRoll(state: MutableRoomWorldStateV2, characterId?: string): void {
@@ -1343,6 +1437,8 @@ function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
     ),
     latestCharacters: new Map(state.latestCharacters),
     tableSeats: new Map(state.tableSeats),
+    sharedTable: state.sharedTable,
+    members: new Map(state.members),
     checkRequests: new Map(state.checkRequests),
     checkAuthorizations: new Map(state.checkAuthorizations),
     checkClosures: new Map(state.checkClosures),

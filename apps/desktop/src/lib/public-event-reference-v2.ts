@@ -147,6 +147,10 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
     case "audio.stopped": content.title = "停止音频"; field("淡出毫秒", event.payload.fadeOutMs); break;
     case "system.notice": content.title = "房间通知"; text(event.payload.message); break;
     case "audience.expanded": content.title = "扩大资料可见范围"; text(event.payload.audience.kind === "room" ? "已对房间公开。" : "已增加允许查看的成员。"); break;
+    case "table.opened": content.title = "开桌"; break;
+    case "table.member.joined": content.title = "成员入座"; text(event.payload.displayName); break;
+    case "table.member.updated": content.title = "成员身份"; text(event.payload.gameRole); break;
+    case "table.seat.ai.assigned": content.title = "AI 入座"; text(event.payload.displayName); break;
     case "chat.message": return;
     default: assertNever(event);
   }

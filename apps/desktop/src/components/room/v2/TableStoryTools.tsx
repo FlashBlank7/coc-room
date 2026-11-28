@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { BookOpen, GripVertical, Share2 } from "lucide-react";
 import { tableActionLabel, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
@@ -34,19 +35,19 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   useEffect(() => setNextDay(String(Math.min(100000, world.tableActivities.day + 1))), [world.tableActivities.day]);
   useEffect(() => {
     let cancelled = false; setClueArtifactIds(new Map()); setLocationReferenceIds(new Map());
-    if (modulePackage && session.isHost) void Promise.all([
+    if (modulePackage && sessionCanKeep(session)) void Promise.all([
       Promise.all(modulePackage.clues.map(async clue => [clue.id, await moduleClueArtifactId(modulePackage, clue.id)] as const)),
       Promise.all(modulePackage.locations.map(async location => [await moduleLocationReferenceId(modulePackage, location.id), location.id] as const)),
     ]).then(([clues, locations]) => { if (!cancelled) { setClueArtifactIds(new Map(clues)); setLocationReferenceIds(new Map(locations)); } }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [modulePackage?.moduleId, modulePackage?.revision, session.isHost]);
+  }, [modulePackage?.moduleId, modulePackage?.revision, sessionCanKeep(session)]);
   useEffect(() => {
-    if (!focusCause || !session.isHost || !world.tableStory.facts.has(focusCause.eventId)) return;
+    if (!focusCause || !sessionCanKeep(session) || !world.tableStory.facts.has(focusCause.eventId)) return;
     setCause(focusCause.eventId); setEnding(""); setEndingTitle("");
     if (tools.current) tools.current.open = true;
     if (eventTools.current) eventTools.current.open = true;
     requestAnimationFrame(() => eventTools.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }));
-  }, [focusCause?.eventId, focusCause?.request, session.isHost]);
+  }, [focusCause?.eventId, focusCause?.request, sessionCanKeep(session)]);
   const locked = disabled || busy;
   const run = async (doWork: () => Promise<void>) => {
     if (pending.current || disabled) return;
@@ -73,12 +74,12 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
     const id = event.dataTransfer.getData(clueDrag);
     void run(() => chooseClue(id));
   };
-  if (!session.isHost) return null;
+  if (!sessionCanKeep(session)) return null;
   const source = modulePackage?.clues.find(clue => clue.id === draft?.sourceClueId);
   const existing = draft && world.artifacts.has(draft.id);
   const fact = world.tableStory.facts.get(cause);
   const selectedEvent = events.find(event => event.eventId === cause);
-  const selection = selectTableStoryCandidates({ event: selectedEvent, modulePackage, world, isHost: session.isHost, clueArtifactIds, locationReferenceIds });
+  const selection = selectTableStoryCandidates({ event: selectedEvent, modulePackage, world, isHost: sessionCanKeep(session), clueArtifactIds, locationReferenceIds });
   const requestedDay = Number(nextDay);
   const dayValid = Number.isInteger(requestedDay) && requestedDay >= 1 && requestedDay <= 100000 && requestedDay !== world.tableActivities.day;
   return <details ref={tools} className="rounded-xl border border-zinc-800 bg-panel px-3 py-2" onDragOver={event => { if (event.dataTransfer.types.includes(clueDrag)) event.preventDefault(); }} onDrop={dropClue}>
@@ -142,9 +143,9 @@ export function TableClueSharing({session,world,artifact,disabled}: Props & {art
   if (artifact.archived || artifact.kind!=="clue" || artifact.audience.kind!=="room") return null;
   const candidates=characters.filter(c=>!holders.has(c.id));
   return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400"><span>持有人 · {characters.filter(c=>holders.has(c.id)).map(c=>c.name).join("、") || "尚未发给角色"}</span>
-    {(session.isHost || from) && candidates.length>0 && <><select aria-label="线索接收角色" className={field} value={recipient} onChange={e=>setRecipient(e.target.value)}><option value="">选择接收人</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+    {(sessionCanKeep(session) || from) && candidates.length>0 && <><select aria-label="线索接收角色" className={field} value={recipient} onChange={e=>setRecipient(e.target.value)}><option value="">选择接收人</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
     <button type="button" className="inline-flex items-center gap-1 text-brass disabled:opacity-40" disabled={disabled||busy||!candidates.some(c=>c.id===recipient)} onClick={async()=>{
-      setBusy(true);setStatus("");try{await session.submitConfirmed({type:"table.action",audience:{kind:"room"},payload:{action:{kind:"story.clue.give",artifactId:artifact.artifactId,characterIds:[recipient],...(!session.isHost&&from?{fromCharacterId:from.id}:{})}}});setRecipient("");}catch(e){setStatus(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
+      setBusy(true);setStatus("");try{await session.submitConfirmed({type:"table.action",audience:{kind:"room"},payload:{action:{kind:"story.clue.give",artifactId:artifact.artifactId,characterIds:[recipient],...(!sessionCanKeep(session)&&from?{fromCharacterId:from.id}:{})}}});setRecipient("");}catch(e){setStatus(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
     }}><Share2 size={14}/>分享</button></>}{status&&<span role="alert">{status}</span>}</div>;
 }
 

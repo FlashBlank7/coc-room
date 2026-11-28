@@ -711,9 +711,16 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
   let decoded: unknown;
   try { decoded = JSON.parse(context); } catch { throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持上下文无效"); }
   const data = requireRecord(decoded);
-  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction"]);
+  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole"]);
   requireRecord(data.module); requireRecord(data.world); requireRecord(data.trigger);
   if (!Array.isArray(data.recentPublicEvents)) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持事件无效");
+  if (data.tableRole !== undefined) {
+    const role = requireRecord(data.tableRole);
+    assertExactKeys(role, ["seatId", "displayName", "mode"]);
+    requireBoundedText(role.seatId, 1, 120, "AI 席位");
+    requireBoundedText(role.displayName, 1, 80, "AI 名称");
+    if (role.mode !== "multiplayer") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "AI 席位模式无效");
+  }
   if (data.originalSourceText !== undefined) requireBoundedText(data.originalSourceText, 0, 120_000, "模组原文");
   if (data.sourceCoverage !== undefined && !["structured-only", "full-original", "original-excerpt"].includes(String(data.sourceCoverage))) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "原文覆盖范围无效");
   if (data.correction !== undefined) {

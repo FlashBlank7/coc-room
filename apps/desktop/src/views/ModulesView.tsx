@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { BookOpen, Check, Code2, Download, Eye, FlaskConical, History, LayoutList, Loader2, Play, Save, Square, Trash2, Upload } from "lucide-react";
 import {
@@ -156,7 +157,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const draftRecoveryWriteRef = useRef<Promise<void>>(Promise.resolve());
   const sessionV2 = session instanceof RoomSessionV2 ? session : undefined;
   const sessionV1 = session && !(session instanceof RoomSessionV2) ? session : undefined;
-  const canManageRoomModule = currentRoom?.localRole === "host" && session?.isHost === true;
+  const canManageRoomModule = sessionV2 ? sessionCanKeep(sessionV2) : currentRoom?.localRole === "host" && session?.isHost === true;
   const canManageV2RoomModule = canManageRoomModule && Boolean(sessionV2);
   const hasPdfSource = Boolean(
     sourcePath?.toLowerCase().endsWith(".pdf") || sourceFile?.name.toLowerCase().endsWith(".pdf"),
@@ -1104,10 +1105,14 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     modulePackage: ModulePackageV1,
     options: SwitchModuleOptions = {},
   ) => {
-    if (!session || !session.isHost) return;
+    if (!session || !canManageRoomModule) return;
     try {
       if (sessionV2) {
-        await sessionV2.submit({
+        if (!sessionV2.isHost) {
+          const stored = await (await getRepository()).getModule(modulePackage.moduleId, modulePackage.revision);
+          await sessionV2.provideKeeperModule(stored ?? { package: modulePackage, sourceText: "" });
+        }
+        await sessionV2.submitConfirmed({
           type: "module.switched",
           audience: { kind: "room" },
           payload: {
@@ -1145,7 +1150,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       locationId?: string;
     },
   ) => {
-    if (!session?.isHost) return;
+    if (!session || !canManageRoomModule) return;
     if (!content.body.trim()) {
       setError("该条目没有经过确认的玩家可见正文；请先在结构化编辑中填写玩家可见文本或手记正文");
       return;
@@ -1193,7 +1198,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     input: { sourceId: string; kind: "location" | "npc"; name: string; playerDescription?: string },
     audience: AudienceV2 = { kind: "room" },
   ) => {
-    if (!sessionV2?.isHost) return;
+    if (!sessionCanKeep(sessionV2)) return;
     const description = input.playerDescription?.trim();
     if (!description) {
       setError(`“${input.name}”尚未填写玩家可见描述；为避免泄漏 KP 内容，已拒绝发布。`);
@@ -1744,7 +1749,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 />
                 <ModuleEntityBrowser key={`${parsedDraft.data.moduleId}-${parsedDraft.data.revision}-${libraryLookup?.sequence ?? 0}`} modulePackage={parsedDraft.data}
                   initialLookupId={libraryLookup?.moduleId === parsedDraft.data.moduleId && libraryLookup.revision === parsedDraft.data.revision ? libraryLookup.entityId : undefined} />
-                {sessionV2?.isHost && isActiveRoomModule(parsedDraft.data) && (
+                {sessionCanKeep(sessionV2) && isActiveRoomModule(parsedDraft.data) && (
                   <RoomEntityPublishingV2
                     modulePackage={parsedDraft.data}
                     publishedEntities={sessionV2.world.entities}

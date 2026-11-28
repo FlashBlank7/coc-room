@@ -1,0 +1,224 @@
+{
+  "checkedAt": "2026-11-28T00:45:39.760Z",
+  "scope": "real providers + in-process authoritative shared table; no browser UI or remote human transport",
+  "module": {
+    "id": "module:58ee4dab19d1a43d",
+    "revision": 1,
+    "title": "死去的房客",
+    "packageSha256": "2ffb66dde5a202cb15df81eb6f0b0af98fb277ae2c642db5477d393f891aa67b"
+  },
+  "boundary": {
+    "keeperModuleId": "module:58ee4dab19d1a43d",
+    "keeperRevision": 1,
+    "investigatorHasModule": false
+  },
+  "calls": [
+    {
+      "route": "keeper-turn",
+      "requestId": "a56c471c-6ea5-46f3-9880-6bdb66bdbb41",
+      "durationMs": 23612
+    },
+    {
+      "route": "npc-reply",
+      "requestId": "c2fb06eb-e669-43b1-990b-e5b81bc32f96",
+      "durationMs": 13154
+    },
+    {
+      "route": "npc-reply",
+      "requestId": "6d7ed234-849c-4ee8-b52f-a08672980979",
+      "durationMs": 13528
+    },
+    {
+      "route": "keeper-turn",
+      "requestId": "2d679e33-ef11-41c4-a808-3735ab2ad985",
+      "durationMs": 14960
+    }
+  ],
+  "snapshot": {
+    "status": "idle",
+    "pendingCount": 0,
+    "completedCount": 7
+  },
+  "seats": [
+    {
+      "tableSeatId": "human:seat-host",
+      "name": "真人调查员",
+      "keeperSeatId": "seat-host",
+      "occupantSeatId": "seat-host",
+      "occupantKind": "human",
+      "gameRole": "investigator"
+    },
+    {
+      "tableSeatId": "761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+      "name": "模型KP",
+      "keeperSeatId": "seat-host",
+      "occupantSeatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+      "occupantKind": "ai",
+      "gameRole": "keeper"
+    },
+    {
+      "tableSeatId": "b3d2dffb-f538-4fe8-85dd-23d01220b22b",
+      "name": "模型调查员1",
+      "keeperSeatId": "seat-host",
+      "occupantSeatId": "ai:b3d2dffb-f538-4fe8-85dd-23d01220b22b",
+      "occupantKind": "ai",
+      "gameRole": "investigator",
+      "characterId": "ai-character-0"
+    },
+    {
+      "tableSeatId": "8020a40d-7e18-43d4-aa11-869dd2747c6c",
+      "name": "模型调查员2",
+      "keeperSeatId": "seat-host",
+      "occupantSeatId": "ai:8020a40d-7e18-43d4-aa11-869dd2747c6c",
+      "occupantKind": "ai",
+      "gameRole": "investigator",
+      "characterId": "ai-character-1"
+    }
+  ],
+  "events": [
+    {
+      "eventId": "4fec931e-6bf5-460e-97fd-82b31e782dcb",
+      "sequence": 9,
+      "sender": {
+        "seatId": "ai:b3d2dffb-f538-4fe8-85dd-23d01220b22b",
+        "role": "player",
+        "gameRole": "investigator",
+        "displayName": "模型调查员1",
+        "extensions": {}
+      },
+      "type": "table.seat.character.assigned"
+    },
+    {
+      "eventId": "296463df-ba51-40c0-a9e5-9985798ee0ae",
+      "sequence": 12,
+      "sender": {
+        "seatId": "ai:8020a40d-7e18-43d4-aa11-869dd2747c6c",
+        "role": "player",
+        "gameRole": "investigator",
+        "displayName": "模型调查员2",
+        "extensions": {}
+      },
+      "type": "table.seat.character.assigned"
+    },
+    {
+      "eventId": "1d12d42b-030d-4afb-b6dd-f5a255bc21f1",
+      "sequence": 15,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "chat.message",
+      "payload": {
+        "message": "1931 年 6 月 21 日，星期日上午。你們三人來到羅德島州普洛敦維士的聯邦山邊緣。詹姆斯・加德納已經兩天沒露面。公寓管理人剛敲過他的門，裡面一點動靜也沒有。管理人握著鑰匙，側身讓出一點地方，低聲說：「他平常就少出門，可是敲門總會應一聲。」鑰匙還沒插進鎖孔，走廊上暫時沒人說話。",
+        "format": "plain"
+      }
+    },
+    {
+      "eventId": "1b8cb4c8-1de6-4c9f-ba19-4f26affd60f1",
+      "sequence": 16,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "entity.upserted"
+    },
+    {
+      "eventId": "a15aba06-25b9-4130-a3cc-30b9639d4415",
+      "sequence": 17,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "scene.focused"
+    },
+    {
+      "eventId": "3b829ddb-6769-4681-be49-b3e1115b80aa",
+      "sequence": 18,
+      "sender": {
+        "seatId": "ai:8020a40d-7e18-43d4-aa11-869dd2747c6c",
+        "role": "player",
+        "gameRole": "investigator",
+        "displayName": "模型调查员2",
+        "extensions": {}
+      },
+      "type": "chat.message",
+      "payload": {
+        "message": "我转向对面的房门，轻敲两下。\n我想先问问对门的住户，这两天有没有见过加德纳。您先等一下，钥匙待会儿再用。",
+        "format": "plain"
+      }
+    },
+    {
+      "eventId": "84fa3131-6a32-4219-be32-e64cc7aeab47",
+      "sequence": 19,
+      "sender": {
+        "seatId": "ai:b3d2dffb-f538-4fe8-85dd-23d01220b22b",
+        "role": "player",
+        "gameRole": "investigator",
+        "displayName": "模型调查员1",
+        "extensions": {}
+      },
+      "type": "chat.message",
+      "payload": {
+        "message": "我压低声音问公寓管理人。\n您最后一次见到加德纳是什么时候？",
+        "format": "plain"
+      }
+    },
+    {
+      "eventId": "ff7bc910-963b-486a-934e-64c90536f0ae",
+      "sequence": 20,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "chat.message",
+      "payload": {
+        "message": "管理人把鑰匙收回掌心，壓低聲音回答林默：「星期五。打那以後，我就沒見他出過房門。」\n\n對面傳來門閂滑動的聲音。",
+        "format": "plain"
+      }
+    },
+    {
+      "eventId": "c950fb69-0117-45cf-8705-b7dc2ca4b3f8",
+      "sequence": 21,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "entity.upserted"
+    },
+    {
+      "eventId": "5e931a3f-bc69-402f-ab8e-41336b686b68",
+      "sequence": 22,
+      "sender": {
+        "seatId": "ai:761cf7cf-bbc2-42e9-8116-fe1ae6ed7175",
+        "role": "player",
+        "gameRole": "keeper",
+        "displayName": "模型KP",
+        "extensions": {}
+      },
+      "type": "chat.message",
+      "payload": {
+        "message": "門開了一條縫。馬德拉太太望了望陳雨，又看向他身後的幾個人。「這兩天沒見過他。你們怎麼都來找他？」",
+        "format": "plain",
+        "persona": {
+          "name": "馬德拉太太",
+          "entityId": "5d060eca-97e0-42de-a7aa-06e9a276c02c"
+        }
+      }
+    }
+  ]
+}

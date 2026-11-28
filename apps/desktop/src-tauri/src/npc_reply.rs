@@ -808,8 +808,16 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
     validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
     let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
     let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
-    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
+    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
         return Err("主持上下文结构无效".to_string());
+    }
+    if let Some(role) = object.get("tableRole") {
+        let role = role.as_object().ok_or_else(|| "AI 席位无效".to_string())?;
+        if role.len() != 3 || role.get("mode").and_then(Value::as_str) != Some("multiplayer") {
+            return Err("AI 席位模式无效".to_string());
+        }
+        validate_text(role.get("seatId").and_then(Value::as_str).ok_or_else(|| "AI 席位无效".to_string())?, 1, 120, "AI 席位")?;
+        validate_text(role.get("displayName").and_then(Value::as_str).ok_or_else(|| "AI 名称无效".to_string())?, 1, 80, "AI 名称")?;
     }
     if let Some(text) = object.get("originalSourceText") {
         validate_text(text.as_str().ok_or_else(|| "模组原文无效".to_string())?, 0, 120_000, "模组原文")?;
@@ -1310,6 +1318,11 @@ mod tests {
         let valid = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":"{\"module\":{},\"world\":{},\"recentPublicEvents\":[],\"trigger\":{\"kind\":\"start\"}}"});
         let request: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
         assert!(validate_keeper_turn_request(&request).is_ok());
+        let mut multiplayer: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
+        multiplayer.context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"},"tableRole":{"seatId":"ai:keeper","displayName":"AI KP","mode":"multiplayer"}}).to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        multiplayer.context = multiplayer.context.replace("multiplayer", "investigator");
+        assert!(validate_keeper_turn_request(&multiplayer).is_err());
         for field in ["command", "source_path", "api_key", "tools", "action", "base_url"] {
             let mut candidate = valid.clone();
             candidate[field] = serde_json::json!("forbidden");

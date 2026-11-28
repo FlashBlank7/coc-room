@@ -18,10 +18,12 @@ import {
 const eventIdV2Schema = z.string().uuid();
 const commandIdV2Schema = z.string().uuid();
 const revisionSchema = z.number().int().positive();
+export const LEGACY_TABLE_SEAT_LIMIT = 7;
+export const SHARED_TABLE_SEAT_LIMIT = 8;
 
 /**
- * Hosts are implicit members of every audience. `seats` therefore describes
- * the non-host seats that may receive a payload, while `room` means every
+ * Keepers are implicit members of every audience (legacy hosts default to
+ * keeper). `seats` describes additional recipients, while `room` means every
  * authenticated seat in the room.
  */
 export const audienceV2Schema = z
@@ -49,6 +51,8 @@ export const seatV2Schema = z
   .object({
     seatId: entityIdSchema,
     role: z.enum(["host", "player"]),
+    /** Gameplay capability; transport host identity remains unchanged. */
+    gameRole: z.enum(["keeper", "investigator", "unassigned"]).optional(),
     displayName: z.string().trim().min(1).max(80),
     peerId: peerIdSchema.optional(),
     extensions: extensionsSchema,
@@ -490,8 +494,31 @@ export const tableSeatV2Schema = z.object({
   keeperSeatId: entityIdSchema,
   occupantSeatId: entityIdSchema.optional(),
   characterId: entityIdSchema.optional(),
+  gameRole: z.enum(["keeper", "investigator", "unassigned"]).optional(),
+  occupantKind: z.enum(["human", "ai", "empty"]).optional(),
+  aiAssignmentId: z.string().uuid().optional(),
 }).strict();
 export type TableSeatV2 = z.infer<typeof tableSeatV2Schema>;
+export const gameRoleV2Schema = z.enum(["keeper", "investigator", "unassigned"]);
+export type GameRoleV2 = z.infer<typeof gameRoleV2Schema>;
+export const tableMemberV2Schema = z.object({
+  seatId: entityIdSchema, displayName: z.string().trim().min(1).max(80), gameRole: gameRoleV2Schema,
+}).strict();
+export type TableMemberV2 = z.infer<typeof tableMemberV2Schema>;
+export const tableOpenedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.opened"), payload: z.object({}).strict(),
+}).strict();
+export const tableMemberJoinedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.member.joined"), payload: tableMemberV2Schema,
+}).strict();
+export const tableMemberUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.member.updated"), payload: z.object({ seatId: entityIdSchema, gameRole: gameRoleV2Schema }).strict(),
+}).strict();
+export const tableSeatAiAssignedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.ai.assigned"), payload: z.object({
+    tableSeatId: entityIdSchema, gameRole: z.enum(["keeper", "investigator"]), displayName: z.string().trim().min(1).max(80),
+  }).strict(),
+}).strict();
 
 export const tableSeatUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.updated"),
@@ -821,6 +848,10 @@ export const tableActionEventV2Schema = roomEventV2BaseSchema.extend({
 }).strict();
 
 export const roomEventV2Schema = z.discriminatedUnion("type", [
+  tableOpenedEventV2Schema,
+  tableMemberJoinedEventV2Schema,
+  tableMemberUpdatedEventV2Schema,
+  tableSeatAiAssignedEventV2Schema,
   tableActionEventV2Schema,
   chatMessageEventV2Schema,
   systemNoticeEventV2Schema,
@@ -857,6 +888,10 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
 ]);
 
 export const roomEventTypeV2Schema = z.enum([
+  "table.opened",
+  "table.member.joined",
+  "table.member.updated",
+  "table.seat.ai.assigned",
   "table.action",
   "chat.message",
   "system.notice",
@@ -1027,7 +1062,12 @@ export type RoomEventProposalV2 = RoomEventV2 extends infer Event
     : never
   : never;
 
-export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role">>;
+export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role" | "gameRole">>;
+
+/** Explicit demotion takes precedence over legacy host defaults. */
+export function isKeeperV2(member: Pick<SeatV2, "role" | "gameRole">): boolean {
+  return member.gameRole === undefined ? member.role === "host" : member.gameRole === "keeper";
+}
 
 /** Returns true when the seat is entitled to receive the audience payload. */
 export function isAudienceMemberV2(
@@ -1035,7 +1075,7 @@ export function isAudienceMemberV2(
   member: AudienceMemberV2,
 ): boolean {
   const audience = audienceV2Schema.parse(candidateAudience);
-  if (member.role === "host") return true;
+  if (isKeeperV2(member)) return true;
   if (audience.kind === "room") return true;
   return audience.kind === "seats" && audience.seatIds.includes(member.seatId);
 }

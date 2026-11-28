@@ -1,0 +1,42 @@
+{
+  "completedAt": "2026-11-28T01:01:57.479Z",
+  "origin": "http://127.0.0.1:19803",
+  "relay": "http://127.0.0.1:8787",
+  "module": {
+    "path": "F:\\code\\coc-room\\qa\\module-parse-dead-boarder-20261127\\run-2026-11-27T02-07-35-844Z\\draft.cocmod.json",
+    "bytes": 96697,
+    "title": "死去的房客",
+    "moduleId": "module:58ee4dab19d1a43d",
+    "revision": 1,
+    "scenes": 10
+  },
+  "contexts": 2,
+  "privatePassageSha256": "8ce4944ea0d3a7eb566c4289019d6c22156ef5037df0f8b0fd38192036c5705f",
+  "rtcModuleTransfer": {
+    "direction": "received",
+    "kind": "v2.keeper.module.result",
+    "bytes": 83431,
+    "frames": 3,
+    "ok": true,
+    "module": {
+      "moduleId": "module:58ee4dab19d1a43d",
+      "revision": 1,
+      "scenes": 10
+    }
+  },
+  "remotePersistedModuleCount": 0,
+  "checks": [
+    "Owner selected the pending real Dead Boarder package while playing investigator; private scene passage absent",
+    "Fresh friend context joined unassigned and established an actual WebRTC direct path",
+    "Remote human KP received the exact module revision over RTCDataChannel and rendered its real private workbench without persisting the module locally",
+    "Remote KP confirmed a real scene publication; creator investigator received its visible effect without the private workbench/passage"
+  ],
+  "modelRequests": 0,
+  "pageErrors": [],
+  "limits": [
+    "Two isolated browser contexts on the same Windows computer",
+    "Real local relay and direct WebRTC; cross-machine and public internet paths not checked",
+    "No real AI provider calls",
+    "Screenshots include actual private module material for local QA only"
+  ]
+}

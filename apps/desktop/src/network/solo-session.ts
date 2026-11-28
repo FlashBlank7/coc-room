@@ -78,7 +78,7 @@ export class SoloRoomRuntime {
   onHostWorld?: (world: RoomWorldStateV2) => void;
   private started?: Promise<void>;
   private stopped = false;
-  private releaseAuthority?: () => void;
+  private releaseAuthority?: () => Promise<void>;
 
   static async create(options: { room: RoomRecord; repository: LocalRepository; displayName: string }): Promise<SoloRoomRuntime> {
     const metadata = await getSoloRoomMetadata(options.repository, options.room.id);
@@ -187,18 +187,28 @@ export class SoloRoomRuntime {
     if (activeSoloAuthorities.has(id)) throw new Error("这局单人调查已经在另一个窗口运行，请先关闭那里的调查");
     activeSoloAuthorities.add(id);
     let releaseLock: (() => void) | undefined;
-    this.releaseAuthority = () => { activeSoloAuthorities.delete(id); releaseLock?.(); };
+    let lockCompletion: Promise<void> = Promise.resolve();
+    this.releaseAuthority = async () => {
+      releaseLock?.();
+      // Resolving the held callback asks the lock manager to release. The
+      // request promise acknowledges that release; a replacement must wait
+      // for that acknowledgement before using ifAvailable again.
+      await lockCompletion;
+      activeSoloAuthorities.delete(id);
+    };
     if (typeof navigator === "undefined") return; // Node protocol tests have one process authority.
     if (!navigator.locks) throw new Error("当前环境不支持单人调查的本机独占锁，请更新浏览器后重试");
     const acquired = new Promise<void>((resolve, reject) => {
-      void navigator.locks.request(`coc-room-solo:${id}`, { ifAvailable: true }, async (lock) => {
+      const request = navigator.locks.request(`coc-room-solo:${id}`, { ifAvailable: true }, async (lock) => {
         if (!lock) { reject(new Error("这局单人调查已经在另一个窗口运行，请先关闭那里的调查")); return; }
         await new Promise<void>((release) => {
           releaseLock = release;
           if (this.stopped) release();
           resolve();
         });
-      }).catch(reject);
+      });
+      lockCompletion = request.then(() => undefined, () => undefined);
+      void request.catch(reject);
     });
     await acquired;
   }
@@ -211,7 +221,7 @@ export class SoloRoomRuntime {
     const release = this.releaseAuthority;
     this.releaseAuthority = undefined;
     if (release) {
-      const finish = () => { release(); closingSoloAuthorities.delete(this.options.room.id); };
+      const finish = async () => { await release(); closingSoloAuthorities.delete(this.options.room.id); };
       const closing = this.host.whenCommandsIdle()
         .then(() => Promise.all([drainSoloScopedRepository(this.hostRepository), drainSoloScopedRepository(this.playerRepository)]))
         .then(finish, finish);

@@ -1,0 +1,11 @@
+{
+  "origin": "http://127.0.0.1:19803",
+  "relay": "http://127.0.0.1:8787",
+  "checks": [
+    "Created offline and chose investigator in the shared room",
+    "Connected same table to the local relay with its investigator seat intact",
+    "Two separate friends joined unassigned, each selected KP; creator remained investigator",
+    "Reopened a friend session; the same KP seat returned",
+    "Added both AI roles to empty seats and observed both from another browser"
+  ]
+}

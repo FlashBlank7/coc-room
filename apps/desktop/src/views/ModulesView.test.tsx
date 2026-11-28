@@ -1825,7 +1825,11 @@ function createV2HostSession(
         artifacts: world.artifacts ?? new Map(),
       },
     },
+    isHost: { value: true },
+    canKeep: { value: true },
+    gameRole: { value: "keeper" },
     submit: { value: submit },
+    submitConfirmed: { value: submit },
   });
   return session;
 }

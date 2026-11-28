@@ -8,7 +8,14 @@ import { getRepository, type RoomRecord } from "../data/repository";
 import { downloadTextInBrowser } from "../lib/browser-download";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import { useAppStore } from "../store/app-store";
-import { RoomViewV2 } from "./RoomViewV2";
+import { RoomViewV2 as RoomViewV2Implementation, type RoomViewV2Props } from "./RoomViewV2";
+
+function RoomViewV2(props: RoomViewV2Props) {
+  if (props.session) props.session.getKeeperModule = async () => props.world.activeModule
+    ? (await getRepository()).getModule(props.world.activeModule.moduleId, props.world.activeModule.revision)
+    : undefined;
+  return <RoomViewV2Implementation {...props} />;
+}
 
 const { generateNpcStatsDraft, draftSceneNpcReply } = vi.hoisted(() => ({
   generateNpcStatsDraft: vi.fn(),

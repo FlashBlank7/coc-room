@@ -7,7 +7,9 @@ const labels: Record<SoloKeeperSnapshot["status"], string> = {
   idle: "等待调查员行动", thinking: "正在准备回应…", applying: "正在更新现场…", paused: "已暂停", error: "本回合未完成", completed: "本次调查已结束",
 };
 
-export function SoloKeeperControls({ engine }: { engine: SoloKeeperEngine }) {
+type TurnController = Pick<SoloKeeperEngine, "snapshot" | "subscribe" | "continue" | "pause" | "resume" | "cancel">;
+
+export function SoloKeeperControls({ engine, shared = false }: { engine: TurnController; shared?: boolean }) {
   const [snapshot, setSnapshot] = useState(() => engine.snapshot);
   const [failure, setFailure] = useState("");
   useEffect(() => {
@@ -22,11 +24,11 @@ export function SoloKeeperControls({ engine }: { engine: SoloKeeperEngine }) {
     catch (e) { setFailure(e instanceof Error ? e.message : "操作失败，请重试。"); }
   }
   const { status, error } = snapshot;
-  return <section aria-label="AI KP 主持控制" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-brass/25 bg-zinc-950 px-4 py-1.5 text-sm">
-    <strong className="text-brass">AI KP</strong>
-    <span role="status" className="mr-auto text-zinc-300">{labels[status]}</span>
+  return <section aria-label={shared ? "AI 席位控制" : "AI KP 主持控制"} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-brass/25 bg-zinc-950 px-4 py-1.5 text-sm">
+    <strong className="text-brass">{shared ? "AI 席位" : "AI KP"}</strong>
+    <span role="status" className="mr-auto text-zinc-300">{shared && status === "idle" ? "等待桌上行动" : labels[status]}</span>
     {(status === "error" || status === "paused") && <Button variant="secondary" onClick={() => void run(() => status === "error" ? engine.continue() : engine.resume())}><RotateCcw size={14} className="mr-1" />{status === "error" ? "重试本回合" : "恢复主持"}</Button>}
-    {status === "idle" && <Button variant="ghost" onClick={() => void run(() => engine.continue())}>请 KP 继续</Button>}
+    {status === "idle" && <Button variant="ghost" onClick={() => void run(() => engine.continue())}>{shared ? "请 AI 行动" : "请 KP 继续"}</Button>}
     {status === "completed" && <Button variant="ghost" onClick={() => void run(() => engine.continue())}>继续尾声</Button>}
     {status !== "paused" && status !== "completed" && <Button variant="ghost" onClick={() => void run(() => engine.pause())}><Pause size={14} className="mr-1" />暂停主持</Button>}
     {snapshot.pendingCount > 0 && <Button variant="ghost" onClick={() => void run(() => engine.cancel())}>取消待处理回合</Button>}

@@ -15,6 +15,7 @@ export type ChatEventReferenceV2 = z.infer<typeof chatEventReferenceV2Schema>;
  * read-only presentation. Audience checks are a separate mandatory step. */
 export function chatReferenceKindForEventV2(event: RoomEventV2): ChatEventReferenceV2["kind"] | undefined {
   switch (event.type) {
+    case "table.opened": case "table.member.joined": case "table.member.updated": case "table.seat.ai.assigned": return "status";
     case "chat.message": return;
     case "dice.result": return "dice";
     case "check.requested": case "check.authorized": case "check.closed": case "check.outcome.described": return "check";

@@ -1,0 +1,10 @@
+{
+  "exitCode": 0,
+  "checkedAt": "2026-11-28T00:55:42.1438263Z",
+  "temp": "F:/CodexData/tmp",
+  "cargoHome": "F:/CodexData/package-cache/cargo",
+  "rustupHome": "F:/CodexData/developer-tools/rustup",
+  "target": "x86_64-pc-windows-msvc",
+  "profile": "debug",
+  "filter": "keeper_turn_accepts_closed_story_context_but_never_host_controls"
+}

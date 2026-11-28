@@ -29,6 +29,17 @@ def test_closed_task_and_game_operation_allowlist():
         GenerateKeeperTurnTask(context=json.dumps({"module": {}, "command": "cmd"}))
 
 
+def test_multiplayer_keeper_identity_is_a_closed_context_field():
+    context = json.loads(CONTEXT)
+    context["tableRole"] = {"seatId": "ai:keeper", "displayName": "AI KP", "mode": "multiplayer"}
+    assert "multiplayer" in GenerateKeeperTurnTask(context=json.dumps(context)).context
+    for role in ({"seatId": "ai:keeper", "displayName": "AI KP", "mode": "multiplayer", "command": "forbidden"},
+                 {"seatId": "ai:keeper", "displayName": "AI KP", "mode": "investigator"}):
+        context["tableRole"] = role
+        with pytest.raises(ValidationError):
+            GenerateKeeperTurnTask(context=json.dumps(context))
+
+
 def test_browser_schema_limits_match_python_and_prompt():
     root = Path(__file__).resolve().parents[3]
     frontend = (root / "apps/desktop/src/ai/solo-keeper-contract.ts").read_text(encoding="utf-8")

@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useRef, useState } from "react";
 import type { BoardItemV1, BoardPointV1, BoardV1, RoomEntityV2, RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
@@ -16,7 +17,7 @@ export function canvasSceneTargetV2(world: RoomWorldStateV2, board?: BoardV1, it
 
 /** A single durable focus event also supplies the story announcement. */
 export async function enterCanvasSceneV2(session: RoomSessionV2, boardId: string, itemId: string): Promise<void> {
-  if (!session.isHost) throw new Error("只有 KP 可以确认进入地点");
+  if (!sessionCanKeep(session)) throw new Error("只有 KP 可以确认进入地点");
   const board = session.world.boards.get(boardId);
   const item = board?.items.find((candidate) => candidate.itemId === itemId);
   const entity = canvasSceneTargetV2(session.world, board, item);
@@ -37,7 +38,7 @@ export function CanvasSceneEntryV2({ world, session, board, item, readOnly = fal
   const [confirmingId, setConfirmingId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const operation = useRef(false);
-  if (!session.isHost || !target || readOnly) return null;
+  if (!sessionCanKeep(session) || !target || readOnly) return null;
   const current = world.activeSceneEntityId === target.entityId;
   const confirm = async () => {
     if (operation.current || !item) return;
