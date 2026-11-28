@@ -2,7 +2,7 @@
 
 ## 先读
 
-- [用《死去的房客》检验 AI KP](../../qa/keeper-real-module-20261128/README.md) 包含自然发言、席位隔离、原文节点、实际桌上操作与 KP 单独计量。含模组剧透。
+- [用《死去的房客》检验 AI KP](../../qa/keeper-real-module-20261128/README.md) 记录了提交 `5234d55` 的整局表现。后续[主持手册](../../services/module-parser/src/coc_module_parser/skills/coc-room-keeper/SKILL.md)的两次[问话回放](../../qa/keeper-skill-wording-review-20261128/README.md)独立记录。两份实验均含模组剧透。
 
 - [产品使用模型](../human-use-model.md)：准备、座位、车卡、现场、公开边界。涉及默认模组模式时，以后续的两个模式约定为准。
 - [两个模组整理模式](../module-generation-pipeline.md)：默认跑团辅助；主持参考为超集。文档后半段的完整模型审查只用于显式开发诊断。

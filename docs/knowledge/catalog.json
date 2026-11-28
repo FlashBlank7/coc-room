@@ -9,6 +9,8 @@
       "status": "local-tested",
       "scope": "《死去的房客》修订指引从空房带到撤离结局，漏结算胜利理智奖励。含按席位核对、原文节点评估、条件疯狂与战斗实测。",
       "keeperUsage": "../../qa/keeper-real-module-20261128/usage-summary.md",
+      "originalRevision": "5234d55",
+      "subsequentDialogueReplay": "../../qa/keeper-skill-wording-review-20261128/README.md",
       "serviceTier": null,
       "agentTokens": null,
       "agentCost": null

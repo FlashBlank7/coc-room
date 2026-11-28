@@ -1,0 +1,23 @@
+{
+  "scope": "matching byte count supports correct historical reconstruction but is not an archived original input hash comparison",
+  "rows": [
+    {
+      "sequence": 31,
+      "originalWireBytes": 182968,
+      "reconstructedWireBytes": 182968,
+      "sameWireByteCount": true,
+      "historyThrough": 31,
+      "publicEventMax": 31,
+      "newRequestId": "be40c39c-3cce-4a6f-92ad-af6d848a7e6b"
+    },
+    {
+      "sequence": 37,
+      "originalWireBytes": 188248,
+      "reconstructedWireBytes": 188248,
+      "sameWireByteCount": true,
+      "historyThrough": 37,
+      "publicEventMax": 37,
+      "newRequestId": "63c5e421-7100-48ac-b56f-8577e1373d3e"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # 两项独立房间 QA 的准备与复跑
 
+本实验冻结于提交 `5234d55`。请先按[旧提供器的还原步骤](./复跑.md)设置 `COC_QA_PROVIDER_SOURCE`，然后在同一终端执行下文命令。
+
 不需要 Git 忽略的 `source-prefix.jsonl` 或 `frozen-provider-source` 缓存。准备脚本从已保存的 C 真实 `events.jsonl` 按原字节截取 1..139 / 1..145，核对登记 SHA；Windows 换行被 Git 检出转换时，只接受同样能通过登记哈希的 Git 原始 blob。两个 QA 默认使用**当前正式** `services/module-parser/src`，并在开始前强制核验平台技能仍为 `7605…bc34`。本次历史运行用的是当时的冻结副本，原记录保留；复跑不会覆盖历史 UUID。
 
 依赖是用户已经拥有并保存在本机的匹配版本 PDF、`.cocmod` 包，以及 C 的真实事件记录；本仓库不替代这些依赖。脚本会验证包与原文哈希。需要这些路径：
@@ -17,7 +19,7 @@ $env:TMPDIR = $env:TEMP
 $env:PYTHONUTF8 = '1'
 $env:UV_CACHE_DIR = 'F:/CodexData/package-cache/uv'
 $env:XDG_CACHE_HOME = 'F:/CodexData/user-cache'
-services/module-parser/.venv-windows-f/Scripts/python.exe qa/keeper-real-module-20261128/prepare_room_branches.py --branch all
+services/module-parser/.venv-windows-f/Scripts/python.exe qa/keeper-real-module-20261128/prepare_room_branches.py --branch all --provider-source $env:COC_QA_PROVIDER_SOURCE
 ```
 
 显式设置开关后，以下命令才会产生**新的真实模型调用与随机骰点**。不开开关时对应测试跳过。本轮交付只验证了准备路径，没有为检查文档重复现场模型。
