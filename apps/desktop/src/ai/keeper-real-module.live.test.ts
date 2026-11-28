@@ -39,7 +39,8 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     const activePlayer = process.env.COC_KEEPER_ACTIVE_PLAYER === "1";
     const oneShotPlayer = !!trial || process.env.COC_KEEPER_ONE_SHOT_PLAYER === "1";
     const pacedFollowup = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_FOLLOWUP === "1";
-    const actionLimit = pacedFollowup ? 120 : 70;
+    const extendActiveScene = !!trial && !!resumeId && process.env.COC_KEEPER_SCENE_EXTEND === "1";
+    const actionLimit = pacedFollowup || extendActiveScene ? 120 : 70;
     const manualChannels = correctedBranch || oneShotPlayer;
     const playerGuidance = oneShotPlayer ? [
       "这是一次短团。我会依据已经公开的信息主动调查，并亲自处理或应对眼前的危险，不预知未发现的线索。",
@@ -80,6 +81,7 @@ describe.skipIf(process.env.COC_KEEPER_CAMPAIGN !== "1")("真实模组共享房�
     }
     const report = { runId, ...(trial ? { trial, commit: process.env.COC_KEEPER_TRIAL_COMMIT } : {}), scope: correctedBranch ? "selected checkpoint replay branch; not independent whole-module sample" : intentExample ? "generic player question" : oneShotPlayer ? "independent one-shot blind campaign from empty room" : "blind campaign", activePlayer, playerGuidance, providerSource,
       ...(oneShotPlayer ? { oneShotPlayer, guideHashes, preregisteredAt: previous?.preregisteredAt ?? stamp(), actionLimit,
+        ...(extendActiveScene ? { extendedAfterActions: previous.extendedAfterActions ?? previous.actions } : {}),
         ...(pacedFollowup ? { followupFrom: previous.followupFrom ?? { sequence: previous.lastSequence, actions: previous.actions, previousError: previous.error,
           reason: "保留中断现场，仅给调查员增加通用的快进等待和区分暂停与结团偏好" } } : {}) } : {}), startedAt: previous?.startedAt ?? stamp(), model, module: module.metadata.title, moduleSha256: hash(bytes),
       sourceTextSha256: hash(sourceText), status: "running", actions: 0, lastSequence: 0, finishedAt: "", error: "" };
