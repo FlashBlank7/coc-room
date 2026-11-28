@@ -245,8 +245,7 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.click(screen.getByRole("button", { name: "对话" }));
     expect(screen.queryByText("染血票根")).toBeNull();
 
-    fireEvent.click(screen.getByLabelText("房间菜单"));
-    fireEvent.click(screen.getByRole("button", { name: "导出文字记录" }));
+    fireEvent.click(screen.getByRole("button", { name: "导出 Markdown" }));
 
     await waitFor(() => expect(downloadTextInBrowser).toHaveBeenCalledOnce());
     const exported = String(vi.mocked(downloadTextInBrowser).mock.calls[0]?.[1]);

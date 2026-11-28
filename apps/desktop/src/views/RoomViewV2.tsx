@@ -51,6 +51,7 @@ import {
   toWireAssetDescriptorV1,
 } from "../lib/entity-image-publication-v2";
 import { prepareTranscriptAssetsV2 } from "../lib/transcript-assets-v2";
+import { archiveLocalRecord } from "../lib/local-record-archives";
 import {
   addManagedAssetReference,
   hasManagedAssetStore,
@@ -242,6 +243,7 @@ export function RoomViewV2({
     persistToolsWidth();
   };
   const [exportState, setExportState] = useState<ExportState>({ status: "idle" });
+  const [archiveState, setArchiveState] = useState<"idle" | "working" | "saved" | "error">("idle");
   const mobileToolsPanelRef = useRef<HTMLElement>(null);
   const mobileToolsCloseRef = useRef<HTMLButtonElement>(null);
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
@@ -1510,6 +1512,20 @@ export function RoomViewV2({
     setNpcStatsGuidance("");
   });
 
+  const archiveTranscript = async () => {
+    if (archiveState === "working") return;
+    setArchiveState("working");
+    try {
+      const seatId = session?.localSeat.seatId ?? room.localSeatId;
+      if (!seatId) throw new Error("缺少本地席位");
+      await archiveLocalRecord({ room, views, seat: {
+        seatId, role: session?.localSeat.role ?? room.localRole,
+        displayName: session?.localSeat.displayName ?? seats.find(seat => seat.seatId === seatId)?.displayName ?? (sessionCanKeep(session) ? "KP" : "本机席位"),
+      } });
+      setArchiveState("saved");
+    } catch { setArchiveState("error"); }
+  };
+
   const exportTranscript = async (format: "md" | "html") => {
     if (exportState.status === "working") return;
     setExportState({ status: "working", format });
@@ -2035,6 +2051,16 @@ export function RoomViewV2({
 
           {activeRoomTab === "record" && <section aria-labelledby="room-record" className="mx-auto max-w-4xl">
             <div className="mb-4"><h2 id="room-record" className="font-serif text-2xl">团务记录</h2><p className="mt-1 text-sm text-zinc-500">这里只保留人能读懂的对话、检定与重要公开事件；拖拽和同步细节不会打扰阅读。</p></div>
+            <div className="mb-4 grid gap-3 rounded-xl border border-brass/30 bg-brass/5 p-4">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="保存与导出记录">
+                <Button variant="secondary" disabled={exportState.status === "working"} onClick={() => void exportTranscript("html")}><Download className="mr-2 h-4 w-4" />导出 HTML</Button>
+                <Button variant="secondary" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")}><Download className="mr-2 h-4 w-4" />导出 Markdown</Button>
+                <Button disabled={archiveState === "working"} onClick={() => void archiveTranscript()}>{archiveState === "working" ? "正在归档…" : "归档到本机"}</Button>
+              </div>
+              <p className="text-xs leading-5 text-zinc-500">保存本席位有权查看的全部记录，不受下方筛选影响。HTML 可以离线打开；归档后可从大厅「已归档记录」阅读。分享前请检查本席位的私密内容。</p>
+              {archiveState === "saved" && <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-emerald-200"><span>已归档到本机，可在大厅反复阅读和下载。</span><Button variant="ghost" onClick={() => setActiveView("lobby")}>去大厅查看归档</Button></div>}
+              {archiveState === "error" && <p role="alert" className="text-sm text-red-200">归档没有完成，原记录仍在本机。请重试「归档到本机」，或先导出 HTML 备份。</p>}
+            </div>
             {humanRecordEvents.length > 0 && <div className="mb-4 grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950/45 p-3">
               <Input
                 aria-label="搜索团务记录"

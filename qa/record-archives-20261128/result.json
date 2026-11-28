@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "origin": "http://127.0.0.1:19825",
+  "browser": "Edge headless",
+  "viewport": "1440x1000",
+  "checks": [
+    "record-tab-direct-html-download-and-seat-privacy",
+    "two-real-tabs-concurrent-archive-no-index-loss",
+    "persistent-browser-restart-reopen-with-no-room-or-account-network",
+    "archive-markdown-download-preserves-seat-privacy",
+    "downloaded-html-opens-as-local-file-with-browser-offline"
+  ],
+  "limitations": [
+    "App shell was served locally; this does not prove service-worker offline cold start.",
+    "Synthetic persisted room and event fixture; no public relay or human acceptance claimed."
+  ]
+}

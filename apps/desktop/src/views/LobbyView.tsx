@@ -8,6 +8,7 @@ import { isBrowserTrial, useAppStore } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Textarea } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
+import { LocalRecordArchives } from "../components/room/LocalRecordArchives";
 
 interface LobbyViewProps {
   sharedTable?: boolean;
@@ -331,6 +332,8 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
             </div>
           </section>
         )}
+
+        {intent === "choose" && <LocalRecordArchives />}
 
         {intent === "choose" && <section aria-labelledby="new-investigation" className="grid gap-3">
           <div>
