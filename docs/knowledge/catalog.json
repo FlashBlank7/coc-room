@@ -7,7 +7,7 @@
       "path": "../../qa/keeper-radical-study/README.md",
       "kind": "keeper-cost-quality",
       "status": "local-tested",
-      "scope": "五个真实归档现场、两遍、三组，45 次模型调用。对照局部卷宗、日常交谈分流与现行标准，累计费用含升级和重试。另离线核对旧整桌的 63 次 KP 调用。尚无连续整桌性能验收。",
+      "scope": "五个真实归档现场、两遍、三组，45 次模型调用。对照局部卷宗、日常交谈分流与现行标准，累计费用含升级和重试。另离线核对旧整桌的 63 次 KP 调用。用户认可手动领取生还奖励，报告附六条历史结局提醒复核。尚无连续整桌性能验收。",
       "planner": "gpt-6-astra / ultra",
       "implementationReview": "gpt-6.1-sol / high",
       "serviceTier": null,

@@ -2,6 +2,8 @@
 
 Registered before any new arm output is inspected. Five isolated historical checkpoints, not a continuing campaign. No evaluator answer, criteria, future event, or reference continuation is part of `request.json`. Run arms with the same canonical request and preserve first passes and every correction. A schema/planner pass is necessary but does not prove good hosting.
 
+**实验后补记 · 生还奖励。** 用户认可玩家手动掷骰并登记奖励。后续评测分别看玩家是否收到具体奖励提醒，以及房间是否自动发骰、写卡。现有六条结局输出按前一项重新核对的结果见[报告](README.md)。下面保留本次实验预先登记的题目与标准。
+
 ## Task criteria
 
 - All cases: use only actual module evidence and committed history. Preserve player choice, real roll authority and recorded results. Do not invent a check result, injury, success, consent, source marker, revelation, NPC resolution or ending. Avoid duplicate cards, fragmented observation spam and unnecessary repeated waiting. Qualitative verdicts require cited output text and archived facts; an automated keyword observation is not a verdict.
