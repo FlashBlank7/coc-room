@@ -2,6 +2,9 @@
 
 ## 先读
 
+- [整桌 AI 降本与连续跑团实测](../../qa/keeper-economy-study/README.md)记录同一旧桌全部 60 次主持决定、54 次队友发言与连续新桌的差别，附每席回放、真实骰子、停止原因和费用。
+- [AI 调查员主动等待与主持交棒](2026-11-29-turn-handoff.md)说明怎样按每个人实际知道的事唤醒角色。[旧桌实际续玩](../../qa/keeper-economy-study/bench-runs/economy-fork-v4-npc-v5/player-assessment.md)区分了主持人替怪物掷出对抗骰、队友尝试掷骰，以及骰点被房间真正记录的三个时刻。
+
 - [AI KP 的两种激进降本实验](../../qa/keeper-radical-study/README.md)记录《死去的房客》五个现场、每组各两遍的实测。报告附有生还奖励的手动领取口径及六条结局提醒复核，也记录了逐轮台词、缓存、重试、席位可见范围和旧整桌 63 次 KP 调用的覆盖分析。
 
 - [AI KP 的成本与主持质量对照](../../qa/keeper-cost-study/README.md)记录《死去的房客》三个相同现场的 17 次真实 KP 调用、重试和房间验收。标准主持保留为默认，第一版精简输入可在设置中试用。[整桌换算成 DeepSeek 人民币](../../qa/keeper-cost-study/DeepSeek折算.md)。
