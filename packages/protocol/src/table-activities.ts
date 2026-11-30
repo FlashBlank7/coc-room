@@ -93,12 +93,12 @@ function locationEdgeId(fromLocationId: string, toLocationId: string): string {
   let words = [0xc58d, 0x6295, 0x2175, 0x62b8, 0x0142, 0x07bb, 0x272e, 0x6c62];
   let next = Array<number>(8);
   for (let index = 0; index < pair.length; index++) {
-    words[0] ^= pair.charCodeAt(index);
+    words[0] = words[0]! ^ pair.charCodeAt(index);
     let carry = 0;
     for (let i = 0; i < words.length; i++) {
       // Multiply by 2^88 + 0x13b, truncating the result to 128 bits.
-      const shifted = i >= 5 ? words[i - 5] * 256 : 0;
-      const product = words[i] * 0x13b + shifted + carry;
+      const shifted = i >= 5 ? words[i - 5]! * 256 : 0;
+      const product = words[i]! * 0x13b + shifted + carry;
       next[i] = product & 0xffff;
       carry = product >>> 16;
     }
