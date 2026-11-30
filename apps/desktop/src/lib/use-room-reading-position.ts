@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type RoomTab = "scene" | "canvas" | "clues" | "record";
 type MessageAnchor = { id: string; offset: number };
@@ -20,10 +20,12 @@ function firstVisibleMessage(viewport: HTMLElement): MessageAnchor | undefined {
   if (offset < viewport.clientHeight) return { id: row.id, offset };
 }
 
-function positionAt(viewport: HTMLElement, id: string, offset: number): boolean {
+function positionAt(viewport: HTMLElement, id: string, offset: number, smooth = false): boolean {
   const target = document.getElementById(id);
   if (!target || !viewport.contains(target)) return false;
-  viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
+  const top = viewport.scrollTop + target.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
+  if (smooth && typeof viewport.scrollTo === "function") viewport.scrollTo({ top, behavior: "smooth" });
+  else viewport.scrollTop = top;
   return true;
 }
 
@@ -34,7 +36,9 @@ export function useRoomReadingPosition(identity: string, messages: readonly { se
   const following = useRef(true);
   const [readingHistory, setReadingHistory] = useState(false);
   const [seenThrough, setSeenThrough] = useState(0);
-  const pendingMessage = useRef<string>();
+  const pendingEvent = useRef<string>();
+  const [highlightedEventId, setHighlightedEventId] = useState<string>();
+  const highlightTimer = useRef<ReturnType<typeof setTimeout>>();
   const latest = messages.at(-1)?.sequence ?? 0;
 
   function selectTab(next: RoomTab) {
@@ -67,20 +71,34 @@ export function useRoomReadingPosition(identity: string, messages: readonly { se
     if (el) el.scrollTop = el.scrollHeight;
   }
 
-  function goToMessage(id: string) {
+  function locateEvent(eventId: string) {
+    const el = viewportRef.current;
+    if (!el || !positionAt(el, `table-event-${eventId}`, el.clientHeight / 3,
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)) return false;
+    following.current = false;
+    setReadingHistory(true);
+    setHighlightedEventId(eventId);
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlightedEventId(undefined), 2200);
+    return true;
+  }
+
+  function jumpToEvent(eventId: string) {
     if (tab !== "scene") {
-      pendingMessage.current = id;
+      pendingEvent.current = eventId;
       selectTab("scene");
       return;
     }
-    const el = viewportRef.current;
-    if (el && positionAt(el, id, el.clientHeight / 3)) trackScroll();
+    locateEvent(eventId);
   }
 
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
   useLayoutEffect(() => {
     bookmarks.current = {};
     following.current = true;
-    pendingMessage.current = undefined;
+    pendingEvent.current = undefined;
+    clearTimeout(highlightTimer.current);
+    setHighlightedEventId(undefined);
     setReadingHistory(false);
     setSeenThrough(0);
     setTab("scene");
@@ -89,10 +107,10 @@ export function useRoomReadingPosition(identity: string, messages: readonly { se
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    if (tab === "scene" && pendingMessage.current) {
-      const located = positionAt(el, pendingMessage.current, el.clientHeight / 3);
-      pendingMessage.current = undefined;
-      if (located) { trackScroll(); return; }
+    if (tab === "scene" && pendingEvent.current) {
+      const eventId = pendingEvent.current;
+      pendingEvent.current = undefined;
+      if (locateEvent(eventId)) return;
     }
     if (tab === "scene" && following.current) {
       el.scrollTop = el.scrollHeight;
@@ -121,5 +139,5 @@ export function useRoomReadingPosition(identity: string, messages: readonly { se
   }, [identity, tab]);
 
   const unread = readingHistory ? messages.filter(message => message.sequence > seenThrough).length : 0;
-  return { tab, selectTab, viewportRef, trackScroll, followLoadedMedia, goToLatest, goToMessage, readingHistory, unread };
+  return { tab, selectTab, viewportRef, trackScroll, followLoadedMedia, goToLatest, jumpToEvent, highlightedEventId, readingHistory, unread };
 }

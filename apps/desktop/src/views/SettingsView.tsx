@@ -247,7 +247,7 @@ export function SettingsView() {
               <option value="deepseek">使用 DeepSeek</option>
             </select>
           </Field>
-          <Field label="AI KP 输入" hint="默认使用标准；精简模式的节省与表现可能波动。">
+          <Field label="AI KP 输入" hint="省量模式按当前行动选取主持资料，也会精简 AI 队友每轮阅读的记录。">
             <select
               aria-label="AI KP 输入"
               value={keeperInputMode}
@@ -256,6 +256,7 @@ export function SettingsView() {
             >
               <option value="standard">标准</option>
               <option value="compact">精简（实验）</option>
+              <option value="economy">整桌省量（实验）</option>
             </select>
           </Field>
           {parserProvider === "codex" ? (

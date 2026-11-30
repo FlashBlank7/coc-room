@@ -278,20 +278,19 @@ export class RoomSessionV2 {
     if (!this.isHost && seatId !== this.localSeat.seatId) throw new Error("只能读取自己的可见内容");
     const raw = this.sequencer?.world ?? this.replica.deriveWorld();
     const storedSeat = this.seats.get(seatId)?.seat;
-    const ai = [...raw.tableSeats.values()].find(seat => seat.occupantKind === "ai" && seat.occupantSeatId === seatId);
-    const member = {
+    const member = this.effectiveSeat(storedSeat ?? (seatId === this.localSeat.seatId ? this.localSeat : {
       seatId,
       role: (seatId === this.room.hostSeatId ? "host" : "player") as "host" | "player",
-      ...(raw.sharedTable ? { gameRole: raw.members.get(seatId)?.gameRole ?? ai?.gameRole ?? "unassigned" } : storedSeat?.gameRole ? { gameRole: storedSeat.gameRole } : {}),
-    };
-    const views = this.isHost
-      ? this.requireSequencer().viewsAfter(member, 0)
+      displayName: seatId,
+      extensions: {},
+    }));
+    const views = this.sequencer
+      ? this.sequencer.viewsAfter(member, 0)
       : this.replica.orderedViews().map(view => view.view === "full" ? projectRoomEventV2(view.event, member, raw.eventAudiences.get(view.event.eventId)) : view);
     return { views, world: deriveRoomWorldStateFromViewsV2(views) };
   }
 
   private localProjection(): { world: RoomWorldStateV2; views: RoomEventViewV2[] } {
-    if (!this.sequencer && this.isHost) return { world: this.replica.deriveWorld(), views: this.replica.orderedViews() };
     return this.projectForSeat(this.localSeat.seatId);
   }
 
@@ -1160,7 +1159,7 @@ export class RoomSessionV2 {
           if (targetPeerId === this.room.localPeerId) continue;
           const view = projectRoomEventV2(
             event,
-            targetSeat,
+            this.effectiveSeat(targetSeat),
             sequencer.world.eventAudiences.get(event.eventId),
           );
           await this.persistDeliveredAssetGrants(targetSeat, view);
@@ -1173,7 +1172,7 @@ export class RoomSessionV2 {
             // EventViewReplicaV2 removes duplicates and applies sequence order.
             for (const [targetPeerId, targetSeat] of this.authenticatedByPeer) {
               if (targetPeerId === this.room.localPeerId) continue;
-              const view = projectRoomEventV2(event, targetSeat, this.requireSequencer().world.eventAudiences.get(event.eventId));
+              const view = projectRoomEventV2(event, this.effectiveSeat(targetSeat), this.requireSequencer().world.eventAudiences.get(event.eventId));
               this.transport.sendToPeer(targetPeerId, { kind: "v2.event", view });
             }
           });
@@ -1208,6 +1207,7 @@ export class RoomSessionV2 {
 
   private async beginSync(peerId: string, seat: SeatV2, requestId: string, lastSequence: number): Promise<void> {
     const sequencer = this.requireSequencer();
+    seat = this.effectiveSeat(seat);
     const boundedSequence = Math.min(lastSequence, sequencer.lastSequence);
     for (const event of sequencer.eventsAfter(0).filter(({ sequence }) => sequence <= boundedSequence)) {
       const view = projectRoomEventV2(
@@ -1509,14 +1509,27 @@ export class RoomSessionV2 {
     if (!this.isHost || this.stopped || !this.sequencer) return;
     const current = [...this.sequencer.world.tableChecks.checks.values()].find(check => check.phase === "ready" || check.phase === "choosing");
     if (!current?.deadline) return;
-    const finished = current.phase === "ready" ? current.readySeatIds.length === current.participants.length : Object.keys(current.choices).length === current.participants.length;
+    const finished = current.phase === "ready"
+      ? current.readySeatIds.length === current.participants.length
+      : Object.keys(current.choices).length === current.readySeatIds.length;
     const delay = finished ? 0 : Math.max(0, Date.parse(current.deadline) - this.clock().getTime());
     this.checkPhaseTimer = globalThis.setTimeout(() => {
       this.checkPhaseTimer = undefined;
       const active = this.sequencer?.world.tableChecks.checks.get(current.id);
       if (this.stopped || active?.phase !== current.phase || active.deadline !== current.deadline) return;
+      const randomInt = this.rng ?? ((max: number) => Math.floor(Math.random() * max));
+      const shuffle = () => {
+        const seats = active.phase === "choosing" ? [...active.readySeatIds] : [];
+        for (let index = seats.length - 1; index > 0; index--) {
+          const drawn = randomInt(index + 1);
+          [seats[index], seats[drawn]] = [seats[drawn]!, seats[index]!];
+        }
+        return seats;
+      };
+      const lottery = shuffle();
+      const overflowLottery = shuffle();
       const service: SeatV2 = { seatId: "system:table", role: "host", gameRole: "keeper", displayName: "桌上规则", extensions: {} };
-      const command = createRoomCommandV2(this.room.id, service, { type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.advance", id: current.id, lottery: current.participants.map(p=>p.seatId) } } }, globalThis.crypto.randomUUID(), this.clock().toISOString());
+      const command = createRoomCommandV2(this.room.id, service, { type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.advance", id: active.id, lottery, overflowLottery } } }, globalThis.crypto.randomUUID(), this.clock().toISOString());
       void this.enqueueCommand(command, service).catch(error=>this.reportError(error));
     }, delay);
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Coc7Character, ParticipantV1, RelayIngress, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
-import { createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2 } from "@coc-room/protocol";
+import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
+import { createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
 import { saveLocalSeatSecret } from "../lib/seat-credentials";
 import { RoomCommandRejectedError, RoomSessionV2, paginateRoomEventViewsV2 } from "./RoomSessionV2";
@@ -1077,6 +1077,132 @@ describe("RoomSessionV2", () => {
   });
 });
 
+it("keeps a creator investigating at A outside a present-only reveal at B while peers and authority retain it", async () => {
+  const hub = new MemoryTransportHub();
+  const repository = new MemoryRepository();
+  const room = roomRecord("private-reveal-host", "host", "private-reveal-creator");
+  const host = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+  const keeperRepository = new MemoryRepository();
+  const presentRepository = new MemoryRepository();
+  const secret = "B 地点参与者专属密文";
+  const clueId = "private-reveal-clue";
+  const activityId = "private-reveal-investigation";
+  const emittedHostViews: RoomEventViewV2[][] = [];
+  const emittedHostWorlds: string[] = [];
+  host.onViews = views => emittedHostViews.push(views);
+  host.onWorld = world => emittedHostWorlds.push(JSON.stringify({ activities: world.tableActivities, facts: [...world.tableStory.facts] }));
+  let keeper: RoomSessionV2 | undefined;
+  let present: RoomSessionV2 | undefined;
+  try {
+    await host.start();
+    await host.initializeSharedTable();
+    await host.selectGameRole("investigator");
+    const keeperInvite = await host.issueSeatInvitation("Peer KP", "private-reveal-keeper");
+    const presentInvite = await host.issueSeatInvitation("Present investigator", "private-reveal-present");
+    await saveLocalSeatSecret(room.id, keeperInvite.seatId, keeperInvite.seatSecret);
+    await saveLocalSeatSecret(room.id, presentInvite.seatId, presentInvite.seatSecret);
+    const keeperRoom = playerRoom(keeperInvite, "private-reveal-keeper-peer");
+    const presentRoom = playerRoom(presentInvite, "private-reveal-present-peer");
+    keeper = new RoomSessionV2({ room: keeperRoom, displayName: "Peer KP", repository: keeperRepository, transport: hub.create(participant(keeperRoom, "Peer KP"), room.hostPeerId) });
+    present = new RoomSessionV2({ room: presentRoom, displayName: "Present investigator", repository: presentRepository, transport: hub.create(participant(presentRoom, "Present investigator"), room.hostPeerId) });
+    await keeper.start();
+    await present.start();
+    await eventually(() => keeper!.isAuthenticated && present!.isAuthenticated && present!.world.members.has(presentInvite.seatId));
+    await keeper.selectGameRole("keeper");
+    await present.selectGameRole("investigator");
+    const creatorSeatId = [...host.authorityWorld.tableSeats.values()].find(seat => seat.occupantSeatId === host.localSeat.seatId)!.tableSeatId;
+    const presentSeatId = [...host.authorityWorld.tableSeats.values()].find(seat => seat.occupantSeatId === presentInvite.seatId)!.tableSeatId;
+    const creatorCharacter = { ...scenarioCharacter(host.localSeat.seatId), id: "private-reveal-creator-card" };
+    const presentCharacter = { ...scenarioCharacter(presentInvite.seatId), id: "private-reveal-present-card" };
+    await host.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: creatorSeatId, character: creatorCharacter } });
+    await present.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: presentSeatId, character: presentCharacter } });
+    const act = (session: RoomSessionV2, action: ActivityAction) => session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action } });
+    for (const locationId of ["A", "B"]) await act(keeper, { kind: "activity.location.publish", locationId, name: locationId, text: `公开地点 ${locationId}`, position: { x: 0, y: 0 } });
+    await act(keeper, { kind: "activity.entry.open", activityId: "private-reveal-entry", tableSeatIds: [creatorSeatId, presentSeatId] });
+    await act(host, { kind: "activity.entry.ready", activityId: "private-reveal-entry", tableSeatId: creatorSeatId, ready: true });
+    await act(present, { kind: "activity.entry.ready", activityId: "private-reveal-entry", tableSeatId: presentSeatId, ready: true });
+    await act(keeper, { kind: "activity.entry.selection.open", activityId: "private-reveal-entry" });
+    await act(host, { kind: "activity.entry.choose", activityId: "private-reveal-entry", tableSeatId: creatorSeatId, locationId: "A" });
+    await act(present, { kind: "activity.entry.choose", activityId: "private-reveal-entry", tableSeatId: presentSeatId, locationId: "B" });
+    await act(keeper, { kind: "activity.entry.start", activityId: "private-reveal-entry" });
+    await act(keeper, { kind: "activity.investigation.open", activityId, locationId: "B", tableSeatIds: [creatorSeatId, presentSeatId] });
+    await act(keeper, { kind: "activity.investigation.start", activityId, force: true });
+    const expectedAudience = { kind: "seats", seatIds: [keeperInvite.seatId, presentInvite.seatId].sort() };
+    expect(investigationRevealAudience(host.authorityWorld, activityId)).toEqual(expectedAudience);
+    await act(keeper, { kind: "activity.investigation.reveal", activityId, text: secret, clueIds: [clueId], audience: "present_only" });
+    await eventually(() => keeper!.lastContiguousSequence === host.lastContiguousSequence && present!.lastContiguousSequence === host.lastContiguousSequence);
+    const authority = await repository.listAuthorityEventsV2(room.id);
+    const reveal = authority.at(-1)!;
+    expect(reveal.audience).toEqual(expectedAudience);
+    const expectedRevelation = { text: secret, clueIds: [clueId], audience: "present_only" };
+    expect(host.authorityWorld.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+    expect(JSON.stringify(authority)).toContain(secret);
+    const safeStub = { view: "redacted", protocolVersion: 2, roomId: room.id, eventId: reveal.eventId, sequence: reveal.sequence, occurredAt: reveal.occurredAt, investigationRevealed: { activityId } };
+    const assertCreatorProjection = () => {
+      const projection = host.projectForSeat(host.localSeat.seatId);
+      expect(projection.views.at(-1)).toEqual(safeStub);
+      expect(projection.world.tableActivities.investigations[activityId]).toMatchObject({ status: "revealed", completedAt: reveal.occurredAt });
+      expect(projection.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+      expect(host.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+      for (const value of [JSON.stringify(projection.views), JSON.stringify(projection.world.tableActivities), JSON.stringify([...projection.world.tableStory.facts])]) {
+        expect(value).not.toContain(secret);
+        expect(value).not.toContain(clueId);
+      }
+    };
+    assertCreatorProjection();
+    expect(emittedHostViews.at(-1)?.at(-1)).toEqual(safeStub);
+    expect(JSON.stringify(emittedHostViews)).not.toContain(secret);
+    expect(JSON.stringify(emittedHostViews)).not.toContain(clueId);
+    expect(emittedHostWorlds.join("\n")).not.toContain(secret);
+    expect(emittedHostWorlds.join("\n")).not.toContain(clueId);
+    for (const [peer, peerRepository] of [[keeper, keeperRepository], [present, presentRepository]] as const) {
+      const projection = peer.projectForSeat(peer.localSeat.seatId);
+      expect(projection.views.at(-1)).toEqual({ view: "full", event: reveal });
+      expect(projection.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(peer.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(host.projectForSeat(peer.localSeat.seatId).views.at(-1)).toEqual({ view: "full", event: reveal });
+      expect((await peerRepository.listEventViewsV2(room.id)).at(-1)).toEqual({ view: "full", event: reveal });
+      expect(hub.messages.some(({ to, message }) => to === peer.room.localPeerId && message.kind === "v2.event" && message.view.view === "full" && message.view.event.eventId === reveal.eventId)).toBe(true);
+    }
+    // A fresh replica receives the same full reveal through paged catchup.
+    present.stop();
+    present = new RoomSessionV2({ room: presentRoom, displayName: "Present investigator", repository: new MemoryRepository(), transport: hub.create(participant(presentRoom, "Present investigator"), room.hostPeerId) });
+    await present.start();
+    await eventually(() => present!.isAuthenticated && present!.lastContiguousSequence === host.lastContiguousSequence);
+    expect(present.projectForSeat(presentInvite.seatId).views.at(-1)).toEqual({ view: "full", event: reveal });
+    expect(present.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+    expect(hub.messages.some(({ to, message }) => to === presentRoom.localPeerId && message.kind === "v2.sync.page" && message.views.some(view => view.view === "full" && view.event.eventId === reveal.eventId))).toBe(true);
+    // A host reloading stored full authority views must also project while the
+    // authority log is still loading, before its sequencer becomes available.
+    host.stop();
+    const restored = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+    const listAuthority = repository.listAuthorityEventsV2.bind(repository);
+    let releaseAuthority: (() => void) | undefined;
+    let loadingAuthority = false;
+    const authorityGate = new Promise<void>(resolve => { releaseAuthority = resolve; });
+    const authorityRead = vi.spyOn(repository, "listAuthorityEventsV2").mockImplementation(async roomId => {
+      loadingAuthority = true;
+      await authorityGate;
+      return listAuthority(roomId);
+    });
+    const starting = restored.start();
+    try {
+      await eventually(() => loadingAuthority);
+      expect(restored.projectForSeat(restored.localSeat.seatId).views.at(-1)).toEqual(safeStub);
+      expect(restored.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+    } finally {
+      releaseAuthority!();
+      authorityRead.mockRestore();
+      await starting;
+    }
+    try {
+      expect(restored.projectForSeat(restored.localSeat.seatId).views.at(-1)).toEqual(safeStub);
+      expect(restored.authorityWorld.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(restored.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+    } finally { restored.stop(); }
+  } finally { present?.stop(); keeper?.stop(); host.stop(); }
+});
+
 it("separates room authority from multiple chosen keeper roles, revokes capabilities, and persists AI seats", async () => {
   const hub = new MemoryTransportHub();
   const repository = new MemoryRepository();
@@ -1154,9 +1280,10 @@ it("separates room authority from multiple chosen keeper roles, revokes capabili
       { seatId: host.localSeat.seatId, characterId: character.id, characterName: character.name, target: 50, difficulty: "regular", bonusDice: 0, penaltyDice: 0 },
       { seatId: invite.seatId, characterId: guestCharacter.id, characterName: guestCharacter.name, target: 50, difficulty: "regular", bonusDice: 0, penaltyDice: 0 },
     ] } } });
-    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.ready", id: "shared-rules-check" } } });
-    await guest.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.ready", id: "shared-rules-check" } } });
-    await eventually(() => host.world.tableChecks.checks.get("shared-rules-check")?.phase === "choosing");
+    expect(host.world.tableChecks.checks.get("shared-rules-check")).toMatchObject({
+      phase: "choosing", readySeatIds: [host.localSeat.seatId, invite.seatId],
+    });
+    await eventually(() => guest.world.tableChecks.checks.get("shared-rules-check")?.phase === "choosing");
     await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.choose", id: "shared-rules-check", position: 1 } } });
     await guest.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.choose", id: "shared-rules-check", position: 2 } } });
     await eventually(() => host.world.tableChecks.checks.get("shared-rules-check")?.phase === "rolling");

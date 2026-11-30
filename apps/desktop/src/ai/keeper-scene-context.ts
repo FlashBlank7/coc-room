@@ -1,5 +1,5 @@
 import type { ModulePackageV1, RoomEventV2, RoomWorldStateV2, SourceReferenceV1 } from "@coc-room/protocol";
-import type { SoloKeeperTrigger } from "./solo-keeper-contract";
+import type { SoloKeeperTrigger, SoloKeeperTurnRequest } from "./solo-keeper-contract";
 
 type Entity = { id: string; sourceRefs: SourceReferenceV1[] };
 interface SourceChunk { sourceId: string | null; start: number; end: number; page?: number; text: string }
@@ -57,8 +57,48 @@ export interface KeeperRetrieval {
   warnings: string[];
   /** Exact public events, not model-generated recollections. Long-term facts
    * remain in world.facts; all real dice remain here with their event IDs. */
-  record: { eventId: string; sequence: number; type: string; senderSeatId: string; payload: unknown }[];
+  record: { eventId: string; sequence: number; type: string; senderSeatId: string; payload: unknown;
+    sender?: Pick<RoomEventV2["sender"], "seatId" | "extensions"> }[];
   omittedRecentEvents: number;
+}
+
+/** AI seats can be reassigned. Only the assignment that actually spoke can
+ * authorize moving that seat. Keep this one public identity field for binding. */
+export function withKeeperMovementSources(context: SoloKeeperTurnRequest["context"], history: readonly RoomEventV2[]) {
+  const authors = new Map<string, { seatId: string; extensions: { tableAiAssignmentId: string } }>();
+  for (const event of history) {
+    const assignment = event.sender.extensions.tableAiAssignmentId;
+    if (event.type === "chat.message" && event.audience.kind === "room" && typeof assignment === "string"
+        && !event.payload.persona && event.sequence <= context.world.lastSequence) {
+      authors.set(event.eventId, { seatId: event.sender.seatId, extensions: { tableAiAssignmentId: assignment } });
+    }
+  }
+  return { ...context, recentPublicEvents: context.recentPublicEvents.map(event => {
+    const author = authors.get(event.eventId);
+    return author && author.seatId === event.sender.seatId ? { ...event, sender: { ...event.sender, ...author } } : event;
+  }), ...(context.retrieval ? { retrieval: { ...context.retrieval, record: context.retrieval.record.map(event => {
+    const author = authors.get(event.eventId);
+    return author && author.seatId === event.senderSeatId ? { ...event, sender: author } : event;
+  }) } } : {}) };
+}
+
+/** Use the wider source only between the host and its local evidence selector.
+ * Very long documents keep original offsets and existing anchored evidence. */
+export function expandLocalKeeperEvidence(context: SoloKeeperTurnRequest["context"], source: string) {
+  if (source.length <= 120_000) return { ...context, originalSourceText: source, sourceCoverage: "full-original" as const };
+  if (!context.retrieval) return context;
+  const retrieval = context.retrieval;
+  const query = terms(context.recentPublicEvents.slice(-8).map(visibleText).join("\n"));
+  const existing = new Set(retrieval.evidence.map(chunk => chunk.start + ":" + chunk.end));
+  const extra = chunksOf(context.module, source)
+    .filter(chunk => !existing.has(chunk.start + ":" + chunk.end))
+    .map(chunk => ({ chunk, relevance: score(chunk.text, query) }))
+    .filter(entry => entry.relevance > 0)
+    .sort((a, b) => b.relevance - a.relevance || a.chunk.start - b.chunk.start)
+    .slice(0, 96)
+    .map(({ chunk }) => ({ ...chunk, reason: "scene-and-query" as const }));
+  return { ...context, sourceCoverage: "original-excerpt" as const, retrieval: { ...retrieval,
+    evidence: [...retrieval.evidence, ...extra], warnings: [...retrieval.warnings, "长篇仅提供带出处的候选片段，未匹配的部分仍然未知。"] } };
 }
 
 /** Run at the shared product request boundary, including corrections/resume.

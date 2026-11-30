@@ -12,7 +12,7 @@ import {
   type RoomWorldStateV2,
 } from "@coc-room/protocol";
 import type { LocalRepository } from "../data/repository";
-import { moduleClueArtifactId } from "../lib/module-clue-id";
+import { newModuleClueArtifactId } from "../lib/module-clue-id";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import {
   soloKeeperTurnOutputSchema,
@@ -23,7 +23,8 @@ import {
 } from "./solo-keeper-contract";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 import { buildKeeperSceneContext } from "./keeper-scene-context";
-import { keeperRewardRules, keeperRewardReceipts, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
+import { selectNpcRollAuthorizations } from "./keeper-npc-opposition";
+import { keeperRewardRules, keeperRewardReceipts, keeperManualRewardNotices, manualRewardNoticeProposal, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
 interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2; roll?: KeeperDicePayload; rewardWrite?: KeeperRewardWrite }
@@ -297,9 +298,10 @@ export function buildSoloKeeperTurnRequest(
       sourceCoverage: selected.retrieval.evidence.length ? "original-excerpt" : "structured-only",
       retrieval: selected.retrieval,
       world: {
+        ...(world.tableStory.hearingAuthorizations.size ? { hearingAuthorizations: [...world.tableStory.hearingAuthorizations.values()].map(({ eventId, quote, speakerSeatId, tableSeatIds }) => ({ eventId, quote, speakerSeatId, tableSeatIds })) } : {}),
         viewpoint: { location: world.tableStory.viewpoint.location,
           locationsBySeat: Object.fromEntries(world.tableStory.viewpoint.locationsBySeat) },
-        settlement: { rules: keeperRewardRules(options.module, options.sourceText), receipts: [...world.latestCharacters.values()].flatMap(keeperRewardReceipts).filter(receipt => receipt.roomId === world.roomId) },
+        settlement: { rules: keeperRewardRules(options.module, options.sourceText), receipts: [...world.latestCharacters.values()].flatMap(keeperRewardReceipts).filter(receipt => receipt.roomId === world.roomId), ...(keeperManualRewardNotices(world).length ? { manualNotices: keeperManualRewardNotices(world) } : {}) },
         lastSequence: world.lastSequence,
         ...(world.activeModule ? { activeModule: world.activeModule } : {}),
         ...(world.activeSceneEntityId ? { activeSceneEntityId: world.activeSceneEntityId } : {}),
@@ -433,9 +435,16 @@ export async function planSoloKeeperActions(
   assertSoloKeeperModuleIdentity(module, initialWorld);
   let world = initialWorld;
   const actions: PlannedAction[] = [];
+  const adjudicationId = crypto.randomUUID();
   let perceivedAt: string | undefined;
+  let hearingScope: Pick<RoomEventProposalV2, "heardBy" | "hearingBasis"> | undefined;
   const add = (proposal: RoomEventProposalV2) => {
+    proposal = { ...proposal, adjudicationId };
     if (perceivedAt) proposal = { ...proposal, perceivedAt };
+    if (hearingScope) {
+      const grant = world.tableStory.hearingAuthorizations.get(hearingScope.hearingBasis!.eventId);
+      proposal = { ...proposal, ...hearingScope, ...(grant && grant.audience.kind !== "room" ? { audience: grant.audience } : {}) };
+    }
     const commandId = crypto.randomUUID();
     world = validateProposal(world, proposal, sender, commandId);
     actions.push({ commandId, proposal });
@@ -443,12 +452,24 @@ export async function planSoloKeeperActions(
   const room = { kind: "room" } as const;
   const rewardRules = keeperRewardRules(module, evidence.sourceText);
   const rewardPairs = new Set<string>();
+  const npcRollPairs = new Set<string>();
   const spoken = new Set<string>();
   const say = (message: string, persona?: { name: string; entityId: string }) => {
-    const key = `${perceivedAt ?? "unscoped"}:${persona?.entityId ?? "keeper"}:${message}`;
+    const key = `${perceivedAt ?? "unscoped"}:${JSON.stringify(hearingScope?.heardBy ?? [])}:${persona?.entityId ?? "keeper"}:${message}`;
     if (spoken.has(key)) return;
     spoken.add(key);
     add({ type: "chat.message", audience: room, payload: { message, format: "plain", ...(persona ? { persona } : {}) } });
+  };
+  const notifyManualReward = (rule: ReturnType<typeof keeperRewardRules>[number], character: Coc7Character, expression: string) => {
+    if (keeperRewardReceipts(character).some(receipt => receipt.roomId === world.roomId && receipt.ruleId === rule.id)) {
+      say(`${character.name}：这项奖励已有真实掷骰和角色卡回执，本轮不再领取。`);
+      return;
+    }
+    if (keeperManualRewardNotices(world).some(notice => notice.ruleId === rule.id && notice.characterId === character.id)) return;
+    // Emit one exact recipient-specific reminder plus a private durable notice.
+    // No dice action, placeholder card write, or paid receipt is created.
+    say(`${character.name}：这项奖励已确认适用，原文奖励为「${rule.clause.trim()}」。请你自己掷 ${expression}，把实际结果加到当前理智 ${character.derived.sanity}（不超过上限 ${character.derived.maxSanity}），再更新当前房间角色卡。本桌这里只记已提醒，尚未自动掷骰或加点。`);
+    add(manualRewardNoticeProposal(rule, character, world, expression));
   };
   let narrated = false;
   for (let index = 0; index < operations.length; index++) {
@@ -460,7 +481,9 @@ export async function planSoloKeeperActions(
       let length = op.text.length;
       while (operations[index + 1]?.kind === "observe") {
         const next = operations[index + 1]!;
-        if (next.kind !== "observe" || next.location !== op.location || length + 2 + next.text.length > 20_000) break;
+        if (next.kind !== "observe" || next.location !== op.location || next.perceivedAt !== op.perceivedAt ||
+          JSON.stringify(next.heardBy) !== JSON.stringify(op.heardBy) ||
+          JSON.stringify(next.hearingBasis) !== JSON.stringify(op.hearingBasis) || length + 2 + next.text.length > 20_000) break;
         index++;
         if (paragraphs.at(-1) === next.text) continue;
         paragraphs.push(next.text);
@@ -473,7 +496,23 @@ export async function planSoloKeeperActions(
       narrated = true;
     }
     perceivedAt = "perceivedAt" in op ? op.perceivedAt : undefined;
+    hearingScope = "heardBy" in op && op.heardBy ? { heardBy: op.heardBy, hearingBasis: op.hearingBasis } : undefined;
+    if (hearingScope && !perceivedAt && op.kind !== "observe") perceivedAt = world.tableStory.viewpoint.location;
     switch (op.kind) {
+      case "npcRoll": {
+        if (npcRollPairs.has(op.authorizationId)) throw new Error("同一回合不能重复行使同一NPC对抗权限");
+        npcRollPairs.add(op.authorizationId);
+        const receipt = world.tableStory.npcRollReceipts.get(op.authorizationId);
+        if (receipt) { say(`这一次NPC${receipt.skill}对抗已有真实骰${receipt.roll}，沿用原结果，不重投。`); break; }
+        const grant = selectNpcRollAuthorizations(initialWorld, module, evidence.events ?? [], evidence.sourceText).find(g => g.authorizationId === op.authorizationId);
+        if (!grant) throw new Error("NPC对抗权限不在当前原文与真实事件生成的菜单中");
+        if (!world.tableStory.npcRollAuthorizations.has(grant.authorizationId)) add({ type: "table.action", audience: room, payload: { action: { kind: "story.npcRoll.authorize", ...grant } } });
+        const defender = grant.attack && world.checkRequests.get(grant.requestIds[0]!)?.characterName;
+        const reason = defender ? `${grant.attack!.opponentName}对${defender}的近战攻击（${grant.skill}）` : `NPC ${grant.npcName}：${grant.skill}对抗`;
+        actions.push({ commandId: crypto.randomUUID(), proposal: { type: "chat.message", audience: room, payload: { message: "结算正式NPC对抗骰", format: "plain" } },
+          roll: { expression: "1d100", reason, target: grant.target, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, npcAuthorizationId: grant.authorizationId } });
+        break;
+      }
       case "viewpoint": {
         if (op.tableSeatIds.length === 0) {
           const occupiedLocations = [...world.tableSeats.values()].filter(seat => seat.gameRole === "investigator" && seat.occupantSeatId)
@@ -543,26 +582,26 @@ export async function planSoloKeeperActions(
         const requestId = op.requestId ?? crypto.randomUUID();
         if (op.requestId) {
           const request = world.checkRequests.get(requestId);
-          if (!request || request.characterId !== character.id || request.audience.kind !== "room") throw new Error("待裁定检定与当前角色不匹配");
+          if (!request || request.characterId !== character.id) throw new Error("待裁定检定与当前角色不匹配");
         } else {
           if ([...world.checkRequests.values()].some(request => request.characterId === character.id && !world.checkClosures.has(request.requestId) && !world.checkAuthorizations.get(request.requestId)?.resolvedByEventId)) {
             throw new Error("调查员已有待处理检定，请先裁定或等待实际掷骰");
           }
           add({ type: "check.requested", audience: room, payload: { requestId, characterId: character.id, characterName: character.name, skillName: op.skill, proposedTarget: target, reason: op.reason } });
         }
-        add({ type: "check.authorized", audience: room, payload: { requestId, skillName: op.skill, target, requiredDifficulty: op.difficulty,
+        add({ type: "check.authorized", audience: world.checkRequests.get(requestId)?.audience ?? room, payload: { requestId, skillName: op.skill, target, requiredDifficulty: op.difficulty,
           bonusDice: op.bonusDice ?? 0, penaltyDice: op.penaltyDice ?? 0, note: op.reason,
           ...(op.failureConsequence ? { failureConsequence: op.failureConsequence } : {}),
         } });
         break;
       }
       case "closeCheck":
-        add({ type: "check.closed", audience: room, payload: { requestId: op.requestId, outcome: op.outcome, note: op.text } });
+        add({ type: "check.closed", audience: world.checkRequests.get(op.requestId)?.audience ?? room, payload: { requestId: op.requestId, outcome: op.outcome, note: op.text } });
         break;
       case "checkOutcome": {
         if (!world.checkAuthorizations.get(op.requestId)?.resolvedByEventId) throw new Error("必须等待调查员实际掷骰后才能结算");
         if (world.checkOutcomes.has(op.requestId)) throw new Error("该检定已经结算");
-        add({ type: "check.outcome.described", audience: room, payload: { requestId: op.requestId, text: op.text } });
+        add({ type: "check.outcome.described", audience: world.checkRequests.get(op.requestId)?.audience ?? room, payload: { requestId: op.requestId, text: op.text } });
         break;
       }
       case "revealClue": {
@@ -570,12 +609,7 @@ export async function planSoloKeeperActions(
         if (!clue) throw new Error("KP 引用了不存在的模组线索");
         if (op.basis === "check" && (!op.requestId || world.checkAuthorizations.get(op.requestId)?.resolvedSuccess !== true)) throw new Error("检定线索需要实际成功的骰子结果");
         if (op.basis === "automatic" && op.requestId) throw new Error("自动发现不能伪装成检定结果");
-        const artifactId = await moduleClueArtifactId(module, clue.id);
-        const previous = world.artifacts.get(artifactId) ?? [...world.artifacts.values()].find(item => {
-          const ref = item.extensions.sourceRef as { moduleId?: string; revision?: number; id?: string; kind?: string } | undefined;
-          return item.kind === "clue" && ref?.moduleId === module.moduleId && ref.revision === module.revision && ref.id === clue.id;
-        });
-        if (previous) throw new Error("该线索已经存在，请沿用已公开的卡片");
+        const artifactId = await newModuleClueArtifactId(module, clue.id, world.artifacts);
         add({ type: "artifact.upserted", audience: room, payload: { artifact: {
           // Parsed clue titles can themselves identify the culprit or ritual.
           schemaVersion: 2, artifactId, revision: 1, kind: "clue", title: op.title ?? "调查线索",
@@ -606,7 +640,7 @@ export async function planSoloKeeperActions(
         add({ type: "table.action", audience: room, payload: { action: { kind: "story.incident", text: op.text } } });
         break;
       case "sanityReward": {
-        if (output.operations.some(item => item.kind === "ending")) throw new Error("先真实掷奖励骰并写卡，下一回合读回后再发布结局");
+        if (op.delivery !== "manual" && output.operations.some(item => item.kind === "ending")) throw new Error("先真实掷奖励骰并写卡，下一回合读回后再发布结局");
         const rule = rewardRules.find(rule => rule.id === op.ruleId);
         validateRewardEvidence(rule, op.quote, op.basisEventIds, initialWorld);
         validateRewardOutcome(rule, op.outcomeEvidence, initialWorld);
@@ -616,6 +650,12 @@ export async function planSoloKeeperActions(
         if (!/(?:SAN|理智|心智)/iu.test(rule.clause) || !rule.clause.replace(/\s+/gu, "").toLowerCase().includes(op.expression.toLowerCase())
           || !op.quote.replace(/\s+/gu, "").toLowerCase().includes(op.expression.toLowerCase())) throw new Error("SAN奖励骰式必须在这项候选条款及所引用的原句中出现，其他奖励请交真人KP裁定");
         const pair = `${op.ruleId}:${character.id}`;
+        if (op.delivery === "manual") {
+          if (!rewardPairs.has(pair)) notifyManualReward(rule, character, op.expression);
+          rewardPairs.add(pair);
+          break;
+        }
+        if (keeperManualRewardNotices(world).some(notice => notice.ruleId === rule.id && notice.characterId === character.id)) throw new Error("该人已收到本项手动领取提示；未核实人工骰和卡片前不能再叠加自动奖励");
         if (rewardPairs.has(pair) || keeperRewardReceipts(character).some(receipt => receipt.roomId === world.roomId && receipt.ruleId === rule.id)) throw new Error("该角色的这项奖励已结算，不能重复");
         rewardPairs.add(pair);
         const auditAudience = { kind: "host" } as const;
@@ -642,7 +682,13 @@ export async function planSoloKeeperActions(
           const review = reviews[0]!;
           validateRewardEvidence(rule, review.quote, review.basisEventIds, initialWorld);
           if (review.status !== "eligible" && rule.requiresOutcomeEvidence) validateRewardConditionQuote(rule, review.outcomeConditionQuote);
-          if (review.status === "eligible" && !keeperRewardReceipts(character).some(receipt => receipt.roomId === initialWorld.roomId && receipt.ruleId === rule.id)) throw new Error("适用的SAN奖励尚未掷骰写卡；先用 sanityReward，下一回合读回真实角色卡再结束");
+          if (review.status === "eligible" && review.delivery === "manual") {
+            if (rule.requiresOutcomeEvidence) validateRewardConditionQuote(rule, review.outcomeConditionQuote);
+            const expression = rule.clause.match(/\d{1,2}[dD]\d{1,3}/u)?.[0];
+            if (!expression) throw new Error("手动SAN奖励仍须有原文支持的准确骰式");
+            parseDiceExpression(expression);
+            notifyManualReward(rule, character, expression);
+          } else if (review.status === "eligible" && !keeperRewardReceipts(character).some(receipt => receipt.roomId === initialWorld.roomId && receipt.ruleId === rule.id)) throw new Error("适用的SAN奖励尚未掷骰写卡；先用 sanityReward，下一回合读回真实角色卡再结束");
           if (review.status === "unknown") say(`${character.name}：有一项奖励资格尚未确认，保留给真人KP核对，本次未发放。`);
         }
         if (rewardRules.length) {

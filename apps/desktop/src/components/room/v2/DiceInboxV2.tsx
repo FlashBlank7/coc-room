@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChatEventReferenceV2, RoomEventViewV2 } from "@coc-room/protocol";
+import type { ChatEventReferenceV2, RoomEventViewV2, RoomWorldStateV2 } from "@coc-room/protocol";
 import { inboxReferenceEvents, inboxReferenceForEvent, publicReferenceForEvent, referenceKindLabels, resolveInboxEventReference, ROOM_EVENT_REFERENCE_MIME } from "../../../lib/public-event-reference-v2";
 import { EventDetailsDisclosureV2 } from "./PublicEventReferenceV2";
 
-export function useDiceInboxV2(roomId: string, seatId: string, views: readonly RoomEventViewV2[], open: boolean) {
+export function useDiceInboxV2(roomId: string, seatId: string, views: readonly RoomEventViewV2[], world: RoomWorldStateV2, open: boolean) {
   const key = `coc-room:v2:dice-inbox-seen:${roomId}:${seatId}`;
   const events = useMemo(() => inboxReferenceEvents(views), [views]);
-  const [seen, setSeen] = useState(() => readSeen(key));
-  useEffect(() => setSeen(readSeen(key)), [key]);
+  const [readMarker, setReadMarker] = useState(() => ({ key, sequence: readSeen(key) }));
+  const seen = readMarker.key === key ? readMarker.sequence : readSeen(key);
   const latest = events.at(-1)?.sequence ?? 0;
   useEffect(() => {
     if (!open || !latest) return;
     const next = Math.max(readSeen(key), latest);
-    setSeen(value => Math.max(value, next));
+    setReadMarker(current => ({ key, sequence: current.key === key ? Math.max(current.sequence, next) : next }));
     try { localStorage.setItem(key, String(next)); } catch { /* per-device read marker */ }
   }, [key, latest, open]);
-  return { events, unreadCount: events.filter(event => event.sender.seatId !== seatId && event.sequence > seen).length };
+  const pending = [...new Set(world.tableChecks.inbox)].flatMap(id => {
+    const request = world.checkRequests.get(id);
+    return request && !world.checkAuthorizations.has(id) && !world.checkClosures.has(id) ? [request] : [];
+  });
+  const pendingIds = new Set(pending.map(request => request.requestId));
+  const unreadNonPendingCount = events.filter(event => event.sender.seatId !== seatId && event.sequence > seen
+    && !(event.type === "check.requested" && pendingIds.has(event.payload.requestId))).length;
+  return { pending, badgeCount: pending.length + unreadNonPendingCount };
 }
 
 export function DiceInboxV2({ views, onReference, disabled }: { views: readonly RoomEventViewV2[]; onReference?(reference: ChatEventReferenceV2): void; disabled?: boolean }) {

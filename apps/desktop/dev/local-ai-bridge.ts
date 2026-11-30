@@ -714,7 +714,7 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
   assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"]);
   requireRecord(data.module); requireRecord(data.world); requireRecord(data.trigger);
   if (!Array.isArray(data.recentPublicEvents)) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持事件无效");
-  if (data.keeperInputMode !== undefined && data.keeperInputMode !== "compact") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持输入模式无效");
+  if (data.keeperInputMode !== undefined && data.keeperInputMode !== "compact" && data.keeperInputMode !== "economy") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持输入模式无效");
   if (data.retrieval !== undefined) {
     const retrieval = requireRecord(data.retrieval);
     const lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];

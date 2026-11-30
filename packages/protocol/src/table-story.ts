@@ -3,8 +3,11 @@ import { z } from "zod";
 import type { RoomWorldStateV2 } from "./room-world-v2.js";
 import { isKeeperV2, type RoomArtifactV2, type RoomEventV2 } from "./schemas/room-v2.js";
 import { entityIdSchema } from "./schemas/common.js";
+import type { HearingAuthorizationV2 } from "./table-hearing.js";
+import { npcRollAuthorizationSchemaV2, validateNpcRollGrantV2, type RegisteredNpcRollAuthorizationV2, type NpcRollReceiptV2, type NpcRollBasisV2 } from "./npc-opposition.js";
 
 export const storyActionSchema = z.discriminatedUnion("kind", [
+  npcRollAuthorizationSchemaV2.extend({ kind: z.literal("story.npcRoll.authorize") }),
   z.object({ kind: z.literal("story.viewpoint"), location: z.string().trim().min(1).max(500), tableSeatIds: z.array(entityIdSchema).max(8), basisEventIds: z.array(z.string().uuid()).max(8).optional() }).strict(),
   z.object({ kind: z.literal("story.clue.publish"), artifactId: entityIdSchema, title: z.string().trim().min(1).max(240), body: z.string().max(50000), characterIds: z.array(entityIdSchema).max(32) }).strict(),
   z.object({ kind: z.literal("story.clue.give"), artifactId: entityIdSchema, characterIds: z.array(entityIdSchema).min(1).max(32), fromCharacterId: entityIdSchema.optional() }).strict(),
@@ -19,6 +22,10 @@ export interface StoryViewpoint {
   readonly locationsBySeat: ReadonlyMap<string, string>;
 }
 export interface StoryState {
+  readonly npcRollAuthorizations: ReadonlyMap<string, RegisteredNpcRollAuthorizationV2>;
+  readonly npcRollReceipts: ReadonlyMap<string, NpcRollReceiptV2>;
+  readonly npcRollBasisEvents: ReadonlyMap<string, NpcRollBasisV2>;
+  readonly hearingAuthorizations: ReadonlyMap<string, HearingAuthorizationV2>;
   readonly viewpoint: StoryViewpoint;
   /** Only restricted events need entries. IDs refer to witnesses at the event's sequence. */
   readonly witnessesByEvent: ReadonlyMap<string, readonly string[]>;
@@ -29,7 +36,7 @@ export interface StoryState {
   readonly npcLocations: ReadonlyMap<string, string>;
 }
 export function createStoryState(): StoryState {
-  return { holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map(),
+  return { npcRollAuthorizations: new Map(), npcRollReceipts: new Map(), npcRollBasisEvents: new Map(), hearingAuthorizations: new Map(), holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map(),
     viewpoint: { location: DEFAULT_TABLE_LOCATION, locationsBySeat: new Map() }, witnessesByEvent: new Map(), departureSpeakers: new Map() };
 }
 
@@ -60,6 +67,12 @@ export function applyStoryAction(state: StoryState, action: StoryAction, context
   }
   if (action.kind !== "story.clue.give" && context.role !== "host") throw new Error("只有 KP 能裁定剧情");
   switch (action.kind) {
+    case "story.npcRoll.authorize": {
+      validateNpcRollGrantV2(context.world, action);
+      if (state.npcRollAuthorizations.has(action.authorizationId)) throw new Error("这组NPC对抗已经获得授权，请沿用原授权");
+      const { kind: _kind, ...grant } = action;
+      return { ...state, npcRollAuthorizations: new Map(state.npcRollAuthorizations).set(action.authorizationId, { ...grant, authorizedSequence: context.world.lastSequence + 1 }) };
+    }
     case "story.clue.publish": {
       if (context.world.artifacts.has(action.artifactId)) throw new Error("这张线索卡已经存在，请用原卡分享");
       if (action.characterIds.some(id => !context.world.latestCharacters.has(id))) throw new Error("获发线索的调查员不在本团");
@@ -104,7 +117,12 @@ export function publishedTableClue(action: Extract<StoryAction, { kind: "story.c
 export function recordStoryFact(state: StoryState, event: RoomEventV2, world: RoomWorldStateV2): StoryState {
   if (event.audience.kind !== "room") return state;
   let description: string | undefined;
-  if (event.type === "scene.focused") description = world.entities.get(event.payload.sceneEntityId)?.name;
+  if (event.type === "scene.focused") {
+    const sceneId = event.payload.sceneEntityId;
+    const entity = world.entities.get(sceneId);
+    const location = Object.hasOwn(world.tableActivities.locations, sceneId) ? world.tableActivities.locations[sceneId] : undefined;
+    description = entity?.name ?? (location ? [location.name, location.text].filter(Boolean).join("：") : undefined);
+  }
   if (event.type === "artifact.upserted" && isKeeperV2(event.sender) && !event.payload.artifact.archived && event.payload.artifact.kind === "clue") {
     description = event.payload.artifact.title;
   }

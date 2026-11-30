@@ -1,4 +1,6 @@
 import { validateTableCheckRoll } from "./table-checks.js";
+import { investigationRevealAudience } from "./table-activities.js";
+import { validateNpcRollCommandV2 } from "./npc-opposition.js";
 import { chatReferenceKindForEventV2 } from "./schemas/chat-reference.js";
 import { rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
 import {
@@ -26,6 +28,7 @@ import {
   createRoomWorldStateV2,
   deriveRoomWorldStateFromViewsV2,
   reduceRoomWorldStateV2,
+  resolveAudienceMemberV2,
   type RoomWorldStateV2,
 } from "./room-world-v2.js";
 
@@ -64,7 +67,7 @@ export class HostEventSequencerV2 {
     for (const candidate of [...(options.initialEvents ?? [])].sort((a, b) => a.sequence - b.sequence)) {
       const event = roomEventV2Schema.parse(candidate);
       if (event.roomId !== roomId) throw new Error(`Event ${event.eventId} belongs to another room`);
-      this.remember(event);
+      this.remember(event, true);
     }
   }
 
@@ -139,6 +142,7 @@ export class HostEventSequencerV2 {
             ?? (isKeeperV2(sender) ? command.audience : { kind: "room" as const }),
           payload: {
             reason: command.payload.reason,
+            ...(command.payload.npcAuthorizationId ? { npcAuthorizationId: command.payload.npcAuthorizationId } : {}),
             ...(command.payload.tableCheckId ? { tableCheckId: command.payload.tableCheckId } : {}),
             ...(command.payload.checkRequestId === undefined
               ? {}
@@ -190,8 +194,7 @@ export class HostEventSequencerV2 {
   }
 
   viewsAfter(member: AudienceMemberV2, lastSequence: number, limit = Number.POSITIVE_INFINITY): RoomEventViewV2[] {
-    const ai = [...this.state.tableSeats.values()].some(seat => seat.occupantKind === "ai" && seat.occupantSeatId === member.seatId);
-    const recipient = ai ? { ...member, controller: "ai" as const } : member;
+    const recipient = resolveAudienceMemberV2(this.state, member);
     return this.eventsAfter(lastSequence, limit).map((event) => projectRoomEventV2(
       event,
       recipient,
@@ -213,12 +216,12 @@ export class HostEventSequencerV2 {
     }
   }
 
-  private remember(event: RoomEventV2): void {
+  private remember(event: RoomEventV2, replay = false): void {
     if (event.sequence !== this.nextSequence) {
       throw new Error(`V2 event sequence ${event.sequence} does not follow ${this.nextSequence - 1}`);
     }
     if (this.byId.has(event.eventId)) throw new Error(`Duplicate V2 event ID ${event.eventId}`);
-    const nextState = reduceRoomWorldStateV2(this.state, event);
+    const nextState = reduceRoomWorldStateV2(this.state, event, { replay });
     this.state = nextState;
     this.bySequence.set(event.sequence, event);
     this.byId.set(event.eventId, event);
@@ -317,18 +320,33 @@ function normalizeProposal(
   rng?: RandomIntSource,
 ): RoomEventProposalV2 {
   if (proposal.type === "dice.result") throw new Error("骰子结果必须由房主通过掷骰命令生成");
+  if (proposal.type === "table.action" && proposal.payload?.action?.kind === "activity.investigation.reveal") {
+    return { ...proposal, audience: proposal.payload.action.audience === "present_only"
+      ? investigationRevealAudience(state, proposal.payload.action.activityId) : { kind: "room" } };
+  }
+  // Unmarked historical creates replay the former ready gate, including its timeout.
+  if (proposal.type === "table.action" && proposal.payload?.action?.kind === "checkTable.create") {
+    const { action } = proposal.payload;
+    if (action.orderSelection === undefined && Array.isArray(action.participants) && action.participants.length > 1) {
+      return { ...proposal, payload: { ...proposal.payload, action: { ...action, orderSelection: "direct" } } };
+    }
+  }
   if (proposal.type === "table.action" && proposal.payload?.action?.kind === "checkTable.advance" && isKeeperV2(sender)) {
     const { action } = proposal.payload;
     const check = state.tableChecks.checks.get(action.id);
     if (!check) throw new Error("检定不存在");
-    const lottery = check.participants.map((participant) => participant.seatId);
+    const lottery = [...check.readySeatIds];
+    const overflowLottery = [...check.readySeatIds];
     if (rng) {
-      for (let i = lottery.length - 1; i > 0; i--) {
-        const j = rng(i + 1);
-        [lottery[i], lottery[j]] = [lottery[j]!, lottery[i]!];
+      for (const permutation of [lottery, overflowLottery]) {
+        for (let i = permutation.length - 1; i > 0; i--) {
+          const j = rng(i + 1);
+          if (!Number.isSafeInteger(j) || j < 0 || j > i) throw new RangeError(`Random source must return an integer in [0, ${i + 1})`);
+          [permutation[i], permutation[j]] = [permutation[j]!, permutation[i]!];
+        }
       }
     }
-    return { ...proposal, payload: { action: { ...action, lottery } } };
+    return { ...proposal, payload: { action: { ...action, lottery, overflowLottery } } };
   }
   if (isKeeperV2(sender)) return proposal;
   const defaultAudience: AudienceV2 = state.defaultVisibility === "public"
@@ -597,6 +615,7 @@ function validateDiceAuthorization(
   sender: SeatV2,
   state: RoomWorldStateV2,
 ): void {
+  validateNpcRollCommandV2(state, sender, command.payload);
   if (command.payload.tableCheckId) {
     if (command.audience.kind !== "room" || command.payload.checkRequestId) throw new Error("桌上检定需要公开且独立的掷骰");
     validateTableCheckRoll(state.tableChecks, command.payload.tableCheckId, sender.seatId, command.payload);

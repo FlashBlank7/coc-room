@@ -41,7 +41,7 @@ describe("App navigation", () => {
   });
 
   it.each([
-    ["compact", "compact"], ["standard", "standard"], ["unsupported", "standard"], ["", "standard"],
+    ["compact", "compact"], ["economy", "economy"], ["standard", "standard"], ["unsupported", "standard"], ["", "standard"],
   ] as const)("restores saved KP input %s as %s on application startup", async (stored, expected) => {
     await (await getRepository()).setSetting("keeperInputMode", stored);
     useAppStore.getState().setKeeperInputMode(expected === "compact" ? "standard" : "compact");

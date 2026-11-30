@@ -34,7 +34,7 @@ def test_local_keeper_operations_preserve_closed_schema_and_safe_validation_path
     assert "operations.1.observe.field:extra_forbidden" in str(caught.value)
     assert "SECRET" not in str(caught.value)
     compact = parse_keeper_turn_output(json.dumps({"narration": "", "operations": [output["operations"][2]] * 21}))
-    assert [op.model_dump() for op in compact.operations] == [output["operations"][2]]
+    assert [op.model_dump(exclude_none=True) for op in compact.operations] == [output["operations"][2]]
 
 
 def test_overflow_preserves_location_order_and_mechanics_and_counts_only_successful_recovery(tmp_path):
@@ -61,7 +61,7 @@ def test_overflow_preserves_location_order_and_mechanics_and_counts_only_success
     assert "走廊" not in str(receipt)
     small = [west[0]] * 20
     result = parse_keeper_turn_output(json.dumps({"narration": "", "operations": small}))
-    assert [op.model_dump() for op in result.operations] == small
+    assert [op.model_dump(exclude_none=True) for op in result.operations] == small
 
 
 def test_overflow_cannot_discard_invalid_oversized_or_uncompressible_operations():

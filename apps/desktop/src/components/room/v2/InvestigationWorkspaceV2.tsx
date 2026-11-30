@@ -35,6 +35,7 @@ import { useScenePublications } from "./use-scene-publications";
 import { usePublicationDrafts } from "./use-publication-drafts";
 import { tableCharacters } from "../../../lib/table-seating";
 import type { DirectCheckPreset } from "./DirectCheckComposer";
+import { hasConcreteSkill } from "./TableCheckComposer";
 import { BOARD_EXTERNAL_DROP_MIME } from "./board-constants";
 import {
   ArtifactAttachmentViewerV2,
@@ -752,6 +753,7 @@ export function CheckNegotiationV2({
         <Field label="我猜可能用到（可不选）"><select aria-label="使用技能或属性" className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={selectedCheck?.id ?? ""} onChange={(event) => setCheckOptionId(event.target.value)}><option value="">不确定，让 KP 决定</option>{checkOptions.map((option) => <option key={option.id} value={option.id}>{option.name} · {option.value}{characteristicBandSuffix(option.name, option.value)}</option>)}</select></Field>
         <p className="text-xs leading-5 text-zinc-500">技能只是建议；KP 会根据你的目标和做法，决定直接给出结果或采用哪项检定。</p>
         <Button disabled={busy || !goal.trim() || !approach.trim()} onClick={() => void run(async () => {
+          const skillName = selectedCheck?.name.trim() ?? "";
           await session.submitConfirmed({
             type: "check.requested",
             audience: { kind: "room" },
@@ -759,8 +761,8 @@ export function CheckNegotiationV2({
               requestId: crypto.randomUUID(),
               characterId: character.id,
               characterName: character.name,
-              skillName: selectedCheck?.name ?? "由 KP 决定",
-              ...(selectedCheck ? { proposedTarget: selectedCheck.value, suggestedSkillName: selectedCheck.name } : {}),
+              skillName,
+              ...(skillName && selectedCheck ? { proposedTarget: selectedCheck.value, suggestedSkillName: skillName } : {}),
               goal: goal.trim(),
               approach: approach.trim(),
               reason: approach.trim(),
@@ -1108,11 +1110,11 @@ function CheckRequestCard({ request, character, originalRequest, busy, onAuthori
 }) {
   const isPush = request.pushOfRequestId !== undefined;
   const availableChecks = character ? characterCheckOptions(character) : [];
-  const suggestedSkillName = request.suggestedSkillName ?? (request.skillName === "由 KP 决定" ? undefined : request.skillName);
+  const suggestedSkillName = [request.suggestedSkillName, request.skillName].find(hasConcreteSkill);
   const suggestedCheck = availableChecks.find(({ name }) => name === suggestedSkillName);
   const [checkOptionId, setCheckOptionId] = useState(suggestedCheck?.id ?? availableChecks[0]?.id ?? "legacy");
   const selectedCheck = availableChecks.find(({ id }) => id === checkOptionId)
-    ?? { id: "legacy", name: suggestedSkillName ?? request.skillName, value: request.proposedTarget ?? 50 };
+    ?? { id: "legacy", name: suggestedSkillName ?? "", value: request.proposedTarget ?? 50 };
   const [target, setTarget] = useState(suggestedCheck?.value ?? request.proposedTarget ?? selectedCheck.value);
   const [modifier, setModifier] = useState(0);
   const [decisionMode, setDecisionMode] = useState<"result" | "roll" | "declined">(isPush ? "roll" : "result");
@@ -1128,7 +1130,7 @@ function CheckRequestCard({ request, character, originalRequest, busy, onAuthori
     note: rollNote.trim() || (isPush ? "KP 已说明强推再次失败的代价。" : "KP 已允许本次检定。"),
     ...(isPush ? { failureConsequence: failureConsequence.trim() } : {}),
   });
-  const approvalDisabled = busy || !selectedCheck.name.trim() || (isPush && !failureConsequence.trim());
+  const approvalDisabled = busy || !hasConcreteSkill(selectedCheck.name) || (isPush && !failureConsequence.trim());
   return <article className={`rounded border p-3 text-xs ${isPush ? "border-amber-700/60 bg-amber-950/25" : "border-amber-900/50 bg-amber-950/15"}`} aria-label={isPush ? `强推申请：${request.characterName}` : `检定申请：${request.characterName}`}>
     <div className="flex flex-wrap items-center gap-2"><UserRound className="h-3.5 w-3.5 text-brass" /><b>{request.characterName} 提交了一项行动</b>{isPush && <span className="rounded bg-amber-900/60 px-2 py-1 text-[10px] font-semibold text-amber-100">强推申请</span>}</div>
     <div className="mt-2 grid gap-2 rounded-lg bg-black/20 p-3">

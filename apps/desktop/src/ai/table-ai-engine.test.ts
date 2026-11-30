@@ -31,6 +31,88 @@ function track(engine: TableAiEngine) { cleanups.push(() => engine.dispose()); r
 async function idle(engine: TableAiEngine) { await vi.waitFor(() => { expect(engine.snapshot.status).toBe("idle"); expect(engine.snapshot.pendingCount).toBe(0); }); }
 
 describe("ordinary shared table AI runtime", () => {
+  it("corrects a duplicate clue before asking a second model to select its readers", async () => {
+    const f = await fixture(true);
+    const clue = miniModule.clues[0]!;
+    const originalAudience = { kind: "seats" as const, seatIds: [f.actor.seatId] };
+    const keeper = await f.host.createEmptyTableSeat("主持");
+    await f.host.assignAiSeat(keeper, "keeper", "主持");
+    const second = await f.host.createEmptyTableSeat("同伴");
+    await f.host.assignAiSeat(second, "investigator", "同伴");
+    await f.host.submitAsAiSeat(second, { type: "table.seat.character.assigned", audience: {kind: "room"},
+      payload: { tableSeatId: second, character: { ...f.character, id: "another-character", name: "方平", ownerPeerId: f.host.getAiSeat(second)!.seatId } } });
+    await f.host.submitConfirmed({type: "artifact.upserted", audience: originalAudience, payload: {artifact: {
+      schemaVersion: 2, artifactId: "previous-clue-card", revision: 1, kind: "clue", title: "旧卡",
+      description: "", body: "已发送的原句", attachments: [], audience: originalAudience, locked: true, archived: true,
+      extensions: {sourceRef: {moduleId: miniModule.moduleId, revision: miniModule.revision, id: clue.id}},
+    }}});
+    const route = vi.fn(async () => { throw new Error("不应向模型请求听众"); });
+    const decisions: string[] = [];
+    const engine = track(new TableAiEngine({...f.options, reviewedPerceptionPlan: route,
+      runKeeper: async request => {
+        decisions.push(request.context.correction?.reason ?? "");
+        if (request.context.correction) return {narration: "灯还亮着。", operations: []};
+        return {narration: "", operations: [{kind: "revealClue", clueId: clue.id, basis: "automatic", reason: "就在眼前。", text: "只给方平的秘密。"}]};
+      }, runInvestigator: async () => "我等在这里。"}));
+    await engine.start(); await idle(engine);
+    expect(route).not.toHaveBeenCalled();
+    expect(decisions).toContain("该线索已经存在，请沿用已公开的卡片");
+    expect(f.host.authorityWorld.artifacts.get("previous-clue-card")!.audience).toEqual(originalAudience);
+    const history = await f.repository.listAuthorityEventsV2(f.host.room.id);
+    expect(history.filter(e => e.type === "artifact.upserted")).toHaveLength(1);
+    expect(JSON.stringify(history)).not.toContain("只给方平的秘密。");
+  });
+  it("lets a companion declare alongside an ordinary human action, then gives both declarations to the Keeper once", async () => {
+    const f = await fixture(true);
+    const keeper = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(keeper, "keeper", "AI KP");
+    await f.host.selectGameRole("investigator");
+    const order: string[] = [];
+    const keeperInputs: SoloKeeperTurnRequest[] = [];
+    const engine = track(new TableAiEngine({ ...f.options, turnTaking: "shared-declarations",
+      runKeeper: async request => { order.push("KP"); keeperInputs.push(request); return { narration: "你们看见一张桌子。", operations: [] }; },
+      runInvestigator: async () => { order.push("队友"); return "我在他旁边照亮桌面。"; } }));
+    await engine.start(); await idle(engine);
+    order.length = 0;
+    const chat = async (message: string) => {
+      await f.host.submitConfirmed({ type: "chat.message", audience: { kind: "room" }, payload: { format: "plain", message } });
+      await engine.observe(); await idle(engine);
+    };
+    await chat("我翻开桌上的登记簿。");
+    expect(order).toEqual(["队友", "KP"]);
+    const record = JSON.stringify(keeperInputs.at(-1)!.context.recentPublicEvents);
+    expect(record).toContain("我翻开桌上的登记簿。");
+    expect(record).toContain("我在他旁边照亮桌面。");
+    order.length = 0;
+    await chat("我低声问看守，你昨晚听见了什么？");
+    expect(order[0]).toBe("KP");
+  });
+  it.each(["spotlight", "keeper-handoff"] as const)("opens with both companions, rotates ordinary scenes and lets the addressee answer in %s", async turnTaking => {
+    const f = await fixture(true);
+    const secondSeat = await f.host.createEmptyTableSeat("佩雯");
+    await f.host.assignAiSeat(secondSeat, "investigator", "佩雯");
+    const second = f.host.getAiSeat(secondSeat)!;
+    await f.host.submitAsAiSeat(secondSeat, { type: "table.seat.character.assigned", audience: { kind: "room" },
+      payload: { tableSeatId: secondSeat, character: { ...f.character, id: "second-character", name: "佩雯", ownerPeerId: second.seatId } } });
+    const keeperSeat = await f.host.createEmptyTableSeat("AI KP");
+    await f.host.assignAiSeat(keeperSeat, "keeper", "AI KP");
+    const spoken: string[] = [];
+    const engine = track(new TableAiEngine({ ...f.options, turnTaking, rotateConversation: turnTaking === "keeper-handoff",
+      runKeeper: async () => ({ narration: "一声钟响。", operations: [] }),
+      runInvestigator: async request => { spoken.push(request.context.identity!.seatId); return "我留意四周。"; } }));
+    await engine.start(); await idle(engine);
+    expect(new Set(spoken.splice(0))).toEqual(new Set([f.actor.seatId, second.seatId]));
+    async function say(message: string) {
+      await f.host.submitConfirmed({ type: "chat.message", audience: { kind: "room" }, payload: { message, format: "plain" } });
+      await engine.observe(); await idle(engine);
+      return spoken.splice(0);
+    }
+    const before = await say("我看看窗外。"), after = await say("我打开笔记本。");
+    expect(before).toHaveLength(1); expect(after).toHaveLength(1);
+    expect(new Set([...before, ...after])).toEqual(new Set([f.actor.seatId, second.seatId]));
+    expect(await say("佩雯，你怎么想？")).toEqual([second.seatId]);
+    expect(new Set(await say("你们各自觉得呢？"))).toEqual(new Set([f.actor.seatId, second.seatId]));
+  });
   it.each([
     ["deepseek", undefined, "deepseek-v4-pro"],
     ["deepseek", "deepseek-flash", "deepseek-flash"],

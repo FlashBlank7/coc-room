@@ -11,13 +11,14 @@ const effectSchema = z.object({ id, label: z.string().min(1).max(160), text: z.s
   enabled: z.boolean(), durationSeconds: z.number().min(0).max(5),
 }).strict();
 export const checkTableActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("checkTable.configure"), queueLimit: z.number().int().min(1).max(100), autonomousChecks: z.boolean(), effects: z.array(effectSchema).max(5) }).strict(),
-  z.object({ kind: z.literal("checkTable.create"), id, skill: z.string().trim().min(1).max(160), reason: z.string().max(1000), participants: z.array(participantSchema).min(1).max(7) }).strict(),
+  z.object({ kind: z.literal("checkTable.configure"), queueLimit: z.number().int().min(1).max(100), autonomousChecks: z.boolean(), effects: z.array(effectSchema).max(5), bubbleDurationSeconds: z.number().int().min(5).max(60).optional() }).strict(),
+  // Historical create events omit orderSelection and retain the ready stage.
+  z.object({ kind: z.literal("checkTable.create"), id, skill: z.string().trim().min(1).max(160), reason: z.string().max(1000), participants: z.array(participantSchema).min(1).max(7), orderSelection: z.literal("direct").optional() }).strict(),
   z.object({ kind: z.literal("checkTable.ready"), id }).strict(),
   z.object({ kind: z.literal("checkTable.choose"), id, position: z.number().int().min(1).max(7) }).strict(),
-  // Only the host can advance. Its uniformly generated permutation is recorded
-  // once, making collisions equal-chance and replay independent of local RNG.
-  z.object({ kind: z.literal("checkTable.advance"), id, lottery: z.array(id).max(7) }).strict(),
+  // The host records independent permutations for collisions and overflow;
+  // historical events may omit the overflow permutation.
+  z.object({ kind: z.literal("checkTable.advance"), id, lottery: z.array(id).max(7), overflowLottery: z.array(id).max(7).optional() }).strict(),
   z.object({ kind: z.literal("checkTable.cancel"), id }).strict(),
   z.object({ kind: z.literal("checkTable.skip"), id, note: z.string().trim().min(1).max(1000) }).strict(),
 ]);
@@ -32,16 +33,19 @@ export interface TableCheck {
   readonly phase: "queued" | "ready" | "choosing" | "rolling" | "complete" | "cancelled";
   readonly deadline?: string; readonly rolls: readonly TableCheckRoll[];
   readonly effects: readonly TableCheckEffect[];
+  /** Preserves activation rules for unmarked historical create events. */
+  readonly legacyReady?: true;
 }
 export interface CheckTableState {
   /** Newest first. Evicted requests remain actionable in their original chat card. */
   readonly inbox: readonly string[];
   readonly queueLimit: number; readonly autonomousChecks: boolean; readonly effects: readonly TableCheckEffect[];
+  readonly bubbleDurationSeconds: number;
   readonly checks: ReadonlyMap<string, TableCheck>;
 }
-export interface CheckTableContext { seatId: string; role: "host" | "player"; occurredAt: string; world: RoomWorldStateV2 }
+export interface CheckTableContext { seatId: string; role: "host" | "player"; occurredAt: string; world: RoomWorldStateV2; legacyReady?: boolean }
 export function createCheckTableState(): CheckTableState {
-  return { inbox: [], queueLimit: 10, autonomousChecks: false, effects: [{ id: "default", label: "骰子落定", text: "", enabled: true, durationSeconds: 2 }], checks: new Map() };
+  return { inbox: [], queueLimit: 10, autonomousChecks: false, bubbleDurationSeconds: 15, effects: [{ id: "default", label: "骰子落定", text: "", enabled: true, durationSeconds: 2 }], checks: new Map() };
 }
 export function tableCheckTarget(world: RoomWorldStateV2, characterId: string, skill: string): number | undefined {
   const character = world.latestCharacters.get(characterId);
@@ -59,7 +63,7 @@ export function applyCheckTableAction(state: CheckTableState, candidate: CheckTa
     host(context);
     if (activeCount(state) > action.queueLimit) throw new Error("队列上限不能低于当前待完成检定数");
     if (new Set(action.effects.map((effect) => effect.id)).size !== action.effects.length) throw new Error("演出编号不能重复");
-    return { ...state, inbox: state.inbox.slice(0, action.queueLimit), queueLimit: action.queueLimit, autonomousChecks: action.autonomousChecks, effects: action.effects };
+    return { ...state, inbox: state.inbox.slice(0, action.queueLimit), queueLimit: action.queueLimit, autonomousChecks: action.autonomousChecks, effects: action.effects, bubbleDurationSeconds: action.bubbleDurationSeconds ?? state.bubbleDurationSeconds };
   }
   if (action.kind === "checkTable.create") {
     if (checks.has(action.id)) throw new Error("检定编号已存在");
@@ -76,7 +80,7 @@ export function applyCheckTableAction(state: CheckTableState, candidate: CheckTa
       if (context.role !== "host" && (!state.autonomousChecks || action.participants.length !== 1 || entry.seatId !== context.seatId
         || entry.target !== tableCheckTarget(context.world, entry.characterId, action.skill) || entry.bonusDice || entry.penaltyDice)) throw new Error("玩家自主检定未开放，或检定参数不符合角色卡");
     }
-    const check: TableCheck = { ...action, createdAt: context.occurredAt, readySeatIds: [], choices: {}, order: [], phase: "queued", rolls: [], effects: state.effects.map((effect) => ({ ...effect })) };
+    const check: TableCheck = { ...action, createdAt: context.occurredAt, readySeatIds: [], choices: {}, order: [], phase: "queued", rolls: [], effects: state.effects.map((effect) => ({ ...effect })), ...(context.legacyReady ? { legacyReady: true as const } : {}) };
     checks.set(check.id, check);
     return startNext({ ...state, checks }, context.occurredAt);
   }
@@ -92,10 +96,11 @@ export function applyCheckTableAction(state: CheckTableState, candidate: CheckTa
     case "checkTable.choose":
       if (check.phase !== "choosing" || !participant || !check.readySeatIds.includes(context.seatId) || now >= Date.parse(check.deadline!)) throw new Error("当前不能选择检定顺序");
       if (action.position > check.readySeatIds.length) throw new Error("顺序位置不存在");
-      if (check.choices[context.seatId] !== undefined) throw new Error("已经选择顺序");
+      if (Object.hasOwn(check.choices, context.seatId)) throw new Error("已经选择顺序");
       next = { ...check, choices: { ...check.choices, [context.seatId]: action.position } }; break;
     case "checkTable.advance": {
       host(context);
+      if (action.overflowLottery !== undefined) validateSeatPermutation(action.overflowLottery, check.readySeatIds, "补位");
       if (check.phase === "ready") {
         if (now < Date.parse(check.deadline!) && check.readySeatIds.length !== check.participants.length) throw new Error("仍在等待调查员就绪");
         next = check.readySeatIds.length !== check.participants.length ? { ...check, phase: "cancelled", deadline: undefined }
@@ -103,12 +108,16 @@ export function applyCheckTableAction(state: CheckTableState, candidate: CheckTa
           : { ...check, phase: "choosing", deadline: after(context.occurredAt, Math.min(60, check.readySeatIds.length * 10)) };
       } else if (check.phase === "choosing") {
         if (now < Date.parse(check.deadline!) && Object.keys(check.choices).length !== check.readySeatIds.length) throw new Error("仍在等待选择顺序");
-        if (action.lottery.length !== check.readySeatIds.length || new Set(action.lottery).size !== action.lottery.length || action.lottery.some((seatId) => !check.readySeatIds.includes(seatId))) throw new Error("顺序抽签必须包含所有已就绪调查员，且每人一次");
+        validateSeatPermutation(action.lottery, check.readySeatIds, "顺序");
         const positions: (string | undefined)[] = Array.from({ length: check.readySeatIds.length });
-        // Shuffle priority is independent of packet arrival order. Each collision
-        // has one equally likely winner; the others fill vacant positions.
-        for (const seatId of action.lottery) { const chosen = check.choices[seatId]; if (chosen && !positions[chosen - 1]) positions[chosen - 1] = seatId; }
-        const remaining = action.lottery.filter((seatId) => !positions.includes(seatId));
+        // Each collision has one equally likely winner. An independent shuffle
+        // assigns the remaining seats, avoiding correlation with that winner.
+        for (const seatId of action.lottery) {
+          const chosen = Object.hasOwn(check.choices, seatId) ? check.choices[seatId] : undefined;
+          if (chosen && !positions[chosen - 1]) positions[chosen - 1] = seatId;
+        }
+        // Historical events used one shuffle for both steps; retain their order.
+        const remaining = (action.overflowLottery ?? action.lottery).filter((seatId) => !positions.includes(seatId));
         next = { ...check, phase: "rolling", order: positions.map((seatId) => seatId ?? remaining.shift()!), deadline: undefined };
       } else throw new Error("检定阶段已经改变");
       break;
@@ -160,10 +169,17 @@ function startNext(state: CheckTableState, occurredAt: string): CheckTableState 
   const checks = new Map(state.checks);
   checks.set(next.id, next.participants.length === 1
     ? { ...next, phase: "rolling", order: [next.participants[0]!.seatId], readySeatIds: [next.participants[0]!.seatId] }
-    : { ...next, phase: "ready", deadline: after(occurredAt, 15) });
+    : next.legacyReady
+      ? { ...next, phase: "ready", deadline: after(occurredAt, 15) }
+      : { ...next, phase: "choosing", readySeatIds: next.participants.map((participant) => participant.seatId), deadline: after(occurredAt, Math.min(60, next.participants.length * 10)) });
   return { ...state, checks };
 }
 function activeCount(state: CheckTableState) { return [...state.checks.values()].filter((check) => !isFinished(check)).length; }
 function isFinished(check: TableCheck) { return check.phase === "complete" || check.phase === "cancelled"; }
 function after(time: string, seconds: number) { return new Date(Date.parse(time) + seconds * 1000).toISOString(); }
+function validateSeatPermutation(permutation: readonly string[], readySeatIds: readonly string[], kind: "顺序" | "补位"): void {
+  if (permutation.length !== readySeatIds.length || new Set(permutation).size !== permutation.length || permutation.some((seatId) => !readySeatIds.includes(seatId))) {
+    throw new Error(`${kind}抽签必须包含所有已就绪调查员，且每人一次`);
+  }
+}
 function host(context: CheckTableContext) { if (context.role !== "host") throw new Error("只有 KP 可以执行此操作"); }

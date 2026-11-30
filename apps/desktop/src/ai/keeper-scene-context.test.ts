@@ -6,6 +6,22 @@ import { describe, expect, it } from "vitest";
 import { deriveRoomWorldStateV2, modulePackageSchema, roomEventV2Schema, type RoomEventV2 } from "@coc-room/protocol";
 import { createMiniInvestigationWorld, miniHostSeat, miniModule, miniPlayerSeat } from "../test/scenarios/mini-investigation";
 import { buildSoloKeeperTurnRequest } from "./solo-keeper-engine";
+import { expandLocalKeeperEvidence } from "./keeper-scene-context";
+
+it("keeps short original sources available locally and preserves real offsets when a long document has to be searched", () => {
+  const question = chat(1, "我想检查火车票上的日期。");
+  const transcript = "车票上的日期是星期三。";
+  const request = buildSoloKeeperTurnRequest(options(miniModule, transcript), "lookup", { id: "go", kind: "continue" },
+    createMiniInvestigationWorld(), [question]);
+  expect(expandLocalKeeperEvidence(request.context, transcript).originalSourceText).toBe(transcript);
+  const longSource = "无关的风景描写。\n".repeat(20_000) + "[PDF physical page 97]\n火车票上的日期是星期三。";
+  const selected = expandLocalKeeperEvidence(request.context, longSource);
+  const found = selected.retrieval!.evidence.find(e => e.page === 97 && e.text.includes("星期三"));
+  expect(found).toBeDefined();
+  expect(found!.text).toBe(longSource.slice(found!.start, found!.end));
+  expect(selected.sourceCoverage).toBe("original-excerpt");
+  expect(request.context.originalSourceText).toBeUndefined();
+});
 
 const options = (module = miniModule, sourceText?: string) => ({ module, sourceText, provider: "codex" as const, model: "" });
 function chat(sequence: number, message: string, player = true): RoomEventV2 {

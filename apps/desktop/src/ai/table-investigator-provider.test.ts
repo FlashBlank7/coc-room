@@ -1,11 +1,36 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRoomWorldStateV2, roomEventV2Schema } from "@coc-room/protocol";
 import { miniInvestigator, miniPlayerSeat } from "../test/scenarios/mini-investigation";
-import { buildTableInvestigatorContext, draftTableInvestigatorAction, type TableInvestigatorRequest } from "./table-investigator-provider";
+import { buildTableInvestigatorContext, draftTableInvestigatorAction, draftTableInvestigatorTurn, economyInvestigatorView, type TableInvestigatorRequest } from "./table-investigator-provider";
 
 const request = (): TableInvestigatorRequest => ({ requestId: crypto.randomUUID(), provider: "codex", model: "gpt-6.2-sol",
   context: buildTableInvestigatorContext(createRoomWorldStateV2(), [], miniPlayerSeat, miniInvestigator) });
 describe("AI investigator provider boundary", () => {
+  it("preserves opt-in voluntary sleep while the original text API and unflagged turns remain compatible", async () => {
+    const input = request();
+    input.context.turnHandoff = { enabled: true, allowSilentWait: true, visibleBasis: [] };
+    const sleep = { plan: "守在门边等答复", basis: { eventId: crypto.randomUUID(), quote: "老人坐着等候。" } };
+    const deps = { native: false, runWeb: async () => [{ protocol_version: "1.0", request_id: input.requestId, type: "result", result: { reply: { spokenText: "我守在门边。", sleep } } }] };
+    expect(await draftTableInvestigatorTurn(input, new AbortController().signal, deps)).toEqual({ message: "我守在门边。", sleep });
+    expect(await draftTableInvestigatorAction(input, new AbortController().signal, deps)).toBe("我守在门边。");
+    const quiet = { native: false, runWeb: async () => [{ protocol_version: "1.0", request_id: input.requestId, type: "result", result: { reply: { spokenText: "", sleep } } }] };
+    expect(await draftTableInvestigatorTurn(input, new AbortController().signal, quiet)).toEqual({ message: "", sleep });
+    input.context.turnHandoff.allowSilentWait = false;
+    await expect(draftTableInvestigatorTurn(input, new AbortController().signal, quiet)).rejects.toThrow();
+    delete input.context.turnHandoff;
+    expect(await draftTableInvestigatorTurn(input, new AbortController().signal, deps)).toBe("我守在门边。");
+  });
+  it("retains an earlier human decision and the original visibility in the economy view", () => {
+    const context = request().context;
+    context.table.push({ seatId: "human", name: "林", role: "investigator", controller: "human", isSelf: false });
+    context.messages.push({ speaker: "林", seatId: "human", role: "investigator", text: "我留在门口。", visibility: "private-to-this-seat", isSelf: false });
+    for (let n = 0; n < 8; n++) context.messages.push({ speaker: "陈", seatId: "other", role: "investigator", text: "现场消息" + n, visibility: "local", isSelf: false });
+    const view = economyInvestigatorView(context);
+    expect(view.messages[0]).toEqual({ speaker: "林", text: "我留在门口。", visibility: "private-to-this-seat" });
+    expect(view.messages).toHaveLength(7);
+    expect(view).not.toHaveProperty("module");
+    expect(view).not.toHaveProperty("keeperGuides");
+  });
   it("uses the real selected provider with a narrow roleplay payload and rejects crossed request identities", async () => {
     const input = request();
     const runWeb = vi.fn(async () => [{ protocol_version: "1.0", request_id: input.requestId, type: "result", result: { reply: { spokenText: "我试着检查门锁。", stageDirection: "靠近门边" } } }]);

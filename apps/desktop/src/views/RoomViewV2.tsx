@@ -2,10 +2,11 @@ import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { InvestigationPartiesV2 } from "../components/room/v2/InvestigationPartiesV2";
 import { TableActivityCard, TableActivityCanvas, TableActivityLauncher } from "../components/room/v2/TableActivities";
 import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset } from "../components/room/v2/TableCheckComposer";
-import { TableCheckCard, TableCheckPanel, TableCheckOverlay, TableCheckRequestCard } from "../components/room/v2/TableCheckPanel";
+import { TableCheckCard, TableCheckPanel, TableCheckOverlay, TableCheckRequestCard, useRegisteredCheckEffectPlugin, type CheckEffectPlugin } from "../components/room/v2/TableCheckPanel";
 import { TableCheckFloatingDice } from "../components/room/v2/TableCheckFloatingDice";
 import { PublicEventReferenceV2 } from "../components/room/v2/PublicEventReferenceV2";
-import { readPublicEventReferenceDrop, resolvePublicEventReference, ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
+import { publicReferenceForEvent, readPublicEventReferenceDrop, resolvePublicEventReference, ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
+import type { InventoryModuleItemV2 } from "../components/room/v2/SeatInventoryDrawerV2";
 import { TableSageV2 } from "../components/room/v2/TableSageV2";
 import { StoryEventCard, TableClueSharing, TableStoryTools } from "../components/room/v2/TableStoryTools";
 import { isActivityAction, isTableCheckAction, tableActionLabel } from "@coc-room/protocol";
@@ -134,6 +135,7 @@ export interface RoomViewV2Props {
   connectionError?: string;
   setConnectionError(message?: string): void;
   resolveAsset?(asset: AssetDescriptorV1): Promise<string>;
+  checkEffectPlugin?: CheckEffectPlugin;
   audioStatus?: AudioSyncStatus;
   audioVolume?: number;
   audioMuted?: boolean;
@@ -178,6 +180,7 @@ export function RoomViewV2({
   connectionError,
   setConnectionError,
   resolveAsset,
+  checkEffectPlugin,
   audioStatus,
   audioVolume: localAudioVolume = 1,
   audioMuted = false,
@@ -192,6 +195,7 @@ export function RoomViewV2({
   requestCharacterDraft,
   aiDraftStage,
 }: RoomViewV2Props) {
+  const registeredCheckEffectPlugin = useRegisteredCheckEffectPlugin();
   const [directCheckPreset, setDirectCheckPreset] = useState<DirectCheckPreset>();
   const setActiveView = useAppStore((state) => state.setActiveView);
   // Keep the original storage key so existing players do not see old clues as
@@ -360,13 +364,17 @@ export function RoomViewV2({
   const npcStatsAbortRef = useRef<AbortController>();
   const npcStatsTargetIdRef = useRef("");
   npcStatsTargetIdRef.current = npcStatsTargetId;
-  const [activeModulePackage, setActiveModulePackage] = useState<ModulePackageV1>();
+  const [keeperModule, setKeeperModule] = useState<{ package: ModulePackageV1; inventoryItems: InventoryModuleItemV2[] }>();
+  const activeModulePackage = keeperModule?.package;
+  const [focusCharacterRequest, setFocusCharacterRequest] = useState<{ characterId: string; nonce: number }>();
   const [activeModuleLoading, setActiveModuleLoading] = useState(false);
   const [activeModuleLoadError, setActiveModuleLoadError] = useState<string>();
   const [activeModuleLoadAttempt, setActiveModuleLoadAttempt] = useState(0);
   const activeModuleHasScenes = Boolean(activeModulePackage && activeModulePackage.scenes.length > 0);
   const activeModuleHasNoScenes = Boolean(activeModulePackage && activeModulePackage.scenes.length === 0);
   const activeModuleImageAssets = useMemo(() => moduleImageAssets(activeModulePackage), [activeModulePackage]);
+  const moduleInventoryItems = keeperModule && keeperModule.package.moduleId === world.activeModule?.moduleId
+    && keeperModule.package.revision === world.activeModule.revision ? keeperModule.inventoryItems : undefined;
   const activeBoardCandidate = world.activeBoardId
     ? world.boards.get(world.activeBoardId)
     : undefined;
@@ -382,10 +390,18 @@ export function RoomViewV2({
   const playerMovableMapItems = session && !sessionCanKeep(session) && board?.kind === "map"
     ? board.items.filter((item) => canSeatMoveBoardItem(world, board, item, session))
     : [];
-  const activeSceneCandidate = world.activeSceneEntityId
-    ? world.entities.get(world.activeSceneEntityId) ?? (world.tableActivities.locations[world.activeSceneEntityId] ? { schemaVersion: 2 as const, entityId: world.activeSceneEntityId, revision: 1, kind: "location" as const, name: world.tableActivities.locations[world.activeSceneEntityId]!.name, description: world.tableActivities.locations[world.activeSceneEntityId]!.text, artifactIds: [], audience: { kind: "room" as const }, data: {}, extensions: {} } : undefined)
-    : undefined;
+  const activeSceneLocation = world.activeSceneEntityId ? world.tableActivities.locations[world.activeSceneEntityId] : undefined;
+  const activeSceneCandidate = activeSceneLocation
+    ? { schemaVersion: 2 as const, entityId: activeSceneLocation.locationId, revision: 1, kind: "location" as const,
+      name: activeSceneLocation.name, description: activeSceneLocation.text, artifactIds: [], audience: { kind: "room" as const }, data: {}, extensions: {} }
+    : world.activeSceneEntityId ? world.entities.get(world.activeSceneEntityId) : undefined;
   const activeScene = activeSceneCandidate?.kind === "scene" || activeSceneCandidate?.kind === "location" ? activeSceneCandidate : undefined;
+  const activeSceneNamesakes = activeSceneLocation
+    ? Object.values(world.tableActivities.locations).filter(location => location.name === activeSceneLocation.name)
+    : [];
+  const activeSceneLabel = session && sessionCanKeep(session) && activeSceneLocation && activeSceneNamesakes.length > 1
+    ? `${activeSceneLocation.name} #${activeSceneNamesakes.findIndex(location => location.locationId === activeSceneLocation.locationId) + 1}`
+    : activeScene?.name;
   const activeScenePresentations = activeScene
     ? [...world.entities.values()].filter((entity) => entity.entityId !== activeScene.entityId && entityPresentedInScene(entity, activeScene.entityId))
     : [];
@@ -445,7 +461,7 @@ export function RoomViewV2({
   );
   const {
     tab: activeRoomTab, selectTab: setActiveRoomTab, viewportRef: historyScroll,
-    trackScroll, followLoadedMedia, goToLatest, goToMessage, readingHistory, unread,
+    trackScroll, followLoadedMedia, goToLatest, jumpToEvent, highlightedEventId, readingHistory, unread,
   } = useRoomReadingPosition(caseFileSeenStorageKey, liveStoryEvents);
   const selectingEntryMessage = useMemo(() => [...liveStoryEvents].reverse().find(event => {
     if (event.type !== "table.action" || event.payload.action.kind !== "activity.entry.open") return false;
@@ -565,7 +581,7 @@ export function RoomViewV2({
   const jumpToCheck = (checkId: string) => {
     const origin = liveStoryEvents.find(e => (e.type === "check.requested" && e.payload.requestId === checkId) || (e.type === "table.action" && e.payload.action.kind === "checkTable.create" && e.payload.action.id === checkId));
     if (!origin) return;
-    goToMessage("table-event-" + origin.eventId);
+    jumpToEvent(origin.eventId);
   };
   const playerSeats = seats.filter(({ role }) => role === "player");
   const sageCharacter = ownRoomCharacters[0];
@@ -709,7 +725,7 @@ export function RoomViewV2({
   }, [imageKeeperAuthorization, readOnly]);
   useEffect(() => {
     let cancelled = false;
-    setActiveModulePackage(undefined);
+    setKeeperModule(undefined);
     setActiveModuleLoadError(undefined);
     if (readOnly || !sessionCanKeep(session) || !world.activeModule) {
       setActiveModuleLoading(false);
@@ -717,13 +733,14 @@ export function RoomViewV2({
     }
     setActiveModuleLoading(true);
     void session.getKeeperModule()
-      .then((stored) => {
+      .then(async (stored) => {
         if (cancelled) return;
         if (!stored) {
           setActiveModuleLoadError(`本机找不到《${world.activeModule!.title}》正在使用的版本。`);
           return;
         }
-        setActiveModulePackage(stored.package);
+        const inventoryItems = await prepareModuleInventory(stored.package);
+        if (!cancelled) setKeeperModule({ package: stored.package, inventoryItems });
       })
       .catch((error) => {
         if (!cancelled) setActiveModuleLoadError(error instanceof Error ? error.message : String(error));
@@ -1756,7 +1773,7 @@ export function RoomViewV2({
         {!readOnly && sessionCanKeep(session) && roomDialog === "directCheck" && <RoomTaskDialog title="KP 直接发起检定" onClose={() => setRoomDialog(undefined)}>
           <DirectCheckComposer presentation="embedded" session={session} world={world} preset={directCheckPreset} disabled={commandsDisabled} onError={setConnectionError}/>
         </RoomTaskDialog>}
-        <header className="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3 sm:px-5">
+        <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-950 px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${sessionCanKeep(session) ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{sessionCanKeep(session) ? "KP" : session?.gameRole === "unassigned" ? "未分工" : "调查员"}</span>
@@ -1771,6 +1788,8 @@ export function RoomViewV2({
                 : authenticationState === "failed"
                     ? "席位验证失败：邀请可能已被换新，请向 KP 索取新邀请串"
                     : "正在确认你的邀请…"}</p>
+            {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId}
+              title={activeSceneLabel} className="mt-1 w-fit max-w-full truncate rounded-full border border-brass/30 bg-brass/10 px-2 py-0.5 text-[11px] text-brass">当前场景：<b>{activeSceneLabel}</b></p>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
           {!readOnly && session && <RoomConnectionDetails
@@ -1801,7 +1820,11 @@ export function RoomViewV2({
           </details>
           </div>
         </header>
-        {sharedRoom && session ? <SharedTableSeatsV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage}/> :
+        {sharedRoom && session ? <SharedTableSeatsV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} moduleItems={moduleInventoryItems} onJumpToCheck={jumpToCheck} onInventoryDropError={setConnectionError}
+          onShowCharacterLocation={characterId => {
+            setFocusCharacterRequest(previous => ({ characterId, nonce: Math.max(Date.now(), (previous?.nonce ?? 0) + 1) }));
+            setActiveRoomTab("canvas");
+          }}/> :
         world.sharedTable ? <SharedTableSeatsReadOnlyV2 world={world} participants={seats} resolveAsset={resolveAsset} localSeatId={session?.localSeat.seatId}/> :
         <div aria-label="在桌调查员" className="flex shrink-0 justify-center gap-2 overflow-x-auto border-b border-zinc-800 px-3 py-2">
           {[...world.tableSeats.values()].map(seat => <span key={seat.tableSeatId} className="flex shrink-0 items-center gap-2 rounded-lg border border-zinc-700 bg-panel px-3 py-1.5 text-sm text-ink"><UserRound className="h-4 w-4 text-brass"/>{(seat.characterId && world.latestCharacters.get(seat.characterId)?.name) || seats.find(s=>s.seatId===seat.occupantSeatId)?.displayName || seat.name}</span>)}
@@ -1839,7 +1862,7 @@ export function RoomViewV2({
         {exportState.status === "success" && <div role="status" className="flex items-center justify-between gap-3 border-b border-emerald-900 bg-emerald-950/25 px-5 py-2 text-xs text-emerald-200"><span>{exportState.message}</span><button type="button" className="rounded p-1 hover:bg-emerald-900/40" aria-label="关闭导出提示" onClick={() => setExportState({ status: "idle" })}><X className="h-3.5 w-3.5" /></button></div>}
         {exportState.status === "error" && <div role="alert" className="border-b border-red-900 bg-red-950/25 px-5 py-3 text-xs text-red-200"><div className="flex flex-wrap items-center justify-between gap-3"><div><b>导出没有完成，记录仍安全保存在本机。</b><p className="mt-1 text-red-200/80">请重试，或改用另一种格式。</p></div><Button variant="secondary" className="h-8 px-3 text-xs" onClick={() => void exportTranscript(exportState.format)}>重试导出</Button></div><details className="mt-2 text-red-200/70"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{exportState.detail}</p></details></div>}
 
-        {session && !readOnly && <div className="mx-auto w-full max-w-4xl shrink-0 px-3 sm:px-5"><TableCheckOverlay world={world} views={views} resolveAsset={resolveAsset} settingsOpen={roomDialog === "rollSettings"} onCloseSettings={sharedRoom ? () => setRoomDialog(undefined) : undefined}/></div>}
+        {session && !readOnly && <div className="mx-auto w-full max-w-4xl shrink-0 px-3 sm:px-5"><TableCheckOverlay world={world} views={views} resolveAsset={resolveAsset} effectPlugin={checkEffectPlugin ?? registeredCheckEffectPlugin} settingsOpen={roomDialog === "rollSettings"} onCloseSettings={sharedRoom ? () => setRoomDialog(undefined) : undefined}/></div>}
         <div key={activeRoomTab} ref={historyScroll} onScroll={trackScroll} onLoadCapture={followLoadedMedia}
           aria-label={activeRoomTab === "scene" ? "现场聊天记录" : undefined}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5">
@@ -1851,7 +1874,6 @@ export function RoomViewV2({
             </div>
           </section>}
           {activeRoomTab === "scene" && <>
-          {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId} className="mx-auto mb-3 max-w-4xl rounded-lg border border-brass/30 bg-brass/5 px-3 py-2 text-sm text-brass">当前场景：<b>{activeScene.name}</b></p>}
           <details className={sharedRoom ? "mx-auto mb-2 max-w-4xl" : "mx-auto mb-3 max-w-4xl rounded-xl border border-zinc-800 px-3 py-2"}>
           <summary className="w-fit cursor-pointer py-1 text-sm text-zinc-400">{sharedRoom ? "场景详情" : "场景、座位与房间管理"}</summary>
           <section ref={sceneHeroRef} aria-label="当前情境" className={`mx-auto mb-5 max-w-6xl overflow-hidden rounded-2xl border ${activeScene ? "border-brass/30 bg-gradient-to-br from-brass/10 via-zinc-950 to-zinc-950" : "border-zinc-800 bg-zinc-950/50"}`}>
@@ -1989,11 +2011,12 @@ export function RoomViewV2({
                     {expandedBoardMessage === event.eventId && <TableActivityCanvas {...activityProps}/>}
                   </div>}</>;
                 }
-                else if (action.kind === "checkTable.create") card = <TableCheckCard session={session} world={world} checkId={action.id} disabled={commandsDisabled} onError={setConnectionError}/>;
+                else if (action.kind === "checkTable.create") card = <TableCheckCard session={session} world={world} checkId={action.id} resolveAsset={resolveAsset} disabled={commandsDisabled} onError={setConnectionError}/>;
                 else if (!isTableCheckAction(action)) card = <StoryEventCard session={session} world={world} event={event} disabled={commandsDisabled}/>;
               }
               if (session && event.type === "check.requested" && world.checkRequests.has(event.payload.requestId)) card = <TableCheckRequestCard compactApproval session={session} world={world} requestId={event.payload.requestId} disabled={commandsDisabled} onError={setConnectionError}/>;
-              return <div key={event.eventId} id={`table-event-${event.eventId}`} data-sequence={event.sequence} className="group/message relative">{card}{sessionCanKeep(session) && !commandsDisabled && world.tableStory.facts.has(event.eventId) && !world.tableStory.endings.has(event.eventId) && <MessageContextActions onAdjudicate={() => openStoryConsequence(event.eventId)}/>}{session && event.type === "artifact.upserted" && <TableClueSharing session={session} world={world} artifact={event.payload.artifact} disabled={commandsDisabled}/>}</div>;
+              return <div key={event.eventId} id={`table-event-${event.eventId}`} data-sequence={event.sequence}
+                className={`group/message relative rounded-xl transition-colors motion-reduce:transition-none ${highlightedEventId === event.eventId ? "bg-brass/15 ring-2 ring-brass" : ""}`}>{card}{sessionCanKeep(session) && !commandsDisabled && world.tableStory.facts.has(event.eventId) && !world.tableStory.endings.has(event.eventId) && <MessageContextActions onAdjudicate={() => openStoryConsequence(event.eventId)}/>}{session && event.type === "artifact.upserted" && <TableClueSharing session={session} world={world} artifact={event.payload.artifact} disabled={commandsDisabled}/>}</div>;
             })}</div>
             {unseenPublicMaterialCount > 0 && <button
               type="button"
@@ -2005,7 +2028,7 @@ export function RoomViewV2({
           </>}
 
           {activeRoomTab === "canvas" && sharedRoom && session && <section aria-label="共享画布" className="mx-auto max-w-5xl">
-            <TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/>
+            <TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled} focusCharacterRequest={focusCharacterRequest}/>
           </section>}
           {activeRoomTab === "clues" && <div className="mx-auto grid max-w-6xl gap-5">
             <PublicClueBoardV2
@@ -2177,7 +2200,7 @@ export function RoomViewV2({
       {session && !readOnly && <>
         <div className={openCheckQueue ? "fixed right-4 top-24 z-40 max-h-[65vh] w-80 overflow-auto rounded-xl border border-brass/40 bg-panel p-3 shadow-2xl" : "hidden"}>
           {openCheckQueue && <button className="mb-2 text-xs text-brass" onClick={()=>setOpenCheckQueue(false)}>关闭检定请求列表</button>}
-          <TableCheckPanel session={session} world={world} showQueue={openCheckQueue} disabled={commandsDisabled} onError={setConnectionError} onReturnToChat={id=>{setOpenCheckQueue(false);jumpToCheck(id);}}/>
+          <TableCheckPanel session={session} world={world} resolveAsset={resolveAsset} showQueue={openCheckQueue} disabled={commandsDisabled} onError={setConnectionError} onReturnToChat={id=>{setOpenCheckQueue(false);jumpToCheck(id);}}/>
         </div>
       </>}
       <aside
@@ -2845,7 +2868,7 @@ function V2EventCard({
       <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{event.payload.message}</p>
     </article>;
   }
-  return <article className={`rounded-xl border border-l-4 bg-zinc-900/55 px-4 py-3 ${eventAccentClass(event)}`}><header className="mb-1.5 flex items-center gap-2 text-xs text-zinc-500"><span className={`font-medium ${persona ? "text-brass" : "text-zinc-300"}`}>{persona ? persona.name : event.sender.displayName}</span>{!persona && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px]">{isKeeperV2(event.sender) ? "KP" : event.sender.gameRole === "unassigned" ? "未分工" : "调查员"}</span>}{persona && <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[9px] font-semibold text-brass">NPC</span>}<time>{new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></header><div className="text-sm leading-6 text-ink">{event.type === "chat.message" && event.payload.references?.map(reference=><PublicEventReferenceV2 key={reference.eventId} reference={reference} views={views}/>)}{eventBody(event, resolveAsset)}</div></article>;
+  return <article className={`rounded-xl border border-l-4 bg-zinc-900/55 px-4 py-3 ${eventAccentClass(event)}`}><header className="mb-1.5 flex items-center gap-2 text-xs text-zinc-500"><span className={`font-medium ${persona ? "text-brass" : "text-zinc-300"}`}>{persona ? persona.name : event.sender.displayName}</span>{!persona && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px]">{isKeeperV2(event.sender) ? "KP" : event.sender.gameRole === "unassigned" ? "未分工" : "调查员"}</span>}{persona && <span className="rounded bg-brass/15 px-1.5 py-0.5 text-[9px] font-semibold text-brass">NPC</span>}<time>{new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></header><div className="text-sm leading-6 text-ink">{event.type === "chat.message" && event.payload.references?.map(reference=><PublicEventReferenceV2 key={reference.eventId} reference={reference} views={views}/>)}{eventBody(event, views, resolveAsset)}</div></article>;
 }
 
 function RoomErrorNoticeV2({ error, onDismiss }: { error: string; onDismiss(): void }) {
@@ -2869,10 +2892,19 @@ function humanRoomError(error: string): string {
 
 function eventBody(
   event: RoomEventV2,
+  views: readonly RoomEventViewV2[],
   resolveAsset?: (asset: AssetDescriptorV1) => Promise<string>,
 ): React.ReactNode {
   switch (event.type) {
-    case "table.action": return <p>{tableActionLabel(event.payload.action)}</p>;
+    case "table.action": {
+      const action = event.payload.action;
+      if (action.kind === "activity.location.edge.add" || action.kind === "activity.location.edge.remove") {
+        const reference = publicReferenceForEvent(event);
+        const presentation = reference && resolvePublicEventReference(reference, views);
+        if (presentation) return <p>{presentation.title}</p>;
+      }
+      return <p>{tableActionLabel(action)}</p>;
+    }
     case "chat.message": return <p className="whitespace-pre-wrap">{event.payload.message}</p>;
     case "system.notice": return <p>{event.payload.message}</p>;
     case "dice.result": return <p><b className="text-brass">{event.payload.result.total}</b><span className="ml-2 text-zinc-400">{event.payload.reason || event.payload.result.expression}</span>{event.payload.result.kind === "percentile" && event.payload.result.check && <span className={event.payload.result.check.success ? "ml-2 text-emerald-300" : "ml-2 text-red-300"}>{checkOutcomeLabel(event.payload.result.check.outcome)} · {event.payload.result.check.success ? "通过" : "未通过"}</span>}</p>;
@@ -3001,6 +3033,18 @@ function offlineMediaExportNote(
   const embedded = assets.filter(({ base64 }) => base64 !== undefined).length;
   const omitted = assets.length - embedded;
   return ` 离线媒体已嵌入 ${embedded} 个${omitted > 0 ? `，另有 ${omitted} 个在网页中标明未嵌入原因` : ""}。`;
+}
+
+async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
+  const { moduleId, revision } = modulePackage;
+  return Promise.all((modulePackage.items ?? []).map(async item => {
+    // Use an opaque source reference to find the same published item after reloads.
+    const bytes = new TextEncoder().encode(JSON.stringify([moduleId, revision, item.id]));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const reference = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    return { name: item.name, description: item.description.slice(0, 8000), sourceItemId: `module-item-${reference}`,
+      legacySourceItemId: item.id, sourceModuleId: moduleId, sourceRevision: revision };
+  }));
 }
 
 function moduleImageAssets(modulePackage: ModulePackageV1 | undefined): Array<{

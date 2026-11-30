@@ -83,7 +83,7 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
   };
   const addClue = (id: string) => { const source = artifactSource(id); if (source) eventEntityIds.add(source); };
   let eventText = world.tableStory.facts.get(event.eventId) ?? "";
-  if (event.type === "scene.focused") addRoomEntity(event.payload.sceneEntityId);
+  if (event.type === "scene.focused") { addRoomEntity(event.payload.sceneEntityId); addLocation(event.payload.sceneEntityId); }
   if (event.type === "artifact.upserted") { addClue(event.payload.artifact.artifactId); eventText += ` ${event.payload.artifact.title} ${event.payload.artifact.body}`; }
   if (event.type === "check.outcome.described") eventText += ` ${event.payload.text}`;
   if (event.type === "dice.result") eventText += ` ${event.payload.reason ?? ""}`;

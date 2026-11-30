@@ -1,12 +1,16 @@
 import { z } from "zod";
 import type { RoomWorldStateV2 } from "./room-world-v2.js";
+import type { AudienceV2 } from "./schemas/room-v2.js";
 
 const id = z.string().trim().min(1).max(160).refine((value) => value !== "__proto__" && !Object.hasOwn(Object.prototype, value), "unsafe record key");
 const point = z.object({ x: z.number().finite().min(0).max(1000), y: z.number().finite().min(0).max(600) }).strict();
 const activityId = { activityId: id };
+export const investigationCompletionSchema = z.object(activityId).strict();
 const targets = z.array(id).min(1).max(7);
 export const activityActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("activity.location.publish"), locationId: id, name: z.string().trim().min(1).max(240), text: z.string().max(8000), position: point, sourceLocationId: id.optional(), sourceModuleId: id.optional(), sourceRevision: z.number().int().positive().optional() }).strict(),
+  z.object({ kind: z.literal("activity.location.publish"), locationId: id, name: z.string().trim().min(1).max(240), text: z.string().max(8000), position: point, sourceLocationId: id.optional(), sourceModuleId: id.optional(), sourceRevision: z.number().int().positive().optional(), connectedLocationIds: z.array(id).max(16).optional() }).strict(),
+  z.object({ kind: z.literal("activity.location.edge.add"), edgeId: id, fromLocationId: id, toLocationId: id, label: z.string().max(120).optional() }).strict(),
+  z.object({ kind: z.literal("activity.location.edge.remove"), edgeId: id }).strict(),
   z.object({ kind: z.literal("activity.location.move"), locationId: id, position: point }).strict(),
   z.object({ kind: z.literal("activity.character.move"), characterId: id, position: point }).strict(),
   z.object({ kind: z.literal("activity.entry.open"), ...activityId, tableSeatIds: targets }).strict(),
@@ -17,8 +21,8 @@ export const activityActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("activity.entry.cancel"), ...activityId }).strict(),
   z.object({ kind: z.literal("activity.investigation.open"), ...activityId, locationId: id, tableSeatIds: targets }).strict(),
   z.object({ kind: z.literal("activity.investigation.ready"), ...activityId, tableSeatId: id, ready: z.boolean() }).strict(),
-  z.object({ kind: z.literal("activity.investigation.start"), ...activityId }).strict(),
-  z.object({ kind: z.literal("activity.investigation.reveal"), ...activityId, text: z.string().trim().min(1).max(16000), clueIds: z.array(id).max(100) }).strict(),
+  z.object({ kind: z.literal("activity.investigation.start"), ...activityId, force: z.boolean().optional() }).strict(),
+  z.object({ kind: z.literal("activity.investigation.reveal"), ...activityId, text: z.string().trim().min(1).max(16000), clueIds: z.array(id).max(100), audience: z.enum(["present_only", "all"]).optional() }).strict(),
   z.object({ kind: z.literal("activity.investigation.cancel"), ...activityId }).strict(),
   z.object({ kind: z.literal("activity.canvas.stroke.add"), strokeId: id, color: z.enum(["#d6b77b", "#e5e7eb", "#ef4444", "#60a5fa", "#4ade80"]), width: z.number().min(1).max(12), points: z.array(point).min(2).max(1200) }).strict(),
   z.object({ kind: z.literal("activity.canvas.stroke.remove"), strokeId: id }).strict(),
@@ -28,11 +32,13 @@ export const activityActionSchema = z.discriminatedUnion("kind", [
 export type ActivityAction = z.infer<typeof activityActionSchema>;
 export interface ActivityParticipant { readonly tableSeatId: string; readonly characterId: string; readonly name: string }
 export interface ActivityLocation { readonly locationId: string; readonly name: string; readonly text: string; readonly position: { x: number; y: number }; readonly sourceLocationId?: string; readonly sourceModuleId?: string; readonly sourceRevision?: number }
+export interface ActivityLocationEdge { readonly edgeId: string; readonly fromLocationId: string; readonly toLocationId: string; readonly label?: string }
 export interface EntryActivity { readonly activityId: string; readonly participants: readonly ActivityParticipant[]; readonly status: "preparing" | "selecting" | "entered" | "cancelled"; readonly ready: Readonly<Record<string, boolean>>; readonly choices: Readonly<Record<string, string>>; readonly openedAt: string; readonly completedAt?: string }
-export interface InvestigationActivity { readonly activityId: string; readonly participants: readonly ActivityParticipant[]; readonly locationId: string; readonly locationName: string; readonly status: "preparing" | "active" | "revealed" | "cancelled"; readonly ready: Readonly<Record<string, boolean>>; readonly openedAt: string; readonly completedAt?: string; readonly revelation?: { readonly text: string; readonly clueIds: readonly string[] } }
+export interface InvestigationActivity { readonly activityId: string; readonly participants: readonly ActivityParticipant[]; readonly locationId: string; readonly locationName: string; readonly status: "preparing" | "active" | "revealed" | "cancelled"; readonly ready: Readonly<Record<string, boolean>>; readonly openedAt: string; readonly completedAt?: string; readonly revealedByEventId?: string; readonly revelation?: { readonly text: string; readonly clueIds: readonly string[]; readonly audience: "present_only" | "all" } }
 export interface ActivityStroke { readonly strokeId: string; readonly authorSeatId: string; readonly color: string; readonly width: number; readonly points: readonly { x: number; y: number }[] }
 export interface ActivityState {
   readonly locations: Readonly<Record<string, ActivityLocation>>;
+  readonly edges: Readonly<Record<string, ActivityLocationEdge>>;
   readonly entries: Readonly<Record<string, EntryActivity>>;
   readonly investigations: Readonly<Record<string, InvestigationActivity>>;
   readonly characterLocations: Readonly<Record<string, string>>;
@@ -41,9 +47,51 @@ export interface ActivityState {
   readonly day: number;
 }
 export interface ActivityContext { readonly seatId: string; readonly role: "host" | "player"; readonly occurredAt: string; readonly world: RoomWorldStateV2 }
-export function createActivityState(): ActivityState { return { locations: {}, entries: {}, investigations: {}, characterLocations: {}, characterPositions: {}, strokes: {}, day: 1 }; }
+export function createActivityState(): ActivityState { return { locations: {}, edges: {}, entries: {}, investigations: {}, characterLocations: {}, characterPositions: {}, strokes: {}, day: 1 }; }
 export function isActivityTimelineAction(action: { kind: string }): boolean {
   return ["activity.location.publish", "activity.entry.open", "activity.entry.start", "activity.entry.cancel", "activity.investigation.open", "activity.investigation.start", "activity.investigation.reveal", "activity.investigation.cancel"].includes(action.kind);
+}
+
+/** Freeze recipients from actual entry positions and current participant mappings.
+ * Historical keeperSeatId values are not authority: their owners may be demoted.
+ * The projection contract separately includes authenticated hosts and keepers. */
+export function investigationRevealAudience(world: RoomWorldStateV2, activityId: string): AudienceV2 {
+  const activity = world.tableActivities.investigations[activityId];
+  if (!activity) throw new Error("调查活动不存在");
+  const targetLocation = world.tableActivities.locations[activity.locationId];
+  const seatIds = new Set<string>();
+  for (const seat of world.tableSeats.values()) {
+    if (seat.gameRole === "keeper" && seat.occupantSeatId) seatIds.add(seat.occupantSeatId);
+  }
+  for (const participant of activity.participants) {
+    const seat = world.tableSeats.get(participant.tableSeatId);
+    if (seat?.characterId !== participant.characterId || !seat.occupantSeatId
+      || (world.sharedTable && seat.gameRole !== "investigator")
+      || world.tableActivities.characterLocations[participant.characterId] !== activity.locationId) continue;
+    const viewpoint = world.tableStory.viewpoint.locationsBySeat.get(seat.occupantSeatId);
+    if (viewpoint !== undefined && targetLocation
+      && viewpoint !== activity.locationId
+      && viewpoint !== targetLocation.name
+      && viewpoint !== `${targetLocation.name}（${activity.locationId}）`) continue;
+    seatIds.add(seat.occupantSeatId);
+  }
+  return seatIds.size ? { kind: "seats", seatIds: [...seatIds].sort() } : { kind: "host" };
+}
+
+function locationEdgeEndpoints(fromLocationId: string, toLocationId: string): readonly [string, string] {
+  return fromLocationId < toLocationId ? [fromLocationId, toLocationId] : [toLocationId, fromLocationId];
+}
+
+function hasLocationEdge(edges: ActivityState["edges"], fromLocationId: string, toLocationId: string): boolean {
+  return Object.values(edges).some((edge) => (edge.fromLocationId === fromLocationId && edge.toLocationId === toLocationId) || (edge.fromLocationId === toLocationId && edge.toLocationId === fromLocationId));
+}
+
+/** A bounded replay-stable ID; collisions are checked before inserting an edge. */
+function locationEdgeId(fromLocationId: string, toLocationId: string): string {
+  const pair = JSON.stringify(locationEdgeEndpoints(fromLocationId, toLocationId));
+  let hash = 0x6c62272e07bb014262b821756295c58dn;
+  for (let index = 0; index < pair.length; index++) hash = BigInt.asUintN(128, (hash ^ BigInt(pair.charCodeAt(index))) * 0x1000000000000000000013bn);
+  return "location-edge-" + hash.toString(16).padStart(32, "0");
 }
 
 /** Authoritative pure transition. Private module prose and reveal conditions never enter this state. */
@@ -71,14 +119,42 @@ export function applyActivityAction(state: ActivityState, candidate: ActivityAct
     });
   };
   const fresh = (activityId: string) => { if (state.entries[activityId] || state.investigations[activityId]) throw new Error("活动编号已经使用"); };
-  const stillSeated = (items: readonly ActivityParticipant[]) => { for (const item of items) if (context.world.tableSeats.get(item.tableSeatId)?.characterId !== item.characterId) throw new Error("座位角色已经变更，请重新发起活动"); };
+  const stillSeated = (items: readonly ActivityParticipant[]) => {
+    for (const item of items) {
+      const seat = context.world.tableSeats.get(item.tableSeatId);
+      if (seat?.characterId !== item.characterId || (context.world.sharedTable && !Boolean(seat?.occupantSeatId && seat.gameRole === "investigator"))) throw new Error("座位角色已经变更，请重新发起活动");
+    }
+  };
   switch (action.kind) {
     case "activity.location.publish": {
       host(); const existing = state.locations[action.locationId];
       const opaqueMigration = existing && existing.sourceLocationId !== undefined && !/^module-location-[a-f0-9]{64}$/.test(existing.sourceLocationId) && /^module-location-[a-f0-9]{64}$/.test(action.sourceLocationId ?? "");
       if (existing && ((existing.sourceLocationId !== action.sourceLocationId && !opaqueMigration) || (existing.sourceModuleId !== undefined && existing.sourceModuleId !== action.sourceModuleId) || (existing.sourceRevision !== undefined && existing.sourceRevision !== action.sourceRevision))) throw new Error("不能改变地点的模组身份");
-      const { kind: _kind, ...value } = action;
-      return { ...state, locations: { ...state.locations, [action.locationId]: value } };
+      const edges = { ...state.edges };
+      for (const connectedLocationId of action.connectedLocationIds ?? []) {
+        if (connectedLocationId === action.locationId) throw new Error("地点不能连接自身");
+        location(connectedLocationId);
+        const [fromLocationId, toLocationId] = locationEdgeEndpoints(action.locationId, connectedLocationId);
+        if (hasLocationEdge(edges, fromLocationId, toLocationId)) continue;
+        const edgeId = locationEdgeId(fromLocationId, toLocationId);
+        if (edges[edgeId]) throw new Error("连线编号已经使用");
+        edges[edgeId] = { edgeId, fromLocationId, toLocationId };
+      }
+      const { kind: _kind, connectedLocationIds: _connectedLocationIds, ...value } = action;
+      return { ...state, locations: { ...state.locations, [action.locationId]: value }, edges };
+    }
+    case "activity.location.edge.add": {
+      host(); location(action.fromLocationId); location(action.toLocationId);
+      if (action.fromLocationId === action.toLocationId) throw new Error("地点不能连接自身");
+      if (state.edges[action.edgeId]) throw new Error("连线编号已经使用");
+      const [fromLocationId, toLocationId] = locationEdgeEndpoints(action.fromLocationId, action.toLocationId);
+      if (hasLocationEdge(state.edges, fromLocationId, toLocationId)) throw new Error("这两个地点已经连接");
+      const { kind: _kind, ...edge } = action;
+      return { ...state, edges: { ...state.edges, [action.edgeId]: edge } };
+    }
+    case "activity.location.edge.remove": {
+      host(); if (!state.edges[action.edgeId]) throw new Error("地点连线不存在");
+      const edges = { ...state.edges }; delete edges[action.edgeId]; return { ...state, edges };
     }
     case "activity.location.move": { host(); const current = location(action.locationId); return { ...state, locations: { ...state.locations, [action.locationId]: { ...current, position: action.position } } }; }
     case "activity.character.move": {
@@ -134,11 +210,11 @@ export function applyActivityAction(state: ActivityState, candidate: ActivityAct
         host();
         if (action.kind === "activity.investigation.cancel") next = { ...current, status: "cancelled", completedAt: context.occurredAt };
         else if (action.kind === "activity.investigation.start") {
-          if (current.status !== "preparing" || !current.participants.every((item) => current.ready[item.tableSeatId])) throw new Error("请等待所有目标调查员准备");
+          if (current.status !== "preparing" || (!action.force && !current.participants.every((item) => current.ready[item.tableSeatId]))) throw new Error("请等待所有目标调查员准备");
           stillSeated(current.participants); next = { ...current, status: "active" };
         } else {
           if (current.status !== "active") throw new Error("KP 需要先正式开始调查");
-          next = { ...current, status: "revealed", revelation: { text: action.text, clueIds: action.clueIds }, completedAt: context.occurredAt };
+          next = { ...current, status: "revealed", revelation: { text: action.text, clueIds: action.clueIds, audience: action.audience ?? "all" }, completedAt: context.occurredAt };
         }
       }
       return { ...state, investigations: { ...state.investigations, [action.activityId]: next } };

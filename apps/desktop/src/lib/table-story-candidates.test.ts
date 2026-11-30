@@ -82,6 +82,21 @@ describe("keeper event-based story reference candidates", () => {
     expect(result.candidates.some((item) => item.id === "fact:harbor-fact")).toBe(false);
   });
 
+  it("keeps module ending candidates when focusing an aliased canvas instance", () => {
+    const publicRef = "module-location-" + "b".repeat(64);
+    const input = setup({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "canvas-instance", name: "未知的小屋", text: "", position: { x: 0, y: 0 }, sourceLocationId: publicRef, sourceModuleId: module.moduleId, sourceRevision: module.revision } } });
+    const event = roomEventV2Schema.parse({ protocolVersion: 2, roomId: input.world.roomId, eventId: crypto.randomUUID(), sequence: 2, occurredAt: "2026-11-27T00:01:00Z", sender: miniHostSeat,
+      type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId: "canvas-instance", announcement: "未知的小屋调查" },
+    });
+    const focused = { ...input, event, world: reduceRoomWorldStateV2(input.world, event) };
+    expect(focused.world.entities.has("canvas-instance")).toBe(false);
+    expect(focused.world.tableStory.facts.get(event.eventId)).toBe("未知的小屋");
+    expect(selectTableStoryCandidates(focused).candidates).toEqual([]);
+    const result = selectTableStoryCandidates({ ...focused, locationReferenceIds: new Map([[publicRef, "waiting-room"]]) });
+    expect(result.candidates.map((candidate) => candidate.id).sort()).toEqual(["ending:0", "fact:station-fact"]);
+    expect(result.candidates.find((candidate) => candidate.kind === "ending")?.reasons).toContain("所选事件关联候车室（waiting-room）");
+  });
+
   it("matches distinctive exact phrases and marks missing source/conditions as uncertain", () => {
     const input = setup({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "我们高喊“蓝鸟归巢”。" } } });
     const result = selectTableStoryCandidates(input);

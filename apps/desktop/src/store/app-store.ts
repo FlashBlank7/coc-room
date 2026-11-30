@@ -6,7 +6,7 @@ import type { RoomRecord } from "../data/repository";
 export type AppView = "lobby" | "room" | "characters" | "modules" | "settings";
 export type ConnectionPhase = "idle" | "connecting" | "live";
 export type ModuleParserProvider = "codex" | "deepseek";
-export type KeeperInputMode = "standard" | "compact";
+export type KeeperInputMode = "standard" | "compact" | "economy";
 export type DeepseekTeammateModel = "follow" | "deepseek-flash";
 export const isBrowserTrial = import.meta.env.MODE === "trial";
 export interface PendingRoomModule {

@@ -1,4 +1,4 @@
-import { chatEventReferenceV2Schema, chatReferenceKindForEventV2, tableActionLabel, type ChatEventReferenceV2, type Coc7Character, type RoomEventV2, type RoomEventViewV2 } from "@coc-room/protocol";
+import { applyActivityAction, chatEventReferenceV2Schema, chatReferenceKindForEventV2, createRoomWorldStateV2, tableActionLabel, type ChatEventReferenceV2, type Coc7Character, type RoomEventV2, type RoomEventViewV2 } from "@coc-room/protocol";
 
 export const ROOM_EVENT_REFERENCE_MIME = "application/x-coc-room-public-event-v2";
 export const referenceKindLabels: Record<ChatEventReferenceV2["kind"], string> = {
@@ -74,8 +74,9 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
       break;
     }
     case "check.requested":
-      content.title = `${event.payload.characterName} · ${event.payload.skillName}`;
+      content.title = `${event.payload.characterName} · ${event.payload.skillName || "行动裁定"}`;
       text(event.payload.goal ?? event.payload.reason, event.payload.approach); field("建议技能", event.payload.suggestedSkillName ?? event.payload.skillName);
+      field("目标物品", event.payload.targetItemName);
       field("建议目标值", event.payload.proposedTarget); field("建议难度", event.payload.suggestedDifficulty && difficulty(event.payload.suggestedDifficulty)); break;
     case "check.authorized":
       content.title = `KP 批准 · ${event.payload.skillName ?? "检定"}`; text(event.payload.note);
@@ -93,6 +94,10 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
     }
     case "table.action": {
       const action = event.payload.action;
+      const itemName = (itemId: string) => {
+        const source = latestBefore(log.inventoryItems.get(itemId), event.sequence);
+        if (source?.type === "table.action" && source.payload.action.kind === "inventory.item.publish") return source.payload.action.name;
+      };
       switch (action.kind) {
         case "checkTable.create":
           content.title = action.skill; text(action.reason);
@@ -109,7 +114,40 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
         case "story.incident": content.title = "突发事件"; text(action.text); break;
         case "story.ending": content.title = action.title; text(action.text); break;
         case "activity.investigation.reveal": content.title = "调查发现"; text(action.text); break;
-        case "activity.location.publish": content.title = action.name; text(action.text); break;
+        case "activity.location.publish": {
+          content.title = action.name;
+          text(action.text);
+          const connected = (action.connectedLocationIds ?? []).map((id) => {
+            const source = latestBefore(log.sources.get(id), event.sequence);
+            const targetName = source?.type === "table.action" && source.payload.action.kind === "activity.location.publish"
+              ? source.payload.action.name
+              : source?.type === "entity.upserted" && source.payload.entity.kind === "location"
+                ? source.payload.entity.name
+                : "已公开地点";
+            return `${action.name} ↔ ${targetName}`;
+          });
+          if (connected.length) field("已自动连线", connected.join("；"));
+          break;
+        }
+        case "activity.location.edge.add":
+        case "activity.location.edge.remove": {
+          const edge = log.locationEdgeDetails.get(event.eventId);
+          content.title = edge ? `${tableActionLabel(action)} · ${edge.endpoints}` : tableActionLabel(action);
+          field("地点", edge?.endpoints);
+          text(edge?.label);
+          break;
+        }
+        case "inventory.item.publish": content.title = tableActionLabel(action); text(action.description); break;
+        case "inventory.item.pickup":
+        case "inventory.handoff.offer": content.title = tableActionLabel(action); field("物品", itemName(action.itemId)); break;
+        case "inventory.handoff.respond":
+        case "inventory.handoff.intercept": {
+          content.title = tableActionLabel(action);
+          const offer = latestBefore(log.handoffOffers.get(action.handoffId), event.sequence);
+          if (offer?.type === "table.action" && offer.payload.action.kind === "inventory.handoff.offer") field("物品", itemName(offer.payload.action.itemId));
+          if (action.kind === "inventory.handoff.intercept") text(action.note);
+          break;
+        }
         case "activity.entry.open": case "activity.investigation.open": content.title = tableActionLabel(action); field("参与座位数", action.tableSeatIds.length); break;
         case "activity.entry.ready": case "activity.investigation.ready": content.title = tableActionLabel(action); field("操作人", event.sender.displayName); break;
         case "activity.entry.selection.open": case "activity.entry.start": case "activity.entry.cancel": case "activity.investigation.start": case "activity.investigation.cancel": content.title = tableActionLabel(action); break;
@@ -125,6 +163,7 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
         case "checkTable.configure": content.title = tableActionLabel(action); field("队列上限", action.queueLimit); field("玩家自主检定", action.autonomousChecks ? "开启" : "关闭"); break;
         case "story.viewpoint": content.title = tableActionLabel(action); field("移动的调查员人数", action.tableSeatIds.length); break;
         case "story.npc.place": content.title = tableActionLabel(action); text(action.locationId ? "人物已放置到地点。" : "人物离开原地点。"); break;
+        case "story.npcRoll.authorize": content.title = tableActionLabel(action); field("技能", action.skill); field("目标", action.target); break;
         default: assertNever(action);
       }
       break;
@@ -159,14 +198,24 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
   return { ...content, kind: reference.kind as Exclude<ChatEventReferenceV2["kind"], "character"> };
 }
 
-type ReferenceLog = { events: RoomEventV2[]; byId: Map<string, RoomEventV2>; sources: Map<string, RoomEventV2[]>; tableRolls: Map<string,RoomEventV2[]> };
+type ReferenceLog = {
+  events: RoomEventV2[];
+  byId: Map<string, RoomEventV2>;
+  sources: Map<string, RoomEventV2[]>;
+  tableRolls: Map<string, RoomEventV2[]>;
+  inventoryItems: Map<string, RoomEventV2[]>;
+  handoffOffers: Map<string, RoomEventV2[]>;
+  locationEdgeDetails: Map<string, { endpoints: string; label?: string }>;
+};
 const publicLogs = new WeakMap<readonly RoomEventViewV2[], ReferenceLog>();
 const inboxLogs = new WeakMap<readonly RoomEventViewV2[], ReferenceLog>();
 function referenceLog(views: readonly RoomEventViewV2[], includePrivate: boolean): ReferenceLog {
   const cache = includePrivate ? inboxLogs : publicLogs;
   const existing = cache.get(views); if (existing) return existing;
   const events = views.flatMap(view=>view.view === "full" && (includePrivate || view.event.audience.kind === "room") ? [view.event] : []).sort((a,b)=>a.sequence-b.sequence);
-  const result: ReferenceLog = {events,byId:new Map(),sources:new Map(),tableRolls:new Map()};
+  const result: ReferenceLog = {events,byId:new Map(),sources:new Map(),tableRolls:new Map(),inventoryItems:new Map(),handoffOffers:new Map(),locationEdgeDetails:new Map()};
+  const world = createRoomWorldStateV2();
+  let locations = world.tableActivities;
   const append=(map:Map<string,RoomEventV2[]>,key:string,event:RoomEventV2)=>{const list=map.get(key)??[];list.push(event);map.set(key,list);};
   for(const event of events){
     result.byId.set(event.eventId,event);
@@ -174,7 +223,30 @@ function referenceLog(views: readonly RoomEventViewV2[], includePrivate: boolean
     if(event.type === "artifact.upserted" && (includePrivate || event.payload.artifact.audience.kind === "room")) append(result.sources,event.payload.artifact.artifactId,event);
     if(event.type === "table.action" && event.payload.action.kind === "activity.location.publish") append(result.sources,event.payload.action.locationId,event);
     if(event.type === "table.action" && event.payload.action.kind === "story.clue.publish") append(result.sources,event.payload.action.artifactId,event);
+    if(event.type === "table.action" && event.payload.action.kind === "inventory.item.publish") append(result.inventoryItems,event.payload.action.itemId,event);
+    if(event.type === "table.action" && event.payload.action.kind === "inventory.handoff.offer") append(result.handoffOffers,event.payload.action.handoffId,event);
     if(event.type === "dice.result" && event.payload.tableCheckId) append(result.tableRolls,event.payload.tableCheckId,event);
+    if (event.type !== "table.action") continue;
+    const action = event.payload.action;
+    if (action.kind === "activity.location.edge.add" || action.kind === "activity.location.edge.remove") {
+      const edge = action.kind === "activity.location.edge.add" ? action
+        : Object.hasOwn(locations.edges, action.edgeId) ? locations.edges[action.edgeId] : undefined;
+      if (edge) {
+        const name = (id: string) => {
+          if (Object.hasOwn(locations.locations, id)) return locations.locations[id]!.name;
+          const source = latestBefore(result.sources.get(id), event.sequence);
+          return source?.type === "entity.upserted" && source.payload.entity.kind === "location"
+            ? source.payload.entity.name : "地点未载入";
+        };
+        result.locationEdgeDetails.set(event.eventId, { endpoints: `${name(edge.fromLocationId)} ↔ ${name(edge.toLocationId)}`, label: edge.label });
+      }
+    }
+    if (action.kind === "activity.location.publish" || action.kind === "activity.location.edge.add" || action.kind === "activity.location.edge.remove") {
+      // Reuse the reducer so automatic publication edges have the same IDs as the room log.
+      try {
+        locations = applyActivityAction(locations, action, { world, role: "host", seatId: event.sender.seatId, occurredAt: event.occurredAt });
+      } catch { /* A filtered or incomplete history can omit an endpoint. */ }
+    }
   }
   cache.set(views,result);return result;
 }

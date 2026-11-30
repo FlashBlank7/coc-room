@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { createRoomWorldStateV2, deriveRoomWorldStateV2, reduceRoomWorldStateV2 } from "../src/room-world-v2.js";
 
 import {
   EventViewReplicaV2,
   HostEventSequencerV2,
+  chatReferenceKindForEventV2,
   createRoomCommandV2,
+  tableActionLabel,
   roomCommandV2Schema,
   roomEventV2Schema,
   tableSeatV2Schema,
@@ -42,6 +45,123 @@ const BOB: SeatV2 = {
 const ROOM: AudienceV2 = { kind: "room" };
 
 describe("HostEventSequencerV2", () => {
+  it("applies inventory using shared-table Keeper and recipient identities and replays the public transfer", () => {
+    const sequencer = deterministicSequencer();
+    let next = 4000;
+    const commit = (sender: SeatV2, proposal: RoomEventProposalV2) =>
+      sequencer.commitCommand(createRoomCommandV2(ROOM_ID, sender, proposal, commandId(next++)), sender).event;
+    const act = (sender: SeatV2, action: TableAction, audience: AudienceV2 = ROOM) =>
+      commit(sender, { type: "table.action", audience, payload: { action } });
+
+    commit(HOST, { type: "table.opened", audience: ROOM, payload: {} });
+    for (const seat of [HOST, ALICE, BOB]) {
+      commit(HOST, { type: "table.member.joined", audience: ROOM, payload: {
+        seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned",
+      } });
+      commit(seat, { type: "table.member.updated", audience: ROOM, payload: {
+        seatId: seat.seatId, gameRole: seat === ALICE ? "keeper" : "investigator",
+      } });
+    }
+    const fromTableSeatId = `human:${HOST.seatId}`;
+    const toTableSeatId = `human:${BOB.seatId}`;
+    for (const seat of [HOST, BOB]) {
+      const character = { ...investigator(seat.seatId), id: `card-${seat.seatId}` };
+      commit(seat, { type: "table.seat.character.assigned", audience: ROOM, payload: {
+        tableSeatId: `human:${seat.seatId}`, character,
+      } });
+    }
+    const publish = { kind: "inventory.item.publish", itemId: "key", name: "Iron key",
+      holder: { kind: "seat", tableSeatId: fromTableSeatId } } as const;
+    expect(() => act(HOST, publish)).toThrow();
+    expect(() => act(ALICE, publish, { kind: "host" })).toThrow();
+    const publication = act(ALICE, publish);
+    expect(chatReferenceKindForEventV2(publication)).toBe("activity");
+    expect(tableActionLabel(publish)).toContain("Iron key");
+    expect(sequencer.world.tableInventory.items.key?.description).toBe("");
+
+    expect(() => act(HOST, { kind: "inventory.handoff.offer", itemId: "key", handoffId: "pass-unplaced", fromTableSeatId, toTableSeatId })).toThrow();
+    act(ALICE, { kind: "activity.location.publish", locationId: "hall", name: "Hall", text: "Entrance hall", position: { x: 100, y: 100 } });
+    act(ALICE, { kind: "activity.entry.open", activityId: "entry-1", tableSeatIds: [fromTableSeatId, toTableSeatId] });
+    act(HOST, { kind: "activity.entry.ready", activityId: "entry-1", tableSeatId: fromTableSeatId, ready: true });
+    act(BOB, { kind: "activity.entry.ready", activityId: "entry-1", tableSeatId: toTableSeatId, ready: true });
+    act(ALICE, { kind: "activity.entry.selection.open", activityId: "entry-1" });
+    act(HOST, { kind: "activity.entry.choose", activityId: "entry-1", tableSeatId: fromTableSeatId, locationId: "hall" });
+    act(BOB, { kind: "activity.entry.choose", activityId: "entry-1", tableSeatId: toTableSeatId, locationId: "hall" });
+    act(ALICE, { kind: "activity.entry.start", activityId: "entry-1" });
+
+    act(HOST, { kind: "inventory.handoff.offer", itemId: "key", handoffId: "pass", fromTableSeatId, toTableSeatId });
+    const accept = { kind: "inventory.handoff.respond", handoffId: "pass", accept: true } as const;
+    expect(() => act(HOST, { kind: "inventory.handoff.intercept", handoffId: "pass" })).toThrow();
+    expect(() => act(ALICE, accept)).toThrow();
+    act(BOB, accept);
+    const inventory = sequencer.world.tableInventory;
+    expect(inventory.items.key?.holder).toEqual({ kind: "seat", tableSeatId: toTableSeatId });
+    expect(inventory.handoffs.pass?.status).toBe("accepted");
+    const restored = new HostEventSequencerV2(ROOM_ID, { initialEvents: sequencer.eventsAfter(0) });
+    const replica = new EventViewReplicaV2(ROOM_ID);
+    for (const view of restored.viewsAfter(BOB, 0)) replica.apply(view);
+    expect(restored.world.tableInventory).toEqual(inventory);
+    expect(replica.deriveWorld().tableInventory).toEqual(inventory);
+
+    // Older versions persisted offers and acceptance before any location was assigned.
+    const legacyEvents = sequencer.eventsAfter(0)
+      .filter(event => event.type !== "table.action" || !event.payload.action.kind.startsWith("activity."))
+      .map((event, index) => ({ ...event, sequence: index + 1 }));
+    const legacyRestored = new HostEventSequencerV2(ROOM_ID, { initialEvents: legacyEvents });
+    const legacyReplica = new EventViewReplicaV2(ROOM_ID);
+    for (const view of legacyRestored.viewsAfter(BOB, 0)) legacyReplica.apply(view);
+    const legacyWorld = legacyRestored.world;
+    expect(legacyWorld.tableActivities.characterLocations).toEqual({});
+    expect(legacyWorld.tableInventory).toEqual(inventory);
+    expect(legacyReplica.deriveWorld()).toEqual(legacyWorld);
+    expect(deriveRoomWorldStateV2(legacyEvents)).toEqual(legacyWorld);
+    expect(legacyEvents.reduce((world, event) => reduceRoomWorldStateV2(world, event, { replay: true }), createRoomWorldStateV2(ROOM_ID))).toEqual(legacyWorld);
+
+    // Reloading old history never enables its missing-placement exception for new commands.
+    for (const [history, sender, action] of [
+      [legacyEvents.slice(0, -2), HOST, { kind: "inventory.handoff.offer", itemId: "key", handoffId: "new-pass", fromTableSeatId, toTableSeatId }],
+      [legacyEvents.slice(0, -1), BOB, accept],
+    ] as const) {
+      const live = new HostEventSequencerV2(ROOM_ID, { initialEvents: history });
+      const before = live.world;
+      const command = createRoomCommandV2(ROOM_ID, sender, { type: "table.action", audience: ROOM, payload: { action } }, commandId(next++));
+      expect(() => live.preflightCommand(command, sender)).toThrow("请先将双方调查员放置到同一已公开地点");
+      expect(() => live.commitCommand(command, sender)).toThrow("请先将双方调查员放置到同一已公开地点");
+      expect(live.world).toBe(before);
+      expect(live.eventsAfter(0)).toEqual(history);
+      expect(live.lastSequence).toBe(history.length);
+    }
+    const beforeLegacyOffer = deriveRoomWorldStateV2(legacyEvents.slice(0, -2));
+    expect(() => reduceRoomWorldStateV2(beforeLegacyOffer, legacyEvents.at(-2)!)).toThrow("请先将双方调查员放置到同一已公开地点");
+  });
+
+  it("validates optional item references and preserves them in authorized check request views", () => {
+    const sequencer = deterministicSequencer();
+    const character = investigator(ALICE.seatId);
+    sequencer.commitCommand(createRoomCommandV2(ROOM_ID, ALICE, {
+      type: "character.updated", audience: ROOM, payload: { character },
+    }, commandId(4100)), ALICE);
+    const request = { type: "check.requested", audience: { kind: "seats", seatIds: [ALICE.seatId] },
+      payload: { requestId: "inspect", characterId: character.id, characterName: character.name,
+        skillName: "Appraise", reason: "Inspect the watch", targetItemId: "watch", targetItemName: "  Pocket Watch  " },
+    } satisfies RoomEventProposalV2;
+    const { event } = sequencer.commitCommand(createRoomCommandV2(ROOM_ID, HOST, request, commandId(4101)), HOST);
+    const item = { targetItemId: "watch", targetItemName: "Pocket Watch" };
+    expect(event.payload).toMatchObject(item);
+    const restored = new HostEventSequencerV2(ROOM_ID, { initialEvents: sequencer.eventsAfter(0) });
+    expect(restored.world.checkRequests.get("inspect")).toMatchObject(item);
+    const replica = new EventViewReplicaV2(ROOM_ID);
+    for (const view of restored.viewsAfter(ALICE, 0)) replica.apply(view);
+    expect(replica.deriveWorld().checkRequests.get("inspect")).toMatchObject(item);
+    expect(restored.viewsAfter(BOB, 1)[0]?.view).toBe("redacted");
+    for (const fields of [{ targetItemId: "bad id" }, { targetItemName: " " }, { targetItemName: "x".repeat(241) }]) {
+      expect(roomEventV2Schema.safeParse({ ...event, payload: { ...request.payload, ...fields } }).success).toBe(false);
+    }
+    for (const fields of [{ targetItemId: undefined }, { targetItemName: undefined }]) {
+      expect(roomEventV2Schema.safeParse({ ...event, payload: { ...request.payload, ...fields } }).success).toBe(true);
+    }
+  });
+
   it("shares only human-owned seat images, rejects stale occupants and replays their clear", () => {
     const sequencer = deterministicSequencer();
     let next = 3100;

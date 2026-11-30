@@ -226,7 +226,7 @@ export function App() {
       if (parserProvider === "codex" || parserProvider === "deepseek") state.setParserProvider(parserProvider);
       if (codexModel !== undefined) state.setCodexModel(codexModel);
       if (deepseekModel) state.setDeepseekModel(deepseekModel);
-      state.setKeeperInputMode(keeperInputMode === "compact" ? "compact" : "standard");
+      state.setKeeperInputMode(keeperInputMode === "compact" || keeperInputMode === "economy" ? keeperInputMode : "standard");
       state.setDeepseekTeammateModel(deepseekTeammateModel === "deepseek-flash" ? "deepseek-flash" : "follow");
       setHydration({ status: "ready" });
     }).catch((error) => {

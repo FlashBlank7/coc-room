@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { activityActionSchema } from "../table-activities.js";
+import { inventoryActionSchema } from "../table-inventory.js";
+import { activityActionSchema, investigationCompletionSchema } from "../table-activities.js";
 import { checkTableActionSchema } from "../table-checks.js";
 import { storyActionSchema } from "../table-story.js";
 
@@ -444,7 +445,10 @@ export const roomEventV2BaseSchema = z.object({
   occurredAt: isoDateTimeSchema,
   audience: audienceV2Schema,
   causedByCommandId: commandIdV2Schema.optional(),
+  adjudicationId: z.string().uuid().optional(),
   perceivedAt: z.string().trim().min(1).max(500).optional(),
+  heardBy: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
+  hearingBasis: z.object({ eventId: z.string().uuid(), quote: z.string().trim().min(1).max(4_000) }).strict().optional(),
 });
 
 export const chatMessageEventV2Schema = roomEventV2BaseSchema
@@ -453,6 +457,8 @@ export const chatMessageEventV2Schema = roomEventV2BaseSchema
     payload: z.object({
       message: z.string().min(1).max(20_000),
       format: z.enum(["plain", "markdown"]),
+      /** Explicit player consent for in-character whispered replies; human stage visibility is unchanged. */
+      whisperTo: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
       references: z.array(chatEventReferenceV2Schema).max(8).optional(),
       // "Speak as": the host voices an NPC directly in the shared story
       // stream, the way a keeper does at a real table. Host-only (enforced by
@@ -482,6 +488,7 @@ export const diceResultEventV2Schema = roomEventV2BaseSchema
       result: diceRollResultSchema,
       reason: z.string().max(500),
       checkRequestId: entityIdSchema.optional(),
+      npcAuthorizationId: entityIdSchema.optional(),
       tableCheckId: entityIdSchema.optional(),
     }).strict(),
   })
@@ -563,10 +570,10 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       characterId: entityIdSchema,
       characterName: z.string().min(1).max(160),
-      /** Legacy skill label retained for replay and older clients. New clients
-       * may additionally distinguish the player's suggestion from the skill
-       * the Keeper ultimately authorizes. */
-      skillName: z.string().min(1).max(160),
+      /** An empty label leaves the choice of skill to the Keeper. */
+      skillName: z.string().trim().max(160).default(""),
+      targetItemId: entityIdSchema.optional(),
+      targetItemName: z.string().trim().min(1).max(240).optional(),
       proposedTarget: z.number().int().min(1).max(100).optional(),
       suggestedDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       goal: z.string().min(1).max(1_000).optional(),
@@ -576,7 +583,10 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
       /** The first failed check this request is pushing. A pushed request may
        * never point at another pushed request. */
       pushOfRequestId: entityIdSchema.optional(),
-    }).strict(),
+    }).strict().refine((payload) => payload.skillName !== "" || payload.reason.trim() !== "", {
+      message: "请描述希望 KP 裁定的行动",
+      path: ["reason"],
+    }),
   })
   .strict();
 
@@ -587,7 +597,7 @@ export const checkAuthorizedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       /** Keeper-authoritative skill. Older events omit it and replay with the
        * legacy skill recorded on check.requested. */
-      skillName: z.string().min(1).max(160).optional(),
+      skillName: z.string().trim().min(1).max(160).optional(),
       target: z.number().int().min(1).max(100),
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]),
       bonusDice: z.number().int().min(0).max(2),
@@ -615,6 +625,7 @@ export const checkClosedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       outcome: z.enum(["no-roll", "declined", "cancelled"]),
       note: z.string().min(1).max(4_000),
+      onlyIfPending: z.boolean().optional(),
     }).strict(),
   })
   .strict();
@@ -863,7 +874,7 @@ export const audioStoppedEventV2Schema = roomEventV2BaseSchema
 
 export const tableActionEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.action"),
-  payload: z.object({ action: z.union([activityActionSchema, checkTableActionSchema, storyActionSchema]) }).strict(),
+  payload: z.object({ action: z.union([activityActionSchema, checkTableActionSchema, inventoryActionSchema, storyActionSchema]) }).strict(),
 }).strict();
 
 export const roomEventV2Schema = z.discriminatedUnion("type", [
@@ -965,6 +976,9 @@ export const submitRoomEventCommandV2Schema = z
       type: roomEventTypeV2Schema,
       audience: audienceV2Schema,
       perceivedAt: z.string().trim().min(1).max(500).optional(),
+      adjudicationId: z.string().uuid().optional(),
+      heardBy: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
+      hearingBasis: z.object({ eventId: z.string().uuid(), quote: z.string().trim().min(1).max(4_000) }).strict().optional(),
       payload: z.unknown(),
     }).strict(),
   })
@@ -988,6 +1002,7 @@ export const rollDiceCommandV2Schema = z
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       checkRequestId: entityIdSchema.optional(),
       tableCheckId: entityIdSchema.optional(),
+      npcAuthorizationId: entityIdSchema.optional(),
     }).strict().superRefine((payload, context) => {
       if (payload.bonusDice > 0 && payload.penaltyDice > 0) {
         context.addIssue({
@@ -1027,8 +1042,9 @@ export const fullRoomEventViewV2Schema = z
   .strict();
 
 /**
- * A redacted view preserves ordering and sender attribution but deliberately
- * omits event type, audience membership, and payload.
+ * A redacted view preserves event identity, time and ordering while omitting
+ * audience membership and payload. Investigation completion
+ * exposes only the already-public activity ID so absent replicas can advance.
  */
 export const redactedRoomEventViewV2Schema = z
   .object({
@@ -1038,6 +1054,7 @@ export const redactedRoomEventViewV2Schema = z
     eventId: eventIdV2Schema,
     sequence: z.number().int().positive(),
     occurredAt: isoDateTimeSchema,
+    investigationRevealed: investigationCompletionSchema.optional(),
   })
   .strict();
 
@@ -1080,7 +1097,11 @@ export type RoomEventDraftV2 = RoomEventV2 extends infer Event
   : never;
 export type RoomEventProposalV2 = RoomEventV2 extends infer Event
   ? Event extends RoomEventV2
-    ? Pick<Event, "type" | "audience" | "payload" | "perceivedAt">
+    ? Pick<Event, "type" | "audience" | "perceivedAt" | "heardBy" | "hearingBasis" | "adjudicationId"> & {
+        payload: Event extends { type: "table.action" } ? z.input<typeof tableActionEventV2Schema>["payload"]
+          : Event extends { type: "check.requested" } ? z.input<typeof checkRequestedEventV2Schema>["payload"]
+          : Event["payload"];
+      }
     : never
   : never;
 
@@ -1157,7 +1178,10 @@ export function projectRoomEventV2(
   effectiveAudience?: AudienceV2,
 ): RoomEventViewV2 {
   const event = roomEventV2Schema.parse(candidateEvent);
-  const audience = effectiveAudience === undefined
+  const privateReveal = event.type === "table.action" && event.payload.action.kind === "activity.investigation.reveal"
+    && event.payload.action.audience === "present_only" ? event.payload.action : undefined;
+  if (privateReveal && event.audience.kind === "room") throw new Error("在场调查揭示必须指定席位范围");
+  const audience = privateReveal || effectiveAudience === undefined
     ? event.audience
     : expandAudienceV2(event.audience, effectiveAudience);
   const humanWorkbench = event.type === "artifact.upserted" && isHumanKeeperWorkbenchArtifactV2(event.payload.artifact);
@@ -1171,6 +1195,7 @@ export function projectRoomEventV2(
     eventId: event.eventId,
     sequence: event.sequence,
     occurredAt: event.occurredAt,
+    ...(privateReveal ? { investigationRevealed: { activityId: privateReveal.activityId } } : {}),
   });
 }
 

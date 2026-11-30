@@ -3,9 +3,11 @@ import type { Coc7Character, ModulePackageV1, RoomCommandV2, RoomEventProposalV2
 export interface RewardRule { id: string; start: number; end: number; text: string; clause: string; outcomeContext: string; requiresOutcomeEvidence: boolean }
 export interface OutcomeEvidence { sourceQuote: string; factEventId: string; factQuote: string }
 export interface RewardReceipt { ruleId: string; roomId: string; characterId: string; rollEventId: string; before: number; after: number; amount: number }
+export interface ManualRewardNotice { ruleId: string; roomId: string; characterId: string; expression: string; status: "notified" }
 export type KeeperDicePayload = Extract<RoomCommandV2, { type: "dice.roll" }>["payload"];
 export interface KeeperRewardWrite { ruleId: string; characterId: string; rollCommandId: string; expression: string }
 const ledgerKey = "cocRoom.keeperSanityRewards.v1";
+const manualNoticeKey = "cocRoom.keeperManualRewardNotice.v1";
 const rewardWord = /獎勵(?!骰)|奖励(?!骰)|reward|(?:SAN|理智|心智).{0,30}(?:恢復|恢复|回復|回复|增加|獲得|获得|recover|gain)|(?:恢復|恢复|回復|回复|recover|gain).{0,30}(?:SAN|理智|心智)/iu;
 const conditionalLanguage = /如果|若|只要|只有|(?:當|当)[^。\n]{0,100}(?:時|时)|由[於于]|因[為为]|因此|因而|\b(?:if|when|because|after|provided|unless|due to|as a result)\b/iu;
 function opaqueId(value: string): string {
@@ -58,6 +60,25 @@ export function keeperRewardReceipts(character: Coc7Character): RewardReceipt[] 
   return Array.isArray(value) ? value.filter((item): item is RewardReceipt => !!item && typeof item === "object"
     && typeof item.ruleId === "string" && typeof item.roomId === "string" && item.characterId === character.id
     && typeof item.rollEventId === "string" && Number.isInteger(item.before) && Number.isInteger(item.after) && Number.isInteger(item.amount)) : [];
+}
+/** A Keeper-owned private notice is authority for having notified a person,
+ * never for having rolled, paid, or changed their card. Public chat claims are
+ * deliberately excluded. The stable artifact makes reconnect/retry idempotent. */
+export function keeperManualRewardNotices(world: RoomWorldStateV2): ManualRewardNotice[] {
+  return [...world.artifacts.values()].flatMap(artifact => {
+    const value = artifact.extensions[manualNoticeKey] as Partial<ManualRewardNotice> | undefined;
+    if (artifact.audience.kind !== "host" || !artifact.locked || !value || value.roomId !== world.roomId
+      || typeof value.ruleId !== "string" || typeof value.characterId !== "string" || typeof value.expression !== "string" || value.status !== "notified") return [];
+    return [value as ManualRewardNotice];
+  });
+}
+export function manualRewardNoticeProposal(rule: RewardRule, character: Coc7Character, world: RoomWorldStateV2, expression: string): RoomEventProposalV2 {
+  const notice: ManualRewardNotice = { ruleId: rule.id, roomId: world.roomId!, characterId: character.id, expression, status: "notified" };
+  return { type: "artifact.upserted", audience: { kind: "host" }, payload: { artifact: { schemaVersion: 2,
+    artifactId: `manual-reward-${opaqueId(JSON.stringify([world.roomId, rule.id, character.id]))}`, revision: 1,
+    kind: "note", title: "手动奖励领取提醒（KP）", description: "这里只记录已向本人提示；不是奖励骰、角色卡变更或领取回执。",
+    body: JSON.stringify({ ...notice, clause: rule.clause }), attachments: [], audience: { kind: "host" }, locked: true, archived: false,
+    extensions: { [manualNoticeKey]: notice } } } };
 }
 export function rewardRollReason(rule: RewardRule, characterId: string): string {
   // Public dice reasons must not expose private source IDs/offsets.

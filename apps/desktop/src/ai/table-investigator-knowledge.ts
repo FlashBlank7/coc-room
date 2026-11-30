@@ -4,7 +4,7 @@ import {
 } from "@coc-room/protocol";
 
 type Visibility = "public" | "local" | "private-to-this-seat";
-type Known<T> = { value: T; visibility: Visibility };
+type Known<T> = { value: T; visibility: Visibility; observedEventId?: string; observedSequence?: number };
 export interface PerceivedMessage { speaker: string; seatId: string; role: SeatV2["gameRole"]; isSelf: boolean; visibility: Visibility; text: string }
 
 function recentMessages(messages: PerceivedMessage[]): PerceivedMessage[] {
@@ -21,7 +21,7 @@ function recentMessages(messages: PerceivedMessage[]): PerceivedMessage[] {
 
 /** Consume only events from the ordinary seat projection. An observed version
  * stays as it was until this actor witnesses an update or receives the card. */
-export function tableInvestigatorKnowledge(world: RoomWorldStateV2, events: readonly RoomEventV2[], actor: SeatV2) {
+export function tableInvestigatorKnowledge(world: RoomWorldStateV2, events: readonly RoomEventV2[], actor: SeatV2, includeArtifactEvidence = false) {
   const assigned = [...world.tableSeats.values()].find(seat => seat.occupantSeatId === actor.seatId);
   const assignment = assigned?.aiAssignmentId;
   const firstSequence = assignment ? events.find(event => event.eventId === assignment)?.sequence ?? Infinity : 0;
@@ -67,13 +67,13 @@ export function tableInvestigatorKnowledge(world: RoomWorldStateV2, events: read
     }
     if (target?.kind === "artifact") {
       const shared = revisions.get(target.artifactId);
-      if (shared) artifacts.set(target.artifactId, { value: shared, visibility });
+      if (shared) artifacts.set(target.artifactId, { value: shared, visibility, observedEventId: recorded.eventId, observedSequence: recorded.sequence });
     }
     if (event.type === "entity.upserted") entities.set(event.payload.entity.entityId, { value: event.payload.entity, visibility });
-    if (card && !isHumanKeeperWorkbenchArtifactV2(card)) artifacts.set(card.artifactId, { value: card, visibility });
+    if (card && !isHumanKeeperWorkbenchArtifactV2(card)) artifacts.set(card.artifactId, { value: card, visibility, observedEventId: recorded.eventId, observedSequence: recorded.sequence });
     if (action?.kind === "story.clue.give" && assigned?.characterId && action.characterIds.includes(assigned.characterId)) {
       const given = revisions.get(action.artifactId);
-      if (given) artifacts.set(given.artifactId, { value: given, visibility });
+      if (given) artifacts.set(given.artifactId, { value: given, visibility, observedEventId: recorded.eventId, observedSequence: recorded.sequence });
     }
     if (event.type === "scene.focused" && entities.has(event.payload.sceneEntityId)) focused = event.payload.sceneEntityId;
     const fact = event.type === "scene.focused" ? entities.get(event.payload.sceneEntityId)?.value.name : world.tableStory.facts.get(event.eventId);
@@ -96,6 +96,10 @@ export function tableInvestigatorKnowledge(world: RoomWorldStateV2, events: read
     knownEntities: [...entities.values()].slice(-24).map(({ value, visibility }) => ({ name: value.name, kind: value.kind, description: value.description.slice(0, 500), visibility })),
     knownArtifacts: [...artifacts.values()].filter(({ value }) => !value.archived).slice(-20).map(({ value, visibility }) => ({ title: value.title,
       description: value.description.slice(0, 200), body: value.body.slice(0, 700), visibility })),
+    ...(includeArtifactEvidence ? { artifactEvidence: [...artifacts.values()].filter(({ value }) => !value.archived).map(({ value, visibility, observedEventId, observedSequence }) => ({
+      artifactId: value.artifactId, revision: value.revision, title: value.title, description: value.description, body: value.body,
+      visibility, observedEventId, observedSequence,
+    })) } : {}),
     knownFacts: facts.slice(-16),
     messages: recentMessages(messages),
   };

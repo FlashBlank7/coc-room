@@ -1,7 +1,7 @@
 import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { BookOpen, GripVertical, Share2 } from "lucide-react";
-import { tableActionLabel, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
+import { isInventoryAction, tableActionLabel, type InventoryAction, type InventoryHolder, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
 import { selectTableStoryCandidates } from "../../../lib/table-story-candidates";
@@ -161,11 +161,52 @@ export function TableClueSharing({session,world,artifact,disabled}: Props & {art
 
 export function StoryEventCard({session,world,event,disabled}:Props&{event:Extract<RoomEventV2,{type:"table.action"}>}) {
   const a=event.payload.action;
+  if (isInventoryAction(a)) return <InventoryEventCard world={world} event={event} action={a}/>;
   const artifact=a.kind==="story.clue.publish"||a.kind==="story.clue.give"?world.artifacts.get(a.artifactId):undefined;
   return <article className="rounded-xl border border-brass/30 bg-panel px-4 py-3"><p className="text-xs text-zinc-400">{event.sender.displayName}</p>
     <h3 className="my-1 inline-flex items-center gap-2 text-sm text-brass"><BookOpen size={15}/>{tableActionLabel(a)}{a.kind==="story.clue.give" && artifact ? " · "+artifact.title:""}</h3>
     {a.kind==="story.clue.publish" && <p className="whitespace-pre-wrap text-sm">{a.body}</p>}
     {a.kind==="story.ending" && <p className="whitespace-pre-wrap text-sm">{a.text}</p>}
     {artifact && <TableClueSharing session={session} world={world} artifact={artifact} disabled={disabled}/>}
+  </article>;
+}
+
+function InventoryEventCard({world,event,action}: {world:RoomWorldStateV2;event:Extract<RoomEventV2,{type:"table.action"}>;action:InventoryAction}) {
+  const handoff = "handoffId" in action ? world.tableInventory.handoffs[action.handoffId] : undefined;
+  const itemId = "itemId" in action ? action.itemId : handoff?.itemId;
+  const item = itemId ? world.tableInventory.items[itemId] : undefined;
+  const name = item?.name ?? (action.kind === "inventory.item.publish" ? action.name : "物品资料暂不可用");
+  const description = item?.description ?? (action.kind === "inventory.item.publish" ? action.description : "");
+  const seatName = (id: string) => {
+    const seat = world.tableSeats.get(id);
+    return (seat?.characterId ? world.latestCharacters.get(seat.characterId)?.name : undefined) ?? seat?.name ?? "未知调查员";
+  };
+  const locationName = (id: string) => world.tableActivities.locations[id]?.name ?? "未知地点";
+  const holderName = (holder: InventoryHolder) => holder.kind === "location" ? locationName(holder.locationId) : seatName(holder.tableSeatId);
+  const status = handoff ? { pending:"等待接收", accepted:"已接收", declined:"已拒绝", intercepted:"KP 已拦截" }[handoff.status]
+    : action.kind === "inventory.item.publish" ? "已公开"
+    : action.kind === "inventory.item.pickup" ? "已拾取"
+    : action.kind === "inventory.handoff.respond" ? action.accept ? "已接收" : "已拒绝"
+    : action.kind === "inventory.handoff.intercept" ? "KP 已拦截" : "等待接收";
+  const related = handoff ? `${seatName(handoff.fromTableSeatId)} → ${seatName(handoff.toTableSeatId)}`
+    : action.kind === "inventory.handoff.offer" ? `${seatName(action.fromTableSeatId)} → ${seatName(action.toTableSeatId)}`
+    : action.kind === "inventory.item.publish" ? `公开至：${holderName(action.holder)}`
+    : action.kind === "inventory.item.pickup" ? `拾取者：${seatName(action.tableSeatId)}` : undefined;
+  const heldSeat = item?.holder.kind === "seat" ? world.tableSeats.get(item.holder.tableSeatId) : undefined;
+  const heldLocationId = heldSeat?.characterId ? world.tableActivities.characterLocations[heldSeat.characterId] : undefined;
+  const note = handoff?.status === "intercepted" ? handoff.note : action.kind === "inventory.handoff.intercept" ? action.note : undefined;
+  const title = action.kind === "inventory.item.publish" ? "公开物品" : tableActionLabel(action);
+  return <article aria-label={`物品事件：${name}`} className="rounded-xl border border-brass/30 bg-panel px-4 py-3">
+    <p className="text-xs text-zinc-400">{event.sender.displayName}</p>
+    <details className="mt-1">
+      <summary className="cursor-pointer text-sm text-brass"><span className="inline-flex flex-wrap items-center gap-2"><BookOpen size={15}/>{title} · {name}<span className="rounded border border-brass/30 px-1.5 py-0.5 text-xs">{status}</span><span className="text-xs text-zinc-400">查看物品详情</span></span></summary>
+      <div className="mt-3 space-y-2 rounded border border-zinc-800 bg-zinc-950/50 p-3 text-sm">
+        <p className="font-medium">{name}</p>
+        <p className="whitespace-pre-wrap break-words text-zinc-300">{description || "暂无公开外观描述。"}</p>
+        {item && <p className="text-xs text-zinc-400">当前{item.holder.kind === "location" ? "放置地点" : "持有人"}：{holderName(item.holder)}{heldLocationId && ` · 当前所在地：${locationName(heldLocationId)}`}</p>}
+        {note && <p className="whitespace-pre-wrap break-words text-xs text-zinc-400">KP 说明：{note}</p>}
+      </div>
+    </details>
+    {related && <p className="mt-2 text-xs text-zinc-400">{related}</p>}
   </article>;
 }

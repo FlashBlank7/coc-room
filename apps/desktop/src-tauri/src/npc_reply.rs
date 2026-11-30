@@ -811,7 +811,7 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
     if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
         return Err("主持上下文结构无效".to_string());
     }
-    if object.get("keeperInputMode").is_some_and(|mode| mode.as_str() != Some("compact")) {
+    if object.get("keeperInputMode").is_some_and(|mode| !matches!(mode.as_str(), Some("compact" | "economy"))) {
         return Err("主持输入模式无效".to_string());
     }
     if let Some(value) = object.get("retrieval") {
@@ -1337,15 +1337,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeper_turn_accepts_only_optional_compact_mode_inside_context() {
+    fn keeper_turn_accepts_supported_input_modes_inside_context() {
         let context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"}});
         let request_json = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()});
         let mut request: KeeperTurnRequest = serde_json::from_value(request_json.clone()).unwrap();
         assert!(validate_keeper_turn_request(&request).is_ok());
         let mut compact = context.clone();
-        compact["keeperInputMode"] = serde_json::json!("compact");
-        request.context = compact.to_string();
-        assert!(validate_keeper_turn_request(&request).is_ok());
+        for mode in ["compact", "economy"] {
+            compact["keeperInputMode"] = serde_json::json!(mode);
+            request.context = compact.to_string();
+            assert!(validate_keeper_turn_request(&request).is_ok());
+        }
         for invalid in [Value::Null, serde_json::json!(""), serde_json::json!("standard"), serde_json::json!("Compact"), serde_json::json!("compact "), serde_json::json!(1), serde_json::json!(true), serde_json::json!(["compact"]), serde_json::json!({})] {
             let mut candidate = context.clone();
             candidate["keeperInputMode"] = invalid;

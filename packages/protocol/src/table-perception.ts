@@ -1,11 +1,12 @@
 import type { RoomWorldStateV2 } from "./room-world-v2.js";
 import { isKeeperV2, type RoomEventV2 } from "./schemas/room-v2.js";
 import { DEFAULT_TABLE_LOCATION, type StoryState } from "./table-story.js";
+import { recordHearingAuthorizationV2 } from "./table-hearing.js";
 
 /** Room visibility remains independent of in-character witnesses. Build this index
  * from the same ordered events on the authority and on a projected replica. */
 export function recordTablePerception(world: RoomWorldStateV2, previous: RoomWorldStateV2, event: RoomEventV2): StoryState {
-  let story = world.tableStory;
+  let story = recordHearingAuthorizationV2(world.tableStory, world, event);
   if (event.type === "table.seat.released") {
     const oldSeat = previous.tableSeats.get(event.payload.tableSeatId)?.occupantSeatId;
     if (oldSeat && story.viewpoint.locationsBySeat.has(oldSeat)) {
@@ -27,7 +28,7 @@ export function recordTablePerception(world: RoomWorldStateV2, previous: RoomWor
     }
     story = { ...story, viewpoint: { location: entered.size === 1 ? [...entered][0]! : story.viewpoint.location, locationsBySeat } };
   }
-  if (event.audience.kind !== "room") return story;
+  if (event.audience.kind !== "room" && event.heardBy === undefined) return story;
   const action = event.type === "table.action" ? event.payload.action : undefined;
   const seats = [...world.tableSeats.values()].filter(seat => seat.gameRole === "investigator" && seat.occupantSeatId);
   const placeOf = (seatId: string) => story.viewpoint.locationsBySeat.get(seatId) ?? DEFAULT_TABLE_LOCATION;
@@ -59,6 +60,12 @@ export function recordTablePerception(world: RoomWorldStateV2, previous: RoomWor
     } else {
       witnesses = at(story.viewpoint.location);
     }
+  }
+  if (event.heardBy) {
+    const designated = new Set(event.heardBy);
+    const present = new Set(at(event.perceivedAt!));
+    const limited = seats.filter(seat => designated.has(seat.tableSeatId) && present.has(seat.occupantSeatId!)).map(seat => seat.occupantSeatId!);
+    witnesses = witnesses === undefined ? limited : witnesses.filter(id => limited.includes(id));
   }
   if (witnesses === undefined) return story;
   return { ...story, witnessesByEvent: new Map(story.witnessesByEvent).set(event.eventId, witnesses) };

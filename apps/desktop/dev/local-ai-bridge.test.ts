@@ -55,12 +55,14 @@ it("accepts the private scene retrieval envelope on the real Keeper route", () =
   }
 });
 
-it("accepts only optional compact mode inside keeper context while preserving legacy requests", () => {
+it("accepts supported input modes inside keeper context while preserving legacy requests", () => {
   const context = { module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } };
   const legacy = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify(context) };
   expect(validateKeeperTurnRequest(legacy)).toEqual(legacy);
   const compact = { ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "compact" }) };
   expect(validateKeeperTurnRequest(compact)).toEqual(compact);
+  const economy = { ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "economy" }) };
+  expect(validateKeeperTurnRequest(economy)).toEqual(economy);
   for (const keeperInputMode of [null, "", "standard", "Compact", "compact ", 1, true, ["compact"], {}]) {
     expect(() => validateKeeperTurnRequest({ ...legacy, context: JSON.stringify({ ...context, keeperInputMode }) })).toThrow();
   }
