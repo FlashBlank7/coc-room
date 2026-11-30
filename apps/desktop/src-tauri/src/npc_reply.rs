@@ -772,6 +772,145 @@ pub(crate) fn cancel_keeper_guide(
     cancel_text_ai_job(&execution, &request_id)
 }
 
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeeperTurnRequest {
+    id: String,
+    provider: String,
+    model: String,
+    context: String,
+}
+
+#[derive(Serialize)]
+struct SidecarKeeperTurnRequest<'a> {
+    id: &'a str,
+    action: &'static str,
+    provider: &'a str,
+    model: &'a str,
+    context: &'a str,
+    api_key: Option<&'a str>,
+}
+
+fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), String> {
+    validate_request_id(&request.id)?;
+    if !matches!(request.provider.as_str(), "codex" | "deepseek") {
+        return Err("不支持的AI 主持回合提供者".to_string());
+    }
+    if request.model.len() > 100
+        || !request
+            .model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+    {
+        return Err("AI 主持回合模型名称无效".to_string());
+    }
+    validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
+    let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
+    let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
+    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
+        return Err("主持上下文结构无效".to_string());
+    }
+    if object.get("keeperInputMode").is_some_and(|mode| !matches!(mode.as_str(), Some("compact" | "economy"))) {
+        return Err("主持输入模式无效".to_string());
+    }
+    if let Some(value) = object.get("retrieval") {
+        let retrieval = value.as_object().ok_or_else(|| "主持场景检索资料无效".to_string())?;
+        let lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
+        if retrieval.len() != 4 + lists.len()
+            || retrieval.get("version").and_then(Value::as_u64) != Some(1)
+            || retrieval.get("mode").and_then(Value::as_str) != Some("scene-retrieval")
+            || retrieval.get("visibility").and_then(Value::as_str) != Some("keeper-only")
+            || retrieval.get("omittedRecentEvents").and_then(Value::as_u64).is_none()
+            || lists.iter().any(|key| !retrieval.get(*key).is_some_and(Value::is_array))
+        {
+            return Err("主持场景检索资料无效".to_string());
+        }
+    }
+    if let Some(role) = object.get("tableRole") {
+        let role = role.as_object().ok_or_else(|| "AI 席位无效".to_string())?;
+        let identity_fields = ["roomId", "tableSeatId", "assignmentId", "agentId"];
+        if role.keys().any(|key| !["seatId", "displayName", "mode"].contains(&key.as_str()) && !identity_fields.contains(&key.as_str()))
+            || role.get("mode").and_then(Value::as_str) != Some("multiplayer") {
+            return Err("AI 席位模式无效".to_string());
+        }
+        for key in identity_fields {
+            if let Some(value) = role.get(key) {
+                validate_text(value.as_str().ok_or_else(|| "AI 身份无效".to_string())?, 1, 500, "AI 身份")?;
+            }
+        }
+        validate_text(role.get("seatId").and_then(Value::as_str).ok_or_else(|| "AI 席位无效".to_string())?, 1, 120, "AI 席位")?;
+        validate_text(role.get("displayName").and_then(Value::as_str).ok_or_else(|| "AI 名称无效".to_string())?, 1, 80, "AI 名称")?;
+    }
+    if let Some(text) = object.get("originalSourceText") {
+        validate_text(text.as_str().ok_or_else(|| "模组原文无效".to_string())?, 0, 120_000, "模组原文")?;
+    }
+    if let Some(coverage) = object.get("sourceCoverage") {
+        if !matches!(coverage.as_str(), Some("structured-only" | "full-original" | "original-excerpt")) {
+            return Err("原文覆盖范围无效".to_string());
+        }
+    }
+    if let Some(correction) = object.get("correction") {
+        let correction = correction.as_object().ok_or_else(|| "回合修正无效".to_string())?;
+        if correction.keys().any(|key| !["reason", "previousOutput"].contains(&key.as_str())) {
+            return Err("回合修正含未知字段".to_string());
+        }
+        validate_text(correction.get("reason").and_then(Value::as_str).ok_or_else(|| "回合修正原因无效".to_string())?, 1, 2000, "回合修正原因")?;
+        if correction.get("previousOutput").is_some_and(|value| !value.is_object()) {
+            return Err("上次回合输出无效".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn run_keeper_turn(
+    app: tauri::AppHandle,
+    execution: State<'_, NpcReplyExecutionState>,
+    request: KeeperTurnRequest,
+) -> Result<Vec<Value>, String> {
+    validate_keeper_turn_request(&request)?;
+    let permit = execution.acquire(&request.id)?;
+    let api_key = if request.provider == "deepseek" {
+        Some(Zeroizing::new(
+            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                .get_password()
+                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+        ))
+    } else {
+        None
+    };
+    let serialized = Zeroizing::new(
+        serde_json::to_string(&SidecarKeeperTurnRequest {
+            id: &request.id,
+            action: "generate_keeper_turn",
+            provider: &request.provider,
+            model: &request.model,
+            context: &request.context,
+            api_key: api_key.as_deref().map(String::as_str),
+        })
+        .map_err(|_| "无法序列化AI 主持回合请求".to_string())?,
+    );
+    drop(api_key);
+    run_text_preparation_sidecar(
+        app,
+        &request.id,
+        permit,
+        serialized,
+        Instant::now() + NPC_REPLY_TIMEOUT,
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) fn cancel_keeper_turn(
+    execution: State<'_, NpcReplyExecutionState>,
+    request_id: String,
+) -> Result<bool, String> {
+    cancel_text_ai_job(&execution, &request_id)
+}
+
 fn validate_npc_stats_draft_request(request: &NpcStatsDraftRequest) -> Result<(), String> {
     validate_request_id(&request.id)?;
     if request.action != "generate_npc_stats_draft" {
@@ -1196,6 +1335,73 @@ impl Drop for NpcSidecarChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeper_turn_accepts_supported_input_modes_inside_context() {
+        let context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"}});
+        let request_json = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()});
+        let mut request: KeeperTurnRequest = serde_json::from_value(request_json.clone()).unwrap();
+        assert!(validate_keeper_turn_request(&request).is_ok());
+        let mut compact = context.clone();
+        for mode in ["compact", "economy"] {
+            compact["keeperInputMode"] = serde_json::json!(mode);
+            request.context = compact.to_string();
+            assert!(validate_keeper_turn_request(&request).is_ok());
+        }
+        for invalid in [Value::Null, serde_json::json!(""), serde_json::json!("standard"), serde_json::json!("Compact"), serde_json::json!("compact "), serde_json::json!(1), serde_json::json!(true), serde_json::json!(["compact"]), serde_json::json!({})] {
+            let mut candidate = context.clone();
+            candidate["keeperInputMode"] = invalid;
+            request.context = candidate.to_string();
+            assert!(validate_keeper_turn_request(&request).is_err());
+        }
+        let mut misplaced = request_json;
+        misplaced["keeperInputMode"] = serde_json::json!("compact");
+        assert!(serde_json::from_value::<KeeperTurnRequest>(misplaced).is_err());
+        compact["tools"] = serde_json::json!([]);
+        request.context = compact.to_string();
+        assert!(validate_keeper_turn_request(&request).is_err());
+    }
+
+    #[test]
+    fn keeper_turn_accepts_closed_story_context_but_never_host_controls() {
+        let valid = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":"{\"module\":{},\"world\":{},\"recentPublicEvents\":[],\"trigger\":{\"kind\":\"start\"}}"});
+        let request: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
+        assert!(validate_keeper_turn_request(&request).is_ok());
+        let mut multiplayer: KeeperTurnRequest = serde_json::from_value(valid.clone()).unwrap();
+        multiplayer.context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"},"tableRole":{"seatId":"ai:keeper","displayName":"AI KP","mode":"multiplayer"}}).to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        let mut scene: Value = serde_json::from_str(&multiplayer.context).unwrap();
+        for field in ["roomId", "tableSeatId", "assignmentId", "agentId"] {
+            scene["tableRole"][field] = serde_json::json!("sample");
+        }
+        multiplayer.context = scene.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        let mut invalid = scene.clone();
+        invalid["tableRole"]["agentId"] = Value::Null;
+        multiplayer.context = invalid.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_err());
+        scene["retrieval"] = serde_json::json!({"version":1,"mode":"scene-retrieval","visibility":"keeper-only","omittedRecentEvents":0,
+            "selectedSceneIds":[],"catalog":[],"evidence":[],"warnings":[],"record":[]});
+        multiplayer.context = scene.to_string();
+        assert!(validate_keeper_turn_request(&multiplayer).is_ok());
+        for (field, invalid) in [("visibility", serde_json::json!("room")), ("tools", serde_json::json!([])), ("evidence", Value::Null)] {
+            let mut test = scene.clone();
+            test["retrieval"][field] = invalid;
+            multiplayer.context = test.to_string();
+            assert!(validate_keeper_turn_request(&multiplayer).is_err());
+        }
+        multiplayer.context = scene.to_string();
+        multiplayer.context = multiplayer.context.replace("multiplayer", "investigator");
+        assert!(validate_keeper_turn_request(&multiplayer).is_err());
+        for field in ["command", "source_path", "api_key", "tools", "action", "base_url"] {
+            let mut candidate = valid.clone();
+            candidate[field] = serde_json::json!("forbidden");
+            assert!(serde_json::from_value::<KeeperTurnRequest>(candidate).is_err());
+        }
+        let mut invalid_context = request;
+        invalid_context.context = "{\"command\":\"cmd\"}".to_string();
+        assert!(validate_keeper_turn_request(&invalid_context).is_err());
+    }
 
     #[test]
     fn keeper_guide_accepts_only_bounded_text_and_fixed_provider_fields() {

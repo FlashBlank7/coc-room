@@ -22,16 +22,248 @@ vi.mock("@tauri-apps/api/event", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tauri-apps/api/event")>(),
   listen: vi.fn(async () => () => undefined),
 }));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: vi.fn(async () => () => undefined), listen: vi.fn(async () => () => undefined) }),
+}));
 
 afterEach(async () => {
   cleanup();
   document.head.innerHTML = "";
   useAppStore.setState({ activeView: "lobby", modules: [], pendingRoomModule: undefined, currentRoom: undefined, events: [], parserProvider: "codex" });
   await (await getRepository()).deleteModuleDraft("active-module-editor");
+  await (await getRepository()).setSetting("modules.last-opened", "");
   vi.restoreAllMocks();
 });
 
+describe("ModulesView saved library entry", () => {
+  it.each([
+    { provider: "codex" as const, bridge: false },
+    { provider: "deepseek" as const, bridge: false },
+    { provider: "codex" as const, bridge: true },
+    { provider: "deepseek" as const, bridge: true },
+  ])("opens saved material without AI/bridge requests or new revisions ($provider, bridge=$bridge)", async ({ provider, bridge }) => {
+    const repository = await getRepository();
+    const modulePackage = { ...createModulePackageWithEntities(), moduleId: "module_entry_saved" };
+    await repository.saveModule({ package: modulePackage, sourceText: "已经整理的原文" });
+    useAppStore.setState({ modules: [modulePackage], parserProvider: provider });
+    if (bridge) document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    const parse = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Browsing must not contact AI or the local bridge"));
+    vi.mocked(invoke).mockClear();
+    const save = vi.spyOn(repository, "saveModule");
+    render(<ModulesView />);
+
+    await screen.findByLabelText(`${modulePackage.metadata.title}模组内容浏览`);
+    const library = screen.getByRole("region", { name: "我的备团资料" });
+    const source = screen.getByText("整理新模组原文").closest("details")!;
+    expect(library.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(source.open).toBe(false);
+    expect(screen.getByText("已保存的资料可直接打开，无需再次整理或导入。")).toBeTruthy();
+    expect(parse).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("整理新模组原文"));
+    await waitFor(() => expect(source.open).toBe(true));
+    expect(screen.getByRole("button", { name: "导入模组原文" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "新的模组原文" } });
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("新的模组原文");
+    expect(parse).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    await repository.deleteModule(modulePackage.moduleId);
+  });
+
+  it("returns to the last opened exact revision across remounts and remembers a formal save", async () => {
+    const repository = await getRepository();
+    const first = { ...createModulePackageWithEntities(), moduleId: "module_entry_first" };
+    const previous = { ...first, moduleId: "module_entry_second", metadata: { ...first.metadata, title: "上次查看的旧版" } };
+    const latest = { ...previous, revision: 2, metadata: { ...previous.metadata, title: "第二份最新版" } };
+    for (const item of [first, previous, latest]) await repository.saveModule({ package: item, sourceText: "已保存原文" });
+    useAppStore.setState({ modules: [first, latest] });
+    const view = render(<ModulesView />);
+    await screen.findByLabelText(`${first.metadata.title}模组内容浏览`);
+    fireEvent.click(within(screen.getByLabelText(`已保存模组：${latest.metadata.title}`)).getByText("历史版本、导出与删除"));
+    fireEvent.click(await screen.findByLabelText(`打开${previous.metadata.title} v1`));
+    await screen.findByLabelText(`${previous.metadata.title}模组内容浏览`);
+    await waitFor(async () => expect(JSON.parse((await repository.getSetting("modules.last-opened"))!)).toEqual({ moduleId: previous.moduleId, revision: 1 }));
+    view.unmount();
+
+    render(<ModulesView />);
+    await screen.findByLabelText(`${previous.metadata.title}模组内容浏览`);
+    fireEvent.click(screen.getByText("高级数据", { exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑底层 JSON" }));
+    fireEvent.change(screen.getByPlaceholderText("高级：在这里查看或编辑模组的底层 JSON 数据。"), { target: { value: JSON.stringify({ ...previous, overview: "保存后的新笔记" }) } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(async () => expect(JSON.parse((await repository.getSetting("modules.last-opened"))!)).toEqual({ moduleId: previous.moduleId, revision: 3 }));
+    for (const item of [first, previous]) await repository.deleteModule(item.moduleId);
+  });
+
+  it.each([
+    ['{"moduleId":"module_entry_fallback","revision":99}', "missing revision"],
+    ['{"moduleId":"module_entry_fallback"}', "old reference without revision"],
+    ['{"moduleId":"deleted-module","revision":1}', "deleted module"],
+    ["invalid json", "invalid reference"],
+  ])("opens an available saved package for %s (%s)", async (setting) => {
+    const repository = await getRepository();
+    const modulePackage = { ...createModulePackageWithEntities(), moduleId: "module_entry_fallback", revision: 2 };
+    await repository.saveModule({ package: modulePackage, sourceText: "保存的原文" });
+    await repository.setSetting("modules.last-opened", setting);
+    useAppStore.setState({ modules: [modulePackage] });
+    render(<ModulesView />);
+    await screen.findByLabelText(`${modulePackage.metadata.title}模组内容浏览`);
+    await waitFor(async () => expect(JSON.parse((await repository.getSetting("modules.last-opened"))!)).toEqual({ moduleId: modulePackage.moduleId, revision: 2 }));
+    await repository.deleteModule(modulePackage.moduleId);
+  });
+
+  it("prioritizes the pending room package over the last opened package without activating it", async () => {
+    const repository = await getRepository();
+    const remembered = { ...createModulePackageWithEntities(), moduleId: "module_entry_remembered" };
+    const pending = { ...remembered, moduleId: "module_entry_pending", metadata: { ...remembered.metadata, title: "待用于房间" } };
+    for (const item of [remembered, pending]) await repository.saveModule({ package: item, sourceText: "保存原文" });
+    await repository.setSetting("modules.last-opened", JSON.stringify({ moduleId: remembered.moduleId, revision: 1 }));
+    useAppStore.setState({ modules: [remembered, pending], pendingRoomModule: { moduleId: pending.moduleId, revision: 1, title: pending.metadata.title } });
+    const submit = vi.fn();
+    render(<ModulesView session={{ isHost: true, submit } as unknown as RoomSession} />);
+    await screen.findByLabelText(`${pending.metadata.title}模组内容浏览`);
+    expect(screen.getByLabelText("新房间模组交接")).toBeTruthy();
+    expect(submit).not.toHaveBeenCalled();
+    for (const item of [remembered, pending]) await repository.deleteModule(item.moduleId);
+  });
+
+  it("keeps new source input when a saved package becomes available while preparing", async () => {
+    const repository = await getRepository();
+    render(<ModulesView />);
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "正在准备的新原文" } });
+    const modulePackage = { ...createModulePackageWithEntities(), moduleId: "module_entry_source" };
+    await repository.saveModule({ package: modulePackage, sourceText: "旧原文" });
+    act(() => useAppStore.setState({ modules: [modulePackage] }));
+    await screen.findByLabelText(`已保存模组：${modulePackage.metadata.title}`);
+    expect(screen.queryByLabelText(`${modulePackage.metadata.title}模组内容浏览`)).toBeNull();
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("正在准备的新原文");
+    await repository.deleteModule(modulePackage.moduleId);
+  });
+});
+
 describe("ModulesView browser import", () => {
+  it("drops a Markdown source into the same preparation flow without starting AI", async () => {
+    const parse = mockSuccessfulBrowserParse(createModulePackage());
+    render(<ModulesView />);
+    const area = screen.getByRole("region", { name: "模组原文拖入区" });
+    const file = new File(["剧场的钟声"], "剧场.MARKDOWN", { type: "text/markdown" });
+    Object.defineProperty(file, "text", { value: async () => "剧场的钟声" });
+    const dataTransfer = { types: ["Files"], files: [file] };
+
+    expect(fireEvent.dragEnter(area, { dataTransfer })).toBe(false);
+    expect(screen.getByText("松开即可放入模组原文")).not.toBeNull();
+    expect(fireEvent.drop(area, { dataTransfer })).toBe(false);
+    expect((await screen.findByRole("status", { name: "原文已放入" })).textContent).toContain("剧场.MARKDOWN");
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("剧场的钟声");
+    expect(screen.queryByText("松开即可放入模组原文")).toBeNull();
+    expect(parse).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
+    await screen.findByLabelText("未保存的解析草稿");
+    expect(parse).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(parse.mock.calls[0]?.[1]?.body))).toMatchObject({ sourceText: "剧场的钟声", sourceName: "剧场.MARKDOWN" });
+  });
+
+  it.each(["drop", "picker"])("rejects invalid source files through %s and preserves pasted text", async (route) => {
+    render(<ModulesView />);
+    const source = screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement;
+    fireEvent.change(source, { target: { value: "必须保留的原文" } });
+    const file = new File(["script"], "scenario.exe");
+    if (route === "drop") {
+      fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [file] } });
+    } else {
+      fireEvent.change(screen.getByLabelText("选择原始模组文本"), { target: { files: [file] } });
+    }
+    const alert = await screen.findByRole("alert");
+    expect(alert.firstElementChild?.textContent).toContain("仅支持 TXT");
+    expect(alert.querySelector("details")).toBeNull();
+    expect(source.value).toBe("必须保留的原文");
+  });
+
+  it.each([
+    { label: "multiple files", files: [new File(["a"], "a.txt"), new File(["b"], "b.txt")], message: "一次只能放入一个" },
+    { label: "empty file", files: [new File([], "empty.pdf")], message: "文件为空或超过 200 MiB" },
+    { label: "oversize PDF", files: [Object.defineProperty(new File(["pdf"], "large.pdf"), "size", { value: 201 * 1024 * 1024 })], message: "文件为空或超过 200 MiB" },
+    { label: "oversize document", files: [Object.defineProperty(new File(["zip"], "large.zip"), "size", { value: 101 * 1024 * 1024 })], message: "文件为空或超过 100 MiB" },
+  ])("rejects $label without replacing the source", async ({ files, message }) => {
+    render(<ModulesView />);
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "原文保留" } });
+    fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files } });
+    const alert = await screen.findByRole("alert");
+    expect(alert.firstElementChild?.textContent).toContain(message);
+    expect(alert.querySelector("details")).toBeNull();
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("原文保留");
+  });
+
+  it("accepts a dropped PDF and keeps the PDF preview controls available", async () => {
+    document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    render(<ModulesView />);
+    const file = new File(["pdf placeholder"], "keeper-drop.pdf", { type: "application/pdf" });
+    fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [file] } });
+    await screen.findByText(/已选择：keeper-drop.pdf/);
+    fireEvent.click(screen.getByText("高级设置与测试工具"));
+    expect(screen.getByLabelText("视觉检查页")).not.toBeNull();
+    expect(screen.getByText("手选视觉页（最多 4 页）")).not.toBeNull();
+    expect(screen.getByText(/PDF 会逐页提取文字/).textContent).toContain("所有低文本页都会自动尝试视觉识别");
+    expect(screen.getByText(/PDF 会逐页提取文字/).textContent).toContain("网页解析 PDF 需要 Codex");
+    expect(screen.getByText(/复用本机 Codex 登录/).textContent).toContain("整理所需的正文和页图会送到 OpenAI 云端");
+    expect(screen.queryByText(/前 4 个低文本页|长边 1600px/)).toBeNull();
+  });
+
+  it("rejects dropped folders and keeps existing text when a text file cannot be read", async () => {
+    render(<ModulesView />);
+    const area = screen.getByRole("region", { name: "模组原文拖入区" });
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "当前原文" } });
+    fireEvent.drop(area, { dataTransfer: { types: ["Files"], files: [], items: [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }] } });
+    expect((await screen.findByRole("alert")).textContent).toContain("不能放入文件夹");
+    const file = new File(["text"], "unreadable.md");
+    Object.defineProperty(file, "text", { value: async () => { throw new Error("文件读取失败"); } });
+    fireEvent.drop(area, { dataTransfer: { types: ["Files"], files: [file] } });
+    expect((await screen.findByRole("alert")).textContent).toContain("文件读取失败");
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("当前原文");
+    expect(screen.queryByRole("status", { name: "原文已放入" })).toBeNull();
+  });
+
+  it("prevents file navigation outside the source area and leaves text drops alone", () => {
+    render(<ModulesView />);
+    expect(fireEvent.dragOver(document.body, { dataTransfer: { types: ["Files"] } })).toBe(false);
+    expect(fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["a"], "a.txt")] } })).toBe(false);
+    expect(fireEvent.drop(document.body, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("keeps the original source while parsing when another file is dropped", async () => {
+    document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    let complete: ((response: Response) => void) | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve; }));
+    render(<ModulesView />);
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "正在整理的原文" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
+    await screen.findByRole("button", { name: "停止整理" });
+    fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [new File(["new"], "new.pdf")] } });
+    expect((await screen.findByRole("alert")).textContent).toContain("请等当前操作完成");
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("正在整理的原文");
+    expect((screen.getByRole("button", { name: "导入模组原文" }) as HTMLButtonElement).disabled).toBe(true);
+    complete?.(new Response(`${JSON.stringify({ type: "result", module: createModulePackage() })}\n`, { status: 200 }));
+    await screen.findByLabelText("未保存的解析草稿");
+  });
+
+  it("keeps an unsaved draft when replacement by a dropped file is declined", async () => {
+    mockSuccessfulBrowserParse(createModulePackage());
+    render(<ModulesView />);
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "未保存草稿的原文" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
+    await screen.findByLabelText("未保存的解析草稿");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [new File(["new"], "new.pdf")] } });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("未保存草稿的原文");
+    expect(screen.getByLabelText("未保存的解析草稿")).not.toBeNull();
+    expect(screen.queryByRole("status", { name: "原文已放入" })).toBeNull();
+  });
+
   it.each(["during-import", "after-import"])("adds keeper reference %s without re-parsing or replacing the base material", async (route) => {
     const modulePackage = createModulePackageWithEntities();
     modulePackage.scenes = [{ ...miniModule.scenes[0]!, clueIds: [], npcIds: modulePackage.npcs.map((npc) => npc.id), locationIds: modulePackage.locations.map((location) => location.id) }];
@@ -426,6 +658,12 @@ describe("ModulesView browser import", () => {
     fireEvent.click(within(unsavedDraft).getByRole("button", { name: "确认并保存备团资料" }));
     await screen.findByLabelText("模组已保存");
 
+    await waitFor(() => {
+      const savedBeforeUnload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(savedBeforeUnload);
+      expect(savedBeforeUnload.defaultPrevented).toBe(false);
+    });
+
     confirm.mockClear();
     useAppStore.getState().setActiveView("lobby");
     expect(confirm).not.toHaveBeenCalled();
@@ -555,6 +793,8 @@ describe("ModulesView browser import", () => {
     fireEvent.change(screen.getByLabelText("视觉检查页"), { target: { value: "2, 4" } });
     fireEvent.click(screen.getByRole("button", { name: "预览并选中" }));
     await screen.findByAltText("PDF 第 4 页");
+    expect(screen.getByText(/PDF 会逐页提取文字/).textContent).toContain("已手选页面，视觉识别只处理所选页");
+    expect(screen.queryByText(/所有低文本页都会自动尝试视觉识别/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
 
     const alert = await screen.findByRole("alert");
@@ -710,7 +950,7 @@ describe("ModulesView browser import", () => {
     }
   });
 
-  it("upgrades an older import from repository state and preserves its local source", async () => {
+  it("upgrades an older import without inheriting source from a different revision", async () => {
     const repository = await getRepository();
     const moduleId = "module_revision_upgrade_01";
     const existing = {
@@ -748,7 +988,8 @@ describe("ModulesView browser import", () => {
     expect(imported?.locations[0]?.name).toBe("观止剧场");
     expect(imported?.npcs[0]?.name).toBe("花小路");
     const stored = (await repository.listModules()).find((item) => item.package.moduleId === moduleId);
-    expect(stored?.sourceText).toBe("本机保存的原始模组正文");
+    expect(stored?.sourceText).toBe("");
+    expect((await repository.getModule(moduleId, 4))?.sourceText).toBe("本机保存的原始模组正文");
 
     const newerContent = JSON.stringify({
       ...incoming,
@@ -761,6 +1002,28 @@ describe("ModulesView browser import", () => {
 
     await screen.findByLabelText("上游高版本内容模组内容浏览");
     expect(useAppStore.getState().modules.find((item) => item.moduleId === moduleId)?.revision).toBe(12);
+    expect((await repository.getModule(moduleId, 12))?.sourceText).toBe("");
+  });
+
+  it("retains only the matching saved revision source when a source-less cocmod is imported", async () => {
+    const repository = await getRepository();
+    const moduleId = "module_exact_import_source";
+    const exact = { ...createModulePackageWithEntities(), moduleId, revision: 2 };
+    const latest = { ...exact, revision: 4, metadata: { ...exact.metadata, title: "其他版本的模组" } };
+    await repository.saveModule({ package: exact, sourceText: "第二版对应原文" });
+    await repository.saveModule({ package: latest, sourceText: "第四版其他原文" });
+    useAppStore.setState({ modules: [latest] });
+    const bytes = await createCocmodPackage(exact);
+    const { container } = render(<ModulesView />);
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="导入模组包文件"]')!;
+    const file = new File([Uint8Array.from(bytes).buffer], "matching.cocmod", { type: "application/zip" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByLabelText(`${exact.metadata.title}模组内容浏览`);
+    await waitFor(async () => expect((await repository.getModule(moduleId, 5))?.sourceText).toBe("第二版对应原文"));
+    expect((await repository.getModule(moduleId, 2))?.sourceText).toBe("第二版对应原文");
+    expect((await repository.getModule(moduleId, 4))?.sourceText).toBe("第四版其他原文");
+    await repository.deleteModule(moduleId);
   });
 
   it("opens, exports, edits, and deletes exact historical revisions without overwriting them", async () => {
@@ -792,7 +1055,7 @@ describe("ModulesView browser import", () => {
 
     render(<ModulesView />);
     fireEvent.click(await screen.findByText("历史版本、导出与删除"));
-    fireEvent.click(screen.getByLabelText("打开历史修订 v1"));
+    fireEvent.click(await screen.findByLabelText("打开历史修订 v1"));
     await screen.findByLabelText("历史修订模组内容浏览");
     expect(screen.getByText("你正在查看已经保存的备团资料；修改后会保留原来的内容作为历史版本。")).not.toBeNull();
 
@@ -1165,7 +1428,10 @@ describe("ModulesView room publishing controls", () => {
 });
 
 describe("ModulesView recovery draft preservation", () => {
-  it("keeps an unrestored recovery draft when the keeper browses other saved material", async () => {
+  it.each([false, true])("browses saved material and restores a recovery draft without AI/bridge requests (bridge=%s)", async (bridge) => {
+    if (bridge) document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Recovery must remain local"));
+    vi.mocked(invoke).mockClear();
     const repository = await getRepository();
     const savedModule = {
       ...createModulePackageWithEntities(),
@@ -1204,6 +1470,8 @@ describe("ModulesView recovery draft preservation", () => {
       .getByRole("button", { name: "恢复并继续检查" }));
     const restored = await screen.findByLabelText("未保存的解析草稿");
     expect(within(restored).getByText(/已恢复上次未保存的草稿/)).not.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
 
     await repository.deleteModule(savedModule.moduleId);
   });
@@ -1256,6 +1524,31 @@ describe("ModulesView recovery draft preservation", () => {
 });
 
 describe("ModulesView desktop parse cancellation", () => {
+  it.each([
+    { path: "F:\\modules\\keeper.MARKDOWN", inspected: { path: "F:\\modules\\keeper.MARKDOWN", size: 16, text: "原生读取的剧本正文" } },
+    { path: "F:\\modules\\keeper.pdf", inspected: { path: "F:\\canonical\\keeper.pdf", size: 16 } },
+  ])("inspects the native picker source before preparing $path", async ({ path, inspected }) => {
+    await getRepository();
+    const invokeMock = invoke as unknown as ReturnType<typeof vi.fn>;
+    invokeMock.mockImplementation(async (command: unknown) => {
+      if (command === "select_module_source") return path;
+      if (command === "inspect_selected_module_source") return inspected;
+      return undefined;
+    });
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    try {
+      render(<ModulesView />);
+      fireEvent.click(screen.getByRole("button", { name: "导入模组原文" }));
+      await screen.findByRole("status", { name: "原文已放入" });
+      expect(invokeMock).toHaveBeenCalledWith("inspect_selected_module_source", { path });
+      expect(invokeMock.mock.calls.some(([command]) => command === "run_module_parser")).toBe(false);
+      expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("text" in inspected ? inspected.text : "");
+    } finally {
+      vi.unstubAllGlobals();
+      invokeMock.mockReset();
+    }
+  });
+
   it("stops a desktop parse by requesting native cancellation and discarding the run", async () => {
     // Cache the repository before pretending to be the Tauri runtime so data
     // access keeps using the test-safe backend.
@@ -1532,7 +1825,11 @@ function createV2HostSession(
         artifacts: world.artifacts ?? new Map(),
       },
     },
+    isHost: { value: true },
+    canKeep: { value: true },
+    gameRole: { value: "keeper" },
     submit: { value: submit },
+    submitConfirmed: { value: submit },
   });
   return session;
 }

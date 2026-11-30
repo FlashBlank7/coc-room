@@ -21,6 +21,9 @@ try {
 
     New-Item -ItemType Directory -Force -Path $TauriBinaryDirectory | Out-Null
     Copy-Item -LiteralPath $BuiltSidecar -Destination $TauriSidecar -Force
+    if ((Get-FileHash -LiteralPath $BuiltSidecar).Hash -ne (Get-FileHash -LiteralPath $TauriSidecar).Hash) {
+        throw "Prepared Tauri sidecar does not match the parser build"
+    }
     Write-Host "Prepared Tauri sidecar: $TauriSidecar"
 }
 finally {

@@ -32,10 +32,6 @@ pnpm --filter @coc-room/desktop build
 pnpm --filter @coc-room/relay dev
 ```
 
-The Worker also serves the built web app from `apps/desktop/dist`. Build it once
-before starting a fresh checkout; otherwise Wrangler exits with a missing
-`assets.directory` error. These commands do not compile Tauri or call AI services.
-
 Wrangler uses `http://127.0.0.1:8787` by default. Store this HTTP(S) origin as the desktop client's relay base URL. Generate the host peer ID locally first, then reserve it when creating the room:
 
 ```powershell
@@ -127,6 +123,8 @@ To self-host:
 4. Configure the desktop client's relay base URL to the deployed `https://<worker>.<subdomain>.workers.dev` origin.
 5. Run the HTTPS smoke command above against that exact origin before publishing it.
 
+For a browser trial, run `pnpm build:trial` from the workspace root before deploying the Worker. This build uses the page origin for relay requests and includes the prepared sample module. Use `pnpm --filter @coc-room/relay build` to check the bundle and static assets without changing the deployed Worker. The desktop and local development builds still use their own relay settings.
+
 The retained `v1` migration provisions `RelayRoom` with the SQLite backend
 required for new Durable Object namespaces. Cloudflare now also supports
 declarative Durable Object `exports`, but the legacy migration flow remains
@@ -135,14 +133,11 @@ the `v1` entry for the easiest reproducible self-deployment. If the class is
 renamed later, add a new tagged migration rather than editing deployed history.
 The application creates no rows in the SQLite namespace.
 
-Before publishing a shared node, add deployment-specific limits to both
-`POST /v1/rooms` and `GET /v1/rooms/*/ws`. Cloudflare's Worker Rate Limiting
-binding (Wrangler 4.36 or newer) is suitable for `workers.dev`; a reasonable
-starting point is 20 room creations and 240 WebSocket upgrades per source per
-minute. Operators using a custom domain may instead use WAF rate-limiting
-rules. Use generous thresholds because several legitimate players may share a
-NAT, and remember that Cloudflare's counters are permissive, eventually
-consistent and local to a Cloudflare location.
+The bundled Worker config limits `POST /v1/rooms` and WebSocket upgrades to
+20 room creations and 240 upgrades per connecting IP per minute. Operators
+should calibrate these limits for testers sharing a NAT or a reverse proxy.
+Cloudflare's counters are eventually consistent and local to each Cloudflare
+location.
 
 HTTP rate limiting covers creation and the WebSocket handshake only; the outer
 Worker is not invoked for each later WebSocket frame. Authenticated rooms still

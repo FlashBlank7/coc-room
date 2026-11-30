@@ -1,7 +1,10 @@
+import type { RelayIngress } from "../../../packages/protocol/src/relay-ingress";
 import type { PROTOCOL_VERSION } from "./constants";
 
 export interface Env {
   ROOMS: DurableObjectNamespace;
+  ROOM_CREATION_LIMIT?: RateLimit;
+  SOCKET_UPGRADE_LIMIT?: RateLimit;
 }
 
 export type PeerRole = "host" | "player";
@@ -19,6 +22,7 @@ export interface PendingAttachment {
   authenticated: false;
   roomId: string;
   authenticationDeadlineAt: number;
+  ingress?: "china-gateway";
 }
 
 export interface PeerAttachment extends PublicPeer {
@@ -106,6 +110,7 @@ export interface ReadyMessage {
   self: PublicPeer;
   peers: PublicPeer[];
   requestId?: string;
+  ingress?: RelayIngress;
 }
 
 export interface PresenceEvent {

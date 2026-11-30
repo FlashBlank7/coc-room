@@ -7,10 +7,13 @@ const developmentPort = parseDevelopmentPort(process.env.COC_ROOM_WEB_PORT);
 const developmentOrigin = `http://127.0.0.1:${developmentPort}`;
 const localAiBridgeEnabled = parseLocalAiBridgeEnabled(process.env.COC_ROOM_LOCAL_AI_BRIDGE);
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Keeper and player are separate Vite processes. Their optimized dependency
+  // caches must not overwrite one another during simultaneous cold starts.
+  cacheDir: fileURLToPath(new URL(`../../.tmp/vite-${developmentPort}`, import.meta.url)),
   plugins: [
     react(),
-    ...(localAiBridgeEnabled
+    ...(localAiBridgeEnabled && mode !== "trial"
       ? [localAiBridgePlugin({
           workspaceRoot: fileURLToPath(new URL("../..", import.meta.url)),
           expectedOrigin: developmentOrigin,
@@ -32,6 +35,12 @@ export default defineConfig({
     host: "127.0.0.1",
     port: developmentPort,
     strictPort: true,
+    // Native build artifacts contain tens of thousands of files; scanning them
+    // in both browser processes delays even HTML requests. Tauri watches its
+    // native sources separately.
+    watch: {
+      ignored: ["**/src-tauri/**", "**/dist/**", "**/.tmp/**", "**/qa/**"],
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
@@ -42,7 +51,7 @@ export default defineConfig({
   test: {
     setupFiles: "./src/test/setup.ts",
   },
-});
+}));
 
 function parseDevelopmentPort(candidate: string | undefined): number {
   if (candidate === undefined) return 1420;

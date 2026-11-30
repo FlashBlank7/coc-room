@@ -13,6 +13,7 @@ const MAX_PACKAGE_ENTRIES = 4_096;
 const MAX_COMPRESSION_RATIO = 200;
 const MANIFEST_PATH = "manifest.json";
 const MODULE_PATH = "module.json";
+const SOURCE_PATH = "source.txt";
 export const COCMOD_CONTENTS_EXTENSION = "org.coc-room.package.v1";
 
 export interface CocmodBoardInput {
@@ -30,9 +31,10 @@ export interface StoredCocmodContentsV1 {
   readonly assets: readonly (AssetDescriptorV1 & { readonly extension: string })[];
 }
 
-interface CocmodManifestV1 {
+interface CocmodManifest {
   readonly format: "coc-room-module";
-  readonly formatVersion: 1;
+  readonly formatVersion: 1 | 2;
+  readonly source?: { path: typeof SOURCE_PATH; sha256: string };
   readonly modulePath: typeof MODULE_PATH;
   readonly moduleSchemaVersion: number;
   readonly boards: readonly { id: string; path: string }[];
@@ -50,6 +52,8 @@ interface CocmodManifestV1 {
 
 export interface ImportedCocmodPackage {
   readonly module: ModulePackageV1;
+  /** Present (possibly empty) only in a portable library backup. */
+  readonly sourceText?: string;
   readonly boards: readonly CocmodBoardInput[];
   readonly assets: readonly CocmodAssetInput[];
 }
@@ -60,6 +64,7 @@ export async function createCocmodPackage(
   options: {
     readonly boards?: readonly CocmodBoardInput[];
     readonly assets?: readonly CocmodAssetInput[];
+    readonly sourceText?: string;
   } = {},
 ): Promise<Uint8Array> {
   const modulePackage = modulePackageSchema.parse(candidate);
@@ -75,7 +80,7 @@ export async function createCocmodPackage(
     assertUniquePath(seenPaths, path);
     return { id, path, value };
   });
-  const assetEntries = [] as Array<CocmodManifestV1["assets"][number] & { bytes: Uint8Array; extension: string }>;
+  const assetEntries = [] as Array<CocmodManifest["assets"][number] & { bytes: Uint8Array; extension: string }>;
   for (const asset of assets) {
     const { bytes: assetBytes, extension: assetExtension, ...candidateDescriptor } = asset;
     const descriptor = assetDescriptorV1Schema.parse(candidateDescriptor);
@@ -96,9 +101,11 @@ export async function createCocmodPackage(
     });
   }
 
-  const manifest: CocmodManifestV1 = {
+  const source = options.sourceText === undefined ? undefined : copyBytes(new TextEncoder().encode(options.sourceText));
+  const manifest: CocmodManifest = {
     format: "coc-room-module",
-    formatVersion: 1,
+    formatVersion: source === undefined ? 1 : 2,
+    ...(source === undefined ? {} : { source: { path: SOURCE_PATH, sha256: await sha256Hex(source) } }),
     modulePath: MODULE_PATH,
     moduleSchemaVersion: modulePackage.schemaVersion,
     boards: boardEntries.map(({ id, path }) => ({ id, path })),
@@ -123,7 +130,8 @@ export async function createCocmodPackage(
   for (const board of boardEntries) files[board.path] = encodeJson(board.value);
   for (const asset of assetEntries) files[asset.path] = copyBytes(asset.bytes);
 
-  const output = zipSync(files, { level: 6 });
+  // Store source verbatim so even highly repetitive text passes the reader's compression limits.
+  const output = zipSync(source === undefined ? files : { ...files, [SOURCE_PATH]: [source, { level: 0 }] }, { level: 6 });
   if (output.byteLength > MAX_PACKAGE_BYTES) throw new Error("The .cocmod package exceeds 512 MiB");
   return output;
 }
@@ -155,6 +163,13 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   }
 
   const expectedPaths = new Set([MANIFEST_PATH, MODULE_PATH, "boards/", "assets/sha256/"]);
+  let sourceText: string | undefined;
+  if (manifest.source) {
+    expectedPaths.add(SOURCE_PATH);
+    const source = requireFile(files, SOURCE_PATH);
+    if (await sha256Hex(source) !== manifest.source.sha256) throw new Error("模组备份原文校验失败");
+    sourceText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
+  }
   const boards = manifest.boards.map((entry) => {
     const id = safePortableId(entry.id, "board ID");
     if (entry.path !== `boards/${id}.json`) throw new Error(`Board path does not match ID ${id}`);
@@ -188,7 +203,7 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   for (const path of inspected.keys()) {
     if (!expectedPaths.has(path)) throw new Error(`Unexpected package entry: ${path}`);
   }
-  return { module: modulePackage, boards, assets };
+  return { module: modulePackage, boards, assets, ...(sourceText === undefined ? {} : { sourceText }) };
 }
 
 export function withStoredCocmodContents(
@@ -372,15 +387,20 @@ function containsAscii(bytes: Uint8Array, text: string): boolean {
   return false;
 }
 
-function parseManifest(bytes: Uint8Array): CocmodManifestV1 {
+function parseManifest(bytes: Uint8Array): CocmodManifest {
   const value = parseJsonFile(bytes, MANIFEST_PATH);
   if (typeof value !== "object" || value === null) throw new Error("Invalid .cocmod manifest");
   const record = value as Record<string, unknown>;
   if (
-    record.format !== "coc-room-module" || record.formatVersion !== 1 ||
+    record.format !== "coc-room-module" || (record.formatVersion !== 1 && record.formatVersion !== 2) ||
     record.modulePath !== MODULE_PATH || !Number.isInteger(record.moduleSchemaVersion) ||
     !Array.isArray(record.boards) || !Array.isArray(record.assets)
   ) throw new Error("Unsupported or malformed .cocmod manifest");
+  if (record.formatVersion === 2) {
+    const source = record.source as Partial<NonNullable<CocmodManifest["source"]>> | undefined;
+    if (source?.path !== SOURCE_PATH || typeof source.sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(source.sha256)) throw new Error("模组备份缺少有效的原文清单");
+  } else if (record.source !== undefined) throw new Error("旧版模组包包含未声明的原文格式");
   for (const board of record.boards) {
     if (!isStringRecord(board, ["id", "path"])) throw new Error("Malformed board manifest entry");
   }
@@ -393,7 +413,7 @@ function parseManifest(bytes: Uint8Array): CocmodManifestV1 {
     delete candidate.path;
     if (!assetDescriptorV1Schema.safeParse(candidate).success) throw new Error("Malformed asset manifest entry");
   }
-  return value as unknown as CocmodManifestV1;
+  return value as unknown as CocmodManifest;
 }
 
 function requireFile(files: Record<string, Uint8Array>, path: string): Uint8Array {

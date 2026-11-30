@@ -51,6 +51,8 @@ const worker = {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/rooms") {
+      const limited = await enforceRateLimit(request, env.ROOM_CREATION_LIMIT);
+      if (limited) return limited;
       return createRoom(request);
     }
 
@@ -70,6 +72,8 @@ const worker = {
         });
       }
 
+      const limited = await enforceRateLimit(request, env.SOCKET_UPGRADE_LIMIT);
+      if (limited) return limited;
       const id = env.ROOMS.idFromName(roomId);
       return env.ROOMS.get(id).fetch(request);
     }
@@ -82,6 +86,14 @@ const worker = {
 } satisfies ExportedHandler<Env>;
 
 export default worker;
+
+async function enforceRateLimit(request: Request, limiter: RateLimit | undefined): Promise<Response | undefined> {
+  const source = request.headers.get("CF-Connecting-IP");
+  if (!limiter || !source) return;
+  const { success } = await limiter.limit({ key: source });
+  if (success) return;
+  return jsonResponse(429, { error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { "Retry-After": "60" });
+}
 
 async function createRoom(request: Request): Promise<Response> {
   if (!isJsonContentType(request.headers.get("Content-Type"))) {

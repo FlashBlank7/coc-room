@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { sessionCanKeep } from "../room/v2/table-authority-ui";
 import { characterBriefingSchema, type CharacterBriefingV1, type ModulePackageV1, type RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { currentCharacterBriefing } from "../../lib/character-creation-guidance";
@@ -28,7 +29,7 @@ export function CharacterBriefingEditor({ session, world, modulePackage, disable
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const inFlight = useRef(false);
-  if (!session.isHost) return null;
+  if (!sessionCanKeep(session)) return null;
   const update = (next: Partial<CharacterBriefingV1>) => { setDraft((current) => ({ ...current, ...next })); setPreview(false); setNotice(""); };
   const publish = async () => {
     if (disabled || inFlight.current) return;

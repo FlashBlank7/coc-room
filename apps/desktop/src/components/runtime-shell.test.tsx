@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppErrorBoundary, RuntimeModeNotice } from "./runtime-shell";
+import { useAppStore } from "../store/app-store";
 
 afterEach(() => {
   cleanup();
@@ -19,6 +20,18 @@ describe("web development shell", () => {
     expect(screen.getByText("网页开发模式")).toBeInTheDocument();
     expect(screen.getByText(/IndexedDB/)).toBeInTheDocument();
     expect(screen.getByText(/Codex、DeepSeek、DOCX 与 PDF 可经同源本地安全桥运行/)).toBeInTheDocument();
+  });
+
+  it("leaves the room composer and send button unobstructed", () => {
+    const previous = useAppStore.getState().activeView;
+    try {
+      useAppStore.setState({activeView: "room"});
+      render(<RuntimeModeNotice />);
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      cleanup();
+      useAppStore.setState({activeView: previous});
+    }
   });
 
   it("does not show the browser notice inside Tauri", () => {

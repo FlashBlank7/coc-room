@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Bot, KeyRound, RadioTower, RefreshCw, Save, Trash2 } from "lucide-react";
 import { deleteDeepseekKey, getCodexStatus, hasDeepseekKey, saveDeepseekKey } from "../lib/module-parser";
 import { clearWebDevelopmentData, getRepository } from "../data/repository";
-import { useAppStore, type ModuleParserProvider } from "../store/app-store";
+import { isBrowserTrial, useAppStore, type DeepseekTeammateModel, type KeeperInputMode, type ModuleParserProvider } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
@@ -32,14 +32,20 @@ export function SettingsView() {
   const savedParserProvider = useAppStore((state) => state.parserProvider);
   const savedCodexModel = useAppStore((state) => state.codexModel);
   const savedDeepseekModel = useAppStore((state) => state.deepseekModel);
+  const savedKeeperInputMode = useAppStore((state) => state.keeperInputMode);
+  const savedDeepseekTeammateModel = useAppStore((state) => state.deepseekTeammateModel);
   const setRelayUrl = useAppStore((state) => state.setRelayUrl);
   const commitParserProvider = useAppStore((state) => state.setParserProvider);
   const commitCodexModel = useAppStore((state) => state.setCodexModel);
   const commitDeepseekModel = useAppStore((state) => state.setDeepseekModel);
+  const commitKeeperInputMode = useAppStore((state) => state.setKeeperInputMode);
+  const commitDeepseekTeammateModel = useAppStore((state) => state.setDeepseekTeammateModel);
   const [relayUrl, setRelayUrlDraft] = useState(savedRelayUrl);
   const [parserProvider, setParserProvider] = useState<ModuleParserProvider>(savedParserProvider);
   const [codexModel, setCodexModel] = useState(savedCodexModel);
   const [deepseekModel, setDeepseekModel] = useState(savedDeepseekModel);
+  const [keeperInputMode, setKeeperInputMode] = useState<KeeperInputMode>(savedKeeperInputMode);
+  const [deepseekTeammateModel, setDeepseekTeammateModel] = useState<DeepseekTeammateModel>(savedDeepseekTeammateModel);
   const [key, setKey] = useState("");
   const [hasKey, setHasKey] = useState(false);
   const [browserKey, setBrowserKey] = useState("");
@@ -69,6 +75,8 @@ export function SettingsView() {
   useEffect(() => setRelayUrlDraft(savedRelayUrl), [savedRelayUrl]);
   useEffect(() => setCodexModel(savedCodexModel), [savedCodexModel]);
   useEffect(() => setDeepseekModel(savedDeepseekModel), [savedDeepseekModel]);
+  useEffect(() => setKeeperInputMode(savedKeeperInputMode), [savedKeeperInputMode]);
+  useEffect(() => setDeepseekTeammateModel(savedDeepseekTeammateModel), [savedDeepseekTeammateModel]);
 
   const saveAll = async () => {
     try {
@@ -82,10 +90,14 @@ export function SettingsView() {
       await repository.setSetting("moduleParserProvider", parserProvider);
       await repository.setSetting("codexModel", normalizedCodexModel);
       await repository.setSetting("deepseekModel", normalizedDeepseekModel);
+      await repository.setSetting("keeperInputMode", keeperInputMode);
+      await repository.setSetting("deepseekTeammateModel", deepseekTeammateModel);
       setRelayUrl(normalizedRelayUrl);
       commitParserProvider(parserProvider);
       commitCodexModel(normalizedCodexModel);
       commitDeepseekModel(normalizedDeepseekModel);
+      commitKeeperInputMode(keeperInputMode);
+      commitDeepseekTeammateModel(deepseekTeammateModel);
       if (!isWebDevelopment && parserProvider === "deepseek" && key.trim()) {
         await saveDeepseekKey(key.trim());
         setKey("");
@@ -212,9 +224,12 @@ export function SettingsView() {
         <header className="mb-6">
           <p className="text-xs uppercase tracking-[.3em] text-brass">偏好与故障排查</p>
           <h1 className="mt-2 font-serif text-3xl">设置</h1>
-          <p className="mt-2 text-sm leading-6 text-zinc-400">通常不需要来这里。更换 AI 文字服务或联机遇到问题时再调整。</p>
+          <p className="mt-2 text-sm leading-6 text-zinc-400">{isBrowserTrial ? "试玩使用当前站点的联机服务，可以在这里检查连接。" : "通常不需要来这里。更换 AI 文字服务或联机遇到问题时再调整。"}</p>
         </header>
         <Panel className="grid gap-5">
+          {isBrowserTrial ? (
+            <p className="text-sm leading-6 text-zinc-400">试玩内置已准备好的模组与角色卡，实时 AI 暂未开放。</p>
+          ) : <div className="grid gap-5">
           {!localAiAvailable && (
             <div role="status" aria-label="本地 AI 在当前网页不可用" className="rounded-lg border border-sky-900/70 bg-sky-950/20 p-4 text-sm leading-6 text-sky-100">
               <p className="font-medium">当前页面可以联机和调试界面，但不能直接运行本机 AI。</p>
@@ -230,6 +245,18 @@ export function SettingsView() {
             >
               <option value="codex">使用已登录的 Codex（推荐）</option>
               <option value="deepseek">使用 DeepSeek</option>
+            </select>
+          </Field>
+          <Field label="AI KP 输入" hint="省量模式按当前行动选取主持资料，也会精简 AI 队友每轮阅读的记录。">
+            <select
+              aria-label="AI KP 输入"
+              value={keeperInputMode}
+              onChange={(event) => setKeeperInputMode(event.target.value as KeeperInputMode)}
+              className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm text-ink outline-none focus:border-brass"
+            >
+              <option value="standard">标准</option>
+              <option value="compact">精简（实验）</option>
+              <option value="economy">整桌省量（实验）</option>
             </select>
           </Field>
           {parserProvider === "codex" ? (
@@ -272,6 +299,17 @@ export function SettingsView() {
               <Field label="DeepSeek 模型">
                 <Input value={deepseekModel} onChange={(event) => setDeepseekModel(event.target.value)} />
               </Field>
+              <Field label="AI 调查员队友" hint="只影响同桌 AI 调查员的后续发言；KP 继续使用上面的模型。">
+                <select
+                  aria-label="AI 调查员队友"
+                  value={deepseekTeammateModel}
+                  onChange={(event) => setDeepseekTeammateModel(event.target.value as DeepseekTeammateModel)}
+                  className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm text-ink outline-none focus:border-brass"
+                >
+                  <option value="follow">跟随当前模型</option>
+                  <option value="deepseek-flash">使用 DeepSeek Flash</option>
+                </select>
+              </Field>
               {isWebDevelopment ? (
                 <>
                   <Field label="DeepSeek API Key" hint={hasBrowserKey ? "已保存在此浏览器；留空不会覆盖。" : "只保存在此浏览器的本地数据里，调用时直接发给 api.deepseek.com，不经过任何中转服务器。"}>
@@ -306,6 +344,7 @@ export function SettingsView() {
               </Field>
             </div>
           </details>
+          </div>}
           <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">联机遇到问题？运行连接检查</summary>
             <div className="mt-4">

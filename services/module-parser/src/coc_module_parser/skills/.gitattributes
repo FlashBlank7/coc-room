@@ -1,0 +1,2 @@
+# Desktop builds and live-run receipts verify the exact installed guide bytes.
+*.md text eol=lf

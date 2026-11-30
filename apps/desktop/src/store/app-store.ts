@@ -6,6 +6,9 @@ import type { RoomRecord } from "../data/repository";
 export type AppView = "lobby" | "room" | "characters" | "modules" | "settings";
 export type ConnectionPhase = "idle" | "connecting" | "live";
 export type ModuleParserProvider = "codex" | "deepseek";
+export type KeeperInputMode = "standard" | "compact" | "economy";
+export type DeepseekTeammateModel = "follow" | "deepseek-flash";
+export const isBrowserTrial = import.meta.env.MODE === "trial";
 export interface PendingRoomModule {
   moduleId: string;
   revision: number;
@@ -18,6 +21,8 @@ interface AppState {
   parserProvider: ModuleParserProvider;
   codexModel: string;
   deepseekModel: string;
+  keeperInputMode: KeeperInputMode;
+  deepseekTeammateModel: DeepseekTeammateModel;
   rooms: RoomRecord[];
   modules: ModulePackageV1[];
   pendingRoomModule?: PendingRoomModule;
@@ -35,6 +40,8 @@ interface AppState {
   setParserProvider(value: ModuleParserProvider): void;
   setCodexModel(value: string): void;
   setDeepseekModel(value: string): void;
+  setKeeperInputMode(value: KeeperInputMode): void;
+  setDeepseekTeammateModel(value: DeepseekTeammateModel): void;
   setRooms(value: RoomRecord[]): void;
   setModules(value: ModulePackageV1[]): void;
   setPendingRoomModule(value?: PendingRoomModule): void;
@@ -50,10 +57,14 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   activeView: "lobby",
-  relayUrl: import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787",
+  relayUrl: isBrowserTrial
+    ? window.location.origin
+    : import.meta.env.VITE_RELAY_URL ?? "http://127.0.0.1:8787",
   parserProvider: "codex",
   codexModel: "",
   deepseekModel: "deepseek-v4-flash",
+  keeperInputMode: "standard",
+  deepseekTeammateModel: "follow",
   rooms: [],
   modules: [],
   pendingRoomModule: undefined,
@@ -64,10 +75,12 @@ export const useAppStore = create<AppState>((set) => ({
   connectionPhase: "idle",
   setActiveView: (activeView) => set({ activeView, ...(activeView === "characters" ? { characterTableTarget: undefined } : {}) }),
   openTableCharacter: (roomId, tableSeatId) => set({ activeView: "characters", characterTableTarget: { roomId, tableSeatId } }),
-  setRelayUrl: (relayUrl) => set({ relayUrl }),
-  setParserProvider: (parserProvider) => set({ parserProvider }),
+  setRelayUrl: (relayUrl) => { if (!isBrowserTrial) set({ relayUrl }); },
+  setParserProvider: (parserProvider) => { if (!isBrowserTrial) set({ parserProvider }); },
   setCodexModel: (codexModel) => set({ codexModel }),
   setDeepseekModel: (deepseekModel) => set({ deepseekModel }),
+  setKeeperInputMode: (keeperInputMode) => set({ keeperInputMode }),
+  setDeepseekTeammateModel: (deepseekTeammateModel) => set({ deepseekTeammateModel }),
   setRooms: (rooms) => set({ rooms }),
   setModules: (modules) => set({ modules }),
   setPendingRoomModule: (pendingRoomModule) => set({ pendingRoomModule }),

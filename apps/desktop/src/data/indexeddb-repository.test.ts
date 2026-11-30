@@ -68,6 +68,21 @@ describe("IndexedDbRepository", () => {
     expect(serialized).not.toContain("secret payload");
   });
 
+  it("restores revisions in either order and preserves an existing conflicting copy", async () => {
+    const storage = new TestWebStorage();
+    const repo = new IndexedDbRepository(storage);
+    const original = { package: modulePackage("portable-module", 3, "2026-11-28T00:00:00.000Z"), sourceText: "旧原文" };
+    const newer = { package: { ...original.package, revision: 5 }, sourceText: "新原文" };
+    await repo.saveModule(newer, "restore");
+    await repo.saveModule(original, "restore");
+    await repo.saveModule(original, "restore");
+    await expect(repo.saveModule({ ...original, sourceText: "冲突" }, "restore")).rejects.toThrow("内容不同");
+    const reopened = new IndexedDbRepository(storage);
+    expect(await reopened.getModule("portable-module", 3)).toEqual(original);
+    expect(await reopened.getModule("portable-module")).toEqual(newer);
+    expect(await reopened.listModules({ latestOnly: false })).toHaveLength(2);
+  });
+
   it("restores an overwritten module draft without exposing it as a published module", async () => {
     const storage = new TestWebStorage();
     const first = new IndexedDbRepository(storage);

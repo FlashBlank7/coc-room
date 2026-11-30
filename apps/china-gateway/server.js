@@ -8,6 +8,7 @@ const tls = require("node:tls");
 
 const TARGET = process.env.COC_ROOM_UPSTREAM ?? "coc-room-relay.coc-room-relay.workers.dev";
 const PORT = Number(process.env.PORT ?? 8080);
+const GATEWAY_HEADER = "x-coc-room-gateway";
 
 const HOP_BY_HOP = new Set([
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -17,7 +18,10 @@ const HOP_BY_HOP = new Set([
 function forwardHeaders(request) {
   const headers = {};
   for (const [name, value] of Object.entries(request.headers)) {
-    if (!HOP_BY_HOP.has(name.toLowerCase()) && value !== undefined) headers[name] = value;
+    const normalizedName = name.toLowerCase();
+    if (normalizedName !== GATEWAY_HEADER && !HOP_BY_HOP.has(normalizedName) && value !== undefined) {
+      headers[name] = value;
+    }
   }
   headers.host = TARGET;
   headers["x-forwarded-host"] = request.headers.host ?? "";
@@ -51,6 +55,9 @@ server.on("upgrade", (request, socket) => {
     const headers = forwardHeaders(request);
     headers.connection = "Upgrade";
     headers.upgrade = request.headers.upgrade ?? "websocket";
+    if (request.method === "GET" && request.headers.upgrade?.toLowerCase() === "websocket") {
+      headers[GATEWAY_HEADER] = "china-gateway";
+    }
     for (const [name, value] of Object.entries(headers)) {
       for (const item of Array.isArray(value) ? value : [value]) lines.push(`${name}: ${item}`);
     }

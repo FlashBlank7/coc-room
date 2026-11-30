@@ -10,6 +10,7 @@ export type WebDevelopmentAiRoute =
   | "npc-stats-draft"
   | "npc-reply"
   | "keeper-guide"
+  | "keeper-turn"
   | "image-generation"
   | "image-capabilities";
 
@@ -189,6 +190,8 @@ function validateEnvelope(
     ? "角色草稿生成失败，未创建替代内容"
     : route === "npc-stats-draft"
       ? "NPC 属性草稿生成失败，未修改人物"
+      : route === "keeper-turn"
+        ? "AI 主持回合失败，当前游戏进度已保留"
       : route === "keeper-guide"
         ? "主持引导生成失败，已整理资料仍保留"
       : route === "image-generation"

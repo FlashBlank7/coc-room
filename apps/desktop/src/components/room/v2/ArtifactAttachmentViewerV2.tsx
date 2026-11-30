@@ -174,7 +174,7 @@ function ResolvedArtifactAttachmentV2({
   </div>;
 }
 
-function useResolvedArtifactAssetV2(
+export function useResolvedArtifactAssetV2(
   asset: AssetDescriptorV1,
   resolveAsset?: ResolveRoomAssetV2,
 ): { readonly state: "loading" | "ready" | "error" | "unavailable"; readonly url?: string } {

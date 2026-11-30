@@ -9,7 +9,6 @@ use zeroize::Zeroizing;
 type HmacSha256 = Hmac<Sha256>;
 
 const DATABASE_URL: &str = "sqlite:coc-room.db";
-const KEYRING_SERVICE: &str = "org.coc-room.desktop";
 const ACCOUNT_DOMAIN: &[u8] = b"coc-room:seat-account:v1\0";
 const VERIFIER_DOMAIN: &[u8] = b"coc-room:seat-verifier:v1\0";
 const PROOF_DOMAIN: &[u8] = b"coc-room:seat-proof:v1\0";
@@ -182,7 +181,8 @@ async fn database_pool(databases: &DbInstances) -> Result<Pool<Sqlite>, String> 
 
 fn seat_keyring_entry(kind: &str, room_id: &str, seat_id: &str) -> Result<Entry, String> {
     let account = seat_keyring_account(kind, room_id, seat_id)?;
-    Entry::new(KEYRING_SERVICE, &account).map_err(|_| "无法访问系统凭据管理器".to_string())
+    Entry::new(crate::smoke_isolation::seat_service(), &account)
+        .map_err(|_| "无法访问系统凭据管理器".to_string())
 }
 
 fn seat_keyring_account(kind: &str, room_id: &str, seat_id: &str) -> Result<String, String> {

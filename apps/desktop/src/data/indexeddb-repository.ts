@@ -12,6 +12,7 @@ import {
   type RoomEventViewV2,
 } from "@coc-room/protocol";
 import {
+  assertSameModuleBackup,
   parseStoredModuleDraft,
   type AssetGrantV2,
   type LocalRepository,
@@ -528,9 +529,16 @@ export class IndexedDbRepository implements LocalRepository {
       transaction.delete(STORE_NAMES.personalCharactersV2, characterId));
   }
 
-  async saveModule(candidate: StoredModule): Promise<void> {
+  async saveModule(candidate: StoredModule, mode?: "restore"): Promise<void> {
     const modulePackage = modulePackageSchema.parse(candidate.package);
     await this.storage.transaction([STORE_NAMES.modules], "readwrite", async (transaction) => {
+      const key = compositeKey(modulePackage.moduleId, modulePackage.revision);
+      if (mode === "restore") {
+        const existing = await transaction.get<StoredModule>(STORE_NAMES.modules, key);
+        const restored = { package: modulePackage, sourceText: candidate.sourceText };
+        if (existing) return assertSameModuleBackup(existing, restored);
+        return transaction.put(STORE_NAMES.modules, key, restored);
+      }
       const revisions = (await transaction.getAll<StoredModule>(STORE_NAMES.modules))
         .map(({ value }) => value)
         .filter((stored) => stored.package.moduleId === modulePackage.moduleId);

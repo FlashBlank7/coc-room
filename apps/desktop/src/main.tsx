@@ -24,6 +24,7 @@ interface NetworkSmokeConfig {
   mode: AutomatedSmokeMode;
   processRole?: NetworkProcessRole;
   runId?: string;
+  generation?: number;
 }
 
 interface StorageSmokeExportResult {
@@ -67,6 +68,19 @@ async function runAutomatedSmoke(config: NetworkSmokeConfig): Promise<void> {
     let result: unknown;
     if (config.mode === "storage") {
       result = await runStorageSmoke();
+    } else if (config.mode === "session-v2-direct" && config.processRole) {
+      const { runProcessRoomSessionV2Diagnostic } = await import("./lib/process-room-session-v2-diagnostic");
+      result = await runProcessRoomSessionV2Diagnostic({
+        relayOrigin: requireRelayUrl(config),
+        role: config.processRole,
+        runId: requireProcessRunId(config),
+        generation: config.generation ?? 1,
+        repository: await getRepository(),
+        publishRendezvous: (rendezvous) => invoke("publish_network_smoke_rendezvous", { rendezvous }),
+        readRendezvous: () => invoke("read_network_smoke_rendezvous"),
+        publishPhase: (phase, details) => invoke("publish_network_smoke_phase", { phase, details }),
+        readControl: () => invoke("read_network_smoke_control"),
+      });
     } else if ((config.mode === "session-direct" || config.mode === "session-relay") && config.processRole) {
       const { runProcessRoomSessionDiagnostic } = await import("./lib/process-room-session-diagnostic");
       result = await runProcessRoomSessionDiagnostic({
@@ -272,6 +286,7 @@ function requireProcessRunId(config: NetworkSmokeConfig): string {
 }
 
 function smokeModeLabel(mode: AutomatedSmokeMode): string {
+  if (mode === "session-v2-direct") return "V2 原生 WebRTC 与重启恢复";
   if (mode === "session-direct") return "RoomSession WebRTC direct";
   if (mode === "session-relay") return "RoomSession forced relay";
   if (mode === "direct") return "WebRTC 直连";

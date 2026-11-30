@@ -1,5 +1,5 @@
 import { characteristicBandSuffix } from "../../lib/characteristic-bands";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ModulePackageV1, SourceReferenceV1 } from "@coc-room/protocol";
 import {
   BookOpen,
@@ -19,11 +19,13 @@ import {
 import { cn } from "../../lib/cn";
 import { getModuleParserProvenance } from "../../lib/module-parser";
 import { buildPreparationReview } from "./module-entity-browser-helpers";
+import { ModuleAssociationExplorer } from "./ModuleAssociationExplorer";
 
 export { buildPreparationReview } from "./module-entity-browser-helpers";
 
 type Category =
   | "overview"
+  | "lookup"
   | "scenes"
   | "locations"
   | "npcs"
@@ -59,6 +61,7 @@ const categoryDefinitions: ReadonlyArray<{
   >;
 }> = [
   { id: "overview", label: "概览", icon: BookOpen },
+  { id: "lookup", label: "关联查询", icon: Waypoints },
   { id: "scenes", label: "场景", icon: Clapperboard, count: "scenes" },
   { id: "locations", label: "地点", icon: MapPin, count: "locations" },
   { id: "npcs", label: "NPC", icon: UserRound, count: "npcs" },
@@ -69,10 +72,15 @@ const categoryDefinitions: ReadonlyArray<{
   { id: "relations", label: "关系", icon: Waypoints, count: "relations" },
 ];
 
-export function ModuleEntityBrowser({ modulePackage }: { modulePackage: ModulePackageV1 }) {
-  const [category, setCategory] = useState<Category>("overview");
+export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { modulePackage: ModulePackageV1; initialLookupId?: string }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [category, setCategory] = useState<Category>(initialLookupId ? "lookup" : "overview");
   const [query, setQuery] = useState("");
   const [focusEntityId, setFocusEntityId] = useState<string>();
+  const [lookupId, setLookupId] = useState<string | undefined>(initialLookupId);
+  useEffect(() => {
+    if (initialLookupId) panelRef.current?.scrollIntoView?.({ block: "start" });
+  }, [initialLookupId]);
   const sourceNames = useMemo(
     () => new Map(modulePackage.sourceDocuments.map((source) => [source.id, source.name])),
     [modulePackage.sourceDocuments],
@@ -89,6 +97,8 @@ export function ModuleEntityBrowser({ modulePackage }: { modulePackage: ModulePa
   const selectEntity = (nextCategory: Category, entityId: string) => {
     setCategory(nextCategory);
     setFocusEntityId(entityId);
+    setLookupId(entityId);
+    setQuery("");
   };
 
   useEffect(() => {
@@ -143,7 +153,7 @@ export function ModuleEntityBrowser({ modulePackage }: { modulePackage: ModulePa
           })}
         </div>
 
-        <label className="relative block min-w-60 xl:w-72">
+        {category !== "lookup" && <label className="relative block min-w-60 xl:w-72">
           <span className="sr-only">搜索当前分类</span>
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" aria-hidden="true" />
           <input
@@ -153,11 +163,11 @@ export function ModuleEntityBrowser({ modulePackage }: { modulePackage: ModulePa
             placeholder="搜索名称、正文或原文摘要"
             className="h-9 w-full rounded-md border border-zinc-700 bg-zinc-950 pl-9 pr-3 text-sm text-ink outline-none transition placeholder:text-zinc-600 focus:border-brass"
           />
-        </label>
+        </label>}
       </div>
 
-      <div id="module-entity-panel" role="tabpanel" className="grid gap-3">
-        <CategoryContent
+      <div id="module-entity-panel" ref={panelRef} role="tabpanel" className="grid gap-3">
+        {category === "lookup" ? <ModuleAssociationExplorer key={lookupId} modulePackage={modulePackage} initialId={lookupId} /> : <CategoryContent
           category={category}
           modulePackage={modulePackage}
           query={normalizedQuery}
@@ -165,7 +175,8 @@ export function ModuleEntityBrowser({ modulePackage }: { modulePackage: ModulePa
           entityNames={entityNames}
           onSelectCategory={selectCategory}
           onSelectEntity={selectEntity}
-        />
+          onLookup={(id) => { setLookupId(id); setCategory("lookup"); }}
+        />}
       </div>
     </section>
   );
@@ -179,6 +190,7 @@ function CategoryContent({
   entityNames,
   onSelectCategory,
   onSelectEntity,
+  onLookup,
 }: {
   category: Category;
   modulePackage: ModulePackageV1;
@@ -187,6 +199,7 @@ function CategoryContent({
   entityNames: ReadonlyMap<string, string>;
   onSelectCategory: (category: Category) => void;
   onSelectEntity: (category: Category, entityId: string) => void;
+  onLookup: (id: string) => void;
 }) {
   if (category === "overview") {
     const overviewMatches = matchesQuery(query, [
@@ -220,7 +233,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.locations, query)}
         query={query}
-        render={(location) => <LocationCard key={location.id} location={location} sourceNames={sourceNames} />}
+        render={(location) => <LocationCard key={location.id} location={location} sourceNames={sourceNames} onLookup={onLookup} />}
       />
     );
   }
@@ -507,12 +520,14 @@ function SceneCard({
 function LocationCard({
   location,
   sourceNames,
+  onLookup,
 }: {
   location: ModuleLocation;
   sourceNames: ReadonlyMap<string, string>;
+  onLookup: (id: string) => void;
 }) {
   return (
-    <EntityCard id={location.id} title={location.name} keeper>
+    <EntityCard id={location.id} title={location.name} keeper headerExtra={<button type="button" onClick={() => onLookup(location.id)} className="rounded border border-brass/50 px-2 py-1 text-xs text-brass">查这里的人物、物品和检定</button>}>
       <SecretBlock label="守秘人地点说明">
         <RichText>{location.description}</RichText>
       </SecretBlock>

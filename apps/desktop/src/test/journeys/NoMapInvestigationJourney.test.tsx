@@ -9,7 +9,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  CheckNegotiationV2,
   KeeperModuleWorkbenchV2,
   PublicClueBoardV2,
 } from "../../components/room/v2/InvestigationWorkspaceV2";
@@ -42,6 +41,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
         session={mockSession(world, miniHostSeat, sceneSubmit)}
       />,
     );
+    await waitFor(() => expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: miniInvestigation.publicOpening },
     });
@@ -100,11 +100,20 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     // sheet; the UI, not the player, supplies the numeric target to the KP.
     const requestSubmit = vi.fn().mockResolvedValue("confirmed");
     render(
-      <CheckNegotiationV2
+      <RoomViewV2
+        room={miniRoomRecord("player")}
         world={world}
         session={mockSession(world, miniPlayerSeat, requestSubmit)}
+        views={[]}
+        seats={[miniHostSeat, miniPlayerSeat]}
+        paths={{}}
+        authenticationState="authenticated"
+        setConnectionError={vi.fn()}
+        onLeave={vi.fn()}
       />,
     );
+    expect(screen.queryByLabelText("你想怎么做")).toBeNull();
+    openPlayerAction();
     expect(screen.queryByLabelText("检定建议目标")).toBeNull();
     fireEvent.change(screen.getByLabelText("行动目标"), {
       target: { value: "确认唱片机是否被人动过" },
@@ -152,11 +161,14 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
       />,
     );
     const currentSituation = screen.getByLabelText("当前情境");
-    const currentAction = screen.getByLabelText("当前行动");
-    const liveStory = screen.getByRole("heading", { name: "正在发生" }).closest("section") as HTMLElement;
+    const pendingNotice = screen.getByLabelText("待处理行动提示");
+    const liveStory = screen.getByRole("heading", { name: "房间聊天" }).closest("section") as HTMLElement;
+    expect(screen.queryByRole("heading", { name: "需要你裁定的行动 · 1" })).toBeNull();
+    expect(Boolean(currentSituation.compareDocumentPosition(pendingNotice) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(pendingNotice.compareDocumentPosition(liveStory) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    fireEvent.click(within(pendingNotice).getByRole("button", { name: "处理当前行动" }));
+    expect(screen.getByRole("dialog", { name: "当前行动" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "需要你裁定的行动 · 1" })).toBeTruthy();
-    expect(Boolean(currentSituation.compareDocumentPosition(currentAction) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(currentAction.compareDocumentPosition(liveStory) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.getByText(miniInvestigation.intendedAction)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "需要检定" }));
     fireEvent.click(screen.getByRole("button", { name: "需要普通检定" }));
@@ -191,6 +203,9 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
         onLeave={vi.fn()}
       />,
     );
+    expect(screen.queryByRole("heading", { name: "KP 已允许你掷骰" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "回到现场掷骰" }));
+    expect(screen.getByRole("dialog", { name: "当前行动" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "KP 已允许你掷骰" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "掷骰：侦查（60）" }));
     await waitFor(() => expect(rollDice).toHaveBeenCalledWith({
@@ -214,7 +229,9 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
         session={mockSession(world, miniHostSeat, clueSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "公开到调查案卷" }));
+    const publish = screen.getByRole<HTMLButtonElement>("button", {name: "公开到调查案卷"});
+    await waitFor(() => expect(publish.disabled).toBe(false));
+    fireEvent.click(publish);
 
     await waitFor(() => expect(clueSubmit).toHaveBeenCalledTimes(1));
     const clueProposal = proposalAt(clueSubmit, 0, "artifact.upserted");
@@ -332,8 +349,17 @@ function assertPublicCurrentSituation(): void {
   const currentSituation = screen.getByLabelText("当前情境");
   expect(within(currentSituation).getByText("后台唱片室")).toBeTruthy();
   expect(within(currentSituation).getByText(miniInvestigation.publicOpening)).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "你想怎么做？" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "你想怎么做？" })).toBeNull();
+  openPlayerAction();
+  expect(within(screen.getByRole("dialog", { name: "当前行动" })).getByRole("heading", { name: "你想怎么做？" })).toBeTruthy();
   expect(document.body.textContent).not.toContain(miniInvestigation.secrets.sceneSynopsis);
   expect(document.body.textContent).not.toContain(miniInvestigation.secrets.keeperNotes);
   expect(document.body.textContent).not.toContain(miniInvestigation.secrets.clueMeaning);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "当前行动" })).getByRole("button", { name: "关闭弹窗" }));
+}
+
+function openPlayerAction(): void {
+  fireEvent.click(screen.getByRole("button", { name: "打开调查员工具" }));
+  const tools = screen.getByRole("dialog", { name: "我的工具" });
+  fireEvent.click(within(tools).getByRole("button", { name: /^当前行动/ }));
 }

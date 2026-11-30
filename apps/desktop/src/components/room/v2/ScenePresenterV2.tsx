@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useState } from "react";
 import { Clapperboard } from "lucide-react";
 import type { RoomEntityV2, RoomWorldStateV2 } from "@coc-room/protocol";
@@ -34,7 +35,7 @@ export function ManualScenePresenterV2({
   }, [activeManualScene?.entityId, activeManualScene?.revision]);
 
   const present = async () => {
-    if (busy || readOnly || !session.isHost) return;
+    if (busy || readOnly || !sessionCanKeep(session)) return;
     const nextTitle = title.trim();
     const nextDescription = description.trim();
     if (!nextTitle || !nextDescription) return;
@@ -101,7 +102,7 @@ export function ManualScenePresenterV2({
     <form className="grid gap-3" aria-describedby="manual-scene-help" onSubmit={(event) => { event.preventDefault(); void present(); }}>
       <Field label="这幕叫什么"><Input aria-label="当前情境名称" value={title} maxLength={240} onChange={(event) => { setTitle(event.target.value); setPublishedNotice(undefined); }} placeholder="例如：雨夜的剧院后门" /></Field>
       <Field label="玩家此刻感知到什么"><Textarea aria-label="当前情境公开描述" value={description} maxLength={8_000} onChange={(event) => { setDescription(event.target.value); setPublishedNotice(undefined); }} placeholder="例如：铁皮棚被雨点敲得发响，门缝透出暖黄灯光……" /></Field>
-      <Button type="submit" disabled={busy || readOnly || !session.isHost || !complete || !changed}>{buttonLabel}</Button>
+      <Button type="submit" disabled={busy || readOnly || !sessionCanKeep(session) || !complete || !changed}>{buttonLabel}</Button>
       {!complete && <p className="text-xs text-zinc-500">填写标题和玩家可见描述后，才能公开这一幕。</p>}
       {publishedNotice && <p role="status" className="rounded-md border border-emerald-900/50 bg-emerald-950/20 px-3 py-2 text-xs text-emerald-200">{publishedNotice}</p>}
     </form>

@@ -135,6 +135,8 @@ jobs:
       - name: Real WebView2 direct, forced-relay, storage, export, and sidecar smoke
         shell: pwsh
         run: |
+          . ./scripts/prepare-native-smoke-profile.ps1
+          $qaRoot = Join-Path $env:GITHUB_WORKSPACE "qa/native-ci"
           $pnpm = (Get-Command pnpm).Source
           $relayOut = Join-Path $env:RUNNER_TEMP "relay-webview-smoke.out.log"
           $relayErr = Join-Path $env:RUNNER_TEMP "relay-webview-smoke.err.log"
@@ -161,10 +163,7 @@ jobs:
               throw "Local relay did not become ready"
             }
 
-            $app = Get-ChildItem -Path apps/desktop/src-tauri/target -Filter "coc-room.exe" -File -Recurse |
-              Where-Object { $_.FullName -notmatch "[\\/]bundle[\\/]" } |
-              Select-Object -First 1
-            if (-not $app) { throw "Built desktop executable was not found" }
+            $app = Get-Item -LiteralPath "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/coc-room.exe" -ErrorAction Stop
 
             foreach ($mode in @("direct", "relay", "session-direct", "session-relay", "storage")) {
               $env:COC_ROOM_NETWORK_SMOKE = "1"
@@ -173,23 +172,15 @@ jobs:
               if ($mode -ne "storage") {
                 Remove-Item Env:COC_ROOM_NETWORK_SMOKE_EXPORT_DIR -ErrorAction SilentlyContinue
                 $runId = [guid]::NewGuid().ToString("N")
-                $runDirectory = Join-Path $env:RUNNER_TEMP "network-$mode-$runId"
-                New-Item -ItemType Directory -Path $runDirectory | Out-Null
+                $hostProfile = Prepare-NativeSmokeProfile -QaRoot $qaRoot -RunId $runId -Role host -Mode $mode -RelayUrl "http://127.0.0.1:8787"
+                $runDirectory = $hostProfile.RunDirectory
                 $coordinationPath = Join-Path $runDirectory "rendezvous.json"
-                $hostResultPath = Join-Path $runDirectory "host.json"
-                $playerResultPath = Join-Path $runDirectory "player.json"
+                $hostResultPath = $hostProfile.ResultPath
+                $playerResultPath = Join-Path $runDirectory "player.result-g1.json"
+                $hostProfile | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runDirectory 'host.profile.json') -Encoding utf8
                 $hostProcess = $null
                 $playerProcess = $null
                 try {
-                  $env:COC_ROOM_NETWORK_SMOKE_COORDINATION = $coordinationPath
-                  $env:COC_ROOM_NETWORK_SMOKE_RUN_ID = $runId
-                  $env:COC_ROOM_NETWORK_SMOKE_ROLE = "host"
-                  $env:COC_ROOM_NETWORK_SMOKE_RESULT = $hostResultPath
-                  if ($mode -like "session-*") {
-                    $env:COC_ROOM_NETWORK_SMOKE_DATABASE = "$runId-host.db"
-                  } else {
-                    Remove-Item Env:COC_ROOM_NETWORK_SMOKE_DATABASE -ErrorAction SilentlyContinue
-                  }
                   $hostProcess = Start-Process -FilePath $app.FullName -WindowStyle Hidden -PassThru
 
                   foreach ($attempt in 1..120) {
@@ -201,11 +192,8 @@ jobs:
                     throw "Desktop $mode host did not publish rendezvous within 30 seconds"
                   }
 
-                  $env:COC_ROOM_NETWORK_SMOKE_ROLE = "player"
-                  $env:COC_ROOM_NETWORK_SMOKE_RESULT = $playerResultPath
-                  if ($mode -like "session-*") {
-                    $env:COC_ROOM_NETWORK_SMOKE_DATABASE = "$runId-player.db"
-                  }
+                  $playerProfile = Prepare-NativeSmokeProfile -QaRoot $qaRoot -RunId $runId -Role player -Mode $mode -RelayUrl "http://127.0.0.1:8787"
+                  $playerProfile | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $runDirectory 'player.profile.json') -Encoding utf8
                   $playerProcess = Start-Process -FilePath $app.FullName -WindowStyle Hidden -PassThru
                   if ($hostProcess.Id -eq $playerProcess.Id) { throw "Network smoke did not launch distinct processes" }
 
@@ -259,42 +247,16 @@ jobs:
                 } finally {
                   if ($playerProcess -and -not $playerProcess.HasExited) { Stop-Process -Id $playerProcess.Id -Force }
                   if ($hostProcess -and -not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id -Force }
-                  Start-Sleep -Milliseconds 250
-                  foreach ($path in @($coordinationPath, $hostResultPath, $playerResultPath)) {
-                    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
-                  }
-                  if ($mode -like "session-*") {
-                    $databaseRoot = Join-Path $env:APPDATA "org.coc-room.desktop"
-                    $databasePaths = @(
-                      (Join-Path $databaseRoot "$runId-host.db"),
-                      (Join-Path $databaseRoot "$runId-host.db-wal"),
-                      (Join-Path $databaseRoot "$runId-host.db-shm"),
-                      (Join-Path $databaseRoot "$runId-player.db"),
-                      (Join-Path $databaseRoot "$runId-player.db-wal"),
-                      (Join-Path $databaseRoot "$runId-player.db-shm")
-                    )
-                    foreach ($databasePath in $databasePaths) {
-                      if (Test-Path -LiteralPath $databasePath) { Remove-Item -LiteralPath $databasePath -Force -ErrorAction Stop }
-                    }
-                    $remainingDatabases = @($databasePaths | Where-Object { Test-Path -LiteralPath $_ })
-                    if ($remainingDatabases.Count -ne 0) {
-                      throw "RoomSession smoke left database artifacts: $($remainingDatabases -join ', ')"
-                    }
-                  }
-                  if (Test-Path -LiteralPath $runDirectory) { Remove-Item -LiteralPath $runDirectory -Force }
-                  Remove-Item Env:COC_ROOM_NETWORK_SMOKE_COORDINATION -ErrorAction SilentlyContinue
-                  Remove-Item Env:COC_ROOM_NETWORK_SMOKE_RUN_ID -ErrorAction SilentlyContinue
-                  Remove-Item Env:COC_ROOM_NETWORK_SMOKE_ROLE -ErrorAction SilentlyContinue
-                  Remove-Item Env:COC_ROOM_NETWORK_SMOKE_DATABASE -ErrorAction SilentlyContinue
+                  # Keep isolated reports and data for failure diagnosis. Only sanitized reports are uploaded.
+                  Get-ChildItem Env: | Where-Object Name -Like 'COC_ROOM_NETWORK_SMOKE*' | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
                 }
                 continue
               }
 
-              $resultPath = Join-Path $env:RUNNER_TEMP "network-storage-$([guid]::NewGuid().ToString('N')).json"
-              $env:COC_ROOM_NETWORK_SMOKE_RESULT = $resultPath
-              $storageExportDir = Join-Path $env:RUNNER_TEMP "storage-smoke-$([guid]::NewGuid().ToString('N'))"
-              New-Item -ItemType Directory -Path $storageExportDir | Out-Null
-              $env:COC_ROOM_NETWORK_SMOKE_EXPORT_DIR = $storageExportDir
+              $storageProfile = Prepare-NativeSmokeProfile -QaRoot $qaRoot -RunId ([guid]::NewGuid().ToString('N')) -Role storage -Mode storage
+              $resultPath = $storageProfile.ResultPath
+              $storageExportDir = $storageProfile.ExportDirectory
+              $storageProfile | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $storageProfile.RunDirectory 'storage.profile.json') -Encoding utf8
               $process = Start-Process -FilePath $app.FullName -WindowStyle Hidden -PassThru
               try {
                 foreach ($attempt in 1..240) {
@@ -336,26 +298,21 @@ jobs:
               }
             }
           } finally {
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_URL -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_MODE -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_RESULT -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_EXPORT_DIR -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_COORDINATION -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_RUN_ID -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_ROLE -ErrorAction SilentlyContinue
+            Get-ChildItem Env: | Where-Object Name -Like 'COC_ROOM_NETWORK_SMOKE*' | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
             if (-not $relay.HasExited) { Stop-Process -Id $relay.Id -Force }
           }
       - name: Install and launch NSIS smoke test
         shell: pwsh
         run: |
+          . ./scripts/prepare-native-smoke-profile.ps1
+          $qaRoot = Join-Path $env:GITHUB_WORKSPACE "qa/native-ci"
           $installer = Get-ChildItem -Path apps/desktop/src-tauri/target -Filter "*.exe" -Recurse |
             Where-Object { $_.FullName -match "[\\/]bundle[\\/]nsis[\\/]" } |
             Select-Object -First 1
           if (-not $installer) { throw "NSIS installer was not found" }
 
           $installDir = Join-Path $env:RUNNER_TEMP "coc-room-nsis-smoke"
-          $install = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait -PassThru
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "NSIS install exited with $($install.ExitCode)" }
 
           $appNames = @("coc-room.exe", "密斯卡托尼克终端.exe")
@@ -367,19 +324,16 @@ jobs:
             throw "Installed desktop executable was not found; found: $installedExecutables"
           }
 
+          $interactiveProfile = Prepare-NativeSmokeProfile -QaRoot $qaRoot -RunId ([guid]::NewGuid().ToString('N')) -Role single -Mode interactive
           $process = Start-Process -FilePath $app.FullName -WindowStyle Hidden -PassThru
           Start-Sleep -Seconds 10
           if ($process.HasExited) { throw "Installed desktop app exited during startup" }
           Stop-Process -Id $process.Id -Force
 
-          $installedSmokeId = [guid]::NewGuid().ToString("N")
-          $installedSmokeResult = Join-Path $env:RUNNER_TEMP "installed-storage-smoke-$installedSmokeId.json"
-          $installedSmokeExports = Join-Path $env:RUNNER_TEMP "installed-storage-smoke-$installedSmokeId"
-          New-Item -ItemType Directory -Path $installedSmokeExports | Out-Null
-          $env:COC_ROOM_NETWORK_SMOKE = "1"
-          $env:COC_ROOM_NETWORK_SMOKE_MODE = "storage"
-          $env:COC_ROOM_NETWORK_SMOKE_RESULT = $installedSmokeResult
-          $env:COC_ROOM_NETWORK_SMOKE_EXPORT_DIR = $installedSmokeExports
+          $installedProfile = Prepare-NativeSmokeProfile -QaRoot $qaRoot -RunId ([guid]::NewGuid().ToString('N')) -Role storage -Mode storage
+          $installedSmokeResult = $installedProfile.ResultPath
+          $installedSmokeExports = $installedProfile.ExportDirectory
+          $installedProfile | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $installedProfile.RunDirectory 'installed.profile.json') -Encoding utf8
           $storageProcess = Start-Process -FilePath $app.FullName -WindowStyle Hidden -PassThru
           try {
             foreach ($attempt in 1..240) {
@@ -405,21 +359,27 @@ jobs:
             }
           } finally {
             if (-not $storageProcess.HasExited) { Stop-Process -Id $storageProcess.Id -Force }
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_MODE -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_RESULT -ErrorAction SilentlyContinue
-            Remove-Item Env:COC_ROOM_NETWORK_SMOKE_EXPORT_DIR -ErrorAction SilentlyContinue
-            if (Test-Path -LiteralPath $installedSmokeResult) { Remove-Item -LiteralPath $installedSmokeResult -Force }
-            if (Test-Path -LiteralPath $installedSmokeExports) { Remove-Item -LiteralPath $installedSmokeExports -Recurse -Force }
+            Get-ChildItem Env: | Where-Object Name -Like 'COC_ROOM_NETWORK_SMOKE*' | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
           }
 
           $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter "*.exe" -Recurse |
             Where-Object { $_.Name -match "uninstall" } |
             Select-Object -First 1
           if (-not $uninstaller) { throw "NSIS uninstaller was not found" }
-          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
+          $uninstall = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall exited with $($uninstall.ExitCode)" }
           if (Test-Path -LiteralPath $app.FullName -PathType Leaf) { throw "NSIS uninstall left the installed desktop executable" }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: coc-room-native-smoke-reports
+          path: |
+            qa/native-ci/**/*.result-g*.json
+            qa/native-ci/**/*.startup-g*.json
+            qa/native-ci/**/*.phase-*.json
+            qa/native-ci/**/*.profile.json
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v6
         with:
           name: coc-room-windows-x64-nsis

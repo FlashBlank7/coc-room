@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import type { Coc7Character, ParticipantV1, RoomEventViewV2, SeatV2 } from "@coc-room/protocol";
+import { describe, expect, it, vi } from "vitest";
+import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
+import { createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
 import { saveLocalSeatSecret } from "../lib/seat-credentials";
 import { RoomCommandRejectedError, RoomSessionV2, paginateRoomEventViewsV2 } from "./RoomSessionV2";
@@ -39,7 +40,7 @@ class MemoryTransportV2 {
   onWireMessage?: (fromPeerId: string, message: RoomWireMessage) => void;
   onPresence?: (participants: ParticipantV1[]) => void;
   onPathChange?: (peerId: string, path: ConnectionPath) => void;
-  onRelayStateChange?: (connected: boolean) => void;
+  onRelayStateChange?: (connected: boolean, ingress?: RelayIngress) => void;
   onError?: (message: string) => void;
   started = false;
 
@@ -72,6 +73,104 @@ class MemoryTransportV2 {
 }
 
 describe("RoomSessionV2", () => {
+  it("uploads shared seat media once, grants other members access and rejects forged MIME and stale uploads", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("seat-media-host", "host", "seat-host");
+    const repository = new MemoryRepository();
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository, transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    await host.initializeSharedTable();
+    await host.selectGameRole("keeper");
+    const aliceInvite = await host.issueSeatInvitation("Alice", "seat-media-alice");
+    const bobInvite = await host.issueSeatInvitation("Bob", "seat-media-bob");
+    await saveLocalSeatSecret(hostRoom.id, aliceInvite.seatId, aliceInvite.seatSecret);
+    await saveLocalSeatSecret(hostRoom.id, bobInvite.seatId, bobInvite.seatSecret);
+    const aliceRoom = playerRoom(aliceInvite, "seat-media-alice-peer");
+    const bobRoom = playerRoom(bobInvite, "seat-media-bob-peer");
+    const alice = new RoomSessionV2({ room: aliceRoom, displayName: "Alice", repository: new MemoryRepository(), transport: hub.create(participant(aliceRoom, "Alice"), hostRoom.hostPeerId) });
+    const bob = new RoomSessionV2({ room: bobRoom, displayName: "Bob", repository: new MemoryRepository(), transport: hub.create(participant(bobRoom, "Bob"), hostRoom.hostPeerId) });
+    try {
+      await alice.start(); await bob.start();
+      await eventually(() => alice.isAuthenticated && bob.isAuthenticated && alice.world.members.has(aliceInvite.seatId));
+      await alice.selectGameRole("investigator");
+      const tableSeatId = [...alice.world.tableSeats.values()].find(seat => seat.occupantSeatId === aliceInvite.seatId)!.tableSeatId;
+      const imageBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII="), value => value.charCodeAt(0));
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", imageBytes)), value => value.toString(16).padStart(2, "0")).join("");
+      const image = { schemaVersion: 1 as const, assetId: `sha256:${hash}`, mediaType: "image/png", byteLength: imageBytes.byteLength };
+      const hostFiles = new Map<string, Uint8Array>();
+      let waitForUpload: Promise<void> | undefined;
+      let uploading = false;
+      host.enableAssetTransfers({
+        hasLocalAsset: async asset => hostFiles.has(asset.assetId),
+        readLocalChunk: async ({ asset, offset, length }) => hostFiles.get(asset.assetId)!.slice(offset, offset + length),
+        finalizeReceivedAsset: async ({ asset, chunks }) => { uploading = true; if (waitForUpload) await waitForUpload; hostFiles.set(asset.assetId, concatChunks(chunks)); },
+      });
+      let reads = 0;
+      let source = imageBytes;
+      alice.enableAssetTransfers({ readLocalChunk: async ({ offset, length }) => { reads++; return source.slice(offset, offset + length); }, finalizeReceivedAsset: async () => undefined });
+      let received: Uint8Array | undefined;
+      bob.enableAssetTransfers({ readLocalChunk: async () => new Uint8Array(), finalizeReceivedAsset: async ({ chunks }) => { received = concatChunks(chunks); } });
+      const proposal = { type: "table.seat.image.updated", audience: { kind: "room" }, payload: { tableSeatId, occupantSeatId: aliceInvite.seatId, slot: "avatar", asset: image } } as const;
+      await alice.submitConfirmed(proposal);
+      expect(hostFiles.get(image.assetId)).toEqual(imageBytes);
+      const uploadReads = reads;
+      await alice.submitConfirmed({ ...proposal, payload: { ...proposal.payload, slot: "cover" } });
+      expect(reads).toBe(uploadReads);
+      const portraitBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), value => value.charCodeAt(0));
+      const portraitHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", portraitBytes)), value => value.toString(16).padStart(2, "0")).join("");
+      const portrait = { ...image, assetId: `sha256:${portraitHash}`, byteLength: portraitBytes.length };
+      source = portraitBytes;
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: scenarioCharacter(aliceInvite.seatId), portrait } });
+      expect(hostFiles.get(portrait.assetId)).toEqual(portraitBytes);
+      expect(reads).toBeGreaterThan(uploadReads);
+      await eventually(() => bob.world.tableSeats.get(tableSeatId)?.portrait?.assetId === portrait.assetId);
+      expect(bob.world.tableSeats.get(tableSeatId)).toMatchObject({ avatar: image, cover: image, portrait });
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, image)).toBe(true);
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, portrait)).toBe(true);
+      bob.requestAssetFromHost(image);
+      await eventually(() => !!received);
+      expect(received).toEqual(imageBytes);
+      await expect(bob.submitConfirmed(proposal)).rejects.toThrow(/human occupant/);
+      await expect(host.submitConfirmed(proposal)).rejects.toThrow(/human occupant/);
+
+      source = new TextEncoder().encode("audio bytes pretending to be a PNG image");
+      const forgedHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", source)), value => value.toString(16).padStart(2, "0")).join("");
+      const forged = { ...image, assetId: `sha256:${forgedHash}`, byteLength: source.length };
+      const beforeBadMime = host.lastContiguousSequence;
+      await expect(alice.submitConfirmed({ ...proposal, payload: { ...proposal.payload, asset: forged } })).rejects.toThrow(/MIME/);
+      expect(host.lastContiguousSequence).toBe(beforeBadMime);
+      expect(await repository.hasAssetGrantV2(hostRoom.id, bobInvite.seatId, forged)).toBe(false);
+      hostFiles.delete(image.assetId);
+      source = imageBytes;
+      uploading = false;
+      let finish!: () => void;
+      waitForUpload = new Promise(resolve => { finish = resolve; });
+      const pending = alice.submitConfirmed(proposal).then(() => "accepted", error => String(error));
+      await eventually(() => uploading);
+      await host.submitConfirmed({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId } });
+      finish();
+      expect(await pending).toMatch(/changed|empty/);
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("avatar");
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("cover");
+      expect(host.world.tableSeats.get(tableSeatId)).not.toHaveProperty("portrait");
+      const saved = await repository.listAuthorityEventsV2(hostRoom.id);
+      expect(saved.filter(event => event.type === "table.seat.image.updated")).toHaveLength(2);
+    } finally { alice.stop(); bob.stop(); host.stop(); }
+  });
+
+  it("forwards the transport ingress and clears it on disconnect", async () => {
+    const hub = new MemoryTransportHub();
+    const room = roomRecord("host-peer-v2", "host", "seat-host");
+    const transport = hub.create(participant(room, "KP"), room.hostPeerId);
+    const session = new RoomSessionV2({ room, displayName: "KP", repository: new MemoryRepository(), transport });
+    const relayState = vi.fn();
+    session.onRelayStateChange = relayState;
+    await session.start();
+    transport.onRelayStateChange?.(true, "china-gateway");
+    session.stop();
+    expect(relayState.mock.calls).toEqual([[true, undefined], [true, "china-gateway"], [false, undefined]]);
+  });
+
   it("authenticates independent seats before data and keeps a secret payload out of the other SQLite view", async () => {
     const hub = new MemoryTransportHub();
     const hostRepository = new MemoryRepository();
@@ -976,6 +1075,293 @@ describe("RoomSessionV2", () => {
     player.stop();
     host.stop();
   });
+});
+
+it("keeps a creator investigating at A outside a present-only reveal at B while peers and authority retain it", async () => {
+  const hub = new MemoryTransportHub();
+  const repository = new MemoryRepository();
+  const room = roomRecord("private-reveal-host", "host", "private-reveal-creator");
+  const host = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+  const keeperRepository = new MemoryRepository();
+  const presentRepository = new MemoryRepository();
+  const secret = "B 地点参与者专属密文";
+  const clueId = "private-reveal-clue";
+  const activityId = "private-reveal-investigation";
+  const emittedHostViews: RoomEventViewV2[][] = [];
+  const emittedHostWorlds: string[] = [];
+  host.onViews = views => emittedHostViews.push(views);
+  host.onWorld = world => emittedHostWorlds.push(JSON.stringify({ activities: world.tableActivities, facts: [...world.tableStory.facts] }));
+  let keeper: RoomSessionV2 | undefined;
+  let present: RoomSessionV2 | undefined;
+  try {
+    await host.start();
+    await host.initializeSharedTable();
+    await host.selectGameRole("investigator");
+    const keeperInvite = await host.issueSeatInvitation("Peer KP", "private-reveal-keeper");
+    const presentInvite = await host.issueSeatInvitation("Present investigator", "private-reveal-present");
+    await saveLocalSeatSecret(room.id, keeperInvite.seatId, keeperInvite.seatSecret);
+    await saveLocalSeatSecret(room.id, presentInvite.seatId, presentInvite.seatSecret);
+    const keeperRoom = playerRoom(keeperInvite, "private-reveal-keeper-peer");
+    const presentRoom = playerRoom(presentInvite, "private-reveal-present-peer");
+    keeper = new RoomSessionV2({ room: keeperRoom, displayName: "Peer KP", repository: keeperRepository, transport: hub.create(participant(keeperRoom, "Peer KP"), room.hostPeerId) });
+    present = new RoomSessionV2({ room: presentRoom, displayName: "Present investigator", repository: presentRepository, transport: hub.create(participant(presentRoom, "Present investigator"), room.hostPeerId) });
+    await keeper.start();
+    await present.start();
+    await eventually(() => keeper!.isAuthenticated && present!.isAuthenticated && present!.world.members.has(presentInvite.seatId));
+    await keeper.selectGameRole("keeper");
+    await present.selectGameRole("investigator");
+    const creatorSeatId = [...host.authorityWorld.tableSeats.values()].find(seat => seat.occupantSeatId === host.localSeat.seatId)!.tableSeatId;
+    const presentSeatId = [...host.authorityWorld.tableSeats.values()].find(seat => seat.occupantSeatId === presentInvite.seatId)!.tableSeatId;
+    const creatorCharacter = { ...scenarioCharacter(host.localSeat.seatId), id: "private-reveal-creator-card" };
+    const presentCharacter = { ...scenarioCharacter(presentInvite.seatId), id: "private-reveal-present-card" };
+    await host.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: creatorSeatId, character: creatorCharacter } });
+    await present.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: presentSeatId, character: presentCharacter } });
+    const act = (session: RoomSessionV2, action: ActivityAction) => session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action } });
+    for (const locationId of ["A", "B"]) await act(keeper, { kind: "activity.location.publish", locationId, name: locationId, text: `公开地点 ${locationId}`, position: { x: 0, y: 0 } });
+    await act(keeper, { kind: "activity.entry.open", activityId: "private-reveal-entry", tableSeatIds: [creatorSeatId, presentSeatId] });
+    await act(host, { kind: "activity.entry.ready", activityId: "private-reveal-entry", tableSeatId: creatorSeatId, ready: true });
+    await act(present, { kind: "activity.entry.ready", activityId: "private-reveal-entry", tableSeatId: presentSeatId, ready: true });
+    await act(keeper, { kind: "activity.entry.selection.open", activityId: "private-reveal-entry" });
+    await act(host, { kind: "activity.entry.choose", activityId: "private-reveal-entry", tableSeatId: creatorSeatId, locationId: "A" });
+    await act(present, { kind: "activity.entry.choose", activityId: "private-reveal-entry", tableSeatId: presentSeatId, locationId: "B" });
+    await act(keeper, { kind: "activity.entry.start", activityId: "private-reveal-entry" });
+    await act(keeper, { kind: "activity.investigation.open", activityId, locationId: "B", tableSeatIds: [creatorSeatId, presentSeatId] });
+    await act(keeper, { kind: "activity.investigation.start", activityId, force: true });
+    const expectedAudience = { kind: "seats", seatIds: [keeperInvite.seatId, presentInvite.seatId].sort() };
+    expect(investigationRevealAudience(host.authorityWorld, activityId)).toEqual(expectedAudience);
+    await act(keeper, { kind: "activity.investigation.reveal", activityId, text: secret, clueIds: [clueId], audience: "present_only" });
+    await eventually(() => keeper!.lastContiguousSequence === host.lastContiguousSequence && present!.lastContiguousSequence === host.lastContiguousSequence);
+    const authority = await repository.listAuthorityEventsV2(room.id);
+    const reveal = authority.at(-1)!;
+    expect(reveal.audience).toEqual(expectedAudience);
+    const expectedRevelation = { text: secret, clueIds: [clueId], audience: "present_only" };
+    expect(host.authorityWorld.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+    expect(JSON.stringify(authority)).toContain(secret);
+    const safeStub = { view: "redacted", protocolVersion: 2, roomId: room.id, eventId: reveal.eventId, sequence: reveal.sequence, occurredAt: reveal.occurredAt, investigationRevealed: { activityId } };
+    const assertCreatorProjection = () => {
+      const projection = host.projectForSeat(host.localSeat.seatId);
+      expect(projection.views.at(-1)).toEqual(safeStub);
+      expect(projection.world.tableActivities.investigations[activityId]).toMatchObject({ status: "revealed", completedAt: reveal.occurredAt });
+      expect(projection.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+      expect(host.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+      for (const value of [JSON.stringify(projection.views), JSON.stringify(projection.world.tableActivities), JSON.stringify([...projection.world.tableStory.facts])]) {
+        expect(value).not.toContain(secret);
+        expect(value).not.toContain(clueId);
+      }
+    };
+    assertCreatorProjection();
+    expect(emittedHostViews.at(-1)?.at(-1)).toEqual(safeStub);
+    expect(JSON.stringify(emittedHostViews)).not.toContain(secret);
+    expect(JSON.stringify(emittedHostViews)).not.toContain(clueId);
+    expect(emittedHostWorlds.join("\n")).not.toContain(secret);
+    expect(emittedHostWorlds.join("\n")).not.toContain(clueId);
+    for (const [peer, peerRepository] of [[keeper, keeperRepository], [present, presentRepository]] as const) {
+      const projection = peer.projectForSeat(peer.localSeat.seatId);
+      expect(projection.views.at(-1)).toEqual({ view: "full", event: reveal });
+      expect(projection.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(peer.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(host.projectForSeat(peer.localSeat.seatId).views.at(-1)).toEqual({ view: "full", event: reveal });
+      expect((await peerRepository.listEventViewsV2(room.id)).at(-1)).toEqual({ view: "full", event: reveal });
+      expect(hub.messages.some(({ to, message }) => to === peer.room.localPeerId && message.kind === "v2.event" && message.view.view === "full" && message.view.event.eventId === reveal.eventId)).toBe(true);
+    }
+    // A fresh replica receives the same full reveal through paged catchup.
+    present.stop();
+    present = new RoomSessionV2({ room: presentRoom, displayName: "Present investigator", repository: new MemoryRepository(), transport: hub.create(participant(presentRoom, "Present investigator"), room.hostPeerId) });
+    await present.start();
+    await eventually(() => present!.isAuthenticated && present!.lastContiguousSequence === host.lastContiguousSequence);
+    expect(present.projectForSeat(presentInvite.seatId).views.at(-1)).toEqual({ view: "full", event: reveal });
+    expect(present.world.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+    expect(hub.messages.some(({ to, message }) => to === presentRoom.localPeerId && message.kind === "v2.sync.page" && message.views.some(view => view.view === "full" && view.event.eventId === reveal.eventId))).toBe(true);
+    // A host reloading stored full authority views must also project while the
+    // authority log is still loading, before its sequencer becomes available.
+    host.stop();
+    const restored = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+    const listAuthority = repository.listAuthorityEventsV2.bind(repository);
+    let releaseAuthority: (() => void) | undefined;
+    let loadingAuthority = false;
+    const authorityGate = new Promise<void>(resolve => { releaseAuthority = resolve; });
+    const authorityRead = vi.spyOn(repository, "listAuthorityEventsV2").mockImplementation(async roomId => {
+      loadingAuthority = true;
+      await authorityGate;
+      return listAuthority(roomId);
+    });
+    const starting = restored.start();
+    try {
+      await eventually(() => loadingAuthority);
+      expect(restored.projectForSeat(restored.localSeat.seatId).views.at(-1)).toEqual(safeStub);
+      expect(restored.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+    } finally {
+      releaseAuthority!();
+      authorityRead.mockRestore();
+      await starting;
+    }
+    try {
+      expect(restored.projectForSeat(restored.localSeat.seatId).views.at(-1)).toEqual(safeStub);
+      expect(restored.authorityWorld.tableActivities.investigations[activityId]?.revelation).toEqual(expectedRevelation);
+      expect(restored.world.tableActivities.investigations[activityId]?.revelation).toBeUndefined();
+    } finally { restored.stop(); }
+  } finally { present?.stop(); keeper?.stop(); host.stop(); }
+});
+
+it("separates room authority from multiple chosen keeper roles, revokes capabilities, and persists AI seats", async () => {
+  const hub = new MemoryTransportHub();
+  const repository = new MemoryRepository();
+  const room = roomRecord("host-peer-v2", "host", "seat-host");
+  const host = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+  await host.start();
+  await host.initializeSharedTable();
+  expect(host.isHost).toBe(true);
+  expect(host.gameRole).toBe("unassigned");
+  expect(host.world.tableSeats.size).toBe(1);
+  await host.selectGameRole("keeper");
+  const invite = await host.issueSeatInvitation("Co KP", "seat-cokp");
+  const guestRoom = playerRoom(invite, "cokp-peer-v2");
+  const guestRepository = new MemoryRepository();
+  await saveLocalSeatSecret(room.id, invite.seatId, invite.seatSecret);
+  const guestTransport = hub.create(participant(guestRoom, "Co KP"), room.hostPeerId);
+  const guest = new RoomSessionV2({ room: guestRoom, displayName: "Co KP", repository: guestRepository, transport: guestTransport });
+  await guest.start();
+  try {
+    await eventually(() => guest.isAuthenticated && guest.world.members.has(invite.seatId));
+    expect(guest.gameRole).toBe("unassigned");
+    expect(host.authorityWorld.tableSeats.size).toBe(2);
+    await host.submitConfirmed({ type: "chat.message", audience: { kind: "host" }, payload: { message: "keeper secret", format: "plain" } });
+    await eventually(() => guest.lastContiguousSequence === host.lastContiguousSequence);
+    expect(JSON.stringify(guest.projectForSeat(invite.seatId).views)).not.toContain("keeper secret");
+    await guest.selectGameRole("keeper");
+    expect(guest.isHost).toBe(false);
+    expect(guest.canKeep).toBe(true);
+    expect(host.canKeep).toBe(true);
+    await eventually(() => JSON.stringify(guest.projectForSeat(invite.seatId).views).includes("keeper secret"));
+    const module = {
+      package: {
+        schemaVersion: 1, moduleId: "keeper-module", revision: 1,
+        metadata: { title: "Pinned module", authors: [], language: "zh", summary: "", createdAt: room.createdAt, updatedAt: room.updatedAt },
+        overview: "Private scenario truth", sourceDocuments: [], chapters: [], scenes: [], locations: [], npcs: [], clues: [], handouts: [], suggestedChecks: [], keeperNotes: [], relations: [], extensions: {},
+      } satisfies ModulePackageV1,
+      sourceText: "Private original source",
+    };
+    await guest.provideKeeperModule(module);
+    await guest.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: module.package.moduleId, revision: 1, title: module.package.metadata.title } });
+    expect(await host.getKeeperModule()).toEqual(module);
+    expect(await guest.getKeeperModule()).toEqual(module);
+    expect(await guestRepository.getModule(module.package.moduleId, 1)).toBeUndefined();
+    await guest.submitConfirmed({ type: "system.notice", audience: { kind: "host" }, payload: { message: "co keeper authored", level: "info" } });
+    await expect(guest.issueSeatInvitation("Forbidden admin")).rejects.toThrow();
+    await guest.selectGameRole("investigator");
+    await expect(guest.getKeeperModule()).rejects.toThrow();
+    const materialRequest = globalThis.crypto.randomUUID();
+    guestTransport.sendToHost({ kind: "v2.keeper.module.request", requestId: materialRequest });
+    await eventually(() => hub.messages.some(({ message }) => message.kind === "v2.keeper.module.result" && message.requestId === materialRequest && !message.ok && !message.module));
+    expect(guest.canKeep).toBe(false);
+    expect(JSON.stringify(guest.projectForSeat(invite.seatId).views)).not.toContain("keeper secret");
+    await expect(guest.submitConfirmed({ type: "system.notice", audience: { kind: "room" }, payload: { message: "forbidden keeper action", level: "info" } })).rejects.toThrow();
+    const spoofId = globalThis.crypto.randomUUID();
+    const spoof = createRoomCommandV2(room.id, { ...guest.localSeat, gameRole: "keeper" }, { type: "system.notice", audience: { kind: "room" }, payload: { message: "spoofed", level: "info" } }, spoofId);
+    guestTransport.sendToHost({ kind: "v2.command", command: spoof });
+    await eventually(() => hub.messages.some(({ message }) => message.kind === "v2.command.result" && message.commandId === spoofId && !message.ok));
+    await host.selectGameRole("investigator");
+    expect(host.isHost).toBe(true);
+    expect(host.canKeep).toBe(false);
+    expect(JSON.stringify(host.projectForSeat(host.localSeat.seatId).views)).not.toContain("keeper secret");
+    const empty = await host.createEmptyTableSeat("AI Keeper");
+    await host.assignAiSeat(empty, "keeper", "AI Keeper");
+    const ai = host.getAiSeat(empty)!;
+    expect(ai.role).toBe("player");
+    expect(ai.gameRole).toBe("keeper");
+    await host.submitAsAiSeat(empty, { type: "system.notice", audience: { kind: "room" }, payload: { message: "AI keeper authored", level: "info" } });
+    const character = scenarioCharacter(host.localSeat.seatId);
+    const humanSeat = [...host.world.tableSeats.values()].find(seat => seat.occupantSeatId === host.localSeat.seatId)!;
+    await host.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: humanSeat.tableSeatId, character } });
+    const guestCharacter = { ...scenarioCharacter(invite.seatId), id: "guest-investigator" };
+    const guestSeat = [...host.world.tableSeats.values()].find(seat => seat.occupantSeatId === invite.seatId)!;
+    await guest.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: guestSeat.tableSeatId, character: guestCharacter } });
+    await host.submitAsAiSeat(empty, { type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.create", id: "shared-rules-check", skill: "侦查", reason: "rule timer", participants: [
+      { seatId: host.localSeat.seatId, characterId: character.id, characterName: character.name, target: 50, difficulty: "regular", bonusDice: 0, penaltyDice: 0 },
+      { seatId: invite.seatId, characterId: guestCharacter.id, characterName: guestCharacter.name, target: 50, difficulty: "regular", bonusDice: 0, penaltyDice: 0 },
+    ] } } });
+    expect(host.world.tableChecks.checks.get("shared-rules-check")).toMatchObject({
+      phase: "choosing", readySeatIds: [host.localSeat.seatId, invite.seatId],
+    });
+    await eventually(() => guest.world.tableChecks.checks.get("shared-rules-check")?.phase === "choosing");
+    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.choose", id: "shared-rules-check", position: 1 } } });
+    await guest.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.choose", id: "shared-rules-check", position: 2 } } });
+    await eventually(() => host.world.tableChecks.checks.get("shared-rules-check")?.phase === "rolling");
+    expect((await repository.listAuthorityEventsV2(room.id)).some(event => event.sender.seatId === "system:table")).toBe(true);
+    expect(host.gameRole).toBe("investigator");
+    await host.rollDiceConfirmed({ expression: "1d100", reason: "rule timer", target: 50, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, tableCheckId: "shared-rules-check" });
+    await guest.rollDiceConfirmed({ expression: "1d100", reason: "rule timer", target: 50, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, tableCheckId: "shared-rules-check" });
+    const archive = projectRoomViewsForSeatV2(await repository.listEventViewsV2(room.id), { seatId: host.localSeat.seatId, role: "host" });
+    expect(JSON.stringify(archive)).not.toContain("keeper secret");
+    expect((await repository.listAuthorityEventsV2(room.id)).some(event => event.sender.seatId === ai.seatId)).toBe(true);
+    await host.submitConfirmed({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId: empty } });
+    await expect(host.submitAsAiSeat(empty, { type: "chat.message", audience: { kind: "room" }, payload: { message: "removed AI", format: "plain" } })).rejects.toThrow();
+    guest.stop();
+    await guest.start();
+    await eventually(() => guest.isAuthenticated);
+    expect(host.authorityWorld.members.size).toBe(2);
+    expect(host.authorityWorld.tableSeats.size).toBe(3);
+    expect(guest.gameRole).toBe("investigator");
+  } finally { guest.stop(); host.stop(); }
+});
+
+it("converts legacy seats without replacing occupied cards and defers incompatible active play", async () => {
+  const hub = new MemoryTransportHub();
+  const repository = new MemoryRepository();
+  const room = roomRecord("host-peer-v2", "host", "seat-host");
+  const host = new RoomSessionV2({ room, displayName: "Keeper", repository, transport: hub.create(participant(room, "Keeper"), room.hostPeerId) });
+  await host.start();
+  const invite = await host.issueSeatInvitation("Old player", "legacy-player");
+  await saveLocalSeatSecret(room.id, invite.seatId, invite.seatSecret);
+  const joined = playerRoom(invite, "legacy-player-peer");
+  const player = new RoomSessionV2({ room: joined, displayName: "Old player", repository: new MemoryRepository(), transport: hub.create(participant(joined, "Old player"), room.hostPeerId) });
+  let newcomer: RoomSessionV2 | undefined;
+  try {
+    for (let index = 0; index < 7; index++) await host.submitConfirmed({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: `legacy-slot-${index}`, name: `Original ${index}` } });
+    await expect(host.createEmptyTableSeat("Eighth legacy slot")).rejects.toThrow("7");
+    await player.start();
+    await eventually(() => player.isAuthenticated);
+    await player.submitConfirmed({ type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId: "legacy-slot-0" } });
+    const oldCharacter = scenarioCharacter(invite.seatId);
+    await player.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: "legacy-slot-0", character: oldCharacter } });
+    const staged = { ...scenarioCharacter(host.localSeat.seatId), id: "staged-newcomer" };
+    await host.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: "legacy-slot-2", character: staged } });
+    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.create", id: "old-pending", skill: "侦查", reason: "legacy", participants: [{ seatId: invite.seatId, characterId: oldCharacter.id, characterName: oldCharacter.name, target: 50, difficulty: "regular", bonusDice: 0, penaltyDice: 0 }] } } });
+    const beforePending = host.lastContiguousSequence;
+    await expect(host.initializeSharedTable()).rejects.toThrow("未完成的检定");
+    expect(host.lastContiguousSequence).toBe(beforePending);
+    expect(host.authorityWorld.sharedTable).toBe(false);
+    expect(host.world.tableChecks.checks.get("old-pending")?.phase).toBe("rolling");
+    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "checkTable.cancel", id: "old-pending" } } });
+    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.entry.open", activityId: "old-entry", tableSeatIds: ["legacy-slot-0"] } } });
+    const beforeActivity = host.lastContiguousSequence;
+    await expect(host.initializeSharedTable()).rejects.toThrow("未完成的入场或调查活动");
+    expect(host.lastContiguousSequence).toBe(beforeActivity);
+    expect(host.authorityWorld.sharedTable).toBe(false);
+    await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.entry.cancel", activityId: "old-entry" } } });
+    const overflow = new Map(Array.from({ length: 7 }, (_, index) => [`occupied-${index}`, { tableSeatId: `occupied-${index}`, name: "Occupied", keeperSeatId: host.localSeat.seatId, occupantSeatId: `offline-${index}` }] as const));
+    expect(() => assertSharedTableCanOpenV2({ ...host.authorityWorld, tableSeats: overflow }, [host.localSeat.seatId, "newcomer"])).toThrow("超过 8");
+    player.stop();
+    await host.initializeSharedTable();
+    expect(host.authorityWorld.tableSeats.size).toBe(7);
+    expect(host.authorityWorld.tableSeats.get("legacy-slot-0")).toMatchObject({ name: "Original 0", occupantSeatId: invite.seatId, characterId: oldCharacter.id, gameRole: "unassigned" });
+    expect(host.authorityWorld.latestCharacters.get(oldCharacter.id)).toEqual(oldCharacter);
+    expect(host.authorityWorld.members.has(invite.seatId)).toBe(true);
+    await player.start();
+    await eventually(() => player.isAuthenticated && player.world.sharedTable);
+    expect([...host.authorityWorld.tableSeats.values()].filter(seat => seat.occupantSeatId === invite.seatId)).toHaveLength(1);
+    const newInvite = await host.issueSeatInvitation("New player", "new-player");
+    await saveLocalSeatSecret(room.id, newInvite.seatId, newInvite.seatSecret);
+    const newRoom = playerRoom(newInvite, "new-player-peer");
+    newcomer = new RoomSessionV2({ room: newRoom, displayName: "New player", repository: new MemoryRepository(), transport: hub.create(participant(newRoom, "New player"), room.hostPeerId) });
+    await newcomer.start();
+    await eventually(() => newcomer!.isAuthenticated && newcomer!.world.members.has(newInvite.seatId));
+    expect(host.authorityWorld.tableSeats.size).toBe(7);
+    expect(host.authorityWorld.tableSeats.get("legacy-slot-2")).toMatchObject({ occupantSeatId: newInvite.seatId, characterId: staged.id });
+    expect(host.authorityWorld.latestCharacters.get(staged.id)?.ownerPeerId).toBe(newInvite.seatId);
+    await host.createEmptyTableSeat("Eighth shared slot");
+    await expect(host.createEmptyTableSeat("Ninth shared slot")).rejects.toThrow("8");
+  } finally { newcomer?.stop(); player.stop(); host.stop(); }
 });
 
 function roomRecord(peerId: string, role: "host" | "player", seatId: string): RoomRecord {

@@ -1,8 +1,13 @@
 import { z } from "zod";
+import { inventoryActionSchema } from "../table-inventory.js";
+import { activityActionSchema, investigationCompletionSchema } from "../table-activities.js";
+import { checkTableActionSchema } from "../table-checks.js";
+import { storyActionSchema } from "../table-story.js";
 
 import { diceRollResultSchema } from "../dice.js";
 import { coc7CharacterSchema } from "./character.js";
 import { characterBriefingSchema } from "./character-briefing.js";
+import { chatEventReferenceV2Schema } from "./chat-reference.js";
 import {
   entityIdSchema,
   extensionsSchema,
@@ -14,10 +19,12 @@ import {
 const eventIdV2Schema = z.string().uuid();
 const commandIdV2Schema = z.string().uuid();
 const revisionSchema = z.number().int().positive();
+export const LEGACY_TABLE_SEAT_LIMIT = 7;
+export const SHARED_TABLE_SEAT_LIMIT = 8;
 
 /**
- * Hosts are implicit members of every audience. `seats` therefore describes
- * the non-host seats that may receive a payload, while `room` means every
+ * Keepers are implicit members of every audience (legacy hosts default to
+ * keeper). `seats` describes additional recipients, while `room` means every
  * authenticated seat in the room.
  */
 export const audienceV2Schema = z
@@ -45,6 +52,8 @@ export const seatV2Schema = z
   .object({
     seatId: entityIdSchema,
     role: z.enum(["host", "player"]),
+    /** Gameplay capability; transport host identity remains unchanged. */
+    gameRole: z.enum(["keeper", "investigator", "unassigned"]).optional(),
     displayName: z.string().trim().min(1).max(80),
     peerId: peerIdSchema.optional(),
     extensions: extensionsSchema,
@@ -108,6 +117,12 @@ export const assetDescriptorV1Schema = z
     }
   });
 
+/** Seat media uses the same managed, content-addressed images as room assets. */
+export const seatImageAssetV1Schema = assetDescriptorV1Schema.refine(
+  (asset) => /^image\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i.test(asset.mediaType),
+  { message: "Seat media must be an image" },
+);
+
 export const roomArtifactV2Schema = z
   .object({
     schemaVersion: z.literal(2),
@@ -149,7 +164,7 @@ export const roomArtifactV2Schema = z
         message: "artifact asset IDs must be unique",
       });
     }
-    if (!artifact.body && descriptors.length === 0 && ["clue", "handout", "note", "image", "file"].includes(artifact.kind)) {
+    if (!artifact.body && descriptors.length === 0 && ["handout", "note", "image", "file"].includes(artifact.kind)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["body"],
@@ -430,6 +445,10 @@ export const roomEventV2BaseSchema = z.object({
   occurredAt: isoDateTimeSchema,
   audience: audienceV2Schema,
   causedByCommandId: commandIdV2Schema.optional(),
+  adjudicationId: z.string().uuid().optional(),
+  perceivedAt: z.string().trim().min(1).max(500).optional(),
+  heardBy: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
+  hearingBasis: z.object({ eventId: z.string().uuid(), quote: z.string().trim().min(1).max(4_000) }).strict().optional(),
 });
 
 export const chatMessageEventV2Schema = roomEventV2BaseSchema
@@ -438,6 +457,9 @@ export const chatMessageEventV2Schema = roomEventV2BaseSchema
     payload: z.object({
       message: z.string().min(1).max(20_000),
       format: z.enum(["plain", "markdown"]),
+      /** Explicit player consent for in-character whispered replies; human stage visibility is unchanged. */
+      whisperTo: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
+      references: z.array(chatEventReferenceV2Schema).max(8).optional(),
       // "Speak as": the host voices an NPC directly in the shared story
       // stream, the way a keeper does at a real table. Host-only (enforced by
       // the reducer); entityId links the line to the NPC card when it exists.
@@ -466,6 +488,8 @@ export const diceResultEventV2Schema = roomEventV2BaseSchema
       result: diceRollResultSchema,
       reason: z.string().max(500),
       checkRequestId: entityIdSchema.optional(),
+      npcAuthorizationId: entityIdSchema.optional(),
+      tableCheckId: entityIdSchema.optional(),
     }).strict(),
   })
   .strict();
@@ -484,8 +508,34 @@ export const tableSeatV2Schema = z.object({
   keeperSeatId: entityIdSchema,
   occupantSeatId: entityIdSchema.optional(),
   characterId: entityIdSchema.optional(),
+  gameRole: z.enum(["keeper", "investigator", "unassigned"]).optional(),
+  occupantKind: z.enum(["human", "ai", "empty"]).optional(),
+  aiAssignmentId: z.string().uuid().optional(),
+  avatar: seatImageAssetV1Schema.optional(),
+  cover: seatImageAssetV1Schema.optional(),
+  portrait: seatImageAssetV1Schema.optional(),
 }).strict();
 export type TableSeatV2 = z.infer<typeof tableSeatV2Schema>;
+export const gameRoleV2Schema = z.enum(["keeper", "investigator", "unassigned"]);
+export type GameRoleV2 = z.infer<typeof gameRoleV2Schema>;
+export const tableMemberV2Schema = z.object({
+  seatId: entityIdSchema, displayName: z.string().trim().min(1).max(80), gameRole: gameRoleV2Schema,
+}).strict();
+export type TableMemberV2 = z.infer<typeof tableMemberV2Schema>;
+export const tableOpenedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.opened"), payload: z.object({}).strict(),
+}).strict();
+export const tableMemberJoinedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.member.joined"), payload: tableMemberV2Schema,
+}).strict();
+export const tableMemberUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.member.updated"), payload: z.object({ seatId: entityIdSchema, gameRole: gameRoleV2Schema }).strict(),
+}).strict();
+export const tableSeatAiAssignedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.ai.assigned"), payload: z.object({
+    tableSeatId: entityIdSchema, gameRole: z.enum(["keeper", "investigator"]), displayName: z.string().trim().min(1).max(80),
+  }).strict(),
+}).strict();
 
 export const tableSeatUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.updated"),
@@ -501,7 +551,16 @@ export const tableSeatReleasedEventV2Schema = roomEventV2BaseSchema.extend({
 }).strict();
 export const tableSeatCharacterAssignedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.character.assigned"),
-  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable() }).strict(),
+  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable(), portrait: seatImageAssetV1Schema.nullable().optional() }).strict(),
+}).strict();
+export const tableSeatImageUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.image.updated"),
+  audience: audienceV2Schema.refine((audience): boolean => audience.kind === "room", { message: "Seat images must be public room events" }),
+  payload: z.object({
+    tableSeatId: entityIdSchema, occupantSeatId: entityIdSchema,
+    slot: z.enum(["avatar", "cover"]), asset: seatImageAssetV1Schema.nullable(),
+    aiAssignmentId: z.string().uuid().optional(),
+  }).strict(),
 }).strict();
 
 export const checkRequestedEventV2Schema = roomEventV2BaseSchema
@@ -511,11 +570,12 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       characterId: entityIdSchema,
       characterName: z.string().min(1).max(160),
-      /** Legacy skill label retained for replay and older clients. New clients
-       * may additionally distinguish the player's suggestion from the skill
-       * the Keeper ultimately authorizes. */
-      skillName: z.string().min(1).max(160),
+      /** An empty label leaves the choice of skill to the Keeper. */
+      skillName: z.string().trim().max(160).default(""),
+      targetItemId: entityIdSchema.optional(),
+      targetItemName: z.string().trim().min(1).max(240).optional(),
       proposedTarget: z.number().int().min(1).max(100).optional(),
+      suggestedDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       goal: z.string().min(1).max(1_000).optional(),
       approach: z.string().min(1).max(1_000).optional(),
       suggestedSkillName: z.string().min(1).max(160).optional(),
@@ -523,7 +583,10 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
       /** The first failed check this request is pushing. A pushed request may
        * never point at another pushed request. */
       pushOfRequestId: entityIdSchema.optional(),
-    }).strict(),
+    }).strict().refine((payload) => payload.skillName !== "" || payload.reason.trim() !== "", {
+      message: "请描述希望 KP 裁定的行动",
+      path: ["reason"],
+    }),
   })
   .strict();
 
@@ -534,7 +597,7 @@ export const checkAuthorizedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       /** Keeper-authoritative skill. Older events omit it and replay with the
        * legacy skill recorded on check.requested. */
-      skillName: z.string().min(1).max(160).optional(),
+      skillName: z.string().trim().min(1).max(160).optional(),
       target: z.number().int().min(1).max(100),
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]),
       bonusDice: z.number().int().min(0).max(2),
@@ -562,6 +625,7 @@ export const checkClosedEventV2Schema = roomEventV2BaseSchema
       requestId: entityIdSchema,
       outcome: z.enum(["no-roll", "declined", "cancelled"]),
       note: z.string().min(1).max(4_000),
+      onlyIfPending: z.boolean().optional(),
     }).strict(),
   })
   .strict();
@@ -636,7 +700,7 @@ export const entityUpsertedEventV2Schema = roomEventV2BaseSchema
 export const sceneFocusedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("scene.focused"),
-    payload: z.object({ sceneEntityId: entityIdSchema }).strict(),
+    payload: z.object({ sceneEntityId: entityIdSchema, announcement: z.string().min(1).max(500).optional() }).strict(),
   })
   .strict();
 
@@ -808,7 +872,17 @@ export const audioStoppedEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+export const tableActionEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.action"),
+  payload: z.object({ action: z.union([activityActionSchema, checkTableActionSchema, inventoryActionSchema, storyActionSchema]) }).strict(),
+}).strict();
+
 export const roomEventV2Schema = z.discriminatedUnion("type", [
+  tableOpenedEventV2Schema,
+  tableMemberJoinedEventV2Schema,
+  tableMemberUpdatedEventV2Schema,
+  tableSeatAiAssignedEventV2Schema,
+  tableActionEventV2Schema,
   chatMessageEventV2Schema,
   systemNoticeEventV2Schema,
   diceResultEventV2Schema,
@@ -817,6 +891,7 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
   tableSeatClaimedEventV2Schema,
   tableSeatReleasedEventV2Schema,
   tableSeatCharacterAssignedEventV2Schema,
+  tableSeatImageUpdatedEventV2Schema,
   checkRequestedEventV2Schema,
   checkAuthorizedEventV2Schema,
   checkClosedEventV2Schema,
@@ -844,6 +919,11 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
 ]);
 
 export const roomEventTypeV2Schema = z.enum([
+  "table.opened",
+  "table.member.joined",
+  "table.member.updated",
+  "table.seat.ai.assigned",
+  "table.action",
   "chat.message",
   "system.notice",
   "dice.result",
@@ -852,6 +932,7 @@ export const roomEventTypeV2Schema = z.enum([
   "table.seat.claimed",
   "table.seat.released",
   "table.seat.character.assigned",
+  "table.seat.image.updated",
   "check.requested",
   "check.authorized",
   "check.closed",
@@ -894,6 +975,10 @@ export const submitRoomEventCommandV2Schema = z
     proposal: z.object({
       type: roomEventTypeV2Schema,
       audience: audienceV2Schema,
+      perceivedAt: z.string().trim().min(1).max(500).optional(),
+      adjudicationId: z.string().uuid().optional(),
+      heardBy: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
+      hearingBasis: z.object({ eventId: z.string().uuid(), quote: z.string().trim().min(1).max(4_000) }).strict().optional(),
       payload: z.unknown(),
     }).strict(),
   })
@@ -916,6 +1001,8 @@ export const rollDiceCommandV2Schema = z
       target: z.number().int().min(1).max(100).optional(),
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]).optional(),
       checkRequestId: entityIdSchema.optional(),
+      tableCheckId: entityIdSchema.optional(),
+      npcAuthorizationId: entityIdSchema.optional(),
     }).strict().superRefine((payload, context) => {
       if (payload.bonusDice > 0 && payload.penaltyDice > 0) {
         context.addIssue({
@@ -955,8 +1042,9 @@ export const fullRoomEventViewV2Schema = z
   .strict();
 
 /**
- * A redacted view preserves ordering and sender attribution but deliberately
- * omits event type, audience membership, and payload.
+ * A redacted view preserves event identity, time and ordering while omitting
+ * audience membership and payload. Investigation completion
+ * exposes only the already-public activity ID so absent replicas can advance.
  */
 export const redactedRoomEventViewV2Schema = z
   .object({
@@ -966,6 +1054,7 @@ export const redactedRoomEventViewV2Schema = z
     eventId: eventIdV2Schema,
     sequence: z.number().int().positive(),
     occurredAt: isoDateTimeSchema,
+    investigationRevealed: investigationCompletionSchema.optional(),
   })
   .strict();
 
@@ -1008,11 +1097,29 @@ export type RoomEventDraftV2 = RoomEventV2 extends infer Event
   : never;
 export type RoomEventProposalV2 = RoomEventV2 extends infer Event
   ? Event extends RoomEventV2
-    ? Pick<Event, "type" | "audience" | "payload">
+    ? Pick<Event, "type" | "audience" | "perceivedAt" | "heardBy" | "hearingBasis" | "adjudicationId"> & {
+        payload: Event extends { type: "table.action" } ? z.input<typeof tableActionEventV2Schema>["payload"]
+          : Event extends { type: "check.requested" } ? z.input<typeof checkRequestedEventV2Schema>["payload"]
+          : Event["payload"];
+      }
     : never
   : never;
 
-export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role">>;
+export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role" | "gameRole"> & { controller?: "human" | "ai" }>;
+
+/** A durable marker, including legacy A notes. Malformed markers remain private. */
+export const HUMAN_KEEPER_WORKBENCH_KEY_V2 = "coc-room.scene-judgment";
+export function isHumanKeeperWorkbenchArtifactV2(artifact: Pick<RoomArtifactV2, "extensions">): boolean {
+  return Object.prototype.hasOwnProperty.call(artifact.extensions, HUMAN_KEEPER_WORKBENCH_KEY_V2);
+}
+export function isHumanKeeperV2(member: AudienceMemberV2): boolean {
+  return isKeeperV2(member) && member.controller !== "ai" && !member.seatId.startsWith("ai:");
+}
+
+/** Explicit demotion takes precedence over legacy host defaults. */
+export function isKeeperV2(member: Pick<SeatV2, "role" | "gameRole">): boolean {
+  return member.gameRole === undefined ? member.role === "host" : member.gameRole === "keeper";
+}
 
 /** Returns true when the seat is entitled to receive the audience payload. */
 export function isAudienceMemberV2(
@@ -1020,7 +1127,7 @@ export function isAudienceMemberV2(
   member: AudienceMemberV2,
 ): boolean {
   const audience = audienceV2Schema.parse(candidateAudience);
-  if (member.role === "host") return true;
+  if (isKeeperV2(member)) return true;
   if (audience.kind === "room") return true;
   return audience.kind === "seats" && audience.seatIds.includes(member.seatId);
 }
@@ -1071,10 +1178,14 @@ export function projectRoomEventV2(
   effectiveAudience?: AudienceV2,
 ): RoomEventViewV2 {
   const event = roomEventV2Schema.parse(candidateEvent);
-  const audience = effectiveAudience === undefined
+  const privateReveal = event.type === "table.action" && event.payload.action.kind === "activity.investigation.reveal"
+    && event.payload.action.audience === "present_only" ? event.payload.action : undefined;
+  if (privateReveal && event.audience.kind === "room") throw new Error("在场调查揭示必须指定席位范围");
+  const audience = privateReveal || effectiveAudience === undefined
     ? event.audience
     : expandAudienceV2(event.audience, effectiveAudience);
-  if (isAudienceMemberV2(audience, member)) {
+  const humanWorkbench = event.type === "artifact.upserted" && isHumanKeeperWorkbenchArtifactV2(event.payload.artifact);
+  if (isAudienceMemberV2(audience, member) && (!humanWorkbench || isHumanKeeperV2(member))) {
     return fullRoomEventViewV2Schema.parse({ view: "full", event });
   }
   return redactedRoomEventViewV2Schema.parse({
@@ -1084,6 +1195,7 @@ export function projectRoomEventV2(
     eventId: event.eventId,
     sequence: event.sequence,
     occurredAt: event.occurredAt,
+    ...(privateReveal ? { investigationRevealed: { activityId: privateReveal.activityId } } : {}),
   });
 }
 

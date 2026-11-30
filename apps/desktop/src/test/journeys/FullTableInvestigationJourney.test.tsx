@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getRepository } from "../../data/repository";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
@@ -630,12 +631,16 @@ describe("table investigation core (components + V2 protocol; not file import, R
     // The table may narrate through voice or chat. A separate outcome record
     // remains available without blocking the next ordinary action.
     renderRoom(authority.aliceWorld, miniPlayerSeat, vi.fn().mockResolvedValue("confirmed"), authority.aliceViews);
+    expect(screen.queryByLabelText("你想怎么做")).toBeNull();
+    openPlayerAction();
     expect(screen.getByRole("heading", { name: "检定已完成，可以继续行动" })).toBeTruthy();
     expect(screen.getByLabelText("你想怎么做")).toBeTruthy();
     cleanup();
 
     const consequenceSubmit = vi.fn().mockResolvedValue("confirmed");
     renderRoom(authority.world, miniHostSeat, consequenceSubmit, authority.hostViews);
+    expect(screen.queryByLabelText(/^检定叙述结果：/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "处理当前行动" }));
     expect(screen.getByRole("heading", { name: /描述 .* 这次成功带来的变化/ })).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^检定叙述结果：/), {
       target: { value: tableStory.consequence },
@@ -652,6 +657,8 @@ describe("table investigation core (components + V2 protocol; not file import, R
 
     renderRoom(authority.aliceWorld, miniPlayerSeat, vi.fn().mockResolvedValue("confirmed"), authority.aliceViews);
     expect(screen.getByText(tableStory.consequence)).toBeTruthy();
+    expect(screen.queryByLabelText("你想怎么做")).toBeNull();
+    openPlayerAction();
     expect(screen.getByRole("heading", { name: "你想怎么做？" })).toBeTruthy();
     cleanup();
 
@@ -925,6 +932,13 @@ class TableJourneyAuthority {
   }
 }
 
+function openPlayerAction(): void {
+  fireEvent.click(screen.getByRole("button", { name: "打开调查员工具" }));
+  const tools = screen.getByRole("dialog", { name: "我的工具" });
+  fireEvent.click(within(tools).getByRole("button", { name: /^当前行动/ }));
+  expect(screen.getByRole("dialog", { name: "当前行动" })).toBeTruthy();
+}
+
 function mockSession(
   world: RoomWorldStateV2,
   localSeat: SeatV2,
@@ -935,6 +949,7 @@ function mockSession(
     world,
     localSeat,
     isHost: localSeat.role === "host",
+    getKeeperModule: async () => world.activeModule ? (await getRepository()).getModule(world.activeModule.moduleId, world.activeModule.revision) : undefined,
     isAuthenticated: true,
     submit,
     submitConfirmed: submit,

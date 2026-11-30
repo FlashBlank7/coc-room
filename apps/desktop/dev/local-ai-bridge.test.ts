@@ -13,6 +13,7 @@ import {
   SidecarLifecycle,
   validateBridgeHttpRequest,
   validateCharacterDraftRequest,
+  validateKeeperTurnRequest,
   validateNpcReplyRequest,
   validateImageJobRequest,
   validateNpcStatsDraftRequest,
@@ -23,6 +24,51 @@ import {
 
 const origin = "http://127.0.0.1:1420";
 const sessionToken = "a".repeat(43);
+
+it("allows only bounded JSON keeper context and fixed providers, never commands or secrets", () => {
+  const valid = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify({ module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } }) };
+  expect(validateKeeperTurnRequest(valid)).toEqual(valid);
+  const multiplayer = { ...JSON.parse(valid.context), tableRole: { seatId: "ai:keeper", displayName: "AI KP", mode: "multiplayer" } };
+  expect(validateKeeperTurnRequest({ ...valid, context: JSON.stringify(multiplayer) }).context).toContain("multiplayer");
+  const assigned = { ...multiplayer.tableRole, roomId: "room", tableSeatId: "table-seat", assignmentId: "assignment", agentId: "agent" };
+  expect(validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: assigned }) }).context).toContain("agentId");
+  for (const invalid of [null, "", 33, "a".repeat(501)]) {
+    expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: { ...assigned, agentId: invalid } }) })).toThrow();
+  }
+  expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, tableRole: { ...multiplayer.tableRole, command: "forbidden" } }) })).toThrow();
+  for (const field of ["api_key", "base_url", "command", "tools", "source_path"]) expect(() => validateKeeperTurnRequest({ ...valid, [field]: "forbidden" })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...valid, context: "x".repeat(4_000_001) })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ command: "cmd" }) })).toThrow();
+  expect(sanitizeSidecarMessage({ type: "error", error: { code: "INVALID_STRUCTURE", message: "secret" } }, "generate_keeper_turn")).toMatchObject({ message: "AI 主持回合失败，当前游戏进度已保留" });
+});
+
+it("accepts the private scene retrieval envelope on the real Keeper route", () => {
+  const retrieval = { version: 1, mode: "scene-retrieval", visibility: "keeper-only", selectedSceneIds: ["hall"],
+    catalog: [], evidence: [], warnings: [], record: [], omittedRecentEvents: 0 };
+  const submit = (selection: object) => validateKeeperTurnRequest({
+    id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "",
+    context: JSON.stringify({ module: {}, world: {}, trigger: { kind: "start" }, recentPublicEvents: [], retrieval: selection }),
+  });
+  expect(submit(retrieval).context).toContain("scene-retrieval");
+  for (const change of [{ visibility: "room" }, { evidence: null }, { version: 2 }, { omittedRecentEvents: -1 }, { tools: [] }]) {
+    expect(() => submit({ ...retrieval, ...change })).toThrow();
+  }
+});
+
+it("accepts supported input modes inside keeper context while preserving legacy requests", () => {
+  const context = { module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } };
+  const legacy = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify(context) };
+  expect(validateKeeperTurnRequest(legacy)).toEqual(legacy);
+  const compact = { ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "compact" }) };
+  expect(validateKeeperTurnRequest(compact)).toEqual(compact);
+  const economy = { ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "economy" }) };
+  expect(validateKeeperTurnRequest(economy)).toEqual(economy);
+  for (const keeperInputMode of [null, "", "standard", "Compact", "compact ", 1, true, ["compact"], {}]) {
+    expect(() => validateKeeperTurnRequest({ ...legacy, context: JSON.stringify({ ...context, keeperInputMode }) })).toThrow();
+  }
+  expect(() => validateKeeperTurnRequest({ ...legacy, keeperInputMode: "compact" })).toThrow();
+  expect(() => validateKeeperTurnRequest({ ...legacy, context: JSON.stringify({ ...context, keeperInputMode: "compact", tools: [] }) })).toThrow();
+});
 
 it("treats keeper preparation as a fixed AI operation and redacts its provider error", () => {
   expect(sanitizeSidecarMessage({ protocol_version: "1.0", request_id: "keeper", type: "error", message: "private source text", error: { code: "INVALID_STRUCTURE", message: "private source text" } }, "generate_keeper_guide"))

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { RoomRecord } from "./data/repository";
+import { getRepository, type RoomRecord } from "./data/repository";
 import { useAppStore } from "./store/app-store";
 import { App } from "./App";
 
@@ -19,12 +19,37 @@ const room = (localRole: RoomRecord["localRole"]): RoomRecord => ({
   updatedAt: "2026-01-01T00:00:00.000Z",
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  useAppStore.setState({ activeView: "lobby", currentRoom: undefined, connectionPhase: "idle" });
+  useAppStore.setState({ activeView: "lobby", currentRoom: undefined, connectionPhase: "idle", keeperInputMode: "standard", deepseekTeammateModel: "follow" });
+  await (await getRepository()).setSetting("keeperInputMode", "");
+  await (await getRepository()).setSetting("deepseekTeammateModel", "");
 });
 
 describe("App navigation", () => {
+  it.each([
+    ["deepseek-flash", "deepseek-flash"], ["follow", "follow"], ["unsupported", "follow"], ["", "follow"],
+  ] as const)("restores teammate preference %s as %s without changing the KP model", async (stored, expected) => {
+    const repository = await getRepository();
+    await repository.setSetting("deepseekTeammateModel", stored);
+    await repository.setSetting("deepseekModel", "deepseek-v4-pro");
+    useAppStore.getState().setDeepseekTeammateModel(expected === "follow" ? "deepseek-flash" : "follow");
+    render(<App />);
+    await screen.findAllByRole("button", { name: "开始" });
+    await waitFor(() => expect(useAppStore.getState().deepseekTeammateModel).toBe(expected));
+    expect(useAppStore.getState().deepseekModel).toBe("deepseek-v4-pro");
+  });
+
+  it.each([
+    ["compact", "compact"], ["economy", "economy"], ["standard", "standard"], ["unsupported", "standard"], ["", "standard"],
+  ] as const)("restores saved KP input %s as %s on application startup", async (stored, expected) => {
+    await (await getRepository()).setSetting("keeperInputMode", stored);
+    useAppStore.getState().setKeeperInputMode(expected === "compact" ? "standard" : "compact");
+    render(<App />);
+    await screen.findAllByRole("button", { name: "开始" });
+    await waitFor(() => expect(useAppStore.getState().keeperInputMode).toBe(expected));
+  });
+
   it("does not show an unusable investigation tab before the visitor has entered a room", async () => {
     useAppStore.setState({ activeView: "lobby", currentRoom: undefined, connectionPhase: "idle" });
 
@@ -43,7 +68,7 @@ describe("App navigation", () => {
     expect(moduleButtons).toHaveLength(2);
     fireEvent.click(moduleButtons[0]!);
 
-    expect(await screen.findByRole("heading", { name: "把模组变成随手可查的备团资料", level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "把模组变成随手可查的备团资料", level: 1 }, { timeout: 4_000 })).toBeTruthy();
   });
 
   it("hides KP preparation from a player who is already in a room", async () => {

@@ -251,3 +251,26 @@ def test_canonical_validation_is_strict_and_ids_are_globally_unique() -> None:
     duplicate["clues"][0]["id"] = "shared:id"
     with pytest.raises(ValidationError, match="shared"):
         CanonicalModulePackageV1.model_validate(duplicate)
+
+
+def test_saved_item_aware_package_round_trips_without_changing_legacy_output():
+    module = ModulePackageV1(
+        module_id="module:study",
+        metadata=ModuleMetadataV1(title="Study"),
+        source=SourceDocumentV1(name="study.txt", sha256="d" * 64, char_count=5),
+        scenes=[SceneV1(id="scene:desk", title="Desk")],
+    )
+    canonical = to_canonical_package(
+        module, normalized_text="study", source_media_type="text/plain",
+        generated_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+    ).model_dump(mode="json", exclude_none=True)
+    assert "items" not in canonical and "itemIds" not in canonical["scenes"][0]
+    canonical["items"] = [
+        {"id": "item:book", "name": "Book", "description": "", "sourceRefs": []}
+    ]
+    canonical["scenes"][0]["itemIds"] = ["item:book"]
+    reader = CanonicalModulePackageV1.model_validate(canonical)
+    assert reader.model_dump(mode="json", exclude_none=True) == canonical
+    canonical["scenes"][0]["itemIds"] = ["item:missing"]
+    with pytest.raises(ValidationError, match="unknown references"):
+        CanonicalModulePackageV1.model_validate(canonical)

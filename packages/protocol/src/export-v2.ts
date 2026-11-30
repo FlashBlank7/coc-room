@@ -1,3 +1,4 @@
+import { tableActionLabel } from "./table-action.js";
 import type { DiceRollResult } from "./dice.js";
 import type { Coc7Character } from "./schemas/character.js";
 import {
@@ -227,6 +228,14 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
   } as const;
 
   switch (event.type) {
+    case "table.action": {
+      const action = event.payload.action;
+      const paragraphs: string[] = [];
+      if (action.kind === "story.ending" || action.kind === "activity.location.publish") paragraphs.push(action.text);
+      if (action.kind === "story.clue.publish") paragraphs.push(action.body);
+      if (action.kind === "checkTable.create") paragraphs.push(action.reason);
+      return { ...base, label: tableActionLabel(action), paragraphs: paragraphs.filter(Boolean), fields: [] };
+    }
     case "chat.message":
       return { ...base, label: "聊天", paragraphs: [event.payload.message], fields: [["格式", event.payload.format]] };
     case "system.notice":
@@ -252,7 +261,9 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
     case "table.seat.released":
       return { ...base, label: "空出桌上座位", paragraphs: [], fields: [["座位", event.payload.tableSeatId]] };
     case "table.seat.character.assigned":
-      return { ...base, label: event.payload.character ? "放置座位角色卡" : "取下座位角色卡", paragraphs: [], fields: event.payload.character ? characterFields(event.payload.character) : [] };
+      return { ...base, label: event.payload.character ? "放置座位角色卡" : "取下座位角色卡", paragraphs: [], fields: event.payload.character ? [...characterFields(event.payload.character), ...(event.payload.portrait ? [["角色立绘", assetSummary(event.payload.portrait)] as const] : [])] : [], ...(event.payload.character && event.payload.portrait ? { assets: [event.payload.portrait] } : {}) };
+    case "table.seat.image.updated":
+      return { ...base, label: event.payload.slot === "avatar" ? "更新座位头像" : "更新座位封面", paragraphs: [], fields: [["座位", event.payload.tableSeatId], ["图片", event.payload.asset ? assetSummary(event.payload.asset) : "已移除"]], ...(event.payload.asset ? { assets: [event.payload.asset] } : {}) };
     case "check.requested":
       return {
         ...base,
@@ -361,7 +372,7 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
       return {
         ...base,
         label: "推进当前场景",
-        paragraphs: ["KP 将跑团焦点切换到了新的场景。"],
+        paragraphs: [event.payload.announcement ?? "KP 将跑团焦点切换到了新的场景。"],
         fields: [["场景实体 ID", event.payload.sceneEntityId]],
       };
     case "artifact.upserted": {
@@ -504,6 +515,10 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
         paragraphs: [],
         fields: [["播放 ID", event.payload.cueId], ["淡出", `${event.payload.fadeOutMs} ms`]],
       };
+    case "table.opened": return { ...base, label: "开桌", paragraphs: [], fields: [] };
+    case "table.member.joined": return { ...base, label: "成员入座", paragraphs: [event.payload.displayName], fields: [] };
+    case "table.member.updated": return { ...base, label: "成员身份", paragraphs: [event.payload.gameRole], fields: [["成员", event.payload.seatId]] };
+    case "table.seat.ai.assigned": return { ...base, label: "AI 入座", paragraphs: [event.payload.displayName], fields: [["身份", event.payload.gameRole]] };
     default:
       return assertNever(event);
   }

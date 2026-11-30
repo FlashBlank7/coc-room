@@ -1,0 +1,80 @@
+"""Experimental local roll ledger and turn-specific action menu."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3
+from .client import EmptyResponseError, ProviderResponseError, TruncatedResponseError, _codex_environment
+from .economy_cli import game_cli_command
+from .keeper_check_ledger import prepare_roll_view
+from .keeper_turn_provider import GenerateKeeperTurnTask, KeeperTurnOutput, _KeeperMeasurement
+from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+
+
+def build_economy_request(context: dict | str) -> v2.EconomyRequestV2:
+    return prepare_roll_view(v3.build_economy_request(context))
+
+
+def decision_schema(request: v2.EconomyRequestV2) -> dict:
+    schema = v2.economy_output_schema()
+    fields = schema["properties"]
+    # V2 shares a string-schema object across fields. Replace each restricted
+    # field, leaving prose, skill tokens and evidence free to carry their values.
+    fields["actions"]["items"]["properties"]["ref"] = {"type": "string", "enum": list(request.bindings)}
+    fields["speech"]["items"]["properties"]["at"] = {"type": "string", "enum": list(request.locations)}
+    return schema
+
+
+def generate_economy_keeper_turn(task: GenerateKeeperTurnTask, *, codex_runner: Any = None,
+                                request_id: str | None = None, **kwargs) -> KeeperTurnOutput:
+    if task.provider != "codex":
+        raise ProviderResponseError("This experiment uses Codex.", retryable=False)
+    directory = os.environ.get(KEEPER_METRICS_DIRECTORY_ENV)
+    usage = _KeeperMeasurement(directory, task, request_id) if directory else None
+    failure = None
+    try:
+        request = build_economy_request(task.context)
+        if usage:
+            usage.record.update(keeper_input_mode="economy-v4-candidate", economy_selection=request.diagnostics,
+                                request_utf8_bytes=len(request.prompt.encode()), requested_reasoning_effort="low")
+        provider = v2.EconomyCodexProviderV2(model=task.model or "gpt-6.2-sol")
+        with tempfile.TemporaryDirectory(prefix="coc-room-economy-v4-") as directory_name:
+            workdir = Path(directory_name)
+            schema_file, output = workdir / "schema.json", workdir / "result.json"
+            schema_file.write_text(v2._dump(decision_schema(request)), encoding="utf-8")
+            command = provider._command(provider._resolve_executable(), schema_path=schema_file, result_path=output, workdir=workdir)
+            for index, arg in enumerate(command):
+                if arg.startswith("developer_instructions="):
+                    command[index] = "developer_instructions=" + json.dumps(v3.INSTRUCTIONS)
+            command[2:2] = ["--json"]
+            settings = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+            try:
+                result = (codex_runner or subprocess.run)(game_cli_command(command, workdir), input=request.prompt,
+                    cwd=workdir, env=_codex_environment(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    text=True, encoding="utf-8", errors="replace", timeout=provider.timeout_seconds, check=False, **settings)
+            except subprocess.TimeoutExpired as exc:
+                if usage:
+                    usage.codex_events(exc.stdout)
+                raise ProviderResponseError("Keeper timed out", code="CODEX_TIMEOUT") from exc
+            except OSError as exc:
+                raise ProviderResponseError("Keeper could not start", code="CODEX_EXEC_FAILED", retryable=False) from exc
+            if usage:
+                usage.codex_events(result.stdout)
+            if result.returncode:
+                raise ProviderResponseError("Keeper execution failed", code="CODEX_EXEC_FAILED", retryable=False)
+            if not output.is_file():
+                raise EmptyResponseError("Keeper did not return a decision")
+            if output.stat().st_size > 100_000:
+                raise TruncatedResponseError("Keeper response exceeds the supported size")
+            return v3.bind_economy_output(output.read_text(encoding="utf-8"), request)
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        if usage:
+            usage.finish(failure)

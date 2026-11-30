@@ -1,18 +1,25 @@
 import {
   MAX_RELAY_FRAME_BYTES,
   MAX_RELAY_MESSAGE_BYTES,
+  RELAY_INGRESS_REQUEST_PREFIX,
   SAFE_RELAY_FRAME_BYTES,
   RelayFragmentReassembler,
   createRelayFragments,
-  peerMessageSchema,
   relayClientEnvelopeSchema,
   relayServerEnvelopeSchema,
+  relayPayloadSchema,
   type ParticipantV1,
   type PeerMessageV1,
   type RelayClientEnvelopeV1,
+  type RelayIngress,
   type RelayServerEnvelopeV1,
   type WebRtcSignalV1,
 } from "@coc-room/protocol";
+import { DIRECT_BUFFER_LOW_WATER, DirectMessageQueue } from "./DirectMessageQueue";
+import { createTransportObserver, type TransportObservationReason } from "./transport-observations";
+
+const DISCONNECTED_GRACE_MS = 5_000;
+let nextConnectionGeneration = 0;
 
 export type ConnectionPath = "connecting" | "direct" | "relay" | "offline";
 
@@ -21,16 +28,16 @@ type SignalData = WebRtcSignalV1;
 type ServerMessage = RelayServerEnvelopeV1;
 
 interface PeerLink {
+  generation: number;
+  disconnectedTimer?: ReturnType<typeof globalThis.setTimeout>;
   connection?: RTCPeerConnection;
   channel?: RTCDataChannel;
   assetChannel?: RTCDataChannel;
+  eventQueue?: DirectMessageQueue;
+  assetQueue?: DirectMessageQueue;
   pendingCandidates: RTCIceCandidateInit[];
   path: ConnectionPath;
 }
-
-const DIRECT_MESSAGE_BYTES = 60 * 1024;
-const DIRECT_BUFFER_HIGH_WATER = 1024 * 1024;
-const DIRECT_BUFFER_LOW_WATER = 256 * 1024;
 
 export interface RoomTransportOptions {
   roomId: string;
@@ -46,7 +53,10 @@ export interface RoomTransportOptions {
 export class RoomTransport {
   private socket?: WebSocket;
   private readonly links = new Map<string, PeerLink>();
-  private readonly relayReassembler = new RelayFragmentReassembler();
+  private readonly fragmentReceivers = new Map<string, {
+    reassembler: RelayFragmentReassembler;
+    timer?: ReturnType<typeof globalThis.setTimeout>;
+  }>();
   /** Peers currently advertised by the Worker, independently of direct reachability. */
   private readonly relayPeerIds = new Set<string>();
   private readonly iceTimeoutMs: number;
@@ -56,11 +66,14 @@ export class RoomTransport {
   private reconnectAttempts = 0;
   private connecting?: Promise<void>;
   private relayConnected = false;
+  private presenceSnapshot?: string;
+  private readonly observe = createTransportObserver();
 
   onWireMessage?: (fromPeerId: string, message: RoomWireMessage) => void;
   onPresence?: (participants: ParticipantV1[]) => void;
+  /** Path for room events. Asset transfers can use a separate channel. */
   onPathChange?: (peerId: string, path: ConnectionPath) => void;
-  onRelayStateChange?: (connected: boolean) => void;
+  onRelayStateChange?: (connected: boolean, ingress?: RelayIngress) => void;
   onError?: (message: string) => void;
 
   constructor(private readonly options: RoomTransportOptions) {
@@ -73,6 +86,7 @@ export class RoomTransport {
 
   async start(): Promise<void> {
     this.stopped = false;
+    this.presenceSnapshot = undefined;
     await this.connectSocket();
   }
 
@@ -83,13 +97,12 @@ export class RoomTransport {
     this.sendSocket({ kind: "leave" });
     this.socket?.close(1000, "client leave");
     this.socket = undefined;
-    for (const link of this.links.values()) {
-      link.channel?.close();
-      link.assetChannel?.close();
-      link.connection?.close();
+    for (const [peerId, link] of this.links) {
+      this.observePeer(peerId, "stop", link);
+      this.closeDirectLink(link);
     }
     this.links.clear();
-    this.relayReassembler.clear();
+    for (const peerId of this.fragmentReceivers.keys()) this.clearFragmentReceiver(peerId);
     this.relayPeerIds.clear();
     this.setRelayConnected(false);
   }
@@ -106,22 +119,19 @@ export class RoomTransport {
       this.onError?.("Peer message exceeds the 8 MiB transport limit");
       return false;
     }
-    const directChannel = isAssetMessage(message) ? link?.assetChannel : link?.channel;
-    if (
-      directChannel?.readyState === "open" &&
-      serializedBytes <= DIRECT_MESSAGE_BYTES &&
-      directChannel.bufferedAmount <= DIRECT_BUFFER_HIGH_WATER
-    ) {
-      try {
-        directChannel.send(serialized);
-        this.setPath(peerId, "direct");
-        return true;
-      } catch {
-        this.setPath(peerId, "relay");
-      }
+    const asset = isAssetMessage(message);
+    const directChannel = asset ? link?.assetChannel : link?.channel;
+    const queue = asset ? link?.assetQueue : link?.eventQueue;
+    if (link?.connection?.connectionState === "connected" && directChannel?.readyState === "open" && queue) {
+      // A full queue is backpressure, not a failed connection. Do not switch
+      // paths or bypass the FIFO with a relay send when admission is refused.
+      if (!asset && !queue.usingRelay) this.setPath(peerId, "direct");
+      const accepted = queue.enqueue(message, serialized, serializedBytes);
+      if (!asset && !accepted && queue.usingRelay) this.setPath(peerId, this.hasOpenDirectLink(peerId) ? "direct" : "offline");
+      return accepted;
     }
     const sent = this.sendRelay(peerId, message);
-    this.setPath(peerId, sent ? "relay" : "offline");
+    if (!asset) this.setPath(peerId, sent ? "relay" : this.hasOpenDirectLink(peerId) ? "direct" : "offline");
     return sent;
   }
 
@@ -150,7 +160,7 @@ export class RoomTransport {
         // reachability. Keep peers whose DataChannel stayed open while either
         // side reconnected its relay WebSocket.
         const directlyReachable = [...this.participants.entries()].filter(
-          ([peerId]) => this.hasOpenDirectLink(peerId),
+          ([peerId]) => this.hasOpenDirectLink(peerId) || this.canWaitForDirectRecovery(this.links.get(peerId)),
         );
         this.relayPeerIds.clear();
         this.participants.clear();
@@ -163,20 +173,21 @@ export class RoomTransport {
         for (const [peerId, participant] of directlyReachable) {
           if (!this.participants.has(peerId)) this.participants.set(peerId, participant);
         }
-        this.updatePresence([...this.participants.values()]);
+        for (const peerId of [...this.participants.keys()]) {
+          if (peerId !== this.options.participant.peerId) this.coordinateReachability(peerId, "relay-ready");
+        }
+        this.updatePresence();
         break;
       case "presence":
         if (message.action === "left") {
           this.relayPeerIds.delete(message.peer.peerId);
-          if (!this.hasOpenDirectLink(message.peer.peerId)) {
-            this.participants.delete(message.peer.peerId);
-            if (!this.links.has(message.peer.peerId)) this.setPath(message.peer.peerId, "offline");
-          }
+          this.coordinateReachability(message.peer.peerId, "relay-left");
         } else {
           this.relayPeerIds.add(message.peer.peerId);
           this.participants.set(message.peer.peerId, message.peer as ParticipantV1);
+          this.coordinateReachability(message.peer.peerId, "relay-joined");
         }
-        this.updatePresence([...this.participants.values()]);
+        this.updatePresence();
         break;
       case "signal":
         void this.handleSignal(message.fromPeerId, message.data);
@@ -184,7 +195,7 @@ export class RoomTransport {
       case "relay":
         if (message.payload.kind === "transport.fragment") {
           try {
-            const assembled = this.relayReassembler.add(message.fromPeerId, message.payload);
+            const assembled = this.addFragment(message.fromPeerId, message.payload);
             if (assembled !== undefined) this.onWireMessage?.(message.fromPeerId, assembled);
           } catch (error) {
             this.onError?.(
@@ -203,15 +214,15 @@ export class RoomTransport {
     }
   }
 
-  private updatePresence(participants: ParticipantV1[]): void {
-    this.onPresence?.(participants);
+  private updatePresence(): void {
+    const participants = [...this.participants.values()];
     const currentIds = new Set(participants.map((participant) => participant.peerId));
     for (const participant of participants) {
       if (participant.peerId === this.options.participant.peerId) continue;
       if (this.isHost && participant.role === "player") {
         const existing = this.links.get(participant.peerId);
         if (existing?.connection && ["failed", "closed"].includes(existing.connection.connectionState)) {
-          existing.connection.close();
+          this.closeDirectLink(existing);
           this.links.delete(participant.peerId);
         }
         if (!this.links.has(participant.peerId)) void this.createPeer(participant.peerId, true);
@@ -219,10 +230,17 @@ export class RoomTransport {
     }
     for (const [peerId, link] of this.links) {
       if (!currentIds.has(peerId)) {
-        link.connection?.close();
+        this.observePeer(peerId, "peer-removed", link);
+        this.closeDirectLink(link);
+        this.clearFragmentReceiver(peerId);
         this.links.delete(peerId);
         this.onPathChange?.(peerId, "offline");
       }
+    }
+    const snapshot = JSON.stringify(participants);
+    if (snapshot !== this.presenceSnapshot) {
+      this.presenceSnapshot = snapshot;
+      this.onPresence?.(participants);
     }
   }
 
@@ -230,8 +248,9 @@ export class RoomTransport {
     const existing = this.links.get(peerId);
     if (existing) return existing;
 
-    const link: PeerLink = { pendingCandidates: [], path: "connecting" };
+    const link: PeerLink = { generation: ++nextConnectionGeneration, pendingCandidates: [], path: "connecting" };
     this.links.set(peerId, link);
+    this.observePeer(peerId, "peer-created", link);
     if (this.options.forceRelay || typeof RTCPeerConnection === "undefined") {
       this.setPath(peerId, "relay");
       return link;
@@ -255,6 +274,7 @@ export class RoomTransport {
     this.setPath(peerId, "connecting");
 
     connection.onicecandidate = ({ candidate }) => {
+      if (this.stopped || this.links.get(peerId) !== link || link.connection !== connection) return;
       if (candidate) {
         if (!this.sendSocket({
           kind: "signal",
@@ -264,10 +284,13 @@ export class RoomTransport {
       }
     };
     connection.onconnectionstatechange = () => {
-      if (connection.connectionState === "failed" || connection.connectionState === "disconnected") {
-        this.setPath(peerId, "relay");
+      if (this.stopped || this.links.get(peerId) !== link || link.connection !== connection) return;
+      this.coordinateReachability(peerId, "rtc-state");
+      this.updatePresence();
+      if (this.links.get(peerId) === link && link.connection === connection && connection.connectionState === "connected") {
+        link.eventQueue?.drain();
+        link.assetQueue?.drain();
       }
-      if (connection.connectionState === "closed") this.setPath(peerId, this.relayConnected && this.relayPeerIds.has(peerId) ? "relay" : "offline");
     };
     connection.ondatachannel = ({ channel }) => this.attachChannel(peerId, link, channel);
 
@@ -293,6 +316,15 @@ export class RoomTransport {
 
   private fallBackFromDirect(peerId: string, link: PeerLink): void {
     if (this.links.get(peerId) !== link) return;
+    this.observePeer(peerId, "negotiation-fallback", link);
+    this.closeDirectLink(link, !this.stopped);
+    this.coordinateReachability(peerId, "negotiation-fallback");
+    this.updatePresence();
+  }
+
+  private closeDirectLink(link: PeerLink, useFallback = false): void {
+    this.cancelDisconnectedGrace(link);
+    this.clearDirectQueues(link, useFallback);
     if (link.connection) {
       link.connection.onicecandidate = null;
       link.connection.onconnectionstatechange = null;
@@ -304,6 +336,7 @@ export class RoomTransport {
       channel.onclose = null;
       channel.onerror = null;
       channel.onmessage = null;
+      channel.onbufferedamountlow = null;
       channel.close();
     }
     link.connection?.close();
@@ -311,70 +344,148 @@ export class RoomTransport {
     link.channel = undefined;
     link.assetChannel = undefined;
     link.pendingCandidates = [];
-    this.setPath(peerId, this.relayConnected && this.relayPeerIds.has(peerId) ? "relay" : "offline");
   }
 
   private attachChannel(peerId: string, link: PeerLink, channel: RTCDataChannel): void {
+    if (this.stopped || this.links.get(peerId) !== link) {
+      channel.close();
+      return;
+    }
     const isAssetChannel = channel.label === "coc-room-assets-v1";
+    const previous = isAssetChannel ? link.assetChannel : link.channel;
+    const previousQueue = isAssetChannel ? link.assetQueue : link.eventQueue;
+    previousQueue?.close(!this.stopped);
     if (isAssetChannel) link.assetChannel = channel;
     else link.channel = channel;
+    if (previous && previous !== channel) previous.close();
+    const isCurrent = () => !this.stopped && this.links.get(peerId) === link &&
+      (isAssetChannel ? link.assetChannel : link.channel) === channel;
+    const queue = new DirectMessageQueue(channel, (frames) => {
+      if (!isCurrent()) return false;
+      for (const frame of frames) {
+        if (!this.sendSocket({ kind: "relay", targetPeerId: peerId, payload: JSON.parse(frame) })) return false;
+      }
+      if (!isAssetChannel) this.setPath(peerId, "relay");
+      return true;
+    }, (message) => this.onError?.(message));
+    if (isAssetChannel) link.assetQueue = queue;
+    else link.eventQueue = queue;
     channel.bufferedAmountLowThreshold = DIRECT_BUFFER_LOW_WATER;
+    channel.onbufferedamountlow = () => { if (isCurrent() && link.connection?.connectionState === "connected") queue.drain(); };
     channel.onopen = () => {
-      if (!isAssetChannel) this.setPath(peerId, "direct");
+      if (!isCurrent()) return;
+      if (!isAssetChannel) {
+        this.coordinateReachability(peerId, "channel-open");
+        this.updatePresence();
+      }
+      if (isCurrent()) queue.drain();
     };
     channel.onclose = () => {
+      if (!isCurrent()) return;
+      queue.close(true);
       if (isAssetChannel) {
         if (link.assetChannel === channel) link.assetChannel = undefined;
         return;
       }
       if (link.channel !== channel) return;
-      if (this.relayConnected && this.relayPeerIds.has(peerId)) {
-        this.setPath(peerId, "relay");
-        return;
-      }
-
-      // A relay `left` only means that the peer lost Worker membership. Once
-      // its direct channel also closes, it is genuinely unreachable and can
-      // be removed. An explicit RoomTransport.stop() closes both paths, so it
-      // follows this same cleanup path without a protocol-specific leave flag.
-      this.participants.delete(peerId);
-      this.updatePresence([...this.participants.values()]);
+      this.coordinateReachability(peerId, "channel-close");
+      this.updatePresence();
     };
-    channel.onerror = () => this.setPath(peerId, "relay");
+    channel.onerror = () => {
+      if (!isCurrent()) return;
+      // An error event need not close a reliable DataChannel. Preserve a live
+      // direct path and let the next send/close determine fallback.
+      if (channel.readyState !== "open") queue.close(true);
+      if (isAssetChannel) return;
+      this.coordinateReachability(peerId, "channel-error");
+      this.updatePresence();
+    };
     channel.onmessage = ({ data }) => {
+      if (!isCurrent()) return;
       if (typeof data !== "string") return;
       try {
-        this.onWireMessage?.(peerId, peerMessageSchema.parse(JSON.parse(data)));
+        if (frameByteLength(data) > MAX_RELAY_MESSAGE_BYTES) throw new Error("Direct frame exceeds transport limit");
+        const payload = relayPayloadSchema.parse(JSON.parse(data));
+        const message = payload.kind === "transport.fragment" ? this.addFragment(peerId, payload) : payload;
+        if (message !== undefined) this.onWireMessage?.(peerId, message);
       } catch {
         this.onError?.(`来自 ${peerId} 的直连消息格式无效`);
       }
     };
   }
 
+  private addFragment(peerId: string, fragment: Parameters<RelayFragmentReassembler["add"]>[1]): RoomWireMessage | undefined {
+    let receiver = this.fragmentReceivers.get(peerId);
+    if (!receiver) {
+      if (this.fragmentReceivers.size >= 64) throw new Error("Too many fragment senders");
+      receiver = { reassembler: new RelayFragmentReassembler() };
+      this.fragmentReceivers.set(peerId, receiver);
+    }
+    const totalBuffered = [...this.fragmentReceivers.values()].reduce(
+      (total, current) => total + current.reassembler.bufferedBytes, 0,
+    );
+    const fragmentBytes = fragment.data.length / 4 * 3 - (fragment.data.endsWith("==") ? 2 : fragment.data.endsWith("=") ? 1 : 0);
+    if (totalBuffered + fragmentBytes > 16 * 1024 * 1024) throw new Error("Fragment receive buffer limit exceeded");
+    // add() prunes each transfer at its fixed 120-second deadline. Also free
+    // idle buffers when no further fragments arrive to trigger that pruning.
+    if (receiver.timer !== undefined) globalThis.clearTimeout(receiver.timer);
+    receiver.timer = globalThis.setTimeout(() => this.clearFragmentReceiver(peerId), 120_000);
+    return receiver.reassembler.add(peerId, fragment);
+  }
+
+  private clearFragmentReceiver(peerId: string): void {
+    const receiver = this.fragmentReceivers.get(peerId);
+    if (!receiver) return;
+    if (receiver.timer !== undefined) globalThis.clearTimeout(receiver.timer);
+    receiver.reassembler.clear();
+    this.fragmentReceivers.delete(peerId);
+  }
+
+  private clearDirectQueues(link: PeerLink, useFallback = false): void {
+    link.eventQueue?.close(useFallback);
+    link.assetQueue?.close(useFallback);
+    link.eventQueue = undefined;
+    link.assetQueue = undefined;
+  }
+
   private async handleSignal(fromPeerId: string, signal: SignalData): Promise<void> {
     if (this.options.forceRelay) return;
+    let attemptedLink: PeerLink | undefined;
+    let attemptedConnection: RTCPeerConnection | undefined;
     try {
       const link = await this.createPeer(fromPeerId, false);
       const connection = link.connection;
+      attemptedLink = link;
+      attemptedConnection = connection;
       if (connection === undefined) return;
+      const isCurrent = () => !this.stopped && this.links.get(fromPeerId) === link && link.connection === connection;
+      if (!isCurrent()) return;
       if (signal.type === "offer") {
         await connection.setRemoteDescription(signal.description);
+        if (!isCurrent()) return;
         await this.flushPendingCandidates(link);
+        if (!isCurrent()) return;
         const answer = await connection.createAnswer();
+        if (!isCurrent()) return;
         await connection.setLocalDescription(answer);
+        if (!isCurrent()) return;
         if (!this.sendSocket({ kind: "signal", targetPeerId: fromPeerId, data: { type: "answer", description: answer } })) {
           this.setPath(fromPeerId, "relay");
         }
       } else if (signal.type === "answer") {
         await connection.setRemoteDescription(signal.description);
+        if (!isCurrent()) return;
         await this.flushPendingCandidates(link);
       } else {
         if (connection.remoteDescription) await connection.addIceCandidate(signal.candidate);
         else link.pendingCandidates.push(signal.candidate);
       }
     } catch (error) {
-      const link = this.links.get(fromPeerId);
-      if (link) this.fallBackFromDirect(fromPeerId, link);
+      // An older negotiation may reject after this peer has rejoined with a
+      // new link. Never close that replacement or report its path as failed.
+      if (this.stopped || !attemptedLink || this.links.get(fromPeerId) !== attemptedLink ||
+        attemptedLink.connection !== attemptedConnection) return;
+      this.fallBackFromDirect(fromPeerId, attemptedLink);
       this.onError?.(`直连协商失败，已切换中继：${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -441,7 +552,7 @@ export class RoomTransport {
       peerId: this.options.participant.peerId,
       displayName: this.options.participant.displayName,
       role: this.options.participant.role,
-      requestId: globalThis.crypto.randomUUID(),
+      requestId: `${RELAY_INGRESS_REQUEST_PREFIX}${globalThis.crypto.randomUUID()}`,
     }) as Extract<RelayClientEnvelopeV1, { kind: "join" }>;
 
     const attempt = this.openSocket(request);
@@ -477,9 +588,11 @@ export class RoomTransport {
       }, 10_000);
 
       socket.addEventListener("message", (event) => {
+        if (this.stopped || this.socket !== socket) return;
         const message = this.parseServerMessage(event.data);
         if (!message) return;
-        if (message.kind === "ready" && message.requestId === request.requestId) {
+        if (message.kind === "ready") {
+          if (settled || message.requestId !== request.requestId) return;
           if (
             message.roomId !== this.options.roomId ||
             message.self.peerId !== this.options.participant.peerId ||
@@ -491,7 +604,7 @@ export class RoomTransport {
           }
           authenticated = true;
           this.reconnectAttempts = 0;
-          this.setRelayConnected(true);
+          this.setRelayConnected(true, message.ingress);
           this.handleServerMessage(message);
           finish();
           return;
@@ -551,40 +664,88 @@ export class RoomTransport {
     this.onPathChange?.(peerId, path);
   }
 
-  private setRelayConnected(connected: boolean): void {
+  private setRelayConnected(connected: boolean, ingress?: RelayIngress): void {
     if (this.relayConnected === connected) return;
     this.relayConnected = connected;
-    this.onRelayStateChange?.(connected);
+    this.onRelayStateChange?.(connected, ingress);
   }
 
   private markRelayUnavailable(): void {
     this.setRelayConnected(false);
     this.relayPeerIds.clear();
-    const reachablePeerIds = new Set([this.options.participant.peerId]);
-    const knownLinks = new Set(this.links.keys());
-    for (const [peerId, link] of [...this.links]) {
-      if (link.channel?.readyState === "open") {
-        reachablePeerIds.add(peerId);
-        this.setPath(peerId, "direct");
-        continue;
-      }
-      this.setPath(peerId, "offline");
-      link.connection?.close();
-      this.links.delete(peerId);
-    }
     for (const peerId of [...this.participants.keys()]) {
-      if (!reachablePeerIds.has(peerId)) {
-        // A relay-only receiver may never have constructed an RTC link. Its
-        // last send still reported "relay", so explicitly clear that UI path.
-        if (!knownLinks.has(peerId)) this.setPath(peerId, "offline");
-        this.participants.delete(peerId);
+      if (peerId === this.options.participant.peerId) continue;
+      if (this.links.get(peerId)?.eventQueue?.usingRelay) {
+        this.onError?.("此连接已切换中继；中继断开后需等待重新连接，再继续发送有序消息");
       }
+      this.coordinateReachability(peerId, "relay-down");
     }
-    this.onPresence?.([...this.participants.values()]);
+    this.updatePresence();
   }
 
   private hasOpenDirectLink(peerId: string): boolean {
-    return this.links.get(peerId)?.channel?.readyState === "open";
+    const link = this.links.get(peerId);
+    // A channel that handed ordered messages to relay cannot safely resume
+    // direct sends without a new connection or a delivery barrier. Otherwise
+    // new commands could overtake older relay commands and be sequenced first.
+    return link?.connection?.connectionState === "connected" && link.channel?.readyState === "open" && !link.eventQueue?.usingRelay;
+  }
+
+  private canWaitForDirectRecovery(link?: PeerLink): boolean {
+    return link?.connection?.connectionState === "disconnected" && link.channel?.readyState === "open" && !link.eventQueue?.usingRelay;
+  }
+
+  /** One decision for all event orders: relay OR healthy RTC, with bounded disconnection grace. */
+  private coordinateReachability(peerId: string, reason: TransportObservationReason, allowGrace = true): void {
+    const link = this.links.get(peerId);
+    this.observePeer(peerId, reason, link);
+    const relayAvailable = this.relayConnected && this.relayPeerIds.has(peerId);
+    if (this.hasOpenDirectLink(peerId)) {
+      if (link) this.cancelDisconnectedGrace(link);
+      this.setPath(peerId, "direct");
+      return;
+    }
+    if (relayAvailable) {
+      if (link) {
+        this.cancelDisconnectedGrace(link);
+        // Flush the pending FIFO through the existing fallback before new
+        // sends use relay; they must not overtake queued direct commands.
+        if (link.connection && ["failed", "closed", "disconnected"].includes(link.connection.connectionState)) this.closeDirectLink(link, true);
+      }
+      this.setPath(peerId, "relay");
+      return;
+    }
+    if (allowGrace && link && this.canWaitForDirectRecovery(link)) {
+      if (link.disconnectedTimer === undefined) {
+        const connection = link.connection;
+        const generation = link.generation;
+        const timer = globalThis.setTimeout(() => {
+          if (this.stopped || this.links.get(peerId) !== link || link.connection !== connection || link.generation !== generation || link.disconnectedTimer !== timer) return;
+          link.disconnectedTimer = undefined;
+          this.coordinateReachability(peerId, "disconnect-grace-expired", false);
+          this.updatePresence();
+        }, DISCONNECTED_GRACE_MS);
+        link.disconnectedTimer = timer;
+        this.observePeer(peerId, "disconnect-grace-start", link);
+      }
+      this.setPath(peerId, "connecting");
+      return;
+    }
+    this.setPath(peerId, "offline");
+    this.participants.delete(peerId);
+    this.observePeer(peerId, "peer-removed", link);
+    if (link) this.closeDirectLink(link);
+    this.links.delete(peerId);
+    this.clearFragmentReceiver(peerId);
+  }
+
+  private cancelDisconnectedGrace(link: PeerLink): void {
+    if (link.disconnectedTimer !== undefined) globalThis.clearTimeout(link.disconnectedTimer);
+    link.disconnectedTimer = undefined;
+  }
+
+  private observePeer(peerId: string, reason: TransportObservationReason, link = this.links.get(peerId)): void {
+    this.observe(peerId, { at: Date.now(), generation: link?.generation ?? 0, relayConnected: this.relayConnected, relayMember: this.relayPeerIds.has(peerId), rtcState: link?.connection?.connectionState ?? null, iceState: link?.connection?.iceConnectionState ?? null, channelState: link?.channel?.readyState ?? null, present: this.participants.has(peerId), reason });
   }
 }
 

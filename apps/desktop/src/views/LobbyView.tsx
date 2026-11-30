@@ -1,20 +1,18 @@
 import { useRef, useState } from "react";
 import { ArrowLeft, BookOpen, DoorOpen, History, Play, Users } from "lucide-react";
-import {
-  relayCreateRoomRequestSchema,
-  relayCreateRoomResponseSchema,
-  type RelayCreateRoomResponseV1,
-} from "@coc-room/protocol";
+import { createTableConnection } from "../lib/room-relay";
 import type { RoomRecord } from "../data/repository";
 import { decodeInvitation } from "../lib/invitation";
 import { saveLocalSeatSecret } from "../lib/seat-credentials";
-import { useAppStore } from "../store/app-store";
+import { isBrowserTrial, useAppStore } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Textarea } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
+import { LocalRecordArchives } from "../components/room/LocalRecordArchives";
 
 interface LobbyViewProps {
-  onConnect(room: RoomRecord, nickname: string): Promise<void>;
+  sharedTable?: boolean;
+  onConnect(room: RoomRecord, nickname: string, options?: { initializeTable: boolean }): Promise<void>;
   onOpenLocalRecord(room: RoomRecord): Promise<void>;
 }
 
@@ -46,9 +44,10 @@ function ErrorNotice({ error }: { error?: LobbyError }) {
   );
 }
 
-export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
+export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }: LobbyViewProps) {
   const relayUrl = useAppStore((state) => state.relayUrl);
   const rooms = useAppStore((state) => state.rooms);
+  const moduleCount = useAppStore((state) => state.modules.length);
   const currentRoom = useAppStore((state) => state.currentRoom);
   const connectionPhase = useAppStore((state) => state.connectionPhase);
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
@@ -71,6 +70,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
     : rooms;
 
   const hasPreviousInvestigation = Boolean(currentRoom || rooms.length > 0);
+  const showLibrary = intent === "choose" && !currentRoom && moduleCount > 0;
   const rememberNickname = () => localStorage.setItem("coc-room.nickname", nickname.trim());
   const clearError = () => setError(undefined);
 
@@ -95,21 +95,19 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
     if (!confirmLeavingCurrentRoom("创建并进入新房间")) return;
     setBusy(true);
     setError(undefined);
-    const moduleForNewRoom = pendingRoomModule;
     try {
       const now = new Date().toISOString();
       const peerId = crypto.randomUUID();
       const hostSeatId = crypto.randomUUID();
-      const created = await createRelayRoom(relayUrl, peerId);
+      const created = await createTableConnection(relayUrl, peerId);
       const room: RoomRecord = {
         id: created.roomId, name: roomName.trim(), localRole: "host", localPeerId: peerId,
         hostPeerId: peerId, inviteToken: created.hostToken, joinToken: created.joinToken,
         relayUrl: created.websocketUrl, lastSeq: 0, createdAt: now, updatedAt: now,
         protocolVersion: 2, localSeatId: hostSeatId, hostSeatId, seatCredentialVersion: 1,
       };
-      await onConnect(room, nickname.trim());
+      await onConnect(room, nickname.trim(), { initializeTable: true });
       rememberNickname();
-      if (moduleForNewRoom) useAppStore.getState().setActiveView("modules");
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
       setError({
@@ -129,7 +127,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       return;
     }
     if (!invite.trim()) {
-      setError({ message: "请把 KP 发给你的整段邀请粘贴到这里。" });
+      setError({ message: "请把朋友发给你的整段邀请粘贴到这里。" });
       inviteInputRef.current?.focus();
       return;
     }
@@ -139,14 +137,14 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       parsed = decodeInvitation(invite);
     } catch (cause) {
       setError({
-        message: "没有认出这份邀请。请回到聊天中重新复制 KP 发来的完整内容，再粘贴一次。",
+        message: "没有认出这份邀请。请回到聊天中重新复制朋友发来的完整内容，再粘贴一次。",
         detail: technicalMessage(cause),
       });
       inviteInputRef.current?.focus();
       return;
     }
     if ("version" in parsed) {
-      setError({ message: "这份邀请来自旧版本，已经不能加入。请让 KP 在新房间里重新发一份邀请。" });
+      setError({ message: "这份邀请来自旧版本，已经不能加入。请让房间创建者在新房间里重新发一份邀请。" });
       inviteInputRef.current?.focus();
       return;
     }
@@ -158,7 +156,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       // this machine's host record (host token, seat and identity), leaving
       // the room permanently unhostable. Refuse before anything is written.
       setError({
-        message: `这份玩家邀请属于你在本机主持的“${existingRecord.name}”，因此没有覆盖 KP 记录。邀请请发给玩家使用；你可以从开始页的房间卡片继续以 KP 身份进入。`,
+        message: `你已在本机创建“${existingRecord.name}”。从最近房间可以回到自己的席位，这份邀请可以交给朋友。`,
       });
       inviteInputRef.current?.focus();
       return;
@@ -191,7 +189,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       const savedRoom = useAppStore.getState().rooms.find((candidate) => candidate.id === parsed.roomId);
       setJoinRecoveryRoom(savedRoom);
       setError({
-        message: "还没能进入房间。请确认 KP 仍在线，然后再试一次；也可以请 KP 重新发一份邀请。",
+        message: "还没能进入房间。请确认房间创建者仍在线，或请对方重新发一份邀请。",
         detail: technicalMessage(cause),
       });
     } finally {
@@ -202,7 +200,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
   const reconnectRoom = async (room: RoomRecord) => {
     if (!confirmLeavingCurrentRoom(`进入“${room.name}”`)) return;
     setPendingRoomModule(undefined);
-    const displayName = nickname.trim() || (room.localRole === "host" ? "KP" : "调查员");
+    const displayName = nickname.trim() || "房间成员";
     setBusy(true);
     setError(undefined);
     try {
@@ -211,7 +209,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
       setError({
-        message: `还没能回到“${room.name}”。请确认 KP 在线后再试；你也可以先查看本机记录。`,
+        message: `还没能回到“${room.name}”。请确认房间创建者在线后再试；你也可以先查看本机记录。`,
         detail: technicalMessage(cause),
       });
     } finally {
@@ -241,11 +239,32 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       <div className="mx-auto grid w-full max-w-5xl gap-8 px-5 py-8 sm:px-8 lg:py-12">
         <header className="max-w-3xl">
           <p className="text-xs font-semibold uppercase tracking-[.26em] text-brass">CoC Room</p>
-          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "今晚，继续调查。" : "今晚，开始一次调查。"}</h1>
+          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "今晚，继续调查。" : showLibrary ? "继续上次的备团" : "今晚，开始一次调查。"}</h1>
           <p className="mt-3 text-base leading-7 text-zinc-400">{hasPreviousInvestigation
-            ? "从上次的现场继续，或选择今天要主持还是加入朋友。房间连接和本机记录会自动处理。"
-            : "你可以直接主持一个新团，或凭朋友发来的邀请加入。模组和地图都可以稍后准备。"}</p>
+            ? "回到上次的现场，或另开一桌。"
+            : showLibrary ? "打开模组库继续准备，或在下方创建房间。" : "创建一张桌，或接受朋友的邀请入座。"}</p>
         </header>
+
+        {showLibrary && (
+          <section aria-label="我的模组库" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brass/40 bg-brass/5 p-5">
+            <div>
+              <h2 className="font-serif text-xl">我的模组库</h2>
+              <p className="mt-1 text-sm text-zinc-400">已保存 {moduleCount} 个模组包，可以直接继续备团。</p>
+            </div>
+            <Button onClick={() => setActiveView("modules")}><BookOpen className="mr-2 h-4 w-4" />继续备团</Button>
+          </section>
+        )}
+        {isBrowserTrial && intent === "choose" && !currentRoom && moduleCount === 0 && (
+          <section className="rounded-xl border border-brass/40 bg-brass/5 p-5 sm:flex sm:items-center sm:justify-between sm:gap-5">
+            <div>
+              <h2 className="font-serif text-xl text-ink">第一次试玩？</h2>
+              <p className="mt-1 text-sm leading-6 text-zinc-400">用一幕原创调查和两张预设角色卡开团。无需账号或 API Key。</p>
+            </div>
+            <Button className="mt-3 shrink-0 sm:mt-0" onClick={() => setActiveView("modules")}>
+              <BookOpen className="mr-2 h-4 w-4" />打开试玩模组
+            </Button>
+          </section>
+        )}
 
         {connectionPhase === "connecting" && (
           <section role="status" aria-live="polite" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
@@ -258,7 +277,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">{connectionPhase === "live" ? "正在进行" : "本机记录"}</p>
               <div className="mt-2 flex items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoom.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{currentRoom.localRole === "host" ? "KP" : "调查员"}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoom.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{currentRoom.localRole === "host" ? "创建者" : "成员"}</span>
                 <h2 id="active-investigation" className="truncate font-serif text-2xl text-ink">{currentRoom.name}</h2>
               </div>
               <p className="mt-2 text-sm leading-6 text-zinc-400">{connectionPhase === "live"
@@ -277,7 +296,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
               <p className="text-sm font-semibold text-amber-100">房间已经建好，但模组还没有带入</p>
               <p className="mt-1 text-xs leading-5 text-zinc-400">继续确认“{pendingRoomModule.title}”后，房间才会把它标记为本次跑团使用的模组。</p>
             </div>
-            <Button className="mt-3 shrink-0 sm:mt-0" disabled={operationBusy} onClick={() => setActiveView("modules")}><BookOpen className="mr-2 h-4 w-4" />继续确认模组</Button>
+            <Button className="mt-3 shrink-0 sm:mt-0" disabled={operationBusy} onClick={() => setActiveView(sharedTable ? "room" : "modules")}><BookOpen className="mr-2 h-4 w-4" />继续确认模组</Button>
           </section>
         )}
 
@@ -297,7 +316,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
                 <article key={`${room.id}-${room.localPeerId}`} className="flex flex-col gap-4 rounded-xl border border-zinc-800 bg-zinc-950/65 p-4 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${room.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{room.localRole === "host" ? "KP" : "调查员"}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${room.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{room.localRole === "host" ? "创建者" : "成员"}</span>
                       <h3 className="truncate font-medium text-ink">{room.name}</h3>
                     </div>
                     <p className="mt-1 text-xs leading-5 text-zinc-500">{(room.protocolVersion ?? 1) === 1
@@ -314,67 +333,70 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
           </section>
         )}
 
+        {intent === "choose" && <LocalRecordArchives />}
+
         {intent === "choose" && <section aria-labelledby="new-investigation" className="grid gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[.2em] text-zinc-600">新的开始</p>
-            <h2 id="new-investigation" className="mt-1 font-serif text-2xl">你要主持，还是加入朋友的房间？</h2>
+            <h2 id="new-investigation" className="mt-1 font-serif text-2xl">进入房间</h2>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><Users className="h-5 w-5" /></span>
-              <span className="mt-5 block font-serif text-2xl text-ink">我是 KP，开一个新团</span>
-              <span className="mt-2 block text-sm leading-6 text-zinc-400">创建房间后再邀请玩家。模组、地图和 AI 都不是开团前置条件。</span>
+              <span className="mt-5 block font-serif text-2xl text-ink">创建房间</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">开一张新桌。进房后选择自己的身份，也可以把空席交给 AI。</span>
               <span className="mt-5 block text-sm font-semibold text-brass">开始建房 →</span>
             </button>
             <button type="button" disabled={operationBusy} onClick={() => { setPendingRoomModule(undefined); setIntent("join"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-sky-700 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-sky-950 text-sky-300"><DoorOpen className="h-5 w-5" /></span>
-              <span className="mt-5 block font-serif text-2xl text-ink">我是玩家，加入朋友</span>
-              <span className="mt-2 block text-sm leading-6 text-zinc-400">只需要你的称呼，以及 KP 单独发给你的邀请。</span>
+              <span className="mt-5 block font-serif text-2xl text-ink">加入房间</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">用朋友发来的邀请入座，再选择当 KP 或调查员。</span>
               <span className="mt-5 block text-sm font-semibold text-sky-300">粘贴邀请 →</span>
             </button>
           </div>
-          <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
+          {!showLibrary && <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
             <BookOpen className="h-4 w-4" /><span>还不开团，先为 KP 准备模组</span>
-          </button>
+          </button>}
         </section>}
+
 
         {intent === "host" && <Panel className="mx-auto w-full max-w-2xl p-0">
           <form aria-label="创建调查房间" className="grid gap-5 p-6 sm:p-8" onSubmit={(event) => { event.preventDefault(); void createRoom(); }}>
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }} className="flex items-center gap-2 justify-self-start text-sm text-zinc-500 hover:text-ink disabled:opacity-40"><ArrowLeft className="h-4 w-4" />返回选择</button>
-            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">KP · 第一步</p><h2 className="mt-2 font-serif text-3xl">创建今晚的调查房间</h2><p className="mt-2 text-sm leading-6 text-zinc-400">填好称呼和房间名就能进入。进入后再邀请玩家，不需要先准备模组或地图。</p></div>
+            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">新房间</p><h2 className="mt-2 font-serif text-3xl">创建今晚的调查房间</h2><p className="mt-2 text-sm leading-6 text-zinc-400">填好称呼和房间名就能进入。进房后可以邀请朋友或安排 AI 入座。</p></div>
             {pendingRoomModule && (
               <section aria-label="新房间待用模组" className="rounded-xl border border-brass/40 bg-brass/5 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-[.18em] text-brass">已经选好备团资料</p>
                     <p className="mt-1 truncate font-medium text-ink">{pendingRoomModule.title} · 第 {pendingRoomModule.revision} 版</p>
-                    <p className="mt-2 text-xs leading-5 text-zinc-400">先创建房间；连接成功后会回到模组页，请你再点一次确认。确认前，这份模组不会进入房间。</p>
+                    <p className="mt-2 text-xs leading-5 text-zinc-400">入座后可以选用这份模组。</p>
                   </div>
                   <Button type="button" variant="ghost" disabled={operationBusy} onClick={() => setPendingRoomModule(undefined)}>暂不使用</Button>
                 </div>
               </section>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：阿岚 KP" /></Field>
+              <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：阿岚" /></Field>
               <Field label="这次调查叫什么"><Input ref={roomNameInputRef} aria-label="房间名" aria-required="true" disabled={operationBusy} value={roomName} onChange={(event) => { setRoomName(event.target.value); clearError(); }} maxLength={120} /></Field>
             </div>
             <ErrorNotice error={error} />
-            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : pendingRoomModule ? "创建房间，下一步确认模组" : "创建房间并进入"}</Button>
+            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : "创建房间并进入"}</Button>
           </form>
         </Panel>}
 
         {intent === "join" && <Panel className="mx-auto w-full max-w-2xl p-0">
           <form aria-label="加入调查房间" className="grid gap-5 p-6 sm:p-8" onSubmit={(event) => { event.preventDefault(); void joinRoom(); }}>
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }} className="flex items-center gap-2 justify-self-start text-sm text-zinc-500 hover:text-ink disabled:opacity-40"><ArrowLeft className="h-4 w-4" />返回选择</button>
-            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-sky-300">调查员 · 加入</p><h2 className="mt-2 font-serif text-3xl">带上邀请，进入现场</h2><p className="mt-2 text-sm leading-6 text-zinc-400">把 KP 单独发给你的整段邀请粘贴到下方。邀请只供你使用，请不要转发给其他玩家。</p></div>
+            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-sky-300">房间邀请</p><h2 className="mt-2 font-serif text-3xl">带上邀请，进入现场</h2><p className="mt-2 text-sm leading-6 text-zinc-400">把朋友单独发给你的整段邀请粘贴到下方。邀请只供你使用，请不要转发给其他玩家。</p></div>
             <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：小林" /></Field>
-            <Field label="KP 发给你的邀请" hint="完整粘贴即可。如果复制时缺了开头或结尾，这里会提醒你重新复制。">
-              <Textarea ref={inviteInputRef} aria-label="KP 发给你的邀请" aria-required="true" disabled={operationBusy} spellCheck={false} value={invite} onChange={(event) => { setInvite(event.target.value); setJoinRecoveryRoom(undefined); clearError(); }} className="min-h-32 font-mono text-xs" placeholder="在这里粘贴整段邀请…" />
+            <Field label="房间邀请" hint="完整粘贴即可。如果复制时缺了开头或结尾，这里会提醒你重新复制。">
+              <Textarea ref={inviteInputRef} aria-label="房间邀请" aria-required="true" disabled={operationBusy} spellCheck={false} value={invite} onChange={(event) => { setInvite(event.target.value); setJoinRecoveryRoom(undefined); clearError(); }} className="min-h-32 font-mono text-xs" placeholder="在这里粘贴整段邀请…" />
             </Field>
             <ErrorNotice error={error} />
             {joinRecoveryRoom && <section role="status" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
               <p className="font-medium">“{joinRecoveryRoom.name}”和你的加入位置已经保存在本机</p>
-              <p className="mt-1 text-xs leading-5 text-sky-200/70">不用重新寻找这份邀请。KP 在线后，可以从开始页直接继续调查；已有的本机记录也仍可查看。</p>
+              <p className="mt-1 text-xs leading-5 text-sky-200/70">不用重新寻找这份邀请。房间创建者在线后，可以从开始页直接继续调查；已有的本机记录也仍可查看。</p>
               <Button type="button" variant="secondary" className="mt-3 h-9" onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }}>回到开始页</Button>
             </section>}
             <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在进入房间…" : "加入调查"}</Button>
@@ -389,17 +411,4 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       </div>
     </div>
   );
-}
-
-async function createRelayRoom(baseUrl: string, hostPeerId: string): Promise<RelayCreateRoomResponseV1> {
-  const request = relayCreateRoomRequestSchema.parse({ hostPeerId });
-  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/rooms`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) throw new Error(`中继节点创建房间失败（HTTP ${response.status}）`);
-  const value = relayCreateRoomResponseSchema.parse(await response.json());
-  if (value.hostPeerId !== hostPeerId) throw new Error("中继节点未正确预留房主身份");
-  return value;
 }

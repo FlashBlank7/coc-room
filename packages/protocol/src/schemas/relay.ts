@@ -6,8 +6,18 @@ import {
   roomCommandV2Schema,
   roomEventViewV2Schema,
   seatV2Schema,
+  type RoomCommandV2,
+  type RoomEventViewV2,
 } from "./room-v2.js";
 import { syncChunkSchema } from "../sync.js";
+import { modulePackageSchema } from "./module.js";
+
+// Named output anchors keep generated declaration files bounded as gameplay
+// event unions grow. These preserve the exact runtime parsers.
+const wireCommandV2Schema: z.ZodType<RoomCommandV2, z.ZodTypeDef, unknown> = roomCommandV2Schema;
+const wireEventViewV2Schema: z.ZodType<RoomEventViewV2, z.ZodTypeDef, unknown> = roomEventViewV2Schema;
+
+export { RELAY_INGRESS_REQUEST_PREFIX, type RelayIngress } from "../relay-ingress.js";
 
 const requestIdSchema = z.string().min(1).max(128).optional();
 const presenceStatusSchema = z.enum(["online", "away"]);
@@ -82,6 +92,9 @@ export const webRtcSignalSchema = z.discriminatedUnion("type", [
 
 /** Application payload carried by either DataChannel or Worker relay. */
 export const peerMessageSchema = z.union([
+  z.object({ kind: z.literal("v2.keeper.module.request"), requestId: z.string().uuid() }).strict(),
+  z.object({ kind: z.literal("v2.keeper.module.offer"), requestId: z.string().uuid(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict() }).strict(),
+  z.object({ kind: z.literal("v2.keeper.module.result"), requestId: z.string().uuid(), ok: z.boolean(), message: z.string().max(500).optional(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict().optional() }).strict(),
   z.object({ kind: z.literal("command"), command: roomCommandSchema }).strict(),
   z.object({ kind: z.literal("event"), event: roomEventSchema }).strict(),
   z
@@ -135,7 +148,7 @@ export const peerMessageSchema = z.union([
       });
     }
   }),
-  z.object({ kind: z.literal("v2.command"), command: roomCommandV2Schema }).strict(),
+  z.object({ kind: z.literal("v2.command"), command: wireCommandV2Schema }).strict(),
   z.object({
     kind: z.literal("v2.command.result"),
     protocolVersion: z.literal(2),
@@ -153,7 +166,7 @@ export const peerMessageSchema = z.union([
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["message"], message: "rejected command requires a message" });
     }
   }),
-  z.object({ kind: z.literal("v2.event"), view: roomEventViewV2Schema }).strict(),
+  z.object({ kind: z.literal("v2.event"), view: wireEventViewV2Schema }).strict(),
   z.object({
     kind: z.literal("v2.sync.request"),
     requestId: z.string().uuid(),
@@ -164,7 +177,7 @@ export const peerMessageSchema = z.union([
     requestId: z.string().uuid(),
     pageIndex: z.number().int().nonnegative(),
     pageCount: z.number().int().positive().max(100_000),
-    views: z.array(roomEventViewV2Schema).max(500),
+    views: z.array(wireEventViewV2Schema).max(500),
   }).strict().superRefine((page, context) => {
     if (page.pageIndex >= page.pageCount) {
       context.addIssue({
@@ -347,6 +360,7 @@ export const relayServerEnvelopeSchema = z.union([
       self: publicPeerSchema,
       peers: z.array(publicPeerSchema).max(8),
       requestId: requestIdSchema,
+      ingress: z.enum(["china-gateway", "unmarked"]).optional(),
     })
     .strict(),
   z

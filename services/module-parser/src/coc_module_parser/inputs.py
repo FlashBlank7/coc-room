@@ -25,7 +25,8 @@ from pypdf import PdfReader
 from .text import normalize_text
 
 
-SUPPORTED_EXTENSIONS = {".txt", ".md", ".docx", ".pdf"}
+MARKDOWN_EXTENSIONS = {".md", ".markdown"}
+SUPPORTED_EXTENSIONS = {".txt", ".docx", ".pdf"} | MARKDOWN_EXTENSIONS
 SUPPORTED_IMAGE_EXTENSIONS = {
     ".gif": ("GIF", "image/gif"),
     ".jpeg": ("JPEG", "image/jpeg"),
@@ -303,9 +304,10 @@ def _run_text(run: Run) -> str:
 
 
 def _paragraph_markdown(paragraph: Paragraph) -> str:
-    text = "".join(_run_text(run) for run in paragraph.runs).strip()
+    # Paragraph.text includes hyperlink runs interleaved with ordinary runs.
+    text = paragraph.text.strip()
     if not text:
-        text = paragraph.text.strip()
+        text = "".join(_run_text(run) for run in paragraph.runs).strip()
     if not text:
         return ""
     level = _heading_level(paragraph)
@@ -658,8 +660,8 @@ def inject_pdf_visual_transcripts(
 def pdf_to_markdown(data: bytes) -> tuple[str, tuple[PDFPageMetadata, ...]]:
     """Extract bounded page text and identify pages that need later vision processing.
 
-    Low-text pages are rendered in batches of at most four. Only render metadata is
-    retained; all page images stay in memory and are released before this function returns.
+    Render metadata is recorded for up to MAX_PDF_RENDERED_PAGES low-text pages.
+    The returned metadata does not retain the page images.
     """
 
     if len(data) > MAX_PDF_SOURCE_BYTES:
@@ -787,7 +789,7 @@ def _load_supported_bytes(data: bytes, name: str, *, raw_sha256: str) -> LoadedS
         pdf_pages = ()
     else:
         text = _decode_text(data)
-        media_type = "text/markdown" if extension == ".md" else "text/plain"
+        media_type = "text/markdown" if extension in MARKDOWN_EXTENSIONS else "text/plain"
         pdf_pages = ()
     if not text.strip():
         raise InputError("source document contains no extractable text", code="EMPTY_SOURCE")
@@ -933,12 +935,11 @@ def load_source_text(text: str, name: str = "pasted-text.md") -> LoadedSource:
     encoded = text.encode("utf-8")
     if len(encoded) > MAX_SOURCE_BYTES:
         raise InputError("source text exceeds the size limit", code="SOURCE_LIMIT")
+    media_type = "text/markdown" if Path(name).suffix.lower() in MARKDOWN_EXTENSIONS else "text/plain"
     return LoadedSource(
         text=text,
         name=Path(name).name or "pasted-text.md",
         sha256=hashlib.sha256(encoded).hexdigest(),
-        media_type="text/markdown" if name.lower().endswith(".md") else "text/plain",
-        input_media_type=(
-            "text/markdown" if name.lower().endswith(".md") else "text/plain"
-        ),
+        media_type=media_type,
+        input_media_type=media_type,
     )

@@ -32,8 +32,10 @@ ALLOWED_ACTIONS = {
     "generate_npc_stats_draft",
     "generate_npc_reply",
     "generate_keeper_guide",
+    "generate_keeper_turn",
 }
 ALLOWED_REQUEST_FIELDS_BY_ACTION = {
+    "generate_keeper_turn": {"id", "action", "provider", "model", "context"},
     "bridge_status": {"id", "action"},
     "parse_module": {
         "id",

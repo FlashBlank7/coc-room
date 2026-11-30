@@ -2,7 +2,7 @@ import { ASSET_CHUNK_BYTES, assetDescriptorV1Schema, type AssetDescriptorV1 } fr
 
 const DATABASE_NAME = "coc-room-web-development-assets-v1";
 const DATABASE_VERSION = 1;
-const MAX_IMAGE_INPUT_BYTES = 25 * 1024 * 1024;
+export const MAX_IMAGE_INPUT_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 8_192;
@@ -431,7 +431,7 @@ async function normalizeStaticImage(
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;
-      const context = canvas.getContext("2d", { alpha: false });
+      const context = canvas.getContext("2d", { alpha: false, colorSpace: "srgb" });
       if (!context) throw new Error("当前浏览器无法创建图片规范化画布");
       context.drawImage(bitmap, 0, 0, width, height);
       encoded = await canvasToBlob(canvas, "image/webp", Math.max(0.62, 0.9 - attempt * 0.07));
@@ -443,10 +443,47 @@ async function normalizeStaticImage(
     if (!encoded || encoded.size < 1 || encoded.size > MAX_IMAGE_OUTPUT_BYTES) {
       throw new Error("图片规范化后仍超过 8 MiB");
     }
-    return { bytes: new Uint8Array(await encoded.arrayBuffer()), mediaType: "image/webp", width, height };
+    const bytes = stripEncodedWebpMetadata(new Uint8Array(await encoded.arrayBuffer()));
+    return { bytes, mediaType: "image/webp", width, height };
   } finally {
     bitmap.close();
   }
+}
+
+/** The sRGB canvas has already converted pixels; discard encoder-added profiles before hashing. */
+function stripEncodedWebpMetadata(bytes: Uint8Array): Uint8Array {
+  const invalid = () => new Error("浏览器编码的 WebP 容器无效");
+  if (bytes.byteLength < 12 || !asciiAt(bytes, 0, "RIFF") || !asciiAt(bytes, 8, "WEBP")) throw invalid();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(4, true) !== bytes.byteLength - 8) throw invalid();
+  const retained: Uint8Array[] = [];
+  let outputLength = 12;
+  let hasPixels = false;
+  for (let offset = 12; offset < bytes.byteLength;) {
+    if (offset + 8 > bytes.byteLength) throw invalid();
+    const length = view.getUint32(offset + 4, true);
+    const end = offset + 8 + length + (length & 1);
+    if (end > bytes.byteLength) throw invalid();
+    if (!asciiAt(bytes, offset, "ICCP") && !asciiAt(bytes, offset, "EXIF") && !asciiAt(bytes, offset, "XMP ")) {
+      const chunk = bytes.slice(offset, end);
+      if (asciiAt(bytes, offset, "VP8X")) {
+        if (length !== 10) throw invalid();
+        // Preserve alpha/animation and reserved bits; clear only ICC, EXIF and XMP flags.
+        chunk[8] = view.getUint8(offset + 8) & ~0x2c;
+      }
+      if (asciiAt(bytes, offset, "VP8 ") || asciiAt(bytes, offset, "VP8L")) hasPixels = true;
+      retained.push(chunk);
+      outputLength += chunk.byteLength;
+    }
+    offset = end;
+  }
+  if (!hasPixels) throw invalid();
+  const output = new Uint8Array(outputLength);
+  output.set(bytes.subarray(0, 12));
+  new DataView(output.buffer).setUint32(4, outputLength - 8, true);
+  let offset = 12;
+  for (const chunk of retained) { output.set(chunk, offset); offset += chunk.byteLength; }
+  return output;
 }
 
 function prepareAudio(sourceBytes: Uint8Array, declaredMediaType?: string): { bytes: Uint8Array; mediaType: string } {

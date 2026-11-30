@@ -5,6 +5,7 @@ import { allocateExistingSkillValues, applyOccupationProfile, enableSkillAllocat
 export function tableCharacters(world: RoomWorldStateV2): Coc7Character[] {
   if (!world.tableSeats?.size) return [...world.latestCharacters.values()];
   return [...world.tableSeats.values()].flatMap((seat) => {
+    if (world.sharedTable && seat.gameRole !== "investigator") return [];
     const card = seat.characterId ? world.latestCharacters.get(seat.characterId) : undefined;
     return card ? [card] : [];
   });

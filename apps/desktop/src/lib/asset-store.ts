@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { ASSET_CHUNK_BYTES, assetDescriptorV1Schema, type AssetDescriptorV1 } from "@coc-room/protocol";
 import {
   clearWebDevelopmentAssetDatabase,
+  MAX_IMAGE_INPUT_BYTES,
   isWebDevelopmentAssetStoreAvailable,
   WebDevelopmentAssetStore,
 } from "./web-development-asset-store";
@@ -53,6 +54,11 @@ export async function selectAndImportAsset(kind: "image" | "audio"): Promise<Imp
   const result = await invoke<unknown>("select_and_import_asset", { kind });
   if (result === null) return undefined;
   return parseImportResult(result);
+}
+
+export async function importManagedImageFile(file: File): Promise<ImportedAssetV1> {
+  if (file.size < 1 || file.size > MAX_IMAGE_INPUT_BYTES) throw new Error("请选择 25 MiB 以内的非空图片。");
+  return importManagedAssetBytes("image", new Uint8Array(await file.arrayBuffer()), file.type || undefined);
 }
 
 export async function importManagedAssetBytes(

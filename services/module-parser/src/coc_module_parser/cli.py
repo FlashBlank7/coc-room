@@ -35,6 +35,7 @@ from .npc_context import (
 )
 from .npc_provider import GenerateNpcReplyTaskV1, generate_npc_reply
 from .keeper_guide_provider import GenerateKeeperGuideTaskV1, generate_keeper_guide
+from .keeper_turn_provider import GenerateKeeperTurnTask, generate_keeper_turn
 from .npc_stats_provider import GenerateNpcStatsDraftTaskV1, generate_npc_stats_draft
 from .text import normalize_text
 from .workflow import ModuleParser
@@ -432,7 +433,7 @@ def process_request(raw: Any, emit: Emit) -> None:
                 key: value for key, value in payload.items() if key not in transport_fields
             }
             task = GenerateNpcReplyTaskV1.model_validate(task_payload)
-            generated = generate_npc_reply(task)
+            generated = generate_npc_reply(task, request_id=request_id)
             emit(
                 {
                     "protocol_version": PROTOCOL_VERSION,
@@ -527,6 +528,22 @@ def process_request(raw: Any, emit: Emit) -> None:
                 f"module-parser character draft internal error: {type(exc).__name__}\n"
             )
             emit(_error(request_id, "INTERNAL_ERROR", "character draft generation failed"))
+        return
+
+    if operation == "generate_keeper_turn":
+        try:
+            transport_fields = {"id", "request_id", "type", "action", "operation", "payload"}
+            task = GenerateKeeperTurnTask.model_validate({key: value for key, value in payload.items() if key not in transport_fields})
+            output = generate_keeper_turn(task, request_id=request_id)
+            emit({"protocol_version": PROTOCOL_VERSION, "request_id": request_id, "type": "result",
+                  "result": {"turn": output.model_dump(mode="json", exclude_none=True)}})
+        except ValidationError:
+            emit(_error(request_id, "INVALID_KEEPER_TURN_TASK", "keeper turn task validation failed"))
+        except ExtractionError as exc:
+            emit(_error(request_id, exc.code, "keeper turn generation failed", retryable=exc.retryable))
+        except Exception as exc:
+            sys.stderr.write(f"keeper turn internal error: {type(exc).__name__}\n")
+            emit(_error(request_id, "INTERNAL_ERROR", "keeper turn generation failed"))
         return
 
     if operation in {"generate_keeper_guide", "keeper_guide"}:

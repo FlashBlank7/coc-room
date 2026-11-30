@@ -162,9 +162,9 @@ describe("App startup hydration", () => {
 
     render(<App />);
 
-    expect(screen.getByRole("status").textContent).toContain("正在读取本机保存的房间与设置");
-    expect(screen.queryByRole("button", { name: /我是 KP，开一个新团/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /我是玩家，加入朋友/ })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("正在读取本机保存的房间、模组库与设置");
+    expect(screen.queryByRole("button", { name: /创建房间/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /加入房间/ })).toBeNull();
 
     loading.resolve(repository);
 
@@ -173,21 +173,30 @@ describe("App startup hydration", () => {
   });
 
   it("shows a readable failure and retries repository hydration", async () => {
+    const repository = createRepository([]);
     mocks.getRepository
       .mockRejectedValueOnce(new Error("indexeddb temporarily unavailable"))
-      .mockResolvedValueOnce(createRepository([]));
+      .mockResolvedValue(repository);
 
     render(<App />);
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("暂时打不开本机调查资料");
-    expect(screen.queryByRole("button", { name: /我是 KP，开一个新团/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /创建房间/ })).toBeNull();
     expect(screen.getByRole("button", { name: "重新加载应用" })).toBeTruthy();
+    expect(mocks.getRepository).toHaveBeenCalledOnce();
 
     fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
 
     expect(await screen.findByRole("heading", { name: "今晚，开始一次调查。" })).toBeTruthy();
-    expect(mocks.getRepository).toHaveBeenCalledTimes(2);
+    // The mounted archive panel also obtains the singleton repository to read
+    // its own index. Assert hydration reads rather than unrelated acquisitions.
+    expect(repository.listRooms).toHaveBeenCalledOnce();
+    expect(repository.listModules).toHaveBeenCalledOnce();
+    for (const key of ["relayUrl", "moduleParserProvider", "codexModel", "deepseekModel"]) {
+      expect(vi.mocked(repository.getSetting).mock.calls.filter(([requested]) => requested === key)).toHaveLength(1);
+    }
+    await waitFor(() => expect(repository.getSetting).toHaveBeenCalledWith("coc-room:record-archives:v1"));
   });
 });
 
@@ -301,12 +310,12 @@ describe("App failed room replacement", () => {
 
     await waitFor(() => expect(listRooms).toHaveBeenCalledOnce());
 
-    fireEvent.click(screen.getByRole("button", { name: /我是玩家，加入朋友/ }));
+    fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "player" } });
-    fireEvent.change(screen.getByLabelText("KP 发给你的邀请"), { target: { value: invitation } });
+    fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: invitation } });
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
-    await screen.findByText(/请确认 KP 仍在线/, undefined, { timeout: 5_000 });
+    await screen.findByText(/请确认房间创建者仍在线/, undefined, { timeout: 5_000 });
     expect(useAppStore.getState().currentRoom).toBeUndefined();
     expect(useAppStore.getState().activeView).toBe("lobby");
     expect(useAppStore.getState().connectionPhase).toBe("idle");

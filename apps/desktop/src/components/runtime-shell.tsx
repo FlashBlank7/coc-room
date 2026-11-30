@@ -1,5 +1,6 @@
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { Monitor, RotateCcw, X } from "lucide-react";
+import { useAppStore } from "../store/app-store";
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -51,7 +52,8 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 /** Makes the browser/native capability boundary visible during UI work. */
 export function RuntimeModeNotice() {
   const [dismissed, setDismissed] = useState(false);
-  if (dismissed || isTauriRuntime()) return null;
+  const atTable = useAppStore(state => state.activeView === "room");
+  if (dismissed || atTable || isTauriRuntime()) return null;
   const duoRole = developmentDuoRole();
 
   return (

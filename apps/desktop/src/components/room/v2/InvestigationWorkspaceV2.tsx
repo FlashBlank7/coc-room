@@ -1,3 +1,4 @@
+import { sessionCanKeep, sessionCanUseHumanKeeperWorkbench } from "./table-authority-ui";
 import { characteristicBandSuffix } from "../../../lib/characteristic-bands";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
@@ -23,14 +24,18 @@ import { RoomCommandRejectedError, type RoomSessionV2 } from "../../../network/R
 import { Button } from "../../ui/Button";
 import { Field, Input, Textarea } from "../../ui/Field";
 import { Panel } from "../../ui/Panel";
+import { ModuleAssociationExplorer } from "../../module/ModuleAssociationExplorer";
+import { KeeperSceneReconstructionV2 } from "./KeeperSceneReconstructionV2";
 import { GuideNote } from "../../modules/KeeperPreparationReader";
 import { ClueDiscoveryGuidance } from "../../modules/ClueDiscoveryGuidance";
 import { SceneEntityGuidance } from "../../modules/SceneEntityGuidance";
+import { moduleClueArtifactId } from "../../../lib/module-clue-id";
 import { sceneOpeningDraftKey, scenePublicationGuideKey, scenePublicationKey, scenePublicationNameKey, storedScenePublications } from "../../../lib/scene-publications";
 import { useScenePublications } from "./use-scene-publications";
 import { usePublicationDrafts } from "./use-publication-drafts";
 import { tableCharacters } from "../../../lib/table-seating";
 import type { DirectCheckPreset } from "./DirectCheckComposer";
+import { hasConcreteSkill } from "./TableCheckComposer";
 import { BOARD_EXTERNAL_DROP_MIME } from "./board-constants";
 import {
   ArtifactAttachmentViewerV2,
@@ -95,7 +100,7 @@ export function KeeperModuleWorkbenchV2({
   const operationRef = useRef(false);
   const [clueQuery, setClueQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const publicationDrafts = usePublicationDrafts(`room-publication:${JSON.stringify([world.roomId, modulePackage.moduleId, modulePackage.revision])}`, session.isHost);
+  const publicationDrafts = usePublicationDrafts(`room-publication:${JSON.stringify([world.roomId, modulePackage.moduleId, modulePackage.revision])}`, sessionCanUseHumanKeeperWorkbench(session, world));
   const scenePublications = useScenePublications(modulePackage, publicationDrafts.setText);
   const entries = useMemo(() => detectSceneEntriesV2(world, board), [board, world]);
   const pendingSceneEntries = useMemo(
@@ -225,7 +230,7 @@ export function KeeperModuleWorkbenchV2({
   // Keeper-only notes. RoomView only mounts it for the host; keep the same
   // boundary here as defence in depth so a future caller cannot expose those
   // notes by accidentally reusing the workbench in a player view.
-  if (!session.isHost) return null;
+  if (!sessionCanUseHumanKeeperWorkbench(session, world)) return null;
 
   return (
     <Panel id="keeper-scene-workbench" className="mb-4 grid gap-3 p-4" aria-label="推进当前场景">
@@ -236,6 +241,12 @@ export function KeeperModuleWorkbenchV2({
         </div>
         <span className="rounded bg-amber-950 px-2 py-1 text-[10px] text-amber-300">仅 KP</span>
       </div>
+      <details>
+        <summary className="cursor-pointer text-sm text-brass">查询模组关联</summary>
+        <ModuleAssociationExplorer key={modulePackage.moduleId + ":" + modulePackage.revision} modulePackage={modulePackage} />
+      </details>
+
+      <KeeperSceneReconstructionV2 modulePackage={modulePackage} world={world} session={session} selectedSourceId={selectedScene?.id} readOnly={readOnly} />
 
       <p className="rounded border border-zinc-800 bg-zinc-950 p-2 text-[11px] leading-4 text-zinc-500">
         先向玩家呈现当前情境，再根据行动公开地点、NPC 与线索。地图只是可选的视觉辅助；拖入地图只会建立不含剧情正文的标记。
@@ -668,7 +679,7 @@ export function CheckNegotiationV2({
   // Host view of every ruling still waiting for its dice. A mis-clicked
   // difficulty would otherwise be a dead end: the protocol forbids
   // re-authorizing, so the way out is an explicit cancellation.
-  const authorizedAwaitingRoll = session?.isHost
+  const authorizedAwaitingRoll = sessionCanKeep(session)
     ? [...world.checkAuthorizations.values()].filter(({ requestId, resolvedByEventId }) =>
         resolvedByEventId === undefined && !world.checkClosures.has(requestId))
     : [];
@@ -679,11 +690,11 @@ export function CheckNegotiationV2({
 
   const isPlayerChoosingAction = Boolean(
     session
-      && !session.isHost
+      && !sessionCanKeep(session)
       && ownPending.length === 0
       && ready.length === 0,
   );
-  const heading = session?.isHost
+  const heading = sessionCanKeep(session)
     ? pending.length > 0 ? pendingPushCount > 0 ? `需要说明强推代价 · ${pendingPushCount}` : `需要你裁定的行动 · ${pending.length}` : "等待调查员行动"
     : readyPushCount > 0 ? "先决定是否承担强推代价"
       : ready.length > 0 ? "KP 已允许你掷骰"
@@ -692,9 +703,9 @@ export function CheckNegotiationV2({
         : pushCandidate ? "第一次检定失败了"
         : "你想怎么做？";
 
-  return <Panel className="mb-4 grid gap-3 border-brass/25 p-4" aria-label={session?.isHost ? "KP 裁定行动" : "我的行动"}>
+  return <Panel className="mb-4 grid gap-3 border-brass/25 p-4" aria-label={sessionCanKeep(session) ? "KP 裁定行动" : "我的行动"}>
     <div className="flex items-center gap-2"><Dices className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">{heading}</h2></div>
-    <p className="text-xs leading-5 text-zinc-500">{session?.isHost
+    <p className="text-xs leading-5 text-zinc-500">{sessionCanKeep(session)
       ? pending.length > 0 ? pendingPushCount > 0 ? "调查员换了一种做法。批准强推前，先明确告诉对方这次再失败会发生什么；由调查员听完后决定是否承担。" : "先判断是否真的存在不确定性：可以直接给出结果，也可以决定一次检定。" : "调查员提交需要裁定的行动后，会在这里出现。"
       : readyPushCount > 0 ? "先读清 KP 说明的严重后果。只有你明确接受后才会掷骰；不接受也可以继续调查。"
         : ready.length > 0 ? "这次检定已经确定，只需掷一次；结果会由房主生成并让所有人看见。"
@@ -703,7 +714,7 @@ export function CheckNegotiationV2({
           : pushCandidate ? "你可以说明一种真正不同的做法申请强推。KP 会先告诉你再次失败的严重后果，看到后仍可放弃。"
           : "交谈或查看眼前明显信息时，直接用下方现场发言；结果可能有风险或不确定时，在这里提交行动让 KP 裁定。"}</p>
 
-    {!readOnly && session && !session.isHost && (isPlayerChoosingAction || ownPending.length > 0) && <div className="grid gap-2 rounded border border-zinc-800 bg-zinc-950/50 p-3">
+    {!readOnly && session && !sessionCanKeep(session) && (isPlayerChoosingAction || ownPending.length > 0) && <div className="grid gap-2 rounded border border-zinc-800 bg-zinc-950/50 p-3">
       {isPlayerChoosingAction && pushCandidate && <section aria-label="失败后可以申请强推" className="grid gap-2 rounded-lg border border-amber-800/60 bg-amber-950/15 p-3">
         <div>
           <h3 className="text-sm font-semibold text-amber-100">要换一种做法再试一次吗？</h3>
@@ -742,6 +753,7 @@ export function CheckNegotiationV2({
         <Field label="我猜可能用到（可不选）"><select aria-label="使用技能或属性" className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={selectedCheck?.id ?? ""} onChange={(event) => setCheckOptionId(event.target.value)}><option value="">不确定，让 KP 决定</option>{checkOptions.map((option) => <option key={option.id} value={option.id}>{option.name} · {option.value}{characteristicBandSuffix(option.name, option.value)}</option>)}</select></Field>
         <p className="text-xs leading-5 text-zinc-500">技能只是建议；KP 会根据你的目标和做法，决定直接给出结果或采用哪项检定。</p>
         <Button disabled={busy || !goal.trim() || !approach.trim()} onClick={() => void run(async () => {
+          const skillName = selectedCheck?.name.trim() ?? "";
           await session.submitConfirmed({
             type: "check.requested",
             audience: { kind: "room" },
@@ -749,8 +761,8 @@ export function CheckNegotiationV2({
               requestId: crypto.randomUUID(),
               characterId: character.id,
               characterName: character.name,
-              skillName: selectedCheck?.name ?? "由 KP 决定",
-              ...(selectedCheck ? { proposedTarget: selectedCheck.value, suggestedSkillName: selectedCheck.name } : {}),
+              skillName,
+              ...(skillName && selectedCheck ? { proposedTarget: selectedCheck.value, suggestedSkillName: skillName } : {}),
               goal: goal.trim(),
               approach: approach.trim(),
               reason: approach.trim(),
@@ -764,7 +776,7 @@ export function CheckNegotiationV2({
       {ownPending.length > 0 && <section className="grid gap-2" aria-label="等待 KP 裁定的行动">{ownPending.map((request) => <article key={request.requestId} className="rounded bg-zinc-900/70 p-3">{request.pushOfRequestId && <span className="mb-2 inline-flex rounded bg-amber-950 px-2 py-1 text-[10px] font-semibold text-amber-200">强推申请</span>}<p className="text-[11px] font-semibold text-zinc-500">目标</p><p className="mt-1 text-xs leading-5 text-zinc-200">{request.goal ?? request.reason}</p><p className="mt-2 text-[11px] font-semibold text-zinc-500">做法</p><p className="mt-1 text-xs leading-5 text-zinc-300">{request.approach ?? request.reason}</p><p className="mt-2 text-[11px] text-zinc-500">{request.suggestedSkillName ? `你建议使用 ${request.suggestedSkillName}${request.proposedTarget ? `（${request.proposedTarget}）` : ""}` : "由 KP 决定是否检定及采用的技能"}{request.pushOfRequestId ? "；KP 正在确定再次失败的代价" : ""}</p><button type="button" disabled={busy} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId: request.requestId, outcome: "cancelled", note: request.pushOfRequestId ? "调查员在得知失败代价前撤回了强推申请。" : "调查员撤回了行动申请。" } }))} className="mt-2 text-xs text-zinc-500 hover:text-zinc-200">{request.pushOfRequestId ? "撤回强推申请" : "撤回这个行动"}</button></article>)}</section>}
     </div>}
 
-    {session?.isHost && pending.length > 0 && <div className="grid gap-2">
+    {sessionCanKeep(session) && pending.length > 0 && <div className="grid gap-2">
       <h3 className="text-xs font-semibold text-amber-200">待 KP 处理</h3>
       {pending.map((request) => <CheckRequestCard key={request.requestId} request={request} character={world.latestCharacters.get(request.characterId)} originalRequest={request.pushOfRequestId ? world.checkRequests.get(request.pushOfRequestId) : undefined} busy={busy || readOnly} onAuthorize={(decision) => void run(async () => {
         await session.submitConfirmed({
@@ -779,7 +791,7 @@ export function CheckNegotiationV2({
       }))} />)}
     </div>}
 
-    {session?.isHost && authorizedAwaitingRoll.length > 0 && <div className="grid gap-2">
+    {sessionCanKeep(session) && authorizedAwaitingRoll.length > 0 && <div className="grid gap-2">
       <h3 className="text-xs font-semibold text-zinc-400">已裁定，等待调查员掷骰</h3>
       {authorizedAwaitingRoll.map((authorization) => {
         const request = world.checkRequests.get(authorization.requestId);
@@ -890,7 +902,7 @@ export function PublicClueBoardV2({
         seatId === session?.localSeat.seatId && claimedCharacterId === character.id,
       ))
     : [];
-  const showingPersonal = caseFileView === "personal" && Boolean(session && !session.isHost);
+  const showingPersonal = caseFileView === "personal" && Boolean(session && !sessionCanKeep(session));
   const displayedClues = showingPersonal ? personal : clues;
 
   const run = async (operation: () => Promise<unknown>) => {
@@ -904,12 +916,12 @@ export function PublicClueBoardV2({
 
   return <Panel className="grid gap-3 p-4" aria-label="调查案卷">
     <div className="flex items-start justify-between gap-2"><div><h2 className="font-serif text-lg">调查案卷</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-zinc-500">这里是所有人都能看到的事实与线索。把重要内容加入自己的线索栏只是个人重点标记，不会拿走线索，也不会影响其他玩家。</p></div><span aria-label={`共 ${clues.length} 条公开线索`} className="shrink-0 rounded bg-zinc-900 px-2 py-1 text-xs text-brass">{clues.length} 条</span></div>
-    {session && !session.isHost && <div role="group" aria-label="调查案卷视图" className="grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
+    {session && !sessionCanKeep(session) && <div role="group" aria-label="调查案卷视图" className="grid grid-cols-2 rounded-lg border border-zinc-800 bg-zinc-950 p-1">
       <button type="button" aria-pressed={!showingPersonal} onClick={() => setCaseFileView("all")} className={`rounded-md px-3 py-2 text-xs font-medium transition ${!showingPersonal ? "bg-brass/15 text-brass" : "text-zinc-500 hover:text-zinc-200"}`}>全部线索 <span aria-hidden="true">· {clues.length}</span></button>
       <button type="button" aria-pressed={showingPersonal} onClick={() => setCaseFileView("personal")} className={`rounded-md px-3 py-2 text-xs font-medium transition ${showingPersonal ? "bg-brass/15 text-brass" : "text-zinc-500 hover:text-zinc-200"}`}>我的重点 <span aria-hidden="true">· {personal.length}</span></button>
     </div>}
     {ownCharacters.length > 1 && <label className="grid max-w-sm gap-1 text-xs text-zinc-500">整理哪位调查员的线索栏？<select aria-label="整理哪位调查员的线索栏" className="h-9 rounded border border-zinc-700 bg-zinc-950 px-2 text-xs text-zinc-200" value={character?.id ?? ""} onChange={(event) => setCharacterId(event.target.value)}>{ownCharacters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    {session && !session.isHost && ownCharacters.length === 0 && !showingPersonal && <div role="status" className="rounded-lg border border-amber-900/50 bg-amber-950/10 p-3 text-xs leading-5 text-amber-200">
+    {session && !sessionCanKeep(session) && ownCharacters.length === 0 && !showingPersonal && <div role="status" className="rounded-lg border border-amber-900/50 bg-amber-950/10 p-3 text-xs leading-5 text-amber-200">
       你仍然可以阅读共同案卷。想整理“我的线索栏”，请先在“我的调查员”中保存角色并带入房间。
     </div>}
     <div className="grid gap-2 md:grid-cols-2" aria-label={showingPersonal ? "我的重点列表" : "全部线索列表"}>
@@ -924,7 +936,7 @@ export function PublicClueBoardV2({
           <Button className="mt-3 h-8 text-xs" variant="secondary" onClick={() => setCaseFileView("all")}>查看全部线索</Button>
         </> : <>
           <p className="text-sm text-zinc-400">共同案卷还是空的。</p>
-          <p className="mt-1 text-xs leading-5 text-zinc-600">{session?.isHost
+          <p className="mt-1 text-xs leading-5 text-zinc-600">{sessionCanKeep(session)
             ? "当调查员的行动带来新发现时，从当前场景中选择对应线索并公开到这里。"
             : session
               ? "先从现场开始调查；KP 公开新发现后，线索会自动出现在这里。"
@@ -941,7 +953,7 @@ export function PublicClueBoardV2({
           <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-zinc-300">{artifact.body}</p>
           <ArtifactAttachmentViewerV2 artifact={artifact} resolveAsset={resolveAsset} />
           {claimNames.length > 0 && <p className="mt-2 text-xs text-zinc-500">正在重点追查：{claimNames.join("、")}</p>}
-          {!readOnly && session && !session.isHost && <Button
+          {!readOnly && session && !sessionCanKeep(session) && <Button
             className="mt-2 h-8 text-xs"
             variant={claimed ? "ghost" : "secondary"}
             disabled={busy || !character}
@@ -988,8 +1000,8 @@ async function preparePublicEntity(session: RoomSessionV2, modulePackage: Module
 }
 
 async function publishModuleClueV2(session: RoomSessionV2, modulePackage: ModulePackageV1, clue: ModuleClueV1) {
-  if (!clue.revealText.trim()) throw new Error(`线索“${clue.name}”没有玩家可见正文`);
-  const existing = findModuleClueArtifactV2(session.world, modulePackage, clue.id);
+  const id = await moduleClueArtifactId(modulePackage, clue.id);
+  const existing = findModuleClueArtifactV2(session.world, modulePackage, clue.id) ?? session.world.artifacts.get(id);
   if (existing) {
     if (!existing.archived) return existing;
     const restored = { ...existing, revision: existing.revision + 1, archived: false };
@@ -998,7 +1010,7 @@ async function publishModuleClueV2(session: RoomSessionV2, modulePackage: Module
   }
   const artifact: RoomArtifactV2 = {
     schemaVersion: 2,
-    artifactId: crypto.randomUUID(),
+    artifactId: id,
     revision: 1,
     kind: "clue",
     title: clue.name,
@@ -1098,11 +1110,11 @@ function CheckRequestCard({ request, character, originalRequest, busy, onAuthori
 }) {
   const isPush = request.pushOfRequestId !== undefined;
   const availableChecks = character ? characterCheckOptions(character) : [];
-  const suggestedSkillName = request.suggestedSkillName ?? (request.skillName === "由 KP 决定" ? undefined : request.skillName);
+  const suggestedSkillName = [request.suggestedSkillName, request.skillName].find(hasConcreteSkill);
   const suggestedCheck = availableChecks.find(({ name }) => name === suggestedSkillName);
   const [checkOptionId, setCheckOptionId] = useState(suggestedCheck?.id ?? availableChecks[0]?.id ?? "legacy");
   const selectedCheck = availableChecks.find(({ id }) => id === checkOptionId)
-    ?? { id: "legacy", name: suggestedSkillName ?? request.skillName, value: request.proposedTarget ?? 50 };
+    ?? { id: "legacy", name: suggestedSkillName ?? "", value: request.proposedTarget ?? 50 };
   const [target, setTarget] = useState(suggestedCheck?.value ?? request.proposedTarget ?? selectedCheck.value);
   const [modifier, setModifier] = useState(0);
   const [decisionMode, setDecisionMode] = useState<"result" | "roll" | "declined">(isPush ? "roll" : "result");
@@ -1118,7 +1130,7 @@ function CheckRequestCard({ request, character, originalRequest, busy, onAuthori
     note: rollNote.trim() || (isPush ? "KP 已说明强推再次失败的代价。" : "KP 已允许本次检定。"),
     ...(isPush ? { failureConsequence: failureConsequence.trim() } : {}),
   });
-  const approvalDisabled = busy || !selectedCheck.name.trim() || (isPush && !failureConsequence.trim());
+  const approvalDisabled = busy || !hasConcreteSkill(selectedCheck.name) || (isPush && !failureConsequence.trim());
   return <article className={`rounded border p-3 text-xs ${isPush ? "border-amber-700/60 bg-amber-950/25" : "border-amber-900/50 bg-amber-950/15"}`} aria-label={isPush ? `强推申请：${request.characterName}` : `检定申请：${request.characterName}`}>
     <div className="flex flex-wrap items-center gap-2"><UserRound className="h-3.5 w-3.5 text-brass" /><b>{request.characterName} 提交了一项行动</b>{isPush && <span className="rounded bg-amber-900/60 px-2 py-1 text-[10px] font-semibold text-amber-100">强推申请</span>}</div>
     <div className="mt-2 grid gap-2 rounded-lg bg-black/20 p-3">
@@ -1182,7 +1194,9 @@ function ModuleCluePublicationRow({
   readonly onPublish: () => void;
 }) {
   const [confirmingCrossScene, setConfirmingCrossScene] = useState(false);
-  const roomClue = findModuleClueArtifactV2(world, modulePackage, clue.id);
+  const [sourceCardId, setSourceCardId] = useState<string>();
+  useEffect(() => { let active = true; void moduleClueArtifactId(modulePackage, clue.id).then(id=>{if(active)setSourceCardId(id);}); return ()=>{active=false;}; }, [modulePackage, clue.id]);
+  const roomClue = findModuleClueArtifactV2(world, modulePackage, clue.id) ?? (sourceCardId ? world.artifacts.get(sourceCardId) : undefined);
   const alreadyPublished = Boolean(roomClue && !roomClue.archived);
   const archived = roomClue?.archived === true;
   const sourceSceneNames = modulePackage.scenes
@@ -1206,7 +1220,7 @@ function ModuleCluePublicationRow({
       publicDetail={clue.revealText || "未填写玩家可见正文"}
       status={alreadyPublished ? "已进入共同案卷" : archived ? "已收起" : "尚未公开"}
       warning={crossScene ? "跨场景" : undefined}
-      disabled={disabled || !clue.revealText.trim() || alreadyPublished || blockedByScene}
+      disabled={disabled || !clue.name.trim() || alreadyPublished || blockedByScene}
       action={action}
       onClick={crossScene && !alreadyPublished ? () => setConfirmingCrossScene(true) : onPublish}
     />
@@ -1243,24 +1257,22 @@ function ModulePublicationRow({ label, detail, keeperDetail, publicDetail, publi
   readonly disabled: boolean;
   readonly onClick: () => void;
 }) {
-  return <div className="rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
-    <div className="flex items-start justify-between gap-2">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <b className="text-zinc-200">{label}</b>
-          {status && <span className={`rounded px-1.5 py-0.5 text-[9px] ${status.includes("已") || status.includes("看见") ? "bg-emerald-950/60 text-emerald-300" : "bg-zinc-900 text-zinc-600"}`}>{status}</span>}
-          {warning && <span className="rounded bg-amber-950/70 px-1.5 py-0.5 text-[9px] text-amber-300">{warning}</span>}
-        </div>
-        {keeperDetail && <PublicationReference label={`仅 KP 参考：${label}`} prefix="仅 KP" text={keeperDetail} tone="keeper" />}
-        {publicNameEditor && <label className="mt-2 grid gap-1 text-[11px] text-zinc-300">玩家可见名称<Input aria-label={`玩家可见名称：${label}`} value={publicNameEditor.value} disabled={publicNameEditor.disabled} maxLength={240} onChange={(event) => publicNameEditor.onChange(event.target.value)} placeholder="只写此刻已知的称呼或名称" /></label>}
-        {publicEditor && <label className="mt-2 grid gap-1 text-[11px] text-zinc-300">玩家可见介绍<Textarea aria-label={`玩家可见介绍：${label}`} value={publicEditor.value} disabled={publicEditor.disabled} maxLength={20_000} onChange={(event) => publicEditor.onChange(event.target.value)} placeholder="在这里写下此刻要介绍给玩家的内容。" /><span className="text-zinc-500">输入只保存到本机的本幕草稿；点击登场或更新后才发给玩家。</span></label>}
-        {publicDetail && <PublicationReference label={`公开预览：${label}`} prefix="玩家会看到" text={publicDetail} tone="public" />}
-        {publicEditor && !publicEditor.value.trim() && <p className="mt-1 text-[11px] text-amber-200">先在上方填写介绍，就能公开。</p>}
-        {publicNameEditor && !publicNameEditor.value.trim() && <p className="mt-1 text-[11px] text-amber-200">先填写玩家此刻知道的名称或称呼。</p>}
-        {detail && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-[11px] leading-4 text-zinc-500">{detail}</p>}
-      </div>
-      <Button className="h-8 shrink-0 px-2 text-[11px]" variant="secondary" disabled={disabled} onClick={onClick}>{action}</Button>
+  return <div className="grid min-w-0 gap-2 rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 break-words">
+      <b className="min-w-0 text-zinc-200">{label}</b>
+      {status && <span className={`rounded px-1.5 py-0.5 text-[9px] ${status.includes("已") || status.includes("看见") ? "bg-emerald-950/60 text-emerald-300" : "bg-zinc-900 text-zinc-600"}`}>{status}</span>}
+      {warning && <span className="rounded bg-amber-950/70 px-1.5 py-0.5 text-[9px] text-amber-300">{warning}</span>}
     </div>
+    <div className="min-w-0 break-words">
+      {keeperDetail && <PublicationReference label={`仅 KP 参考：${label}`} prefix="仅 KP" text={keeperDetail} tone="keeper" />}
+      {publicNameEditor && <label className="mt-2 grid min-w-0 gap-1 text-[11px] text-zinc-300">玩家可见名称<Input aria-label={`玩家可见名称：${label}`} value={publicNameEditor.value} disabled={publicNameEditor.disabled} maxLength={240} onChange={(event) => publicNameEditor.onChange(event.target.value)} placeholder="只写此刻已知的称呼或名称" /></label>}
+      {publicEditor && <label className="mt-2 grid min-w-0 gap-1 text-[11px] text-zinc-300">玩家可见介绍<Textarea aria-label={`玩家可见介绍：${label}`} value={publicEditor.value} disabled={publicEditor.disabled} maxLength={20_000} onChange={(event) => publicEditor.onChange(event.target.value)} placeholder="在这里写下此刻要介绍给玩家的内容。" /><span className="text-zinc-500">输入只保存到本机的本幕草稿；点击登场或更新后才发给玩家。</span></label>}
+      {publicDetail && <PublicationReference label={`公开预览：${label}`} prefix="玩家会看到" text={publicDetail} tone="public" />}
+      {publicEditor && !publicEditor.value.trim() && <p className="mt-1 text-[11px] text-amber-200">先在上方填写介绍，就能公开。</p>}
+      {publicNameEditor && !publicNameEditor.value.trim() && <p className="mt-1 text-[11px] text-amber-200">先填写玩家此刻知道的名称或称呼。</p>}
+      {detail && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-[11px] leading-4 text-zinc-500">{detail}</p>}
+    </div>
+    <Button className="h-auto min-h-8 max-w-full justify-self-end whitespace-normal px-2 py-1.5 text-[11px]" variant="secondary" disabled={disabled} onClick={onClick}>{action}</Button>
   </div>;
 }
 

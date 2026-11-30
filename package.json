@@ -9,7 +9,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "pnpm -r build",
+    "build": "pnpm --filter @coc-room/protocol build && pnpm --filter @coc-room/desktop build && pnpm --filter @coc-room/relay build",
+    "build:trial": "pnpm --filter @coc-room/protocol build && pnpm --filter @coc-room/desktop build:trial",
     "check": "pnpm -r check",
     "test": "pnpm -r test",
     "dev": "pnpm dev:web",

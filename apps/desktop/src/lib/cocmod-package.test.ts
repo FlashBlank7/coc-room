@@ -1,5 +1,5 @@
 import type { ModulePackageV1 } from "@coc-room/protocol";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -19,6 +19,17 @@ describe(".cocmod package", () => {
     expect(imported.module).toEqual(modulePackage);
     expect(imported.boards).toEqual([]);
     expect(imported.assets).toEqual([]);
+    expect(imported.sourceText).toBeUndefined();
+  });
+
+  it("restores the exact source including BOM and line endings and verifies its digest", async () => {
+    const sourceText = "\uFEFF第一幕\r\n\n第二幕 🎲";
+    const bytes = await createCocmodPackage(fixtureModule(), { sourceText });
+    expect((await parseCocmodPackage(bytes)).sourceText).toBe(sourceText);
+    expect((await parseCocmodPackage(await createCocmodPackage(fixtureModule(), { sourceText: "" }))).sourceText).toBe("");
+    const files = unzipSync(bytes);
+    files["source.txt"] = strToU8("不同的原文");
+    await expect(parseCocmodPackage(zipSync(files))).rejects.toThrow("原文校验失败");
   });
 
   it("verifies and round-trips board documents and content-addressed assets", async () => {

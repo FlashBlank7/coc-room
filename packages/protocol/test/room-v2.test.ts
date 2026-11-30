@@ -230,8 +230,18 @@ describe("RoomWorldStateV2 revisions and placement", () => {
     });
   });
 
+  it("replays the shared canvas location instance as the same authoritative scene focus", () => {
+    const published = event(1, { type: "table.action", audience: ROOM, payload: { action: { kind: "activity.location.publish", locationId: "table-location-one", name: "地点A", text: "公开门厅", position: { x: 200, y: 200 } } } });
+    const focused = event(2, { type: "scene.focused", audience: ROOM, payload: { sceneEntityId: "table-location-one", announcement: "地点A调查" } });
+    const state = deriveRoomWorldStateV2([published, focused]);
+    expect(state.activeSceneEntityId).toBe("table-location-one");
+    expect(state.entities.has("table-location-one")).toBe(false);
+    expect(() => deriveRoomWorldStateV2([published, event(2, { type: "scene.focused", audience: ROOM, payload: { sceneEntityId: "table-location-one" } }, ALICE)])).toThrow(/only the host/i);
+    expect(() => deriveRoomWorldStateV2([published, event(2, { type: "scene.focused", audience: ALICE_ONLY, payload: { sceneEntityId: "table-location-one" } })])).toThrow(/room audience/i);
+  });
+
   it("rejects an invalid or unauthorized current-scene focus", () => {
-    const location = entity("location-library", "location", ROOM);
+    const location = entity("npc-library", "npc", ROOM);
     const scene = entity("scene-secret-library", "scene", ALICE_ONLY);
 
     expect(() => deriveRoomWorldStateV2([

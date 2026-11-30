@@ -85,6 +85,7 @@ class CanonicalSceneV1(CanonicalEntityBase):
     playerDescription: str | None = Field(default=None, max_length=8_000)
     synopsis: str = Field(max_length=100_000)
     locationIds: list[str] = Field(max_length=100)
+    itemIds: list[str] | None = Field(default=None, max_length=200)
     npcIds: list[str] = Field(max_length=200)
     clueIds: list[str] = Field(max_length=200)
     handoutIds: list[str] = Field(max_length=200)
@@ -104,6 +105,10 @@ class CanonicalLocationV1(CanonicalEntityBase):
         return values
 
 
+class CanonicalItemV1(CanonicalEntityBase):
+    pass
+
+
 class CanonicalCharacterV1(CanonicalModel):
     characteristics: dict[str, int]
     skills: dict[str, int]
@@ -113,8 +118,13 @@ class CanonicalCharacterV1(CanonicalModel):
     @field_validator("characteristics", "skills")
     @classmethod
     def validate_percentages(cls, values: dict[str, int]) -> dict[str, int]:
-        if any(isinstance(value, bool) or not 0 <= value <= 999 for value in values.values()):
-            raise ValueError("characteristic and skill values must be integers from 0 to 999")
+        if any(
+            isinstance(value, bool) or not 0 <= value <= 999
+            for value in values.values()
+        ):
+            raise ValueError(
+                "characteristic and skill values must be integers from 0 to 999"
+            )
         return values
 
 
@@ -182,6 +192,7 @@ class CanonicalModulePackageV1(CanonicalModel):
     chapters: list[CanonicalChapterV1] = Field(max_length=500)
     scenes: list[CanonicalSceneV1] = Field(max_length=2_000)
     locations: list[CanonicalLocationV1] = Field(max_length=2_000)
+    items: list[CanonicalItemV1] | None = Field(default=None, max_length=5_000)
     npcs: list[CanonicalNpcV1] = Field(max_length=5_000)
     clues: list[CanonicalClueV1] = Field(max_length=5_000)
     handouts: list[CanonicalHandoutV1] = Field(max_length=5_000)
@@ -198,6 +209,7 @@ class CanonicalModulePackageV1(CanonicalModel):
             "scenes": self.scenes,
             "locations": self.locations,
             "npcs": self.npcs,
+            "items": self.items or [],
             "clues": self.clues,
             "handouts": self.handouts,
             "suggestedChecks": self.suggestedChecks,
@@ -216,6 +228,7 @@ class CanonicalModulePackageV1(CanonicalModel):
             "scenes",
             "locations",
             "npcs",
+            "items",
             "clues",
             "handouts",
             "suggestedChecks",
@@ -240,15 +253,19 @@ class CanonicalModulePackageV1(CanonicalModel):
             require(chapter.sceneIds, ids["scenes"], f"chapter {chapter.id}")
         for scene in self.scenes:
             require(scene.locationIds, ids["locations"], f"scene {scene.id}")
+            require(scene.itemIds or [], ids["items"], f"scene {scene.id}")
             require(scene.npcIds, ids["npcs"], f"scene {scene.id}")
             require(scene.clueIds, ids["clues"], f"scene {scene.id}")
             require(scene.handoutIds, ids["handouts"], f"scene {scene.id}")
-            require(scene.suggestedCheckIds, ids["suggestedChecks"], f"scene {scene.id}")
+            require(
+                scene.suggestedCheckIds, ids["suggestedChecks"], f"scene {scene.id}"
+            )
         all_entity_ids = set().union(
             ids["chapters"],
             ids["scenes"],
             ids["locations"],
             ids["npcs"],
+            ids["items"],
             ids["clues"],
             ids["handouts"],
             ids["suggestedChecks"],
@@ -257,11 +274,16 @@ class CanonicalModulePackageV1(CanonicalModel):
         for note in self.keeperNotes:
             require(note.relatedEntityIds, all_entity_ids, f"keeper note {note.id}")
         for relation in self.relations:
-            require([relation.fromEntityId, relation.toEntityId], all_entity_ids, relation.id)
+            require(
+                [relation.fromEntityId, relation.toEntityId],
+                all_entity_ids,
+                relation.id,
+            )
         entities_with_sources = (
             self.scenes
             + self.locations
             + self.npcs
+            + (self.items or [])
             + self.clues
             + self.handouts
             + self.suggestedChecks

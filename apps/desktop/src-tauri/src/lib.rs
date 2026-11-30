@@ -1,7 +1,10 @@
 mod assets;
+mod authority_storage;
 mod codex_image;
 mod npc_reply;
 mod seat_credentials;
+mod smoke_isolation;
+mod transport_observations;
 
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
@@ -20,6 +23,7 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_fs::FsExt;
 use tauri_plugin_shell::{
     process::{CommandChild, CommandEvent},
     ShellExt,
@@ -81,6 +85,7 @@ struct NetworkSmokeConfig {
     process_role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_id: Option<String>,
+    generation: u8,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -93,6 +98,10 @@ struct NetworkSmokeRendezvous {
     host_peer_id: String,
     join_token: String,
     websocket_url: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    invitation_v2: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    diagnostic_v2: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +124,23 @@ struct NetworkSmokeReport {
 
 #[derive(Default)]
 struct AuthorizedModuleSources(Mutex<HashSet<PathBuf>>);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectedModuleSource {
+    path: String,
+    size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct ModuleSourceDrop {
+    paths: Vec<String>,
+    position: tauri::PhysicalPosition<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
 
 #[derive(Default)]
 struct ModuleParserExecutionGate {
@@ -508,6 +534,9 @@ async fn codex_status() -> CodexStatus {
 }
 
 fn keyring_entry() -> Result<Entry, String> {
+    if smoke_isolation::enabled() {
+        return Err("user API keys are unavailable in isolated QA".into());
+    }
     Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT).map_err(|error| error.to_string())
 }
 
@@ -541,6 +570,15 @@ fn delete_deepseek_key() -> Result<(), String> {
 
 #[tauri::command]
 fn network_smoke_config() -> Result<Option<NetworkSmokeConfig>, String> {
+    if smoke_isolation::enabled()
+        && std::env::var("COC_ROOM_NETWORK_SMOKE_MODE").ok().as_deref() == Some("interactive")
+    {
+        return Ok(None);
+    }
+    raw_network_smoke_config()
+}
+
+fn raw_network_smoke_config() -> Result<Option<NetworkSmokeConfig>, String> {
     parse_network_smoke_config(
         std::env::var("COC_ROOM_NETWORK_SMOKE").ok().as_deref(),
         std::env::var("COC_ROOM_NETWORK_SMOKE_URL").ok().as_deref(),
@@ -571,26 +609,37 @@ fn parse_network_smoke_config(
         .to_string();
     if !matches!(
         mode.as_str(),
-        "direct" | "relay" | "storage" | "session-direct" | "session-relay"
+        "direct"
+            | "relay"
+            | "storage"
+            | "session-direct"
+            | "session-relay"
+            | "session-v2-direct"
+            | "interactive"
     ) {
         return Err(
             "network smoke mode must be direct, relay, storage, session-direct, or session-relay"
                 .to_string(),
         );
     }
-    let relay_url = if mode == "storage" {
+    let relay_url = if mode == "storage" || mode == "interactive" {
         None
     } else {
         let relay_url = relay_url
             .ok_or_else(|| "COC_ROOM_NETWORK_SMOKE_URL is required".to_string())?
             .to_string();
-        if !(relay_url.starts_with("http://127.0.0.1:")
-            || relay_url.starts_with("http://localhost:")
-            || relay_url.starts_with("https://"))
+        let parsed =
+            tauri::Url::parse(&relay_url).map_err(|_| "network smoke relay URL is invalid")?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.fragment().is_some()
+            || parsed.query().is_some()
+            || parsed.path() != "/"
+            || !(parsed.scheme() == "https"
+                || (parsed.scheme() == "http"
+                    && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))))
         {
-            return Err(
-                "network smoke relay URL must use HTTPS or a loopback HTTP origin".to_string(),
-            );
+            return Err("network smoke relay URL must use HTTPS or a loopback HTTP origin".into());
         }
         Some(relay_url)
     };
@@ -599,7 +648,13 @@ fn parse_network_smoke_config(
     let process_role = if has_process_coordination {
         if !matches!(
             mode.as_str(),
-            "direct" | "relay" | "session-direct" | "session-relay"
+            "direct"
+                | "relay"
+                | "storage"
+                | "session-direct"
+                | "session-relay"
+                | "session-v2-direct"
+                | "interactive"
         ) {
             return Err(
                 "multi-process smoke is available only for direct, relay, session-direct, or "
@@ -608,7 +663,13 @@ fn parse_network_smoke_config(
             );
         }
         let role = process_role
-            .filter(|role| matches!(*role, "host" | "player"))
+            .filter(|role| {
+                if mode == "storage" {
+                    *role == "storage"
+                } else {
+                    matches!(*role, "host" | "player" | "single")
+                }
+            })
             .ok_or_else(|| "multi-process smoke role must be host or player".to_string())?;
         let path = coordination_path
             .map(Path::new)
@@ -621,14 +682,25 @@ fn parse_network_smoke_config(
     } else {
         None
     };
-    if matches!(mode.as_str(), "session-direct" | "session-relay") && process_role.is_none() {
+    if matches!(
+        mode.as_str(),
+        "session-direct" | "session-relay" | "session-v2-direct"
+    ) && process_role.is_none()
+    {
         return Err("session smoke requires complete multi-process coordination".to_string());
     }
     Ok(Some(NetworkSmokeConfig {
         relay_url,
         mode,
-        process_role: process_role.as_ref().map(|(role, _)| role.clone()),
+        process_role: process_role
+            .as_ref()
+            .filter(|(role, _)| role != "single")
+            .map(|(role, _)| role.clone()),
         run_id: process_role.map(|(_, run_id)| run_id),
+        generation: std::env::var("COC_ROOM_NETWORK_SMOKE_GENERATION")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1),
     }))
 }
 
@@ -714,15 +786,38 @@ fn validate_network_smoke_rendezvous(
     {
         return Err("network smoke rendezvous join token is invalid".to_string());
     }
+    if expected_mode == "session-v2-direct" {
+        let invitation = rendezvous
+            .invitation_v2
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or("V2 smoke invitation is missing")?;
+        if invitation.get("protocolVersion").and_then(Value::as_u64) != Some(2)
+            || invitation.get("roomId").and_then(Value::as_str) != Some(rendezvous.room_id.as_str())
+            || invitation.get("hostPeerId").and_then(Value::as_str)
+                != Some(rendezvous.host_peer_id.as_str())
+            || invitation.get("role").and_then(Value::as_str) != Some("player")
+            || invitation
+                .get("seatSecret")
+                .and_then(Value::as_str)
+                .map(|v| (32..=256).contains(&v.len()))
+                != Some(true)
+        {
+            return Err("V2 smoke invitation does not match this room/host".into());
+        }
+    }
     let websocket_url = rendezvous.websocket_url.as_str();
+    let parsed =
+        tauri::Url::parse(websocket_url).map_err(|_| "network smoke WebSocket URL is invalid")?;
     if websocket_url.len() > 2_048
-        || !(websocket_url.starts_with("ws://127.0.0.1:")
-            || websocket_url.starts_with("ws://localhost:")
-            || websocket_url.starts_with("wss://"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+        || !(parsed.scheme() == "wss"
+            || (parsed.scheme() == "ws"
+                && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))))
     {
-        return Err(
-            "network smoke rendezvous WebSocket URL must use WSS or loopback WS".to_string(),
-        );
+        return Err("network smoke rendezvous WebSocket URL must use WSS or loopback WS".into());
     }
     Ok(())
 }
@@ -808,24 +903,14 @@ fn read_network_smoke_rendezvous() -> Result<Option<NetworkSmokeRendezvous>, Str
 
 #[tauri::command]
 fn network_smoke_database() -> Result<Option<String>, String> {
-    if std::env::var("COC_ROOM_NETWORK_SMOKE").ok().as_deref() != Some("1") {
-        return Ok(None);
-    }
-    let mode = std::env::var("COC_ROOM_NETWORK_SMOKE_MODE").unwrap_or_default();
-    if !matches!(mode.as_str(), "session-direct" | "session-relay") {
-        return Ok(None);
-    }
-    let name = std::env::var("COC_ROOM_NETWORK_SMOKE_DATABASE")
-        .map_err(|_| "session smoke database name is required".to_string())?;
-    if !(5..=100).contains(&name.len())
-        || !name.ends_with(".db")
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    // All QA databases use the ordinary preload and complete production migrations,
+    // inside the startup-validated unique Tauri app_data_dir namespace.
+    if std::env::var("COC_ROOM_NETWORK_SMOKE").ok().as_deref() == Some("1")
+        && !smoke_isolation::enabled()
     {
-        return Err("session smoke database name must be a safe .db file name".to_string());
+        return Err("isolated QA context has not been validated".into());
     }
-    Ok(Some(name))
+    Ok(None)
 }
 
 #[tauri::command]
@@ -835,7 +920,13 @@ fn finish_network_smoke(app: tauri::AppHandle, report: NetworkSmokeReport) -> Re
     }
     if !matches!(
         report.mode.as_str(),
-        "direct" | "relay" | "storage" | "session-direct" | "session-relay"
+        "direct"
+            | "relay"
+            | "storage"
+            | "session-direct"
+            | "session-relay"
+            | "session-v2-direct"
+            | "interactive"
     ) || report.message.len() > 4_000
     {
         return Err("network smoke report is invalid".to_string());
@@ -862,14 +953,24 @@ fn finish_network_smoke(app: tauri::AppHandle, report: NetworkSmokeReport) -> Re
     if serialized.len() > MAX_NETWORK_SMOKE_REPORT_BYTES {
         return Err("network smoke report exceeds the size limit".to_string());
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|error| format!("cannot create network smoke result: {error}"))?;
-    file.write_all(&serialized)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("cannot persist network smoke result: {error}"))?;
+    let qa = smoke_isolation::current().ok_or("isolated QA context has not been validated")?;
+    let config = raw_network_smoke_config()?.ok_or("smoke mode is missing")?;
+    if report.mode != config.mode
+        || target
+            != qa
+                .run_root
+                .join(format!("{}.result-g{}.json", qa.role, qa.generation))
+    {
+        return Err("QA report does not match this role/run/mode".into());
+    }
+    let mut result = serde_json::to_value(&report).map_err(|_| "cannot encode QA result")?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("runId".into(), Value::String(qa.run_id.clone()));
+        object.insert("role".into(), Value::String(qa.role.clone()));
+        object.insert("generation".into(), serde_json::json!(qa.generation));
+        object.insert("pid".into(), serde_json::json!(std::process::id()));
+    }
+    smoke_isolation::atomic_result(&target, &result)?;
     app.exit(if report.ok { 0 } else { 1 });
     Ok(())
 }
@@ -958,7 +1059,7 @@ async fn select_module_source(
     let selected = app
         .dialog()
         .file()
-        .add_filter("模组文本或 PDF", &["txt", "md", "docx", "pdf", "zip"])
+        .add_filter("模组原文", &["txt", "md", "markdown", "docx", "pdf", "zip"])
         .blocking_pick_file();
     let Some(selected) = selected else {
         return Ok(None);
@@ -976,6 +1077,102 @@ async fn select_module_source(
 }
 
 #[tauri::command]
+async fn inspect_selected_module_source(
+    window: tauri::WebviewWindow,
+    authorized: State<'_, AuthorizedModuleSources>,
+    path: String,
+) -> Result<SelectedModuleSource, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口选择模组原文".to_string());
+    }
+    read_selected_module_source(&authorized, Path::new(&path))
+}
+
+fn authorized_module_source(
+    authorized: &AuthorizedModuleSources,
+    path: &Path,
+) -> Result<PathBuf, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "所选模组文件不存在或不可访问".to_string())?;
+    if !authorized
+        .0
+        .lock()
+        .map_err(|_| "模组文件授权状态不可用".to_string())?
+        .contains(&canonical)
+    {
+        return Err("请通过模组编辑器选择文件，或将单个模组原文拖入窗口".to_string());
+    }
+    inspect_module_source(&canonical)
+}
+
+fn read_selected_module_source(
+    authorized: &AuthorizedModuleSources,
+    path: &Path,
+) -> Result<SelectedModuleSource, String> {
+    let canonical = authorized_module_source(authorized, path)?;
+    let file = File::open(&canonical).map_err(|_| "无法读取所选模组文件".to_string())?;
+    let mut size = file
+        .metadata()
+        .map_err(|_| "无法读取所选模组文件信息".to_string())?
+        .len();
+    let extension = canonical
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    validate_module_source_size(size, &extension)?;
+    let text = if matches!(extension.as_str(), "txt" | "md" | "markdown") {
+        let mut bytes = Vec::new();
+        // Bound the read as well as metadata: a selected file may grow meanwhile.
+        file.take(MAX_SOURCE_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "无法读取所选模组文本".to_string())?;
+        size = bytes.len() as u64;
+        validate_module_source_size(size, &extension)?;
+        // Match the existing browser TextDecoder/readTextFile UTF-8 preview.
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    } else {
+        None
+    };
+    Ok(SelectedModuleSource {
+        path: path_to_string(&canonical)?,
+        size,
+        text,
+    })
+}
+
+fn authorize_native_module_drop(
+    authorized: &AuthorizedModuleSources,
+    window_label: &str,
+    event: &tauri::DragDropEvent,
+) -> Result<(), String> {
+    let tauri::DragDropEvent::Drop { paths, .. } = event else {
+        return Ok(());
+    };
+    if window_label != "main" || paths.len() != 1 {
+        return Err("请在主窗口一次拖入一个模组原文文件".to_string());
+    }
+    let canonical = inspect_module_source(&paths[0])?;
+    path_to_string(&canonical)?;
+    authorized
+        .0
+        .lock()
+        .map_err(|_| "模组文件授权状态不可用".to_string())?
+        .insert(canonical);
+    Ok(())
+}
+
+fn dropped_package_limit(path: &Path) -> Option<u64> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "cocmod" => Some(512 * 1024 * 1024),
+        "json" => Some(16 * 1024 * 1024),
+        _ => None,
+    }
+}
+
+#[tauri::command]
 async fn run_module_parser(
     app: tauri::AppHandle,
     authorized: State<'_, AuthorizedModuleSources>,
@@ -983,21 +1180,15 @@ async fn run_module_parser(
     request: ModuleParseRequest,
 ) -> Result<Vec<Value>, String> {
     validate_parse_request(&request)?;
+    if smoke_isolation::enabled() && request.action != "parse" && !request.mock.unwrap_or(false) {
+        return Err("real AI is unavailable in isolated QA".into());
+    }
     let _permit = execution_gate.try_acquire()?;
     let deadline = Instant::now() + MODULE_PARSER_TIMEOUT;
     let mock = request.mock.unwrap_or(false);
 
     let source_path = if let Some(raw_path) = request.source_path.as_deref() {
-        let canonical = inspect_module_source(Path::new(raw_path))?;
-        let permitted = authorized
-            .0
-            .lock()
-            .map_err(|_| "模组文件授权状态不可用".to_string())?
-            .contains(&canonical);
-        if !permitted {
-            return Err("请通过模组编辑器的系统文件对话框重新选择该文件".to_string());
-        }
-        Some(canonical)
+        Some(authorized_module_source(&authorized, Path::new(raw_path))?)
     } else {
         None
     };
@@ -1355,22 +1546,33 @@ fn inspect_module_source(path: &Path) -> Result<PathBuf, String> {
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase)
         .ok_or_else(|| "模组文件缺少受支持的扩展名".to_string())?;
-    if !matches!(extension.as_str(), "txt" | "md" | "docx" | "pdf" | "zip") {
+    if !matches!(
+        extension.as_str(),
+        "txt" | "md" | "markdown" | "docx" | "pdf" | "zip"
+    ) {
         return Err("只支持 TXT、Markdown、DOCX、PDF 或单文档 ZIP".to_string());
+    }
+    validate_module_source_size(metadata.len(), &extension)?;
+    Ok(canonical)
+}
+
+fn validate_module_source_size(size: u64, extension: &str) -> Result<(), String> {
+    if size == 0 {
+        return Err("模组原文文件为空".to_string());
     }
     let size_limit = if extension == "pdf" {
         MAX_PDF_SOURCE_FILE_BYTES
     } else {
         MAX_SOURCE_FILE_BYTES
     };
-    if metadata.len() > size_limit {
+    if size > size_limit {
         return Err(if extension == "pdf" {
-            "PDF 模组来源不能超过 50 MiB".to_string()
+            "PDF 模组来源不能超过 200 MiB".to_string()
         } else {
-            "模组来源不能超过 25 MiB".to_string()
+            "模组来源不能超过 100 MiB".to_string()
         });
     }
-    Ok(canonical)
+    Ok(())
 }
 
 fn path_to_string(path: &Path) -> Result<String, String> {
@@ -1381,6 +1583,24 @@ fn path_to_string(path: &Path) -> Result<String, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    smoke_isolation::initialize_app_seat_service(&context.config().identifier);
+    let isolation = match smoke_isolation::initialize() {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("native QA startup refused: {error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(qa) = isolation {
+        context.config_mut().identifier = qa.identifier.clone();
+        for window in &mut context.config_mut().app.windows {
+            window.title = format!(
+                "{} [QA {} {} g{}]",
+                window.title, qa.role, qa.run_id, qa.generation
+            );
+        }
+    }
     let migrations = vec![
         Migration {
             version: 1,
@@ -1420,11 +1640,62 @@ pub fn run() {
         },
     ];
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    let builder = if smoke_isolation::enabled() {
+        builder.append_invoke_initialization_script(
+            ";window.__COC_ROOM_QA_TRANSPORT_OBSERVATIONS__=true;",
+        )
+    } else {
+        builder
+    };
+    builder
         .manage(AuthorizedModuleSources::default())
         .manage(ModuleParserExecutionGate::default())
         .manage(codex_image::CodexImageExecutionState::default())
         .manage(npc_reply::NpcReplyExecutionState::default())
+        .on_window_event(|window, event| {
+            let tauri::WindowEvent::DragDrop(
+                event @ tauri::DragDropEvent::Drop { paths, position },
+            ) = event
+            else {
+                return;
+            };
+            if window.label() != "main" {
+                return;
+            }
+            let package = paths.first().and_then(|path| dropped_package_limit(path));
+            let result = if let (Some(limit), [path]) = (package, paths.as_slice()) {
+                // Only the individual file physically dropped into the main window is readable.
+                (|| {
+                    let file = path.canonicalize().map_err(|_| "无法访问拖入的模组包".to_string())?;
+                    let meta = file.metadata().map_err(|_| "无法读取模组包信息".to_string())?;
+                    if dropped_package_limit(&file) != Some(limit) || !meta.is_file() || meta.len() == 0 || meta.len() > limit {
+                        return Err("模组包为空、是文件夹或超过文件大小上限".to_string());
+                    }
+                    window.fs_scope().allow_file(file).map_err(|error| error.to_string())
+                })()
+            } else {
+                authorize_native_module_drop(&window.state::<AuthorizedModuleSources>(), window.label(), event)
+            };
+            let error = result
+            .err()
+            .filter(|_| paths.len() == 1);
+            // Tauri emits its built-in drop event BEFORE Builder listeners run.
+            // This separate event guarantees authorization precedes JS inspection.
+            // Invalid drops still reach the UI for a specific validation message.
+            let _ = window.emit_to(
+                "main",
+                "module-source-drop",
+                ModuleSourceDrop {
+                    paths: paths
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                    position: *position,
+                    error,
+                },
+            );
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -1433,50 +1704,82 @@ pub fn run() {
                 .add_migrations("sqlite:coc-room.db", migrations)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![
-            save_deepseek_key,
-            has_deepseek_key,
-            delete_deepseek_key,
-            seat_credentials::save_room_seat_secret,
-            seat_credentials::compute_room_seat_proof,
-            seat_credentials::save_room_seat_verifier,
-            seat_credentials::compute_expected_seat_proof,
-            seat_credentials::register_room_seat_verifier,
-            seat_credentials::verify_room_seat_proof,
-            codex_status,
-            network_smoke_config,
-            publish_network_smoke_rendezvous,
-            read_network_smoke_rendezvous,
-            network_smoke_database,
-            finish_network_smoke,
-            write_storage_smoke_exports,
-            assets::select_and_import_asset,
-            assets::import_asset_bytes,
-            assets::import_received_asset,
-            assets::persist_asset_download_chunk,
-            assets::load_asset_download,
-            assets::discard_asset_download,
-            assets::list_unreferenced_assets,
-            assets::add_asset_reference,
-            assets::delete_unreferenced_asset,
-            assets::resolve_asset_path,
-            assets::read_asset_chunk,
-            assets::verify_managed_asset,
-            codex_image::codex_image_capabilities,
-            codex_image::run_codex_image_job,
-            codex_image::cancel_codex_image_job,
-            npc_reply::run_npc_reply,
-            npc_reply::cancel_npc_reply,
-            npc_reply::run_character_draft,
-            npc_reply::cancel_character_draft,
-            npc_reply::run_npc_stats_draft,
-            npc_reply::cancel_npc_stats_draft,
-            npc_reply::run_keeper_guide,
-            npc_reply::cancel_keeper_guide,
-            select_module_source,
-            run_module_parser,
-            cancel_module_parse
-        ])
+        .invoke_handler({
+            let handler: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> =
+                Box::new(tauri::generate_handler![
+                    save_deepseek_key,
+                    authority_storage::save_authority_event_v2,
+                    has_deepseek_key,
+                    delete_deepseek_key,
+                    seat_credentials::save_room_seat_secret,
+                    seat_credentials::compute_room_seat_proof,
+                    seat_credentials::save_room_seat_verifier,
+                    seat_credentials::compute_expected_seat_proof,
+                    seat_credentials::register_room_seat_verifier,
+                    seat_credentials::verify_room_seat_proof,
+                    codex_status,
+                    network_smoke_config,
+                    smoke_isolation::publish_network_smoke_phase,
+                    smoke_isolation::read_network_smoke_control,
+                    transport_observations::record_transport_observation,
+                    publish_network_smoke_rendezvous,
+                    read_network_smoke_rendezvous,
+                    network_smoke_database,
+                    finish_network_smoke,
+                    write_storage_smoke_exports,
+                    assets::select_and_import_asset,
+                    assets::import_asset_bytes,
+                    assets::import_received_asset,
+                    assets::persist_asset_download_chunk,
+                    assets::load_asset_download,
+                    assets::discard_asset_download,
+                    assets::list_unreferenced_assets,
+                    assets::add_asset_reference,
+                    assets::delete_unreferenced_asset,
+                    assets::resolve_asset_path,
+                    assets::read_asset_chunk,
+                    assets::verify_managed_asset,
+                    codex_image::codex_image_capabilities,
+                    codex_image::run_codex_image_job,
+                    codex_image::cancel_codex_image_job,
+                    npc_reply::run_npc_reply,
+                    npc_reply::cancel_npc_reply,
+                    npc_reply::run_character_draft,
+                    npc_reply::cancel_character_draft,
+                    npc_reply::run_npc_stats_draft,
+                    npc_reply::cancel_npc_stats_draft,
+                    npc_reply::run_keeper_turn,
+                    npc_reply::cancel_keeper_turn,
+                    npc_reply::run_keeper_guide,
+                    npc_reply::cancel_keeper_guide,
+                    select_module_source,
+                    inspect_selected_module_source,
+                    run_module_parser,
+                    cancel_module_parse
+                ]);
+            move |invoke: tauri::ipc::Invoke| {
+                if smoke_isolation::enabled()
+                    && matches!(
+                        invoke.message.command(),
+                        "save_deepseek_key"
+                            | "has_deepseek_key"
+                            | "delete_deepseek_key"
+                            | "run_codex_image_job"
+                            | "run_npc_reply"
+                            | "run_character_draft"
+                            | "run_npc_stats_draft"
+                            | "run_keeper_turn"
+                            | "run_keeper_guide"
+                    )
+                {
+                    invoke
+                        .resolver
+                        .reject("real AI and user API keys are unavailable in isolated QA");
+                    return true;
+                }
+                handler(invoke)
+            }
+        })
         .setup(|app| {
             codex_image::recover_stale_image_executor_state(app.handle())
                 .map_err(std::io::Error::other)?;
@@ -1489,7 +1792,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running coc-room");
 }
 
@@ -1498,6 +1801,134 @@ mod tests {
     use super::*;
     use sqlx::{Connection, Row, SqliteConnection};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn module_source_inspection_rejects_unselected_paths_and_revalidates_selected_files() {
+        let directory = tempfile::tempdir().expect("test directory");
+        let path = directory.path().join("scenario.md");
+        std::fs::write(&path, "private source").expect("test source");
+        let authorized = AuthorizedModuleSources::default();
+        assert!(read_selected_module_source(&authorized, &path).is_err());
+
+        let canonical = inspect_module_source(&path).expect("valid source");
+        authorized.0.lock().unwrap().insert(canonical.clone());
+        assert_eq!(
+            authorized_module_source(&authorized, &path).unwrap(),
+            canonical
+        );
+        std::fs::write(&path, "").expect("empty selected source");
+        assert!(read_selected_module_source(&authorized, &path)
+            .err()
+            .unwrap()
+            .contains("为空"));
+    }
+
+    #[test]
+    fn module_source_native_drop_authorizes_only_one_actual_drop_in_main() {
+        let directory = tempfile::tempdir().expect("test directory");
+        let first = directory.path().join("first.md");
+        let second = directory.path().join("second.md");
+        std::fs::write(&first, "first").unwrap();
+        std::fs::write(&second, "second").unwrap();
+        let authorized = AuthorizedModuleSources::default();
+        let position = tauri::PhysicalPosition::new(10.0, 20.0);
+        for event in [
+            tauri::DragDropEvent::Enter {
+                paths: vec![first.clone()],
+                position,
+            },
+            tauri::DragDropEvent::Over { position },
+            tauri::DragDropEvent::Leave,
+        ] {
+            authorize_native_module_drop(&authorized, "main", &event).unwrap();
+            assert!(authorized_module_source(&authorized, &first).is_err());
+        }
+        let drop = tauri::DragDropEvent::Drop {
+            paths: vec![first.clone()],
+            position,
+        };
+        assert!(authorize_native_module_drop(&authorized, "other", &drop).is_err());
+        assert!(authorize_native_module_drop(
+            &authorized,
+            "main",
+            &tauri::DragDropEvent::Drop {
+                paths: vec![first.clone(), second.clone()],
+                position,
+            }
+        )
+        .is_err());
+        assert!(authorized.0.lock().unwrap().is_empty());
+
+        authorize_native_module_drop(&authorized, "main", &drop).unwrap();
+        assert!(authorized_module_source(&authorized, &first).is_ok());
+        assert!(authorized_module_source(&authorized, &second).is_err());
+    }
+
+    #[test]
+    fn module_source_native_drop_rejects_empty_unsupported_and_directory_sources() {
+        let directory = tempfile::tempdir().expect("test directory");
+        let empty = directory.path().join("empty.txt");
+        let unsupported = directory.path().join("program.exe");
+        std::fs::write(&empty, "").unwrap();
+        std::fs::write(&unsupported, "not a module").unwrap();
+        let authorized = AuthorizedModuleSources::default();
+        for path in [empty, unsupported, directory.path().to_path_buf()] {
+            assert!(authorize_native_module_drop(
+                &authorized,
+                "main",
+                &tauri::DragDropEvent::Drop {
+                    paths: vec![path],
+                    position: tauri::PhysicalPosition::new(0.0, 0.0),
+                }
+            )
+            .is_err());
+        }
+        assert!(authorized.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn module_source_preview_includes_utf8_text_and_binary_metadata_only() {
+        let directory = tempfile::tempdir().expect("test directory");
+        let authorized = AuthorizedModuleSources::default();
+        for extension in ["txt", "md", "MARKDOWN", "docx", "pdf", "zip"] {
+            let path = directory.path().join(format!("scenario.{extension}"));
+            std::fs::write(&path, "\u{feff}原文").unwrap();
+            authorize_native_module_drop(
+                &authorized,
+                "main",
+                &tauri::DragDropEvent::Drop {
+                    paths: vec![path.clone()],
+                    position: tauri::PhysicalPosition::new(0.0, 0.0),
+                },
+            )
+            .unwrap();
+            let result = read_selected_module_source(&authorized, &path).unwrap();
+            assert_eq!(result.size, 9);
+            assert_eq!(Path::new(&result.path), path.canonicalize().unwrap());
+            let json = serde_json::to_value(&result).unwrap();
+            if matches!(extension, "txt" | "md" | "MARKDOWN") {
+                assert_eq!(result.text.as_deref(), Some("原文"));
+            } else {
+                assert!(result.text.is_none());
+                assert!(json.get("text").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn module_source_size_boundaries_match_the_reported_limits() {
+        assert!(validate_module_source_size(0, "md").is_err());
+        assert!(validate_module_source_size(MAX_SOURCE_FILE_BYTES, "md").is_ok());
+        assert_eq!(
+            validate_module_source_size(MAX_SOURCE_FILE_BYTES + 1, "md").unwrap_err(),
+            "模组来源不能超过 100 MiB"
+        );
+        assert!(validate_module_source_size(MAX_PDF_SOURCE_FILE_BYTES, "pdf").is_ok());
+        assert_eq!(
+            validate_module_source_size(MAX_PDF_SOURCE_FILE_BYTES + 1, "pdf").unwrap_err(),
+            "PDF 模组来源不能超过 200 MiB"
+        );
+    }
 
     #[test]
     fn parser_execution_gate_allows_only_one_permit() {
@@ -1697,6 +2128,26 @@ mod tests {
     }
 
     #[test]
+    fn smoke_relay_origin_cannot_hide_a_remote_host_in_userinfo() {
+        for url in [
+            "http://127.0.0.1:8787@evil.test",
+            "http://localhost:8787@evil.test",
+            "https://example.test/#secret",
+            "https://example.test/path",
+        ] {
+            assert!(parse_network_smoke_config(
+                Some("1"),
+                Some(url),
+                Some("direct"),
+                None,
+                None,
+                None
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
     fn multi_process_network_smoke_requires_complete_isolated_coordination() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1776,6 +2227,8 @@ mod tests {
             room_id: "room_1234567890abcdef".to_string(),
             host_peer_id: "smoke-host-1234567890abcdef".to_string(),
             join_token: "smoke-host-1234567890abcdef.secret_token_1234567890".to_string(),
+            invitation_v2: None,
+            diagnostic_v2: None,
             websocket_url: "ws://127.0.0.1:8787/v1/rooms/test/ws".to_string(),
         };
 

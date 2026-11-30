@@ -1,3 +1,4 @@
+import { sessionCanKeep } from "./table-authority-ui";
 import {
   isAudienceSubsetV2,
   isSameAudienceV2,
@@ -68,12 +69,9 @@ export function pendingModuleSceneEntriesV2(
   modulePackage: ModulePackageV1,
   board?: BoardV1,
 ): PendingModuleSceneEntryV2[] {
-  const activeSourceId = world.activeSceneEntityId
-    ? moduleSceneSourceId(world.entities.get(world.activeSceneEntityId), modulePackage)
-    : undefined;
   return detectSceneEntriesV2(world, board).flatMap((entry) => {
     const sourceId = moduleSceneSourceId(entry.scene, modulePackage);
-    return entry.characters.length > 0 && sourceId !== undefined && sourceId !== activeSourceId
+    return entry.characters.length > 0 && sourceId !== undefined && entry.scene.entityId !== world.activeSceneEntityId
       ? [{ entry, sourceId }]
       : [];
   });
@@ -104,15 +102,24 @@ export async function placeModuleSceneOnBoardV2(
   boardId: string,
   point: BoardPointV1,
 ): Promise<void> {
+  if (!sessionCanKeep(session)) throw new Error("只有 KP 可以放置场景");
   const board = session.world.boards.get(boardId);
   if (!board || board.archived) throw new Error("当前画面已经关闭或被 KP 收起，请选择仍在使用的画面");
-  const entity = await ensureModuleEntityV2(session, modulePackage, {
-    sourceId: scene.id,
+  // Each drop is a site instance. The source reference retains the local
+  // template's check/clue relationships without sending keeper text to peers.
+  const entity: RoomEntityV2 = {
+    schemaVersion: 2,
+    entityId: crypto.randomUUID(),
+    revision: 1,
     kind: "scene",
     name: scene.name,
     description: "",
+    artifactIds: [],
     audience: board.audience,
-  });
+    data: { roomRole: "scene-instance", sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: scene.id } },
+    extensions: {},
+  };
+  await session.submitConfirmed({ type: "entity.upserted", audience: entity.audience, payload: { entity } });
   await placeEntityOnBoardV2(session, boardId, entity, point);
 }
 
@@ -122,6 +129,7 @@ export async function presentModuleSceneV2(
   scene: ModuleSceneV1,
   publicOpening: string,
 ): Promise<RoomEntityV2> {
+  if (!sessionCanKeep(session)) throw new Error("只有 KP 可以呈现场景");
   const description = publicOpening.trim();
   if (!description) throw new Error("请先写下玩家能看到的场景描述");
 
@@ -220,7 +228,7 @@ export function findModuleEntityV2(
   kind: "scene" | "location" | "npc",
   audience: AudienceV2,
 ): RoomEntityV2 | undefined {
-  return [...world.entities.values()].find((entity) => {
+  const matches = [...world.entities.values()].filter((entity) => {
     const sourceRef = entity.data.sourceRef;
     return entity.kind === kind
       && isRecord(sourceRef)
@@ -230,6 +238,9 @@ export function findModuleEntityV2(
       && sourceRef.id === sourceId
       && isSameAudienceV2(entity.audience, audience);
   });
+  return matches.find(({ entityId }) => entityId === world.activeSceneEntityId)
+    ?? matches.find((entity) => entity.data.roomRole !== "scene-instance")
+    ?? matches[0];
 }
 
 export function clampBoardPoint(point: BoardPointV1, board: BoardV1): BoardPointV1 {
