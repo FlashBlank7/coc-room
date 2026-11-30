@@ -131,6 +131,7 @@ interface WireSourceFile {
 
 interface BridgeParseRequest {
   id?: string;
+  schemaVersion?: 1 | 2;
   sourceText?: string;
   sourceFile?: WireSourceFile;
   sourceName?: string;
@@ -279,6 +280,7 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
                 const payload = {
                   id: parsed.id,
                   action: "parse_module",
+                  schemaVersion: parsed.schemaVersion,
                   source_text: parsed.sourceText,
                   source_path: sourcePath,
                   source_name: parsed.sourceName,
@@ -560,10 +562,14 @@ function isMatchingSessionToken(candidate: string | undefined, expected: string)
   return timingSafeEqual(Buffer.from(candidate, "utf8"), Buffer.from(expected, "utf8"));
 }
 
-export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "sourceName" | "provider" | "model" | "mock">>
+export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "schemaVersion" | "sourceName" | "provider" | "model" | "mock">>
   & Pick<BridgeParseRequest, "sourceText" | "sourceFile" | "pdfVisualPageNumbers"> {
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  assertExactKeys(value, ["id", "schemaVersion", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  const schemaVersion = value.schemaVersion === undefined ? 2 : value.schemaVersion;
+  if (schemaVersion !== 1 && schemaVersion !== 2) {
+    throw new BridgeHttpError(400, "INVALID_SCHEMA_VERSION", "模组解析版本只能是 1 或 2");
+  }
   const sourceText = optionalString(value.sourceText);
   const sourceFile = value.sourceFile === undefined ? undefined : validateWireSourceFile(value.sourceFile);
   if ((sourceText === undefined) === (sourceFile === undefined)) {
@@ -593,6 +599,7 @@ export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseReq
   }
   return {
     id: validateRequestId(value.id),
+    schemaVersion,
     sourceName,
     provider,
     model,
@@ -1075,8 +1082,29 @@ async function streamSidecar(response: ServerResponse, options: RunSidecarOption
     if (!response.destroyed && !response.writableEnded) writeMessage(message);
   }) : () => {};
   try {
-    const messages = await runSidecar(options, buffered ? undefined : writeMessage);
-    if (buffered) messages.forEach(writeMessage);
+    if (options.payload.action === "parse_module" && options.payload.schemaVersion === 2) {
+      // An older wrapper can reject the selector before invoking the compiler.
+      // Retry only that admission failure, through the same validated wrapper.
+      const messages = await runSidecar(options, message => {
+        if (started || message.type !== "error" || isPlainRecord(message.error)?.code !== "INVALID_BRIDGE_REQUEST") {
+          writeMessage(message);
+        }
+      });
+      if (!started && messages.length === 1) {
+        const { schemaVersion, ...payload } = options.payload;
+        await runSidecar({ ...options, payload }, message => {
+          if (message.type === "result" && isPlainRecord(message.module)?.schemaVersion !== schemaVersion) {
+            writeMessage({ request_id: payload.id, protocol_version: "1.0", type: "error",
+              message: "当前本地解析器未返回 V2 蓝图，请更新模组解析器" });
+          } else {
+            writeMessage(message);
+          }
+        });
+      }
+    } else {
+      const messages = await runSidecar(options, buffered ? undefined : writeMessage);
+      if (buffered) messages.forEach(writeMessage);
+    }
     response.end();
   } catch (error) {
     if (started && !response.destroyed && !response.writableEnded) {

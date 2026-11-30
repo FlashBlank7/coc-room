@@ -348,6 +348,8 @@ impl Drop for SidecarChildGuard {
 struct ModuleParseRequest {
     id: String,
     action: String,
+    #[serde(default, rename = "schemaVersion")]
+    pub schema_version: Option<u8>,
     source_text: Option<String>,
     source_path: Option<String>,
     source_name: Option<String>,
@@ -362,6 +364,8 @@ struct ModuleParseRequest {
 struct SidecarParseRequest<'a> {
     id: &'a str,
     action: &'a str,
+    #[serde(rename = "schemaVersion", skip_serializing_if = "Option::is_none")]
+    schema_version: Option<u8>,
     source_text: Option<&'a str>,
     source_path: Option<&'a str>,
     source_name: Option<&'a str>,
@@ -1243,6 +1247,7 @@ async fn run_module_parser(
         let sidecar_request = SidecarParseRequest {
             id: &request.id,
             action: &request.action,
+            schema_version: request.schema_version,
             source_text: request.source_text.as_deref(),
             source_path: source_path_text.as_deref(),
             source_name: Some(&source_name),
@@ -1454,6 +1459,7 @@ fn validate_parse_request(request: &ModuleParseRequest) -> Result<(), String> {
         if request.source_text.is_some()
             || request.source_path.is_none()
             || request.pdf_visual_page_numbers.is_some()
+            || request.schema_version.is_some()
         {
             return Err("PDF 页面检查必须提供已授权 PDF 路径".to_string());
         }
@@ -1965,6 +1971,7 @@ mod tests {
         ModuleParseRequest {
             id: "parse-test".to_string(),
             action: "parse_module".to_string(),
+            schema_version: None,
             source_text: Some("# Test".to_string()),
             source_path: None,
             source_name: Some("test.md".to_string()),
@@ -1988,6 +1995,7 @@ mod tests {
         let request = ModuleParseRequest {
             id: "pdf-pages".to_string(),
             action: "render_pdf_pages".to_string(),
+            schema_version: None,
             source_text: None,
             source_path: Some("C:\\module.pdf".to_string()),
             source_name: None,

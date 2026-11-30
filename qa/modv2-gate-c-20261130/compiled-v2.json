@@ -1,0 +1,522 @@
+{
+  "schemaVersion": 2,
+  "moduleId": "module-b3f75a31538e92d069e98dbb",
+  "revision": 1,
+  "metadata": {
+    "title": "抵达站台",
+    "authors": [],
+    "language": "und",
+    "summary": "",
+    "createdAt": "2026-11-30T13:30:00.253Z",
+    "updatedAt": "2026-11-30T13:30:00.253Z"
+  },
+  "overview": "",
+  "sourceDocuments": [
+    {
+      "id": "src-ee7c0c679b18365b7292772d",
+      "name": "sample.md",
+      "mediaType": "text/markdown",
+      "fileSha256": "eab6879d355e0e57b11233c8ce3d7d0e01cd15d3dec724be01b4cc20ff504dc8",
+      "normalizedTextSha256": "16eb9b0dd483bb59c0b5bf05954fbb491a66c522d99be24f162bb7b5c292110c",
+      "utf16Length": 472
+    }
+  ],
+  "passages": [
+    {
+      "passageId": "P0001",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 0,
+      "utf16End": 6,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "heading",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0002",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 8,
+      "utf16End": 62,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "read_aloud",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0003",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 64,
+      "utf16End": 71,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0004",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 73,
+      "utf16End": 80,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0005",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 82,
+      "utf16End": 87,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0006",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 89,
+      "utf16End": 110,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0007",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 112,
+      "utf16End": 167,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0008",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 169,
+      "utf16End": 179,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0009",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 181,
+      "utf16End": 203,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0010",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 205,
+      "utf16End": 256,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0011",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 258,
+      "utf16End": 269,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0012",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 271,
+      "utf16End": 310,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": [
+        "leaving"
+      ]
+    },
+    {
+      "passageId": "P0013",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 312,
+      "utf16End": 325,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0014",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 327,
+      "utf16End": 381,
+      "headingPath": [
+        "抵达站台"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0015",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 383,
+      "utf16End": 389,
+      "headingPath": [
+        "终局钟楼"
+      ],
+      "kind": "heading",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0016",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 391,
+      "utf16End": 426,
+      "headingPath": [
+        "终局钟楼"
+      ],
+      "kind": "read_aloud",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0017",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 428,
+      "utf16End": 435,
+      "headingPath": [
+        "终局钟楼"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    },
+    {
+      "passageId": "P0018",
+      "sourceId": "src-ee7c0c679b18365b7292772d",
+      "utf16Start": 437,
+      "utf16End": 472,
+      "headingPath": [
+        "终局钟楼"
+      ],
+      "kind": "prose",
+      "extractionOrigin": "digital_text",
+      "layoutWarnings": [],
+      "sentinelTags": []
+    }
+  ],
+  "scenes": [
+    {
+      "id": "v2_82c3daea2d7b097b274d2fce98d0ca4e",
+      "name": "抵达站台",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "start": 0,
+          "end": 6
+        }
+      ],
+      "anchors": [
+        {
+          "passageId": "P0001",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 0,
+          "utf16End": 6
+        }
+      ],
+      "synopsis": "",
+      "locationIds": [
+        "v2_459d5c7ad1170486c19cdaab8fb9444b",
+        "v2_4b2485f97721ae69104f072647f32dea",
+        "v2_d9c559654279ea3a37fc3252dad3dbe0"
+      ],
+      "npcIds": [
+        "v2_7431cb19fb2318e62c97cf0531b2893b"
+      ],
+      "clueIds": [],
+      "handoutIds": [],
+      "itemIds": [
+        "v2_58cb6e147924da56e0a98b860c061dd3"
+      ],
+      "suggestedCheckIds": [],
+      "keeperNotes": ""
+    },
+    {
+      "id": "v2_f770116d404e347d2aa81806be8130c2",
+      "name": "终局钟楼",
+      "description": "",
+      "sourceRefs": [
+        {
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "start": 383,
+          "end": 389
+        }
+      ],
+      "anchors": [
+        {
+          "passageId": "P0015",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 383,
+          "utf16End": 389
+        }
+      ],
+      "synopsis": "",
+      "locationIds": [
+        "v2_dea5335e43497727ee11a0668d0e7a35"
+      ],
+      "npcIds": [],
+      "clueIds": [],
+      "handoutIds": [],
+      "itemIds": [],
+      "suggestedCheckIds": [],
+      "keeperNotes": ""
+    }
+  ],
+  "locations": [
+    {
+      "id": "v2_459d5c7ad1170486c19cdaab8fb9444b",
+      "trueName": "暗室",
+      "safePublicName": "地点",
+      "aliases": [],
+      "keeperOverview": "",
+      "conditionalVariants": [],
+      "anchors": [
+        {
+          "passageId": "P0005",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 82,
+          "utf16End": 87
+        }
+      ]
+    },
+    {
+      "id": "v2_4b2485f97721ae69104f072647f32dea",
+      "trueName": "二楼走廊",
+      "safePublicName": "地点",
+      "aliases": [],
+      "keeperOverview": "",
+      "conditionalVariants": [],
+      "anchors": [
+        {
+          "passageId": "P0004",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 73,
+          "utf16End": 80
+        }
+      ]
+    },
+    {
+      "id": "v2_d9c559654279ea3a37fc3252dad3dbe0",
+      "trueName": "旅馆大堂",
+      "safePublicName": "地点",
+      "aliases": [],
+      "keeperOverview": "",
+      "conditionalVariants": [],
+      "anchors": [
+        {
+          "passageId": "P0003",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 64,
+          "utf16End": 71
+        }
+      ]
+    },
+    {
+      "id": "v2_dea5335e43497727ee11a0668d0e7a35",
+      "trueName": "钟楼台阶",
+      "safePublicName": "地点",
+      "aliases": [],
+      "keeperOverview": "",
+      "conditionalVariants": [],
+      "anchors": [
+        {
+          "passageId": "P0017",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 428,
+          "utf16End": 435
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "v2_58cb6e147924da56e0a98b860c061dd3",
+      "trueName": "停摆钟楼的钥匙",
+      "publicName": "物品",
+      "publicAppearance": "",
+      "keeperTruth": "",
+      "portable": true,
+      "initialHolder": {
+        "kind": "unplaced"
+      },
+      "anchors": [
+        {
+          "passageId": "P0008",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 169,
+          "utf16End": 179
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "id": "v2_7431cb19fb2318e62c97cf0531b2893b",
+      "trueName": "夜班门房许婶",
+      "safePublicAlias": "人物",
+      "aliases": [],
+      "role": "",
+      "coreTruthConstraint": "",
+      "roleplayHooks": [],
+      "dialogueTopics": [],
+      "mergeEvidencePassageIds": [],
+      "anchors": [
+        {
+          "passageId": "P0011",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 258,
+          "utf16End": 269
+        }
+      ]
+    }
+  ],
+  "pregenCharacters": [],
+  "checks": [],
+  "clues": [
+    {
+      "id": "clue-e11eeb646eb4a80a91b21a14",
+      "title": "线索 P0013-1",
+      "keeperTruth": "经理杀害了乔。",
+      "publicDraft": "",
+      "draftOrigin": "keeper_manual_needed",
+      "isCore": false,
+      "discoveryPaths": [
+        {
+          "id": "path-315a08d3e19723c341d4cad5",
+          "method": "automatic",
+          "carrierEntityId": "v2_82c3daea2d7b097b274d2fce98d0ca4e",
+          "description": "由主持人按原文安排发现。"
+        }
+      ],
+      "anchors": [
+        {
+          "passageId": "P0013",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 312,
+          "utf16End": 325
+        }
+      ]
+    }
+  ],
+  "locationEdges": [],
+  "sentinelRules": [
+    {
+      "id": "sentinel-f0db3d9a913f97fcaae236cc",
+      "category": "leaving",
+      "title": "许婶坐在登记台后缝补窗帘。她记得乔昨夜冒雨回来，但坚持说自己从未看见经理离开。",
+      "summary": "许婶坐在登记台后缝补窗帘。她记得乔昨夜冒雨回来，但坚持说自己从未看见经理离开。",
+      "anchors": [
+        {
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "passageId": "P0012",
+          "utf16Start": 271,
+          "utf16End": 310
+        }
+      ]
+    }
+  ],
+  "endings": [],
+  "chapters": [
+    {
+      "id": "ch-7334dc685b30fb0d190140d2",
+      "order": 0,
+      "title": "抵达站台",
+      "sceneIds": [
+        "v2_82c3daea2d7b097b274d2fce98d0ca4e"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "ch-3cfc60af750849716fc01cc2",
+      "order": 1,
+      "title": "终局钟楼",
+      "sceneIds": [
+        "v2_f770116d404e347d2aa81806be8130c2"
+      ],
+      "notes": ""
+    }
+  ],
+  "handouts": [],
+  "keeperNotes": [],
+  "extensions": {},
+  "diagnostics": {
+    "warnings": [],
+    "ambiguousAliases": [],
+    "quarantinedItems": [
+      {
+        "rawKind": "checks",
+        "stage": "stage4",
+        "reason": "1 validation error for RawCheckBlueprintV2Input\nonFailure\n  Value error, onFailure must provide an actionable narrative, failForwardHint, or consequence [type=value_error, input_value={'narrative': 'Nothing happens'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/value_error",
+        "passageIds": [
+          "P0014"
+        ],
+        "rawId": "P0014-0"
+      }
+    ]
+  }
+}

@@ -40,6 +40,8 @@ ALLOWED_REQUEST_FIELDS_BY_ACTION = {
     "parse_module": {
         "id",
         "action",
+        "schemaVersion",
+        "schema_version",
         "source_text",
         "source_path",
         "source_name",

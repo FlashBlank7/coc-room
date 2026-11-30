@@ -1,12 +1,21 @@
 import {
+  anyModulePackageSchema,
+  asModulePackageV1View,
   assetDescriptorV1Schema,
   boardV1Schema,
+  extractModuleV2Blueprint,
+  isModulePackageV2,
   modulePackageSchema,
+  validateModulePackageV2TextSpans,
+  type AnyModulePackage,
   type AssetDescriptorV1,
   type BoardV1,
   type ModulePackageV1,
+  type ModulePackageV2,
 } from "@coc-room/protocol";
 import { unzipSync, zipSync } from "fflate";
+import { z } from "zod";
+import type { QuantizedPassageVectorsV2 } from "../ai/module-retrieval/hybrid-graph-rag";
 
 const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 const MAX_PACKAGE_ENTRIES = 4_096;
@@ -14,7 +23,21 @@ const MAX_COMPRESSION_RATIO = 200;
 const MANIFEST_PATH = "manifest.json";
 const MODULE_PATH = "module.json";
 const SOURCE_PATH = "source.txt";
+const VECTORS_PATH = "vectors.json";
 export const COCMOD_CONTENTS_EXTENSION = "org.coc-room.package.v1";
+
+const vectorsSchema = z.object({
+  model: z.string().min(1),
+  dimensions: z.number().int().positive().safe(),
+  sourceTextSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  vectors: z.record(z.preprocess(
+    value => ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === "[object Int8Array]"
+      ? Array.from(value as Int8Array) : value,
+    z.array(z.number().int().min(-128).max(127)),
+  )),
+}).strict().refine(index => Object.values(index.vectors).every(vector => vector.length === index.dimensions), {
+  path: ["vectors"], message: "Passage vector length must match the declared dimensions",
+});
 
 export interface CocmodBoardInput {
   readonly id: string;
@@ -29,6 +52,7 @@ export interface CocmodAssetInput extends AssetDescriptorV1 {
 export interface StoredCocmodContentsV1 {
   readonly boards: readonly CocmodBoardInput[];
   readonly assets: readonly (AssetDescriptorV1 & { readonly extension: string })[];
+  readonly vectors?: QuantizedPassageVectorsV2;
 }
 
 interface CocmodManifest {
@@ -37,6 +61,7 @@ interface CocmodManifest {
   readonly source?: { path: typeof SOURCE_PATH; sha256: string };
   readonly modulePath: typeof MODULE_PATH;
   readonly moduleSchemaVersion: number;
+  readonly vectorsPath?: typeof VECTORS_PATH;
   readonly boards: readonly { id: string; path: string }[];
   readonly assets: readonly {
     schemaVersion: 1;
@@ -52,6 +77,9 @@ interface CocmodManifest {
 
 export interface ImportedCocmodPackage {
   readonly module: ModulePackageV1;
+  readonly modulePackage: ModulePackageV1;
+  readonly blueprintV2?: ModulePackageV2;
+  readonly vectors?: QuantizedPassageVectorsV2;
   /** Present (possibly empty) only in a portable library backup. */
   readonly sourceText?: string;
   readonly boards: readonly CocmodBoardInput[];
@@ -60,14 +88,22 @@ export interface ImportedCocmodPackage {
 
 /** Builds the only new module export format. Empty folders remain explicit. */
 export async function createCocmodPackage(
-  candidate: ModulePackageV1,
+  candidate: AnyModulePackage,
   options: {
     readonly boards?: readonly CocmodBoardInput[];
     readonly assets?: readonly CocmodAssetInput[];
     readonly sourceText?: string;
+    readonly vectors?: QuantizedPassageVectorsV2;
   } = {},
 ): Promise<Uint8Array> {
-  const modulePackage = modulePackageSchema.parse(candidate);
+  const parsed = anyModulePackageSchema.parse(extractModuleV2Blueprint(candidate) ?? candidate);
+  const vectors = options.vectors === undefined ? storedVectors(parsed) : vectorsSchema.parse(options.vectors);
+  if (vectors && !vectorsMatchBlueprint(parsed, vectors)) {
+    throw new Error("Passage vectors require a V2 module with a matching primary source text SHA-256");
+  }
+  const vectorBytes = vectors === undefined ? undefined : encodeJson(vectors);
+  // The standalone vectors.json is the portable copy; keep boards and assets in the extension.
+  const modulePackage = withoutStoredVectors(parsed);
   const boards = options.boards ?? [];
   const assets = options.assets ?? [];
   const seenPaths = new Set<string>([MANIFEST_PATH, MODULE_PATH, "boards/", "assets/sha256/"]);
@@ -102,12 +138,21 @@ export async function createCocmodPackage(
   }
 
   const source = options.sourceText === undefined ? undefined : copyBytes(new TextEncoder().encode(options.sourceText));
+  const sourceDigest = source === undefined ? undefined : await sha256Hex(source);
+  if (sourceDigest !== undefined && !backupSourceMatchesBlueprint(modulePackage, sourceDigest)) {
+    throw new Error("备份原文与 V2 蓝图原文摘要不一致");
+  }
+  if (source !== undefined && sourceDigest !== undefined) {
+    const normalizedText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
+    assertBackupSourceTextSpans(modulePackage, sourceDigest, normalizedText);
+  }
   const manifest: CocmodManifest = {
     format: "coc-room-module",
     formatVersion: source === undefined ? 1 : 2,
-    ...(source === undefined ? {} : { source: { path: SOURCE_PATH, sha256: await sha256Hex(source) } }),
+    ...(sourceDigest === undefined ? {} : { source: { path: SOURCE_PATH, sha256: sourceDigest } }),
     modulePath: MODULE_PATH,
     moduleSchemaVersion: modulePackage.schemaVersion,
+    ...(vectorBytes === undefined ? {} : { vectorsPath: VECTORS_PATH }),
     boards: boardEntries.map(({ id, path }) => ({ id, path })),
     assets: assetEntries.map(({ schemaVersion, assetId, mediaType, byteLength, width, height, durationMs, path }) => ({
       schemaVersion,
@@ -121,7 +166,7 @@ export async function createCocmodPackage(
     })),
   };
 
-  const files: Record<string, Uint8Array> = {
+  const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
     [MANIFEST_PATH]: encodeJson(manifest),
     [MODULE_PATH]: encodeJson(modulePackage),
     "boards/": new Uint8Array(),
@@ -130,8 +175,23 @@ export async function createCocmodPackage(
   for (const board of boardEntries) files[board.path] = encodeJson(board.value);
   for (const asset of assetEntries) files[asset.path] = copyBytes(asset.bytes);
 
-  // Store source verbatim so even highly repetitive text passes the reader's compression limits.
-  const output = zipSync(source === undefined ? files : { ...files, [SOURCE_PATH]: [source, { level: 0 }] }, { level: 6 });
+  // Repetitive source text and vectors can exceed the reader's compression ratio limit.
+  if (source !== undefined) files[SOURCE_PATH] = [source, { level: 0 }];
+  if (vectorBytes !== undefined) files[VECTORS_PATH] = [vectorBytes, { level: 0 }];
+  const entries = Object.values(files);
+  if (entries.length > MAX_PACKAGE_ENTRIES) throw new Error("ZIP entry count is outside allowed limits");
+  if (entries.reduce((size, entry) => size + (Array.isArray(entry) ? entry[0].byteLength : entry.byteLength), 0) > MAX_PACKAGE_BYTES) {
+    throw new Error("Expanded .cocmod content exceeds 512 MiB");
+  }
+  let output = zipSync(files, { level: 6 });
+  try {
+    inspectZipCentralDirectory(output);
+  } catch (error) {
+    if (!(error instanceof CompressionRatioError)) throw error;
+    // Valid repetitive module/board JSON can trigger either the per-entry or total ratio limit.
+    output = zipSync(files, { level: 0 });
+    inspectZipCentralDirectory(output);
+  }
   if (output.byteLength > MAX_PACKAGE_BYTES) throw new Error("The .cocmod package exceeds 512 MiB");
   return output;
 }
@@ -157,18 +217,28 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   }
 
   const manifest = parseManifest(requireFile(files, MANIFEST_PATH));
-  const modulePackage = modulePackageSchema.parse(parseJsonFile(requireFile(files, MODULE_PATH), MODULE_PATH));
-  if (manifest.moduleSchemaVersion !== modulePackage.schemaVersion) {
+  const parsed = anyModulePackageSchema.parse(parseJsonFile(requireFile(files, MODULE_PATH), MODULE_PATH));
+  if (manifest.moduleSchemaVersion !== parsed.schemaVersion) {
     throw new Error("Manifest and module schema versions do not match");
   }
 
   const expectedPaths = new Set([MANIFEST_PATH, MODULE_PATH, "boards/", "assets/sha256/"]);
+  let vectors: QuantizedPassageVectorsV2 | undefined;
+  if (manifest.vectorsPath) {
+    expectedPaths.add(VECTORS_PATH);
+    vectors = vectorsSchema.parse(parseJsonFile(requireFile(files, VECTORS_PATH), VECTORS_PATH));
+    if (!vectorsMatchBlueprint(parsed, vectors)) {
+      throw new Error("Passage vectors do not match the V2 primary source text SHA-256");
+    }
+  }
   let sourceText: string | undefined;
   if (manifest.source) {
     expectedPaths.add(SOURCE_PATH);
     const source = requireFile(files, SOURCE_PATH);
     if (await sha256Hex(source) !== manifest.source.sha256) throw new Error("模组备份原文校验失败");
-    sourceText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
+    const normalizedText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
+    sourceText = normalizedText;
+    assertBackupSourceTextSpans(parsed, manifest.source.sha256, normalizedText);
   }
   const boards = manifest.boards.map((entry) => {
     const id = safePortableId(entry.id, "board ID");
@@ -203,7 +273,12 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   for (const path of inspected.keys()) {
     if (!expectedPaths.has(path)) throw new Error(`Unexpected package entry: ${path}`);
   }
-  return { module: modulePackage, boards, assets, ...(sourceText === undefined ? {} : { sourceText }) };
+  const modulePackage = asModulePackageV1View(parsed);
+  return { module: modulePackage, modulePackage, boards, assets,
+    ...(isModulePackageV2(parsed) ? { blueprintV2: parsed } : {}),
+    ...(sourceText === undefined ? {} : { sourceText }),
+    ...(vectors === undefined ? {} : { vectors }),
+  };
 }
 
 export function withStoredCocmodContents(
@@ -223,13 +298,13 @@ export function withStoredCocmodContents(
       extension: normalizeExtension(extension),
     };
   });
-  return modulePackageSchema.parse({
-    ...modulePackage,
-    extensions: {
-      ...modulePackage.extensions,
-      [COCMOD_CONTENTS_EXTENSION]: { boards, assets },
-    },
-  });
+  const blueprint = extractModuleV2Blueprint(candidate);
+  const vectors = contents.vectors === undefined ? storedVectors(blueprint) : vectorsSchema.parse(contents.vectors);
+  const extensions = { ...modulePackage.extensions, [COCMOD_CONTENTS_EXTENSION]: {
+    boards, assets, ...(vectors && vectorsMatchBlueprint(blueprint, vectors) ? { vectors } : {}),
+  } };
+  return blueprint ? asModulePackageV1View({ ...blueprint, extensions })
+    : modulePackageSchema.parse({ ...modulePackage, extensions });
 }
 
 export function storedCocmodContents(candidate: ModulePackageV1): StoredCocmodContentsV1 {
@@ -257,7 +332,53 @@ export function storedCocmodContents(candidate: ModulePackageV1): StoredCocmodCo
       extension: normalizeExtension(String(extension)),
     };
   });
-  return { boards, assets };
+  const vectors = storedVectors(extractModuleV2Blueprint(candidate));
+  return { boards, assets, ...(vectors ? { vectors } : {}) };
+}
+
+function storedVectors(pkg: AnyModulePackage | undefined) {
+  if (!pkg || !isModulePackageV2(pkg)) return undefined;
+  const contents = pkg.extensions[COCMOD_CONTENTS_EXTENSION];
+  if (!contents || typeof contents !== "object" || !("vectors" in contents) || contents.vectors === undefined) return undefined;
+  const vectors = vectorsSchema.parse(contents.vectors);
+  return vectorsMatchBlueprint(pkg, vectors) ? vectors : undefined;
+}
+
+function backupSourceMatchesBlueprint(pkg: AnyModulePackage, digest: string): boolean {
+  if (!isModulePackageV2(pkg) || pkg.sourceDocuments.length === 0) return true;
+  return backupSourceDocuments(pkg, digest).length > 0;
+}
+
+function backupSourceDocuments(pkg: ModulePackageV2, digest: string) {
+  return pkg.sourceDocuments.filter(source => source.normalizedTextSha256.toLowerCase() === digest.toLowerCase());
+}
+
+function assertBackupSourceTextSpans(pkg: AnyModulePackage, digest: string, normalizedText: string): void {
+  if (!isModulePackageV2(pkg) || pkg.sourceDocuments.length === 0) return;
+  const matchingSources = backupSourceDocuments(pkg, digest);
+  if (!matchingSources.length) throw new Error("模组备份原文与 V2 蓝图摘要不一致");
+  const sourceTextsById = Object.fromEntries(matchingSources.map(({ id }) => [id, normalizedText]));
+  const spans = validateModulePackageV2TextSpans(pkg, sourceTextsById);
+  // A backup contains one source.txt even when the blueprint references other documents.
+  const unbundledSourceErrors = new Set(pkg.sourceDocuments
+    .filter(({ id }) => !Object.hasOwn(sourceTextsById, id))
+    .map(({ id }) => `missing normalized source text: ${id}`));
+  const errors = spans.errors.filter(error => !unbundledSourceErrors.has(error.split(".sourceId: ", 2)[1] ?? ""));
+  if (errors.length) throw new Error(`模组备份原文引用无效：${errors.join("; ")}`);
+}
+
+function vectorsMatchBlueprint(blueprint: AnyModulePackage | undefined, vectors: QuantizedPassageVectorsV2): boolean {
+  return blueprint !== undefined && isModulePackageV2(blueprint) &&
+    blueprint.sourceDocuments[0]?.normalizedTextSha256.toLowerCase() === vectors.sourceTextSha256.toLowerCase();
+}
+
+function withoutStoredVectors(modulePackage: AnyModulePackage): AnyModulePackage {
+  const contents = modulePackage.extensions[COCMOD_CONTENTS_EXTENSION];
+  if (typeof contents !== "object" || contents === null || Array.isArray(contents) || !("vectors" in contents)) return modulePackage;
+  const { vectors: _vectors, ...rest } = contents as Record<string, unknown>;
+  return anyModulePackageSchema.parse({ ...modulePackage, extensions: {
+    ...modulePackage.extensions, [COCMOD_CONTENTS_EXTENSION]: rest,
+  } });
 }
 
 /** Legacy JSON remains import-only. */
@@ -267,6 +388,8 @@ export function parseLegacyCocmodJson(content: string): ModulePackageV1 {
   }
   return modulePackageSchema.parse(JSON.parse(content));
 }
+
+class CompressionRatioError extends Error {}
 
 function inspectZipCentralDirectory(bytes: Uint8Array): Map<string, { expandedBytes: number }> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -336,13 +459,13 @@ function inspectZipCentralDirectory(bytes: Uint8Array): Map<string, { expandedBy
     compressedBytes += compressed;
     if (expandedBytes > MAX_PACKAGE_BYTES) throw new Error("Expanded .cocmod content exceeds 512 MiB");
     if (expanded > 10 * 1024 * 1024 && expanded / Math.max(1, compressed) > MAX_COMPRESSION_RATIO) {
-      throw new Error(`Suspicious compression ratio for ${path}`);
+      throw new CompressionRatioError(`Suspicious compression ratio for ${path}`);
     }
     offset = nextOffset;
   }
   if (offset !== directoryOffset + directoryBytes) throw new Error("ZIP central directory size mismatch");
   if (expandedBytes > 10 * 1024 * 1024 && expandedBytes / Math.max(1, compressedBytes) > MAX_COMPRESSION_RATIO) {
-    throw new Error("The .cocmod package has a suspicious total compression ratio");
+    throw new CompressionRatioError("The .cocmod package has a suspicious total compression ratio");
   }
   return paths;
 }
@@ -401,6 +524,9 @@ function parseManifest(bytes: Uint8Array): CocmodManifest {
     if (source?.path !== SOURCE_PATH || typeof source.sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(source.sha256)) throw new Error("模组备份缺少有效的原文清单");
   } else if (record.source !== undefined) throw new Error("旧版模组包包含未声明的原文格式");
+  if (record.vectorsPath !== undefined && (record.vectorsPath !== VECTORS_PATH || record.moduleSchemaVersion !== 2)) {
+    throw new Error("Unsupported .cocmod passage vector manifest entry");
+  }
   for (const board of record.boards) {
     if (!isStringRecord(board, ["id", "path"])) throw new Error("Malformed board manifest entry");
   }
@@ -453,7 +579,9 @@ function assertSafeArchivePath(path: string): void {
 
 function assertUniquePath(paths: Set<string>, path: string): void {
   assertSafeArchivePath(path);
-  if (paths.has(path)) throw new Error(`Duplicate package path: ${path}`);
+  if (paths.has(path)) {
+    throw new Error(`Duplicate package path: ${path}`);
+  }
   paths.add(path);
 }
 

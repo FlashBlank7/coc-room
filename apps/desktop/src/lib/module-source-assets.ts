@@ -1,5 +1,7 @@
 import {
+  asModulePackageV1View,
   assetDescriptorV1Schema,
+  extractModuleV2Blueprint,
   modulePackageSchema,
   type AssetDescriptorV1,
   type ModulePackageV1,
@@ -54,16 +56,17 @@ export function withImportedModuleSourceImage(
     ? { ...item, importedAsset }
     : item);
   const importedCount = items.filter((item) => item.importedAsset !== undefined).length;
-  const withSourceStatus = modulePackageSchema.parse({
-    ...modulePackage,
-    extensions: {
-      ...modulePackage.extensions,
-      [SOURCE_ATTACHMENTS_NAMESPACE]: {
-        status: importedCount === items.length ? "imported_unbound" : "partially_imported",
-        items,
-      },
+  const blueprint = extractModuleV2Blueprint(candidate);
+  const extensions = {
+    ...modulePackage.extensions,
+    [SOURCE_ATTACHMENTS_NAMESPACE]: {
+      status: importedCount === items.length ? "imported_unbound" : "partially_imported",
+      items,
     },
-  });
+  };
+  const withSourceStatus = blueprint
+    ? asModulePackageV1View({ ...blueprint, extensions })
+    : modulePackageSchema.parse({ ...modulePackage, extensions });
   const stored = storedCocmodContents(withSourceStatus);
   const assets = [...stored.assets];
   if (!assets.some(({ assetId }) => assetId === importedAsset.assetId)) {

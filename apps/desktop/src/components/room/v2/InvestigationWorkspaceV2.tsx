@@ -2,6 +2,7 @@ import { sessionCanKeep, sessionCanUseHumanKeeperWorkbench } from "./table-autho
 import { characteristicBandSuffix } from "../../../lib/characteristic-bands";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
+  extractModuleV2Blueprint,
   isAudienceSubsetV2,
   type BoardItemV1,
   type BoardPointV1,
@@ -999,7 +1000,15 @@ async function preparePublicEntity(session: RoomSessionV2, modulePackage: Module
   return session.world.entities.get(updated.entityId) ?? updated;
 }
 
+function isUnwrittenManualV2Clue(modulePackage: ModulePackageV1, clue: ModuleClueV1): boolean {
+  return !clue.revealText.trim() && extractModuleV2Blueprint(modulePackage)?.clues
+    .find(entry => entry.id === clue.id)?.draftOrigin === "keeper_manual_needed";
+}
+
 async function publishModuleClueV2(session: RoomSessionV2, modulePackage: ModulePackageV1, clue: ModuleClueV1) {
+  if (isUnwrittenManualV2Clue(modulePackage, clue)) {
+    throw new Error("这条线索尚无玩家可见草稿，请先填写公开正文后再发布。");
+  }
   const id = await moduleClueArtifactId(modulePackage, clue.id);
   const existing = findModuleClueArtifactV2(session.world, modulePackage, clue.id) ?? session.world.artifacts.get(id);
   if (existing) {
@@ -1203,6 +1212,7 @@ function ModuleCluePublicationRow({
     .filter((scene) => scene.clueIds.includes(clue.id))
     .map((scene) => scene.name);
   const blockedByScene = Boolean(sceneGuardAction) && !alreadyPublished;
+  const needsPublicDraft = isUnwrittenManualV2Clue(modulePackage, clue);
   const action = alreadyPublished
     ? "已在调查案卷"
     : sceneGuardAction
@@ -1217,14 +1227,14 @@ function ModuleCluePublicationRow({
     <ModulePublicationRow
       label={`${clue.isCore ? "核心 · " : ""}${clue.name}`}
       keeperDetail={clue.description || "模组没有补充这条线索的真实含义。"}
-      publicDetail={clue.revealText || "未填写玩家可见正文"}
+      publicDetail={needsPublicDraft ? undefined : clue.revealText || "未填写玩家可见正文"}
       status={alreadyPublished ? "已进入共同案卷" : archived ? "已收起" : "尚未公开"}
-      warning={crossScene ? "跨场景" : undefined}
-      disabled={disabled || !clue.name.trim() || alreadyPublished || blockedByScene}
+      warning={needsPublicDraft ? "需先填写玩家可见正文后才能公开" : crossScene ? "跨场景" : undefined}
+      disabled={disabled || !clue.name.trim() || alreadyPublished || blockedByScene || needsPublicDraft}
       action={action}
       onClick={crossScene && !alreadyPublished ? () => setConfirmingCrossScene(true) : onPublish}
     />
-    {crossScene && !alreadyPublished && confirmingCrossScene && <div
+    {crossScene && !alreadyPublished && !needsPublicDraft && confirmingCrossScene && <div
       role="alert"
       aria-label={`跨场景发布确认：${clue.name}`}
       className="grid gap-2 rounded border border-amber-700/60 bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-100"

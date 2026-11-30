@@ -15,6 +15,7 @@ import { useRoomReadingPosition } from "../lib/use-room-reading-position";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { ArrowDown, Check, Clapperboard, Copy, Dices, Download, FileText, FolderKanban, ImagePlus, Loader2, LogOut, Map, MoreHorizontal, Music, Play, Plus, RefreshCw, Send, Sparkles, Square, UserRound, UsersRound, Volume2, VolumeX, Wrench, X } from "lucide-react";
 import {
+  extractModuleV2Blueprint,
   isKeeperV2,
   exportEventsV2ToHtml,
   exportEventsV2ToMarkdown,
@@ -3035,9 +3036,13 @@ function offlineMediaExportNote(
   return ` 离线媒体已嵌入 ${embedded} 个${omitted > 0 ? `，另有 ${omitted} 个在网页中标明未嵌入原因` : ""}。`;
 }
 
-async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
+export async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
   const { moduleId, revision } = modulePackage;
-  return Promise.all((modulePackage.items ?? []).map(async item => {
+  const v2 = extractModuleV2Blueprint(modulePackage);
+  const items = v2 ? v2.items.filter(item => item.portable).map(item => ({
+    id: item.id, name: item.publicName, description: item.publicAppearance,
+  })) : modulePackage.items ?? [];
+  return Promise.all(items.map(async item => {
     // Use an opaque source reference to find the same published item after reloads.
     const bytes = new TextEncoder().encode(JSON.stringify([moduleId, revision, item.id]));
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

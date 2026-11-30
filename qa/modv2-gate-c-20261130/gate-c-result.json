@@ -1,0 +1,353 @@
+{
+  "startedAt": "2026-11-30T13:29:56.820Z",
+  "worktree": "F:\\code\\coc-room",
+  "commit": "5bf2e472353f89b10e1fe1538015e226dcdaf00c",
+  "node": {
+    "version": "v24.22.3",
+    "executable": "F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe"
+  },
+  "origins": {
+    "web": "http://127.0.0.1:19823",
+    "relay": "http://127.0.0.1:18797"
+  },
+  "workflow": {
+    "implementationAgent": {
+      "model": "gpt-6.1-sol",
+      "reasoningEffort": "high"
+    },
+    "requestedScheduling": "priority",
+    "confirmedServiceTier": null
+  },
+  "steps": [
+    {
+      "name": "01-parse-v2-cli",
+      "status": "PASS",
+      "ms": 3646,
+      "detail": {
+        "command": [
+          "F:\\code\\coc-room\\services\\module-parser\\.venv-windows-f\\Scripts\\python.exe",
+          "-m",
+          "coc_module_parser",
+          "parse-v2",
+          "F:\\code\\coc-room\\qa\\modv2-gate-c-20261130\\sample.md",
+          "--provider",
+          "local-rules",
+          "--output",
+          "F:\\code\\coc-room\\qa\\modv2-gate-c-20261130\\compiled-v2.json"
+        ],
+        "scenes": [
+          "抵达站台",
+          "终局钟楼"
+        ],
+        "clue": {
+          "title": "线索 P0013-1",
+          "draftOrigin": "keeper_manual_needed",
+          "publicDraft": ""
+        },
+        "quarantine": {
+          "rawKind": "checks",
+          "stage": "stage4",
+          "reason": "1 validation error for RawCheckBlueprintV2Input\nonFailure\n  Value error, onFailure must provide an actionable narrative, failForwardHint, or consequence [type=value_error, input_value={'narrative': 'Nothing happens'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/value_error",
+          "passageIds": [
+            "P0014"
+          ],
+          "rawId": "P0014-0"
+        }
+      }
+    },
+    {
+      "name": "02-node-schema-and-utf16",
+      "status": "PASS",
+      "ms": 126,
+      "detail": {
+        "protocolSource": "packages/protocol/src/index.ts",
+        "spans": {
+          "ok": true,
+          "errors": []
+        },
+        "passages": 18,
+        "nonBmpEvidence": {
+          "passageId": "P0002",
+          "sourceId": "src-ee7c0c679b18365b7292772d",
+          "utf16Start": 56,
+          "utf16End": 61,
+          "exactQuote": "A😀BC"
+        }
+      }
+    },
+    {
+      "name": "03-cocmod-v2-round-trip",
+      "status": "PASS",
+      "ms": 33,
+      "detail": {
+        "bytes": 5253,
+        "moduleId": "module-b3f75a31538e92d069e98dbb",
+        "archiveSha256": "d186c0d91d76f9d77c11f26e713beb8b329b508fd446ee02ae6f61de938302e6",
+        "roundTrip": {
+          "blueprintV2": true,
+          "sourceText": true,
+          "vectors": true
+        },
+        "fixtureEnrichment": [
+          "display title",
+          "public location names",
+          "two anchored location edges",
+          "portable item's public copy, private truth and initial holder",
+          "opening scene clue reference"
+        ],
+        "edges": [
+          {
+            "id": "gate-c-open-corridor",
+            "hiddenUntilDiscovered": false
+          },
+          {
+            "id": "gate-c-secret-passage",
+            "hiddenUntilDiscovered": true
+          }
+        ],
+        "inputVectorType": "Int8Array",
+        "vectors": {
+          "model": "gate-c-qa-int8-fixture",
+          "dimensions": 4,
+          "sourceTextSha256": "16eb9b0dd483bb59c0b5bf05954fbb491a66c522d99be24f162bb7b5c292110c",
+          "vectors": {
+            "P0001": [
+              -128,
+              -25,
+              30,
+              127
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "04-local-servers-and-browser",
+      "status": "PASS",
+      "ms": 4104,
+      "detail": {
+        "relayHealth": {
+          "ok": true,
+          "service": "coc-room-relay",
+          "protocolVersion": 1,
+          "maxPeers": 8,
+          "maxFrameBytes": 65536
+        },
+        "servedAppEntry": "/src/main.tsx",
+        "originalConfig": "file:///F:/code/coc-room/apps/desktop/vite.config.ts",
+        "browser": {
+          "executable": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+          "version": "158.0.4370.45",
+          "pid": 29220,
+          "headless": true
+        },
+        "temporaryFiles": {
+          "serviceEnv": "F:/CodexData/tmp",
+          "browserAndVite": "owned QA scratch directory"
+        },
+        "servicePids": [
+          {
+            "name": "relay",
+            "pid": 37724
+          },
+          {
+            "name": "vite",
+            "pid": 30884
+          }
+        ]
+      }
+    },
+    {
+      "name": "browser-import-quarantine",
+      "status": "PASS",
+      "ms": 4647,
+      "detail": {
+        "title": "旧旅馆🗝️（Gate C）",
+        "quarantineWarning": "模组蓝图中有 1 项内容已隔离，未纳入可用条目：checks (P0014-0)：1 validation error for RawCheckBlueprintV2Input onFailure Value error, onFailure must provide an actionable narrative, failForwardHint, or consequence [type=value_error, input_value={'narrative': 'Nothing happens'}, input_type=dict] For further information visit https://errors.pydantic.dev/2.13/v/value_error。",
+        "quarantinedItems": 1
+      }
+    },
+    {
+      "name": "browser-reload-indexeddb",
+      "status": "PASS",
+      "ms": 580,
+      "detail": {
+        "database": "coc-room-web-dev",
+        "objectStore": "modules",
+        "schemaVersion": 2,
+        "exactBlueprint": true,
+        "exactSource": true,
+        "exactVectors": true,
+        "sourceUtf16Length": 472
+      }
+    },
+    {
+      "name": "browser-create-room-kp",
+      "status": "PASS",
+      "ms": 2929,
+      "detail": {
+        "roomCreatedViaUI": true,
+        "role": "keeper",
+        "importedModuleApplied": true
+      }
+    },
+    {
+      "name": "browser-investigator-joins-relay",
+      "status": "PASS",
+      "ms": 2309,
+      "detail": {
+        "isolatedContexts": true,
+        "role": "investigator",
+        "roleSynchronizedToKP": true,
+        "actualWebsocketObserved": true
+      }
+    },
+    {
+      "name": "browser-opening-order-clue-guard",
+      "status": "PASS",
+      "ms": 584,
+      "detail": {
+        "sceneOrder": [
+          {
+            "label": "模组场景：抵达站台",
+            "selected": "true"
+          },
+          {
+            "label": "模组场景：终局钟楼",
+            "selected": "false"
+          }
+        ],
+        "openingPresentedViaUI": true,
+        "clueId": "clue-e11eeb646eb4a80a91b21a14",
+        "publicDraftEmpty": true,
+        "publicationDisabled": true
+      }
+    },
+    {
+      "name": "browser-canvas-edges",
+      "status": "PASS",
+      "ms": 879,
+      "detail": {
+        "publishedLocations": [
+          "旅馆大堂",
+          "二楼走廊",
+          "暗室"
+        ],
+        "expectedSuggestions": [
+          "旅馆大堂 → 二楼走廊"
+        ],
+        "investigatorPublicEdges": 1,
+        "hiddenPassageAbsent": true
+      }
+    },
+    {
+      "name": "browser-item-backpack-no-spoiler",
+      "status": "PASS",
+      "ms": 343,
+      "detail": {
+        "publicName": "铜钥匙",
+        "publicAppearance": "一把齿口磨圆的铜钥匙，柄上缠着蓝线。",
+        "investigatorHeldItemVisible": true,
+        "exactKeeperTruthAbsentFullDOM": true,
+        "privateMarkerAbsentFullDOM": true
+      }
+    },
+    {
+      "name": "browser-transport-observation",
+      "status": "PASS",
+      "ms": 134,
+      "detail": {
+        "websockets": [
+          {
+            "page": "kp",
+            "endpoint": "ws://127.0.0.1:18797/v1/rooms/yUQgymD7Ja7pa_eweD8ggFYr_OXq4MJ1Q41tBKf3uNk/ws",
+            "opened": true,
+            "closed": false,
+            "receivedFrames": 8,
+            "sentFrames": 6
+          },
+          {
+            "page": "investigator",
+            "endpoint": "ws://127.0.0.1:18797/v1/rooms/yUQgymD7Ja7pa_eweD8ggFYr_OXq4MJ1Q41tBKf3uNk/ws",
+            "opened": true,
+            "closed": false,
+            "receivedFrames": 6,
+            "sentFrames": 7
+          }
+        ],
+        "ui": "邀请朋友\n生成专属邀请\n\n[REDACTED_INVITATION]\n\n复制并发给这位朋友\n\n每人使用自己的邀请。复制后请单独发给这位朋友。\n\n朋友在线状态\nGate C KP（KP）\n在线（连接方式确认中）\nGate C 调查员（调查员）\n在线\n换新邀请"
+      }
+    },
+    {
+      "name": "12-no-uncaught-page-errors",
+      "status": "PASS",
+      "ms": 0,
+      "detail": {
+        "count": 0
+      }
+    },
+    {
+      "name": "13-cleanup",
+      "status": "PASS",
+      "ms": 1319,
+      "detail": {
+        "browserPid": 29220,
+        "servicePids": [
+          37724,
+          30884
+        ],
+        "portsReleased": [
+          19823,
+          18797
+        ],
+        "additionalEdgeOrWorkerdProcesses": [],
+        "scratchRemoved": true
+      }
+    }
+  ],
+  "screenshots": [
+    "qa/modv2-gate-c-20261130/01-library-imported-quarantine.png",
+    "qa/modv2-gate-c-20261130/02-library-after-reload.png",
+    "qa/modv2-gate-c-20261130/03-kp-clue-guard.png",
+    "qa/modv2-gate-c-20261130/04-canvas-edges.png",
+    "qa/modv2-gate-c-20261130/05-investigator-backpack-no-spoiler.png"
+  ],
+  "pageErrors": [],
+  "browserJourney": {
+    "contexts": 2,
+    "blocked": [],
+    "transport": {
+      "websockets": [
+        {
+          "page": "kp",
+          "endpoint": "ws://127.0.0.1:18797/v1/rooms/yUQgymD7Ja7pa_eweD8ggFYr_OXq4MJ1Q41tBKf3uNk/ws",
+          "opened": true,
+          "closed": false,
+          "receivedFrames": 8,
+          "sentFrames": 6
+        },
+        {
+          "page": "investigator",
+          "endpoint": "ws://127.0.0.1:18797/v1/rooms/yUQgymD7Ja7pa_eweD8ggFYr_OXq4MJ1Q41tBKf3uNk/ws",
+          "opened": true,
+          "closed": false,
+          "receivedFrames": 6,
+          "sentFrames": 7
+        }
+      ],
+      "ui": "邀请朋友\n生成专属邀请\n\n[REDACTED_INVITATION]\n\n复制并发给这位朋友\n\n每人使用自己的邀请。复制后请单独发给这位朋友。\n\n朋友在线状态\nGate C KP（KP）\n在线（连接方式确认中）\nGate C 调查员（调查员）\n在线\n换新邀请"
+    },
+    "checks": {
+      "browser-import-quarantine": true,
+      "browser-reload-indexeddb": true,
+      "browser-create-room-kp": true,
+      "browser-investigator-joins-relay": true,
+      "browser-opening-order-clue-guard": true,
+      "browser-canvas-edges": true,
+      "browser-item-backpack-no-spoiler": true,
+      "browser-transport-observation": true
+    }
+  },
+  "overall": "PASS",
+  "completedAt": "2026-11-30T13:30:19.082Z"
+}

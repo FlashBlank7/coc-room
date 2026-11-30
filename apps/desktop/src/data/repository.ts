@@ -1,13 +1,16 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  anyModulePackageSchema,
+  asModulePackageV1View,
   assetDescriptorV1Schema,
   coc7CharacterSchema,
-  modulePackageSchema,
+  extractModuleV2Blueprint,
   roomEventV2Schema,
   roomEventViewV2Schema,
   roomEventSchema,
   seatV2Schema,
+  type AnyModulePackage,
   type Coc7Character,
   type AssetDescriptorV1,
   type ModulePackageV1,
@@ -77,6 +80,9 @@ export interface StoredModuleDraft {
   updatedAt: string;
 }
 
+export type RawStoredModule = Omit<StoredModule, "package"> & { package: AnyModulePackage };
+export type RawStoredModuleDraft = Omit<StoredModuleDraft, "package"> & { package: AnyModulePackage };
+
 export interface ModuleListOptions {
   /** The library normally shows one card per module. Set false to inspect revision history. */
   latestOnly?: boolean;
@@ -113,8 +119,15 @@ export interface LocalRepository {
   setSetting(key: string, value: string): Promise<void>;
 }
 
-export function parseStoredModuleDraft(candidate: StoredModuleDraft): StoredModuleDraft {
-  const modulePackage = modulePackageSchema.parse(candidate.package);
+export function serializeModulePackageForStorage(pkg: AnyModulePackage): AnyModulePackage {
+  return structuredClone(anyModulePackageSchema.parse(extractModuleV2Blueprint(pkg) ?? pkg));
+}
+
+export function hydrateStoredModulePackage(raw: unknown): ModulePackageV1 {
+  return asModulePackageV1View(anyModulePackageSchema.parse(structuredClone(raw)));
+}
+
+function cloneModuleDraftMetadata(candidate: Omit<StoredModuleDraft, "package">) {
   if (!candidate.draftId) throw new Error("Module draft ID is required");
   if (!Array.isArray(candidate.warnings) || candidate.warnings.some((warning) => typeof warning !== "string")) {
     throw new Error("Module draft warnings must be strings");
@@ -122,24 +135,32 @@ export function parseStoredModuleDraft(candidate: StoredModuleDraft): StoredModu
   if (!Number.isFinite(Date.parse(candidate.updatedAt))) {
     throw new Error("Module draft updatedAt must be an ISO date-time string");
   }
-  return structuredClone({
-    ...candidate,
-    package: modulePackage,
-    warnings: [...candidate.warnings],
-  });
+  return structuredClone(candidate);
 }
 
-export function assertSameModuleBackup(existing: StoredModule, candidate: StoredModule): void {
+export function serializeModuleDraftForStorage({ package: pkg, ...metadata }: StoredModuleDraft): RawStoredModuleDraft {
+  return { ...cloneModuleDraftMetadata(metadata), package: serializeModulePackageForStorage(pkg) };
+}
+
+export function parseStoredModuleDraft(
+  { package: rawPackage, ...metadata }: Omit<StoredModuleDraft, "package"> & { package: unknown },
+): StoredModuleDraft {
+  return { ...cloneModuleDraftMetadata(metadata), package: hydrateStoredModulePackage(rawPackage) };
+}
+
+export function assertSameModuleBackup(existing: RawStoredModule, candidate: RawStoredModule): void {
   // Object member order is irrelevant to JSON. Ordered scene and clue arrays are significant.
   const ordered = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value;
+  const existingPackage = extractModuleV2Blueprint(existing.package) ?? existing.package;
+  const candidatePackage = extractModuleV2Blueprint(candidate.package) ?? candidate.package;
   if (existing.sourceText !== candidate.sourceText ||
-      JSON.stringify(existing.package, ordered) !== JSON.stringify(candidate.package, ordered)) {
+      JSON.stringify(existingPackage, ordered) !== JSON.stringify(candidatePackage, ordered)) {
     throw new Error(`本机已有内容不同的 v${candidate.package.revision}，这份备份没有写入。`);
   }
 }
 
-function assertNewerModuleRevision(existing: ModulePackageV1 | undefined, candidate: ModulePackageV1): void {
+function assertNewerModuleRevision(existing: AnyModulePackage | undefined, candidate: AnyModulePackage): void {
   if (existing && candidate.revision <= existing.revision) {
     throw new Error(`模组修订号必须高于已保存的 v${existing.revision}`);
   }
@@ -613,7 +634,8 @@ class SqliteRepository implements LocalRepository {
   }
 
   async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const modulePackage = modulePackageSchema.parse(value.package);
+    const rawPackage = serializeModulePackageForStorage(value.package);
+    const modulePackage = asModulePackageV1View(rawPackage);
     if (mode !== "restore") {
       const existing = await this.getModule(modulePackage.moduleId);
       assertNewerModuleRevision(existing?.package, modulePackage);
@@ -621,7 +643,7 @@ class SqliteRepository implements LocalRepository {
     const result = await this.db.execute(
       `INSERT INTO modules (id, revision, title, schema_version, source_text, module_json, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)${mode === "restore" ? " ON CONFLICT(id, revision) DO NOTHING" : ""}`,
-      [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, modulePackage.schemaVersion, value.sourceText, JSON.stringify(modulePackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
+      [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, rawPackage.schemaVersion, value.sourceText, JSON.stringify(rawPackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
     );
     if (mode === "restore" && !result.rowsAffected) {
       const existing = await this.getModule(modulePackage.moduleId, modulePackage.revision);
@@ -642,7 +664,7 @@ class SqliteRepository implements LocalRepository {
         );
     const row = rows[0];
     return row
-      ? { package: modulePackageSchema.parse(JSON.parse(row.module_json)), sourceText: row.source_text }
+      ? { package: hydrateStoredModulePackage(JSON.parse(row.module_json)), sourceText: row.source_text }
       : undefined;
   }
 
@@ -665,7 +687,7 @@ class SqliteRepository implements LocalRepository {
       query,
       params,
     );
-    return rows.map((row) => ({ package: modulePackageSchema.parse(JSON.parse(row.module_json)), sourceText: row.source_text }));
+    return rows.map((row) => ({ package: hydrateStoredModulePackage(JSON.parse(row.module_json)), sourceText: row.source_text }));
   }
 
   async deleteModule(moduleId: string): Promise<void> {
@@ -677,7 +699,7 @@ class SqliteRepository implements LocalRepository {
   }
 
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
-    const draft = parseStoredModuleDraft(candidate);
+    const draft = serializeModuleDraftForStorage(candidate);
     await this.db.execute(
       `INSERT INTO module_drafts
        (draft_id, module_json, source_text, source_name, warnings_json, updated_at)
@@ -716,7 +738,7 @@ class SqliteRepository implements LocalRepository {
     return row
       ? parseStoredModuleDraft({
           draftId: row.draft_id,
-          package: modulePackageSchema.parse(JSON.parse(row.module_json)),
+          package: JSON.parse(row.module_json),
           sourceText: row.source_text,
           sourceName: row.source_name,
           warnings: JSON.parse(row.warnings_json) as string[],
@@ -739,7 +761,7 @@ class SqliteRepository implements LocalRepository {
     );
     return rows.map((row) => parseStoredModuleDraft({
       draftId: row.draft_id,
-      package: modulePackageSchema.parse(JSON.parse(row.module_json)),
+      package: JSON.parse(row.module_json),
       sourceText: row.source_text,
       sourceName: row.source_name,
       warnings: JSON.parse(row.warnings_json) as string[],
@@ -772,8 +794,8 @@ export class MemoryRepository implements LocalRepository {
   private readonly seatsV2 = new Map<string, Map<string, RoomSeatRecordV2>>();
   private readonly assetGrantsV2 = new Map<string, AssetGrantV2>();
   private readonly personalCharactersV2 = new Map<string, PersonalCharacterV2>();
-  private readonly modules = new Map<string, Map<number, StoredModule>>();
-  private readonly moduleDrafts = new Map<string, StoredModuleDraft>();
+  private readonly modules = new Map<string, Map<number, RawStoredModule>>();
+  private readonly moduleDrafts = new Map<string, RawStoredModuleDraft>();
   private readonly settings = new Map<string, string>();
 
   async saveRoom(room: RoomRecord): Promise<void> {
@@ -950,15 +972,16 @@ export class MemoryRepository implements LocalRepository {
     this.personalCharactersV2.delete(characterId);
   }
   async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const modulePackage = modulePackageSchema.parse(value.package);
-    const revisions = this.modules.get(modulePackage.moduleId) ?? new Map<number, StoredModule>();
+    const rawPackage = serializeModulePackageForStorage(value.package);
+    const stored = { package: rawPackage, sourceText: value.sourceText };
+    const revisions = this.modules.get(rawPackage.moduleId) ?? new Map<number, RawStoredModule>();
     const latest = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0];
     if (mode === "restore") {
-      const existing = revisions.get(modulePackage.revision);
-      if (existing) return assertSameModuleBackup(existing, { ...value, package: modulePackage });
-    } else assertNewerModuleRevision(latest?.package, modulePackage);
-    revisions.set(modulePackage.revision, structuredClone({ package: modulePackage, sourceText: value.sourceText }));
-    this.modules.set(modulePackage.moduleId, revisions);
+      const existing = revisions.get(rawPackage.revision);
+      if (existing) return assertSameModuleBackup(existing, stored);
+    } else assertNewerModuleRevision(latest?.package, rawPackage);
+    revisions.set(rawPackage.revision, stored);
+    this.modules.set(rawPackage.moduleId, revisions);
   }
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
     const revisions = this.modules.get(moduleId);
@@ -966,24 +989,24 @@ export class MemoryRepository implements LocalRepository {
     const value = revision === undefined
       ? [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0]
       : revisions.get(revision);
-    return value ? structuredClone(value) : undefined;
+    return value ? { package: hydrateStoredModulePackage(value.package), sourceText: value.sourceText } : undefined;
   }
   async listModules(options: ModuleListOptions = {}): Promise<StoredModule[]> {
     const { latestOnly = true, moduleId } = options;
     const revisionGroups = moduleId
-      ? [this.modules.get(moduleId) ?? new Map<number, StoredModule>()]
+      ? [this.modules.get(moduleId) ?? new Map<number, RawStoredModule>()]
       : [...this.modules.values()];
     const values = revisionGroups.flatMap((revisions) => {
       const ordered = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision);
       return latestOnly ? ordered.slice(0, 1) : ordered;
     });
     return values
-      .map((value) => structuredClone(value))
       .sort((a, b) => moduleId
         ? b.package.revision - a.package.revision
         : b.package.metadata.updatedAt.localeCompare(a.package.metadata.updatedAt)
           || a.package.moduleId.localeCompare(b.package.moduleId)
-          || b.package.revision - a.package.revision);
+          || b.package.revision - a.package.revision)
+      .map((value) => ({ package: hydrateStoredModulePackage(value.package), sourceText: value.sourceText }));
   }
   async deleteModule(moduleId: string): Promise<void> {
     this.modules.delete(moduleId);
@@ -995,8 +1018,8 @@ export class MemoryRepository implements LocalRepository {
     if (revisions.size === 0) this.modules.delete(moduleId);
   }
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
-    const draft = parseStoredModuleDraft(candidate);
-    this.moduleDrafts.set(draft.draftId, structuredClone(draft));
+    const draft = serializeModuleDraftForStorage(candidate);
+    this.moduleDrafts.set(draft.draftId, draft);
   }
   async getModuleDraft(draftId: string): Promise<StoredModuleDraft | undefined> {
     const draft = this.moduleDrafts.get(draftId);
