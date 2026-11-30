@@ -89,9 +89,22 @@ function hasLocationEdge(edges: ActivityState["edges"], fromLocationId: string, 
 /** A bounded replay-stable ID; collisions are checked before inserting an edge. */
 function locationEdgeId(fromLocationId: string, toLocationId: string): string {
   const pair = JSON.stringify(locationEdgeEndpoints(fromLocationId, toLocationId));
-  let hash = 0x6c62272e07bb014262b821756295c58dn;
-  for (let index = 0; index < pair.length; index++) hash = BigInt.asUintN(128, (hash ^ BigInt(pair.charCodeAt(index))) * 0x1000000000000000000013bn);
-  return "location-edge-" + hash.toString(16).padStart(32, "0");
+  // FNV-1a 128, in 16-bit words (least significant first) for older WebViews.
+  let words = [0xc58d, 0x6295, 0x2175, 0x62b8, 0x0142, 0x07bb, 0x272e, 0x6c62];
+  let next = Array<number>(8);
+  for (let index = 0; index < pair.length; index++) {
+    words[0] ^= pair.charCodeAt(index);
+    let carry = 0;
+    for (let i = 0; i < words.length; i++) {
+      // Multiply by 2^88 + 0x13b, truncating the result to 128 bits.
+      const shifted = i >= 5 ? words[i - 5] * 256 : 0;
+      const product = words[i] * 0x13b + shifted + carry;
+      next[i] = product & 0xffff;
+      carry = product >>> 16;
+    }
+    [words, next] = [next, words];
+  }
+  return "location-edge-" + words.reverse().map((word) => word.toString(16).padStart(4, "0")).join("");
 }
 
 /** Authoritative pure transition. Private module prose and reveal conditions never enter this state. */
