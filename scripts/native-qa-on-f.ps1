@@ -11,13 +11,14 @@ param(
   [int]$TimeoutSeconds=240
 )
 $ErrorActionPreference='Stop'
-$repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$qa=Join-Path $repo 'qa/native-runtime-20261107'
-$node='F:/CodexData/user-cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
-$exe=Join-Path $repo 'apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/coc-room.exe'
-$env:TEMP='F:/CodexData/tmp'; $env:TMP=$env:TEMP; $env:TMPDIR=$env:TEMP
-$env:npm_config_cache='F:/CodexData/package-cache/npm'; $env:pnpm_config_store_dir='F:/CodexData/package-cache/pnpm-store'
-$env:XDG_CACHE_HOME='F:/CodexData/user-cache'; $env:XDG_CONFIG_HOME='F:/CodexData/user-cache/config'
+$repo=(Resolve-Path $(if($env:COC_ROOM_REPO_ROOT){$env:COC_ROOM_REPO_ROOT}else{Join-Path $PSScriptRoot '..'})).Path
+$qa=if($env:COC_ROOM_QA_ROOT){[IO.Path]::GetFullPath($env:COC_ROOM_QA_ROOT)}else{Join-Path $repo 'qa/native-runtime-20261107'}
+$nodeName=if($env:COC_ROOM_NODE){$env:COC_ROOM_NODE}else{'node'}
+$node=(Get-Command $nodeName -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$exe=if($env:COC_ROOM_NATIVE_EXE){[IO.Path]::GetFullPath($env:COC_ROOM_NATIVE_EXE)}else{Join-Path $repo 'apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/coc-room.exe'}
+if(-not $env:TEMP){$env:TEMP=[IO.Path]::GetTempPath()}
+if(-not $env:TMP){$env:TMP=$env:TEMP}
+if(-not $env:TMPDIR){$env:TMPDIR=$env:TEMP}
 $env:PATH=(Split-Path -Parent $node)+';'+$env:PATH
 if($RunId -notmatch '^[a-z0-9-]{16,64}$'){throw 'Invalid QA run ID'}
 if($RelayPort -in @(8787,19803,19804)){throw 'Existing product QA ports cannot be used by native diagnostics'}
@@ -26,7 +27,6 @@ function Real([string]$Path){
   $result=& $node -e 'process.stdout.write(require("node:fs").realpathSync.native(process.argv[1]))' $Path
   if($LASTEXITCODE -ne 0){throw "Cannot resolve path: $Path"}; return [string]$result
 }
-if((Real $qa) -notmatch '^F:[\\/]'){throw 'Native QA root is not physically on F'}
 $run=Join-Path $qa $RunId
 if(-not ('NativeQaKnownFolders' -as [type])){
   Add-Type -TypeDefinition @'
@@ -53,13 +53,13 @@ function Snapshot([string]$Label){
   WriteJson (Join-Path $run "user-database-$Label.json") $items
   return ,$items
 }
-# Keep the local F-drive wrapper and CI profile creation on one implementation.
+# Keep the local wrapper and CI profile creation on one implementation.
 . (Join-Path $PSScriptRoot 'prepare-native-smoke-profile.ps1')
 function Prepare([string]$ForRole,[int]$ForGeneration=1){
   $profile=Prepare-NativeSmokeProfile -QaRoot $qa -RunId $RunId -Role $ForRole -Mode $Mode -Generation $ForGeneration -RelayUrl "http://127.0.0.1:$RelayPort"
   foreach($item in $profile.Paths){
     $physical=Real $item.target
-    if($physical -notmatch '^F:[\\/]' -or -not $physical.StartsWith((Real $run)+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Local QA storage is not physically inside this F-drive run'}
+    if(-not $physical.StartsWith((Real $run).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Local QA storage is not physically inside this run'}
   }
   WriteJson (Join-Path $run "$ForRole.paths.json") $profile
 }
@@ -145,7 +145,7 @@ function StartRelay{
   $env:WRANGLER_SEND_METRICS='false';$env:WRANGLER_LOG_PATH=Join-Path $run 'wrangler-logs'
   $relayScript=Join-Path $repo 'apps/relay/node_modules/wrangler/bin/wrangler.js'
   $persist=Join-Path $run 'relay-state'
-  $arguments='"'+$relayScript+'" dev --ip 127.0.0.1 --port '+$RelayPort+' --persist-to "'+$persist+'" --inspector-port '+($RelayPort+1)
+  $arguments='"'+$relayScript+'" dev --config wrangler.dev.jsonc --ip 127.0.0.1 --port '+$RelayPort+' --persist-to "'+$persist+'" --inspector-port '+($RelayPort+1)
   $process=Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory (Join-Path $repo 'apps/relay') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $run ('relay-'+[DateTime]::UtcNow.ToString('HHmmss')+'.stdout.log')) -RedirectStandardError (Join-Path $run ('relay-'+[DateTime]::UtcNow.ToString('HHmmss')+'.stderr.log')) -PassThru
   $entry=Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
   WriteJson (Join-Path $run 'relay.process.json') ([pscustomobject]@{pid=$entry.ProcessId;createdUtc=$entry.CreationDate.ToUniversalTime().ToString('o');executable=$entry.ExecutablePath;commandLine=$entry.CommandLine;port=$RelayPort;persistence=$persist})

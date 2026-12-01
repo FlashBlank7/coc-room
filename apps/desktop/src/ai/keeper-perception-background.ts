@@ -1,7 +1,8 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,readdir,readFile,writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
 import type {RoomSessionV2} from '../network/RoomSessionV2';
 import type {TableAiEngineOptions} from './table-ai-engine';
 import {buildKeeperPerceptionRoutingInput,type KeeperPerceptionPlan} from './keeper-perception-delivery';
@@ -22,10 +23,19 @@ export function backgroundPerceptionResolver(options:{root:string;privateDir:str
   await writeFile(input,JSON.stringify(await buildKeeperPerceptionRoutingInput(options.host.authorityWorld,actor,events,output),null,2));
   let failure:unknown;
   try{
+   const tempRoot = tmpdir();
+   const cacheRoot = resolve(options.root, process.env.COC_ROOM_CACHE_DIR || process.env.XDG_CACHE_HOME || tempRoot);
    await promisify(execFile)(options.python,[join(options.root,'qa/keeper-economy-study/full-first/perception-auto.py'),'--input',input,'--output',destination],{
     // The Python transport owns bounded RPC waits and closes its child in
     // finally. Killing only its parent here could leave a paid child orphaned.
-    cwd:options.root,windowsHide:true,maxBuffer:262144,env:{...process.env,TEMP:'F:/CodexData/tmp',TMP:'F:/CodexData/tmp',TMPDIR:'F:/CodexData/tmp',PYTHONUTF8:'1',PYTHONPYCACHEPREFIX:'F:/CodexData/user-cache/python-pycache',XDG_CACHE_HOME:'F:/CodexData/user-cache',npm_config_cache:'F:/CodexData/package-cache/npm'}});
+    cwd:options.root,windowsHide:true,maxBuffer:262144,env:{
+     ...process.env,
+     TEMP:tempRoot,TMP:tempRoot,TMPDIR:tempRoot,
+     PYTHONUTF8:'1',
+     PYTHONPYCACHEPREFIX:process.env.COC_ROOM_CACHE_DIR ? join(cacheRoot,'python-pycache') : process.env.PYTHONPYCACHEPREFIX || join(cacheRoot,'python-pycache'),
+     XDG_CACHE_HOME:cacheRoot,
+     npm_config_cache:process.env.COC_ROOM_CACHE_DIR ? join(cacheRoot,'npm') : process.env.npm_config_cache || join(cacheRoot,'npm')
+    }});
   }catch(error){failure=error;}
   const receipt=await readFile(join(destination,'receipt.json'),'utf8').then(s=>JSON.parse(s),()=>null);
   await options.record({parentRequestId:request.requestId,afterSequence:options.host.authorityWorld.lastSequence,scope:'perception-routing-extra-call',receipt,launchFailed:!!failure});

@@ -4,28 +4,24 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent $PSScriptRoot
-$qa = Join-Path $repo 'qa/runtime-20261107'
+$repo = (Resolve-Path $(if ($env:COC_ROOM_REPO_ROOT) { $env:COC_ROOM_REPO_ROOT } else { Join-Path $PSScriptRoot '..' })).Path
+$qa = if ($env:COC_ROOM_QA_ROOT) { [IO.Path]::GetFullPath($env:COC_ROOM_QA_ROOT) } else { Join-Path $repo 'qa/runtime-20261107' }
 $statePath = Join-Path $qa 'processes.json'
-$node = 'F:/CodexData/user-cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe'
-$env:TEMP = 'F:/CodexData/tmp'
-$env:TMP = $env:TEMP
-$env:TMPDIR = $env:TEMP
-$env:npm_config_cache = 'F:/CodexData/package-cache/npm'
-$env:pnpm_config_store_dir = 'F:/CodexData/package-cache/pnpm-store'
-$env:XDG_CACHE_HOME = 'F:/CodexData/user-cache'
-$env:XDG_CONFIG_HOME = 'F:/CodexData/user-cache/config'
-$env:LOCALAPPDATA = 'F:/CodexData/desktop-local'
-$env:UV_CACHE_DIR = 'F:/CodexData/package-cache/uv'
-$env:PIP_CACHE_DIR = 'F:/CodexData/package-cache/pip'
+$nodeName = if ($env:COC_ROOM_NODE) { $env:COC_ROOM_NODE } else { 'node' }
+$node = (Get-Command $nodeName -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+# Preserve caller-configured temporary paths, caches and KnownFolder locations.
+if (-not $env:TEMP) { $env:TEMP = [IO.Path]::GetTempPath() }
+if (-not $env:TMP) { $env:TMP = $env:TEMP }
+if (-not $env:TMPDIR) { $env:TMPDIR = $env:TEMP }
 $env:WRANGLER_SEND_METRICS = 'false'
 $env:WRANGLER_LOG_PATH = Join-Path $qa 'wrangler-logs'
 $env:NO_COLOR = '1'
 $env:PATH = (Split-Path -Parent $node) + ';' + $env:PATH
-New-Item -ItemType Directory -Force -Path $qa, $env:TEMP, $env:npm_config_cache, $env:pnpm_config_store_dir, $env:XDG_CONFIG_HOME, $env:WRANGLER_LOG_PATH | Out-Null
+New-Item -ItemType Directory -Force -Path $qa, $env:TEMP, $env:WRANGLER_LOG_PATH | Out-Null
 
-$probe = (& $node -e 'const fs=require("node:fs"); console.log(JSON.stringify({version:process.versions.node,executable:fs.realpathSync(process.execPath),temp:fs.realpathSync(require("node:os").tmpdir()),repo:fs.realpathSync(process.argv[1]),localAppData:fs.realpathSync(process.env.LOCALAPPDATA),npmCache:fs.realpathSync(process.env.npm_config_cache),userCache:fs.realpathSync(process.env.XDG_CACHE_HOME)}));' $repo) | ConvertFrom-Json
-if ([int]($probe.version.Split('.')[0]) -lt 22 -or $probe.executable -notmatch '^F:[\\/]' -or $probe.temp -notmatch '^F:[\\/]' -or $probe.repo -notmatch '^F:[\\/]') { throw 'Node 22+ and real F-drive executable/temp/repository are required.' }
+$probe = (& $node -e 'const fs=require("node:fs"); console.log(JSON.stringify({version:process.versions.node,executable:fs.realpathSync(process.execPath),temp:fs.realpathSync(require("node:os").tmpdir()),repo:fs.realpathSync(process.argv[1]),localAppData:process.env.LOCALAPPDATA || null,npmCache:process.env.npm_config_cache || null,userCache:process.env.XDG_CACHE_HOME || null}));' $repo) | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Node environment path probe failed.' }
+if ([int]($probe.version.Split('.')[0]) -lt 22) { throw 'Node 22 or newer is required.' }
 $probe | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $qa 'environment.json') -Encoding utf8
 $services = @()
 if (Test-Path -LiteralPath $statePath) { $services = @((Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json).services) }
@@ -83,7 +79,7 @@ function Assert-FreePort([int]$Port) {
 
 function Start-Relay {
   Assert-FreePort 8787
-  Start-ServiceProcess 'relay' (Join-Path $repo 'apps/relay') @((Join-Path $repo 'apps/relay/node_modules/wrangler/bin/wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', '8787') @{}
+  Start-ServiceProcess 'relay' (Join-Path $repo 'apps/relay') @((Join-Path $repo 'apps/relay/node_modules/wrangler/bin/wrangler.js'), 'dev', '--config', 'wrangler.dev.jsonc', '--ip', '127.0.0.1', '--port', '8787') @{}
 }
 
 function Start-Web {

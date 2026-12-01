@@ -55,6 +55,7 @@ test("builds four direct Node services and no Tauri or AI command", () => {
   const specs = createDuoProcessSpecs("/workspace", options, "/node");
   assert.equal(specs.services.length, 4);
   assert.deepEqual(specs.services.map((service) => service.label), ["protocol", "relay", "KP", "player"]);
+  assert.ok(specs.services[1].args.includes("wrangler.dev.jsonc"));
   assert.equal(specs.services[2].env.COC_ROOM_WEB_PORT, "1420");
   assert.equal(specs.services[3].env.COC_ROOM_WEB_PORT, "1421");
   assert.equal(specs.services[2].env.COC_ROOM_LOCAL_AI_BRIDGE, "enabled");

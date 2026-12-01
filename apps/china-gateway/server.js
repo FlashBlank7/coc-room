@@ -1,12 +1,24 @@
 // Dependency-free reverse proxy for testers who cannot reach workers.dev.
-// Runs on any plain Node host (Azure App Service); forwards every HTTP
-// request and WebSocket upgrade to the Cloudflare worker, adding
-// X-Forwarded-Host so room invites point back at this gateway.
+// Set COC_ROOM_UPSTREAM to the relay's HTTP(S) origin on deployment.
+// The local default uses Wrangler on port 8787. X-Forwarded-Host keeps
+// room invites pointed at the gateway.
 const http = require("node:http");
 const https = require("node:https");
+const net = require("node:net");
 const tls = require("node:tls");
+const { urlToHttpOptions } = require("node:url");
 
-const TARGET = process.env.COC_ROOM_UPSTREAM ?? "coc-room-relay.coc-room-relay.workers.dev";
+const configuredUpstream = process.env.COC_ROOM_UPSTREAM || "http://127.0.0.1:8787";
+// Existing deployments may supply just the HTTPS hostname.
+const target = new URL(configuredUpstream.includes("://") ? configuredUpstream : `https://${configuredUpstream}`);
+if (!["http:", "https:"].includes(target.protocol) || target.username || target.password
+    || target.pathname !== "/" || target.search || target.hash) {
+  throw new Error("COC_ROOM_UPSTREAM must be an HTTP(S) origin");
+}
+const { hostname } = urlToHttpOptions(target);
+const secureUpstream = target.protocol === "https:";
+const upstreamPort = target.port ? Number(target.port) : secureUpstream ? 443 : 80;
+const transport = secureUpstream ? https : http;
 const PORT = Number(process.env.PORT ?? 8080);
 const GATEWAY_HEADER = "x-coc-room-gateway";
 
@@ -23,16 +35,16 @@ function forwardHeaders(request) {
       headers[name] = value;
     }
   }
-  headers.host = TARGET;
+  headers.host = target.host;
   headers["x-forwarded-host"] = request.headers.host ?? "";
   headers["x-forwarded-proto"] = "https";
   return headers;
 }
 
 const server = http.createServer((request, response) => {
-  const upstream = https.request({
-    hostname: TARGET,
-    port: 443,
+  const upstream = transport.request({
+    hostname,
+    port: upstreamPort,
     path: request.url,
     method: request.method,
     headers: forwardHeaders(request),
@@ -47,10 +59,14 @@ const server = http.createServer((request, response) => {
   request.pipe(upstream);
 });
 
-// WebSocket upgrades: replay the handshake against the worker over TLS and
+// WebSocket upgrades: replay the handshake against the upstream and
 // then splice the sockets; the tunnel is protocol-agnostic after 101.
-server.on("upgrade", (request, socket) => {
-  const upstream = tls.connect({ host: TARGET, port: 443, servername: TARGET }, () => {
+server.on("upgrade", (request, socket, head) => {
+  const connection = { host: hostname, port: upstreamPort };
+  const upstream = secureUpstream
+    ? tls.connect({ ...connection, servername: net.isIP(hostname) ? undefined : hostname })
+    : net.connect(connection);
+  upstream.once(secureUpstream ? "secureConnect" : "connect", () => {
     const lines = [`GET ${request.url} HTTP/1.1`];
     const headers = forwardHeaders(request);
     headers.connection = "Upgrade";
@@ -62,6 +78,7 @@ server.on("upgrade", (request, socket) => {
       for (const item of Array.isArray(value) ? value : [value]) lines.push(`${name}: ${item}`);
     }
     upstream.write(lines.join("\r\n") + "\r\n\r\n");
+    if (head.length > 0) upstream.write(head);
     upstream.pipe(socket);
     socket.pipe(upstream);
   });
@@ -71,8 +88,10 @@ server.on("upgrade", (request, socket) => {
   };
   upstream.on("error", drop);
   socket.on("error", drop);
+  upstream.on("close", () => socket.end());
+  socket.on("close", () => upstream.destroy());
 });
 
 server.listen(PORT, () => {
-  console.log(`coc-room gateway listening on :${PORT}, upstream https://${TARGET}`);
+  console.log(`coc-room gateway listening on :${server.address().port}, COC_ROOM_UPSTREAM=${target.origin}`);
 });

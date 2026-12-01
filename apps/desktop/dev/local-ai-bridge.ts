@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -1322,9 +1323,11 @@ function resolveSidecarCommand(parserRoot: string): SidecarCommand {
   const virtualEnvironmentPython = process.platform === "win32"
     ? join(parserRoot, ".venv", "Scripts", "python.exe")
     : join(parserRoot, ".venv", "bin", "python");
-  return process.platform === "win32"
-    ? { executable: virtualEnvironmentPython, args: [] }
-    : { executable: virtualEnvironmentPython, args: [] };
+  if (process.platform === "win32" && !existsSync(virtualEnvironmentPython)) {
+    const localFallback = join(parserRoot, ".venv-windows-f", "Scripts", "python.exe");
+    if (existsSync(localFallback)) return { executable: localFallback, args: [] };
+  }
+  return { executable: virtualEnvironmentPython, args: [] };
 }
 
 async function terminateChildTree(child: ChildProcessWithoutNullStreams): Promise<void> {

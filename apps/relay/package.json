@@ -1,6 +1,6 @@
 {
   "name": "@coc-room/relay",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "description": "Ephemeral WebRTC signaling and WebSocket relay for CoC Room",
@@ -12,8 +12,8 @@
     "build": "wrangler deploy --dry-run --outdir dist",
     "check": "tsc --noEmit",
     "deploy": "wrangler deploy",
-    "dev": "wrangler dev",
-    "dev:web": "pnpm dev",
+    "dev": "wrangler dev --config wrangler.dev.jsonc",
+    "dev:web": "wrangler dev --config wrangler.dev.jsonc",
     "smoke": "pnpm --filter @coc-room/protocol build && node scripts/smoke.mjs",
     "test": "vitest run --maxWorkers=1 --no-isolate",
     "test:watch": "vitest --maxWorkers=1 --no-isolate",
