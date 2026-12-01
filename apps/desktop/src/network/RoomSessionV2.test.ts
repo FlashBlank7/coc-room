@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
-import { createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
+import { z } from "zod";
+import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventV2, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
+import { CHARGEN_PREVIEW_CAPABILITY, CHARGEN_PREVIEW_TTL_MS, LEGACY_CHARGEN_VIEW_EXTENSION, asModulePackageV1View, modulePackageV2Schema, chargenPreviewMessageSchema, encodeLegacyChargenViewV2, normalizeLegacyChargenViewV2, peerMessageSchema, relayClientEnvelopeSchema, roomEventV2Schema, roomEventViewV2Schema, rollDice, seatV2Schema, writeChargenExtension, readChargenExtension, createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
 import { saveLocalSeatSecret } from "../lib/seat-credentials";
 import { RoomCommandRejectedError, RoomSessionV2, paginateRoomEventViewsV2 } from "./RoomSessionV2";
@@ -9,6 +10,7 @@ import type { ConnectionPath, RoomWireMessage } from "./RoomTransport";
 class MemoryTransportHub {
   readonly messages: Array<{ from: string; to: string; message: RoomWireMessage }> = [];
   dropOnce?: (from: string, to: string, message: RoomWireMessage) => boolean;
+  mapMessage?: (from: string, to: string, message: RoomWireMessage) => RoomWireMessage;
   private readonly transports = new Map<string, MemoryTransportV2>();
 
   create(participant: ParticipantV1, hostPeerId: string): MemoryTransportV2 {
@@ -26,6 +28,7 @@ class MemoryTransportHub {
   deliver(from: string, to: string, message: RoomWireMessage): boolean {
     const target = this.transports.get(to);
     if (!target?.started) return false;
+    message = this.mapMessage?.(from, to, message) ?? message;
     this.messages.push({ from, to, message: structuredClone(message) });
     if (this.dropOnce?.(from, to, message)) {
       this.dropOnce = undefined;
@@ -73,6 +76,421 @@ class MemoryTransportV2 {
 }
 
 describe("RoomSessionV2", () => {
+  it("publishes a stored module's public directory to legacy peers and privately delivers claimed hooks", async () => {
+    const hub = new MemoryTransportHub();
+    hub.mapMessage = (_from, to, message) => {
+      if (message.kind === "v2.sync.request" && message.seat?.seatId === "chargen-bob") {
+        const { seat: _seat, ...legacy } = message;
+        return legacy;
+      }
+      if (to === "chargen-bob-peer") {
+        const views = message.kind === "v2.event" ? [message.view] : message.kind === "v2.sync.page" ? message.views : [];
+        for (const view of views) {
+          if (view.view === "full" && view.event.type === "module.switched") {
+            z.object({ moduleId: z.string(), revision: z.number().int().positive(), title: z.string() }).strict().parse(view.event.payload);
+          }
+          if (view.view === "full" && view.event.type === "chat.message") expect(view.event.payload).not.toHaveProperty("pregenClaim");
+        }
+      }
+      return peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+    };
+    const fixture = await chargenFixture(hub);
+    const { host, alice, bob, repository } = fixture;
+    let replay: RoomSessionV2 | undefined;
+    const secretHook = "CLAIMANT_ONLY_HOOK_amber";
+    const privateSource = "KEEPER_SOURCE_ONLY_cobalt";
+    const serialize = (value: unknown) => JSON.stringify(value, (_key, entry) => entry instanceof Map ? [...entry] : entry);
+    try {
+      const timestamp = "2026-12-01T00:00:00.000Z";
+      const pkg = modulePackageV2Schema.parse({
+        schemaVersion: 2, moduleId: "private-pregen-module", revision: 1,
+        metadata: { title: "Public module", authors: [], language: "en", summary: "", createdAt: timestamp, updatedAt: timestamp },
+        overview: privateSource,
+        sourceDocuments: [{ id: "private-source", name: "Private source", mediaType: "text/plain", fileSha256: "a".repeat(64), normalizedTextSha256: "b".repeat(64), utf16Length: privateSource.length }],
+        passages: [{ passageId: "private-passage", sourceId: "private-source", utf16Start: 0, utf16End: privateSource.length, headingPath: [], kind: "keeper_note", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+        pregenCharacters: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: { INT: 70 }, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate.", secretHook,
+          anchors: [{ passageId: "private-passage", sourceId: "private-source", utf16Start: 0, utf16End: privateSource.length, exactQuote: privateSource }] }],
+        chapters: [], scenes: [], locations: [], locationEdges: [], items: [], npcs: [], checks: [], clues: [], handouts: [], sentinelRules: [], endings: [], keeperNotes: [],
+        diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+        extensions: { era: "1920s", publicIntro: "A public invitation.", originTier: "module" },
+      });
+      await repository.saveModule({ package: asModulePackageV1View(pkg), sourceText: privateSource });
+      await host.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title } });
+      await eventually(() => alice.world.activeModule?.moduleId === pkg.moduleId && bob.world.activeModule?.moduleId === pkg.moduleId);
+      const expected = { moduleId: pkg.moduleId, revision: 1, title: pkg.metadata.title, era: "1920s", publicIntro: "A public invitation.", originTier: "module",
+        pregenDirectory: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: { INT: 70 }, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate." }] };
+      expect(alice.world.activeModule).toEqual(expected);
+      expect(bob.world.activeModule).toEqual(expected);
+      expect(serialize(expected)).not.toMatch(/secretHook|anchors|private-source/);
+      const claim = { moduleId: pkg.moduleId, moduleRevision: 1, pregenId: "pregen-reporter" };
+      await expect(alice.claimModulePregen({ ...claim, moduleRevision: 2 })).rejects.toThrow();
+      const commandId = crypto.randomUUID();
+      vi.spyOn(repository, "getModule").mockResolvedValueOnce(undefined);
+      await expect(alice.claimModulePregen(claim, commandId)).rejects.toThrow(/房主缺少/);
+      expect((await repository.listAuthorityEventsV2(host.room.id)).some(event => event.type === "chat.message" && event.payload.pregenClaim)).toBe(false);
+      await alice.claimModulePregen(claim, commandId);
+      await alice.claimModulePregen(claim, commandId);
+      const hasHook = (session: RoomSessionV2) => session.projectForSeat(session.localSeat.seatId).views.some(view => view.view === "full" && view.event.type === "system.notice" && serialize(view.event.payload).includes(secretHook));
+      await eventually(() => hasHook(alice));
+      expect(hasHook(host)).toBe(true);
+      expect(hasHook(bob)).toBe(false);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      const claims = events.filter(event => event.type === "chat.message" && event.payload.pregenClaim);
+      expect(claims).toHaveLength(1);
+      expect(claims[0]).toMatchObject({ type: "chat.message", audience: { kind: "room" }, payload: { pregenClaim: claim } });
+      const notices = events.filter(event => event.type === "system.notice" && serialize(event.payload).includes(secretHook));
+      expect(notices.map(notice => notice.audience)).toEqual([{ kind: "seats", seatIds: [alice.localSeat.seatId] }]);
+      expect(serialize(alice.projectForSeat(alice.localSeat.seatId))).not.toContain(privateSource);
+      bob.stop();
+      replay = new RoomSessionV2({ room: bob.room, displayName: "Legacy replay", repository: new MemoryRepository(), transport: hub.create(participant(bob.room, "Legacy replay"), host.room.hostPeerId) });
+      await replay.start();
+      await eventually(() => replay!.isAuthenticated && replay!.lastContiguousSequence === host.lastContiguousSequence);
+      expect(replay.world.activeModule).toEqual(expected);
+      expect(hasHook(replay)).toBe(false);
+      expect(hub.messages.some(({ to, message }) => to === bob.room.localPeerId && message.kind === "v2.sync.page")).toBe(true);
+      for (const value of [serialize(hub.messages.filter(({ to }) => to === bob.room.localPeerId)), serialize(bob.world), serialize(replay.world), serialize(replay.projectForSeat(replay.localSeat.seatId))]) {
+        expect(value).not.toContain(secretHook);
+        expect(value).not.toContain(privateSource);
+        expect(value).not.toContain("private-passage");
+      }
+    } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it("restarts the same preview draft at seq 1 after clear while rejecting earlier frames", async () => {
+    const fixture = await chargenFixture();
+    const { hub, host, alice, bob, tableSeatId } = fixture;
+    try {
+      const preview = { seatId: alice.localSeat.seatId, draftId: "restarted-draft", seq: 8, mode: "guided", stepIndex: 1, stepLabel: "Before clear" };
+      alice.sendChargenPreview(tableSeatId, preview);
+      const source = hub.messages.filter(item => item.from === alice.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      const delivered = hub.messages.filter(item => item.to === bob.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      alice.clearChargenPreview(tableSeatId);
+      const clear = hub.messages.filter(item => item.from === alice.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      const deliveredClear = hub.messages.filter(item => item.to === bob.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      alice.sendChargenPreview(tableSeatId, { ...preview, seq: 1, stepLabel: "Restarted" });
+      expect(host.chargenPreviews.get(alice.localSeat.seatId)?.preview).toMatchObject({ seq: 1, stepLabel: "Restarted" });
+      expect(bob.chargenPreviews.get(alice.localSeat.seatId)?.preview).toMatchObject({ seq: 1, stepLabel: "Restarted" });
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, source);
+      hub.deliver(host.room.localPeerId, bob.room.localPeerId, delivered);
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, clear);
+      hub.deliver(host.room.localPeerId, bob.room.localPeerId, deliveredClear);
+      expect(host.chargenPreviews.get(alice.localSeat.seatId)?.preview?.seq).toBe(1);
+      expect(bob.chargenPreviews.get(alice.localSeat.seatId)?.preview?.seq).toBe(1);
+    } finally { fixture.stop(); }
+  });
+
+  it("sends strict legacy character commands to old hosts without write guards", async () => {
+    const hub = new MemoryTransportHub();
+    hub.mapMessage = (from, to, message) => {
+      if (message.kind === "v2.auth.result" && message.ok && message.seat && to === "chargen-alice-peer") return { ...message, seat: { ...message.seat, extensions: {} } };
+      if (from === "chargen-alice-peer" && message.kind === "v2.command") {
+        const command = message.command.type === "event.submit" ? message.command.proposal : undefined;
+        if (!command) return message;
+        if (command.type === "character.updated") z.object({ character: z.unknown() }).strict().parse(command.payload);
+        if (command.type === "table.seat.character.assigned") z.object({ tableSeatId: z.string(), character: z.unknown(), portrait: z.unknown().optional() }).strict().parse(command.payload);
+      }
+      return message;
+    };
+    const fixture = await chargenFixture(hub);
+    try {
+      const { host, alice, tableSeatId } = fixture;
+      const character = scenarioCharacter(alice.localSeat.seatId);
+      await alice.submitConfirmed({ type: "character.updated", audience: { kind: "room" }, payload: { character, expectedCharacterId: character.id, expectedCharacterRevision: 0, expectedSeatEpoch: 0 } });
+      await alice.submit({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character, expectedCharacterId: null, expectedCharacterRevision: host.world.characterRevisions.get(character.id), expectedSeatEpoch: host.world.seatEpochs.get(tableSeatId) } });
+      await eventually(() => host.world.tableSeats.get(tableSeatId)?.characterId === character.id);
+    } finally { fixture.stop(); }
+  });
+
+  it.each([true, false])("rejects stale card identity, revision, epoch and delayed unconditional clears at new authority (shared table: %s)", async sharedTable => {
+    const fixture = await chargenFixture(undefined, undefined, undefined, sharedTable);
+    const { hub, host, alice, tableSeatId } = fixture;
+    try {
+      const character = scenarioCharacter(alice.localSeat.seatId);
+      const legacyAssignment = createRoomCommandV2(host.room.id, alice.localSeat, { type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character } });
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { kind: "v2.command", command: legacyAssignment });
+      await eventually(() => alice.world.tableSeats.get(tableSeatId)?.characterId === character.id);
+      const legacyUpdate = createRoomCommandV2(host.room.id, alice.localSeat, { type: "character.updated", audience: { kind: "room" }, payload: { character: { ...character, name: "Legacy edit" } } });
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { kind: "v2.command", command: legacyUpdate });
+      await eventually(() => host.world.latestCharacters.get(character.id)?.name === "Legacy edit");
+      const conditions = { expectedCharacterId: character.id, expectedCharacterRevision: host.world.characterRevisions.get(character.id)!, expectedSeatEpoch: host.world.seatEpochs.get(tableSeatId)! };
+      const replacement = { ...character, id: "replacement-card", name: "Replacement" };
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: replacement, ...conditions } });
+      const current = { expectedCharacterId: replacement.id, expectedCharacterRevision: host.world.characterRevisions.get(replacement.id)!, expectedSeatEpoch: host.world.seatEpochs.get(tableSeatId)! };
+      for (const character of [null, { ...replacement, id: "another-card" }]) {
+        for (const stale of [conditions, { ...current, expectedCharacterId: "old-card" }, { ...current, expectedCharacterRevision: current.expectedCharacterRevision - 1 }, { ...current, expectedSeatEpoch: current.expectedSeatEpoch - 1 }]) {
+          await expect(alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character, ...stale } })).rejects.toBeInstanceOf(RoomCommandRejectedError);
+          expect(host.world.tableSeats.get(tableSeatId)?.characterId).toBe(replacement.id);
+        }
+      }
+      // Bypass the new client's guard preparation to model an already delayed old command.
+      const command = createRoomCommandV2(host.room.id, alice.localSeat, { type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: null } });
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { kind: "v2.command", command });
+      await eventually(() => hub.messages.some(({ message }) => message.kind === "v2.command.result" && message.commandId === command.commandId && !message.ok));
+      expect(host.world.tableSeats.get(tableSeatId)?.characterId).toBe(replacement.id);
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: null, ...current } });
+      expect(host.world.tableSeats.get(tableSeatId)?.characterId).toBeUndefined();
+    } finally { fixture.stop(); }
+  });
+
+  it("losslessly projects every new chargen event field into strict legacy relay views", () => {
+    const character = scenarioCharacter("seat-owner");
+    let checkDie = 0;
+    const percentile = rollDice("1d100", { target: 60, rng: () => checkDie++ === 0 ? 1 : 0 });
+    const effect = { characterId: character.id, skillId: "skill-spot-hidden", skillName: "侦查", sessionId: "session-one", highestDegree: "critical" };
+    const participant = { seatId: "seat-owner", characterId: character.id, characterName: character.name, skillId: "skill-spot-hidden", weaponInstanceId: "weapon-one", target: 60, difficulty: "regular", bonusDice: 0, penaltyDice: 0 };
+    const cases: Array<{ type: RoomEventV2["type"]; payload: unknown }> = [
+      { type: "dice.result", payload: { result: percentile, reason: "normal skill", characterEffect: effect } },
+      { type: "dice.result", payload: { result: percentile, reason: "weapon", characterEffect: { ...effect, weaponAttack: { instanceId: "weapon-one", ammoAfter: 2, malfunctioned: false } } } },
+      { type: "dice.result", payload: { result: rollDice("1d8+1d4+2", { rng: () => 0 }), reason: "compound damage" } },
+      { type: "dice.result", payload: { result: rollDice(Array.from({ length: 21 }, () => "d2").join("+"), { rng: () => 0 }), reason: "expanded canonical compound" } },
+      { type: "character.updated", payload: { character, expectedCharacterId: character.id, expectedCharacterRevision: 3, expectedSeatEpoch: 4 } },
+      { type: "table.seat.character.assigned", payload: { tableSeatId: "table-one", character, expectedCharacterId: null, expectedCharacterRevision: 3, expectedSeatEpoch: 4 } },
+      { type: "check.requested", payload: { requestId: "request-one", characterId: character.id, characterName: character.name, skillName: "侦查", skillId: "skill-spot-hidden", weaponInstanceId: "weapon-one", reason: "aim" } },
+      { type: "check.authorized", payload: { requestId: "request-one", skillName: "侦查", skillId: "skill-spot-hidden", weaponInstanceId: "weapon-one", target: 60, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "roll" } },
+      { type: "table.action", payload: { action: { kind: "checkTable.create", id: "table-check-one", skill: "侦查", reason: "aim", participants: [participant], orderSelection: "direct" } } },
+      { type: "room.settings.updated", payload: { defaultVisibility: "public", characterBriefing: { text: "public guidance", recommendedSkills: ["侦查"], moduleRevision: 2, enforceLimits: false, allowAttributeRerolls: -1, allowAttributeSwap: true } } },
+    ];
+    for (const [index, value] of cases.entries()) {
+      const original: RoomEventViewV2 = { view: "full", event: roomEventV2Schema.parse({ protocolVersion: 2, roomId: "legacy-wire-room", eventId: uuidFor(20_000 + index), sequence: index + 1,
+        sender: { seatId: "seat-owner", role: "player", gameRole: "investigator", displayName: "Owner", extensions: { otherNamespace: { keep: "intact" } } },
+        occurredAt: "2026-12-01T00:00:00.000Z", audience: { kind: "seats", seatIds: ["seat-owner"] }, ...value }) };
+      const snapshot = structuredClone(original);
+      const legacy = encodeLegacyChargenViewV2(original);
+      assertLegacyChargenView(legacy);
+      const wire = relayClientEnvelopeSchema.parse(JSON.parse(JSON.stringify({ kind: "relay", targetPeerId: "legacy-peer", payload: { kind: "v2.event", view: legacy } })));
+      if (wire.kind !== "relay" || wire.payload.kind !== "v2.event") throw new Error("wrong relay envelope");
+      expect(normalizeLegacyChargenViewV2(wire.payload.view)).toEqual(original);
+      expect(encodeLegacyChargenViewV2(legacy)).toEqual(legacy);
+      expect(original).toEqual(snapshot);
+      if (legacy.view === "full") {
+        expect(legacy.event.sender.gameRole).toBe("investigator");
+        expect(legacy.event.audience).toEqual(original.event.audience);
+        const metadata = JSON.stringify(legacy.event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION]);
+        expect(metadata).not.toContain('"character":');
+        expect(metadata).not.toContain('"audience":');
+      }
+    }
+    const redacted = roomEventViewV2Schema.parse({ view: "redacted", protocolVersion: 2, roomId: "legacy-wire-room", eventId: uuidFor(30_000), sequence: 1, occurredAt: "2026-12-01T00:00:00.000Z" });
+    expect(encodeLegacyChargenViewV2(redacted)).toEqual(redacted);
+    expect(normalizeLegacyChargenViewV2(redacted)).toEqual(redacted);
+  });
+
+  it("keeps a legacy peer live through normal skills, weapon checks, guarded cards and compound sync, then restores its stored views", async () => {
+    const hub = new MemoryTransportHub();
+    hub.mapMessage = (_from, to, message) => {
+      if (message.kind === "v2.sync.request" && message.seat?.seatId === "chargen-bob") {
+        const { seat: _seat, ...legacy } = message;
+        return legacy;
+      }
+      if (to === "chargen-bob-peer") {
+        assertLegacyChargenBoundary(message);
+        if (message.kind === "v2.event") assertLegacyChargenView(message.view);
+        if (message.kind === "v2.sync.page") message.views.forEach(assertLegacyChargenView);
+      }
+      return peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+    };
+    const fixture = await chargenFixture(hub);
+    const { host, alice, bob, tableSeatId, repository } = fixture;
+    let upgraded: RoomSessionV2 | undefined;
+    let legacyReplay: RoomSessionV2 | undefined;
+    try {
+      const character = writeChargenExtension(scenarioCharacter(alice.localSeat.seatId), () => ({ version: 1, weapons: [{ instanceId: "weapon-one", snapshot: {
+        name: "Revolver", category: "firearm", skillKey: "skill-spot-hidden", skillId: "skill-spot-hidden", damage: "1d8+1d4", range: "15m", attacksPerRound: "1", capacity: 3, ammo: 3, malfunction: 100, era: "universal",
+      } }] }));
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character, expectedSeatEpoch: host.world.seatEpochs.get(tableSeatId) } });
+      for (const [index, weaponInstanceId] of [undefined, "weapon-one"].entries()) {
+        const requestId = `legacy-live-check-${index}`;
+        await alice.submitConfirmed({ type: "check.requested", audience: { kind: "room" }, payload: { requestId, characterId: character.id, characterName: character.name, skillName: "侦查", skillId: "skill-spot-hidden", ...(weaponInstanceId ? { weaponInstanceId } : {}), reason: "legacy compatibility" } });
+        await host.submitConfirmed({ type: "check.authorized", audience: { kind: "room" }, payload: { requestId, skillName: "侦查", skillId: "skill-spot-hidden", ...(weaponInstanceId ? { weaponInstanceId } : {}), target: 60, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "roll" } });
+        await alice.rollDiceConfirmed({ expression: "1d100", reason: "legacy compatibility", target: 60, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, checkRequestId: requestId });
+      }
+      await host.rollDiceConfirmed({ expression: "1d8+1d4+2", reason: "compound damage", bonusDice: 0, penaltyDice: 0 });
+      const latest = host.world.latestCharacters.get(character.id)!;
+      await alice.submitConfirmed({ type: "character.updated", audience: { kind: "room" }, payload: { character: latest, expectedCharacterRevision: host.world.characterRevisions.get(character.id), expectedSeatEpoch: host.world.seatEpochs.get(tableSeatId) } });
+      await host.submitConfirmed({ type: "room.settings.updated", audience: { kind: "room" }, payload: { defaultVisibility: "public", characterBriefing: { text: "guidance", recommendedSkills: [], enforceLimits: false, allowAttributeRerolls: 1, allowAttributeSwap: true, moduleRevision: 2 } } });
+      await eventually(() => bob.lastContiguousSequence === host.lastContiguousSequence);
+      const dice = (await repository.listAuthorityEventsV2(host.room.id)).filter(event => event.type === "dice.result");
+      expect(dice).toHaveLength(3);
+      expect(dice[0]!.payload).toHaveProperty("characterEffect.highestDegree", "critical");
+      expect(dice[1]!.payload).toHaveProperty("characterEffect.weaponAttack.ammoAfter", 2);
+      expect(readChargenExtension(bob.world.latestCharacters.get(character.id)!)?.weapons?.[0]?.snapshot.ammo).toBe(2);
+      // Rejoin with a zero cursor so the actual sync pages include all new fields.
+      bob.stop();
+      legacyReplay = new RoomSessionV2({ room: bob.room, displayName: "Legacy replay", repository: new MemoryRepository(), transport: hub.create(participant(bob.room, "Legacy replay"), host.room.hostPeerId) });
+      await legacyReplay.start();
+      await eventually(() => legacyReplay!.isAuthenticated && legacyReplay!.lastContiguousSequence === host.lastContiguousSequence);
+      legacyReplay.stop();
+      const legacyRepository = new MemoryRepository();
+      const replayRoom = { ...bob.room, localPeerId: "legacy-upgrade-peer" };
+      await legacyRepository.saveRoom(replayRoom);
+      upgraded = new RoomSessionV2({ room: replayRoom, displayName: "Upgrade", repository: legacyRepository, transport: hub.create(participant(replayRoom, "Upgrade"), host.room.hostPeerId) });
+      // Capture exactly what an old client persisted, before upgraded normalization.
+      for (const { to, message } of hub.messages) {
+        if (to !== bob.room.localPeerId) continue;
+        if (message.kind === "v2.event") await legacyRepository.saveEventViewV2(message.view);
+        if (message.kind === "v2.sync.page") for (const view of message.views) await legacyRepository.saveEventViewV2(view);
+      }
+      await upgraded.start();
+      expect(readChargenExtension(upgraded.world.latestCharacters.get(character.id)!)?.weapons?.[0]?.snapshot.ammo).toBe(2);
+      await eventually(() => upgraded!.isAuthenticated && upgraded!.lastContiguousSequence === host.lastContiguousSequence);
+      expect(upgraded.world.latestCharacters.get(character.id)).toEqual(host.world.latestCharacters.get(character.id));
+    } finally { upgraded?.stop(); legacyReplay?.stop(); fixture.stop(); }
+  });
+
+  it("authenticates chargen authors, whitelists public data and orders ephemeral cancellation without persisting it", async () => {
+    const fixture = await chargenFixture();
+    const { hub, host, alice, bob, tableSeatId, repository } = fixture;
+    try {
+      const before = await repository.listAuthorityEventsV2(host.room.id);
+      const dto = { seatId: alice.localSeat.seatId, draftId: "draft-live", seq: 1, mode: "guided", stepIndex: 2, stepLabel: "Attributes", name: "Public name", characteristics: { str: 60, secretHook: "nested-secret" }, privateNotes: "private-secret", secretHook: "pregen-secret" };
+      expect(alice.sendChargenPreview(tableSeatId, dto)).toBe(true);
+      expect(host.chargenPreviews.get(alice.localSeat.seatId)?.preview?.name).toBe("Public name");
+      expect(bob.chargenPreviews.get(alice.localSeat.seatId)?.preview).toEqual({ seatId: alice.localSeat.seatId, draftId: "draft-live", seq: 1, mode: "guided", stepIndex: 2, stepLabel: "Attributes", name: "Public name", characteristics: { str: 60 } });
+      const messages = hub.messages.filter(item => item.message.kind === "chargen.preview");
+      expect(JSON.stringify(messages)).not.toMatch(/private-secret|pregen-secret|nested-secret|privateNotes|secretHook/);
+      const source = messages.find(item => item.from === alice.room.localPeerId)!.message;
+      if (source.kind !== "chargen.preview") throw new Error("missing preview");
+      expect(chargenPreviewMessageSchema.safeParse({ ...source, privateNotes: "bad" }).success).toBe(false);
+      // Direct peers never get to impersonate the host, even with a valid DTO.
+      const delivered = messages.find(item => item.to === bob.room.localPeerId)!.message;
+      hub.deliver(alice.room.localPeerId, bob.room.localPeerId, { ...delivered, revision: 999 } as RoomWireMessage);
+      expect(bob.chargenPreviews.get(alice.localSeat.seatId)?.revision).not.toBe(999);
+      // Authenticated Alice cannot preview Bob's table seat or identity.
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { ...source, seatId: bob.localSeat.seatId, preview: { ...source.preview!, seatId: bob.localSeat.seatId }, revision: 998 });
+      hub.deliver("unauthed-preview-peer", host.room.localPeerId, { ...source, revision: 999 });
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { ...source, revision: 999, preview: { ...source.preview!, privateNotes: "bad" } } as unknown as RoomWireMessage);
+      expect(host.chargenPreviews.size).toBe(1);
+      expect(host.chargenPreviews.get(alice.localSeat.seatId)?.preview?.seq).toBe(1);
+      // A newer transport frame with a stale draft sequence is also rejected.
+      alice.sendChargenPreview(tableSeatId, { ...dto, seq: 0, name: "stale" });
+      expect(host.chargenPreviews.get(alice.localSeat.seatId)?.preview?.name).toBe("Public name");
+      expect(alice.clearChargenPreview(tableSeatId)).toBe(true);
+      expect(host.chargenPreviews.size).toBe(0);
+      expect(bob.chargenPreviews.size).toBe(0);
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, source);
+      hub.deliver(host.room.localPeerId, bob.room.localPeerId, delivered);
+      expect(host.chargenPreviews.size).toBe(0);
+      expect(bob.chargenPreviews.size).toBe(0);
+      expect(await repository.listAuthorityEventsV2(host.room.id)).toEqual(before);
+      const copy = alice.chargenPreviews as Map<string, unknown>;
+      copy.set("forged", {});
+      expect(alice.chargenPreviews.has("forged")).toBe(false);
+    } finally { fixture.stop(); }
+  });
+
+  it("negotiates inside existing seats and sends zero incompatible frames to legacy hosts and players", async () => {
+    const hub = new MemoryTransportHub();
+    // Alice sees the auth result a legacy host would send; Bob sends the
+    // original strict sync request a legacy player would send.
+    hub.mapMessage = (_from, to, message) => {
+      if (message.kind === "v2.auth.result" && message.ok && message.seat && to === "chargen-alice-peer") {
+        return { ...message, seat: { ...message.seat, extensions: {} } };
+      }
+      if (message.kind === "v2.sync.request" && message.seat?.seatId === "chargen-bob") {
+        const { seat: _seat, ...legacy } = message;
+        return legacy;
+      }
+      if (_from === "chargen-alice-peer" || to === "chargen-bob-peer") assertLegacyChargenBoundary(message);
+      return message;
+    };
+    const fixture = await chargenFixture(hub);
+    const { host, alice, bob } = fixture;
+    try {
+      const dto = { seatId: alice.localSeat.seatId, draftId: "legacy-draft", seq: 0, mode: "manual", stepIndex: 0, stepLabel: "Start" };
+      expect(alice.sendChargenPreview(fixture.tableSeatId, dto)).toBe(false);
+      const aliceSync = hub.messages.find(item => item.from === alice.room.localPeerId && item.message.kind === "v2.sync.request")!.message;
+      expect(Object.keys(aliceSync).sort()).toEqual(["kind", "lastSequence", "requestId"]);
+      for (const { message } of hub.messages.filter(item => ["v2.auth.hello", "v2.auth.challenge", "v2.auth.proof"].includes(item.message.kind))) {
+        expect(peerMessageSchema.safeParse(message).success).toBe(true);
+        expect(message).not.toHaveProperty("seat");
+        expect(message).not.toHaveProperty("extensions");
+      }
+      const hostTableSeatId = [...host.world.tableSeats.values()].find(seat => seat.occupantSeatId === host.localSeat.seatId)!.tableSeatId;
+      expect(host.sendChargenPreview(hostTableSeatId, { ...dto, seatId: host.localSeat.seatId })).toBe(true);
+      expect(hub.messages.filter(item => item.message.kind === "chargen.preview")).toHaveLength(0);
+      expect(alice.chargenPreviews.size).toBe(0);
+      expect(bob.chargenPreviews.size).toBe(0);
+      const advert = hub.messages.find(item => item.to === bob.room.localPeerId && item.message.kind === "v2.auth.result")!.message;
+      expect(advert.kind === "v2.auth.result" && advert.seat?.extensions[CHARGEN_PREVIEW_CAPABILITY]).toMatchObject({ version: 1 });
+    } finally { fixture.stop(); }
+  });
+
+  it("clears chargen on card assignment, role changes, seat leave and disconnect, rejecting delayed frames across lifecycle epochs", async () => {
+    const fixture = await chargenFixture();
+    const { hub, host, alice, bob, tableSeatId } = fixture;
+    let seq = 0;
+    const send = () => alice.sendChargenPreview(tableSeatId, { seatId: alice.localSeat.seatId, draftId: "lifecycle", seq: ++seq, mode: "guided", stepIndex: 1, stepLabel: "Name" });
+    try {
+      send();
+      const oldFrame = hub.messages.filter(item => item.from === alice.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character: scenarioCharacter(alice.localSeat.seatId) } });
+      expect(host.chargenPreviews.size).toBe(0);
+      await eventually(() => bob.chargenPreviews.size === 0);
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { ...oldFrame, revision: 1000 } as RoomWireMessage);
+      expect(host.chargenPreviews.size).toBe(0);
+      await eventually(() => alice.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId));
+      send();
+      expect(host.chargenPreviews.size).toBe(1);
+      await alice.selectGameRole("keeper");
+      expect(host.chargenPreviews.size).toBe(0);
+      await eventually(() => alice.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId));
+      send();
+      expect(host.chargenPreviews.size).toBe(1);
+      await host.submitConfirmed({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId } });
+      expect(host.chargenPreviews.size).toBe(0);
+      await eventually(() => bob.chargenPreviews.size === 0);
+      await alice.submitConfirmed({ type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId } });
+      await eventually(() => alice.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId));
+      send();
+      expect(host.chargenPreviews.size).toBe(1);
+      const oldConnectionFrame = hub.messages.filter(item => item.from === alice.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      const oldRecipientFrame = hub.messages.filter(item => item.to === bob.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      bob.stop();
+      await bob.start();
+      await eventually(() => bob.isAuthenticated && bob.chargenPreviews.size === 1);
+      const replayRevision = bob.chargenPreviews.get(alice.localSeat.seatId)!.revision;
+      hub.deliver(host.room.localPeerId, bob.room.localPeerId, { ...oldRecipientFrame, revision: 999 } as RoomWireMessage);
+      expect(bob.chargenPreviews.get(alice.localSeat.seatId)!.revision).toBe(replayRevision);
+      alice.stop();
+      expect(host.chargenPreviews.size).toBe(0);
+      expect(bob.chargenPreviews.size).toBe(0);
+      await alice.start();
+      await eventually(() => alice.isAuthenticated);
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { ...oldConnectionFrame, revision: 2000 } as RoomWireMessage);
+      expect(host.chargenPreviews.size).toBe(0);
+    } finally { fixture.stop(); }
+  });
+
+  it("expires chargen automatically and rejects expired or delayed preview frames", async () => {
+    let now = Date.now();
+    const fixture = await chargenFixture(undefined, () => new Date(now));
+    const { hub, host, alice, bob, tableSeatId } = fixture;
+    try {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      alice.sendChargenPreview(tableSeatId, { seatId: alice.localSeat.seatId, draftId: "expires", seq: 1, mode: "guided", stepIndex: 1, stepLabel: "Name" });
+      const frame = hub.messages.filter(item => item.from === alice.room.localPeerId && item.message.kind === "chargen.preview").at(-1)!.message;
+      expect(host.chargenPreviews.size).toBe(1);
+      now += CHARGEN_PREVIEW_TTL_MS;
+      await vi.advanceTimersByTimeAsync(CHARGEN_PREVIEW_TTL_MS);
+      expect(host.chargenPreviews.size).toBe(0);
+      expect(bob.chargenPreviews.size).toBe(0);
+      hub.deliver(alice.room.localPeerId, host.room.localPeerId, { ...frame, revision: 999 } as RoomWireMessage);
+      expect(host.chargenPreviews.size).toBe(0);
+    } finally { fixture.stop(); vi.useRealTimers(); }
+  });
+
+  it("uses the authenticated host clock for preview expiry across skewed player clocks", async () => {
+    const now = Date.now();
+    const fixture = await chargenFixture(undefined, () => new Date(now), name => new Date(now + (name === "alice" ? 86_400_000 : -86_400_000)));
+    try {
+      expect(fixture.alice.sendChargenPreview(fixture.tableSeatId, { seatId: fixture.alice.localSeat.seatId, draftId: "clock-skew", seq: 1, mode: "guided", stepIndex: 0, stepLabel: "Start" })).toBe(true);
+      const cached = fixture.bob.chargenPreviews.get(fixture.alice.localSeat.seatId);
+      expect(cached?.preview?.draftId).toBe("clock-skew");
+      expect(cached?.expiresAt).toBe(new Date(now + CHARGEN_PREVIEW_TTL_MS).toISOString());
+      expect(fixture.host.chargenPreviews.size).toBe(1);
+    } finally { fixture.stop(); }
+  });
+
   it("uploads shared seat media once, grants other members access and rejects forged MIME and stale uploads", async () => {
     const hub = new MemoryTransportHub();
     const hostRoom = roomRecord("seat-media-host", "host", "seat-host");
@@ -1363,6 +1781,85 @@ it("converts legacy seats without replacing occupied cards and defers incompatib
     await expect(host.createEmptyTableSeat("Ninth shared slot")).rejects.toThrow("8");
   } finally { newcomer?.stop(); player.stop(); host.stop(); }
 });
+
+async function chargenFixture(hub = new MemoryTransportHub(), clock?: () => Date, playerClock?: (name: string) => Date, sharedTable = true) {
+  const hostRoom = roomRecord("chargen-host-peer", "host", "chargen-host");
+  const repository = new MemoryRepository();
+  let randomCall = 0;
+  const host = new RoomSessionV2({ room: hostRoom, displayName: "Host", repository, transport: hub.create(participant(hostRoom, "Host"), hostRoom.hostPeerId), clock, rng: max => max === 10 ? randomCall++ % 2 === 0 ? 1 : 0 : 0 });
+  await host.start();
+  if (sharedTable) {
+    await host.initializeSharedTable();
+    await host.selectGameRole("keeper");
+  }
+  const players: RoomSessionV2[] = [];
+  for (const name of ["alice", "bob"]) {
+    const invitation = await host.issueSeatInvitation(name, `chargen-${name}`);
+    await saveLocalSeatSecret(hostRoom.id, invitation.seatId, invitation.seatSecret);
+    const room = playerRoom(invitation, `chargen-${name}-peer`);
+    const player = new RoomSessionV2({ room, displayName: name, repository: new MemoryRepository(), transport: hub.create(participant(room, name), hostRoom.hostPeerId), clock: playerClock ? () => playerClock(name) : clock });
+    players.push(player);
+    await player.start();
+    await eventually(() => player.isAuthenticated && (!sharedTable || player.world.members.has(player.localSeat.seatId)));
+    if (sharedTable) await player.selectGameRole("investigator");
+  }
+  const [alice, bob] = players as [RoomSessionV2, RoomSessionV2];
+  if (!sharedTable) {
+    const tableSeatId = await host.createEmptyTableSeat("Legacy investigator");
+    await alice.submitConfirmed({ type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId } });
+  }
+  const tableSeatId = [...host.world.tableSeats.values()].find(seat => seat.occupantSeatId === alice.localSeat.seatId)!.tableSeatId;
+  await eventually(() => alice.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId)
+    && bob.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId));
+  return { hub, host, alice, bob, repository, tableSeatId, stop: () => { alice.stop(); bob.stop(); host.stop(); } };
+}
+
+/** Frozen auth/sync envelopes inspected from commit 4f9cacb. */
+function assertLegacyChargenBoundary(message: RoomWireMessage): void {
+  const seatId = z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/);
+  const nonce = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
+  const legacy = z.union([
+    z.object({ kind: z.literal("v2.auth.hello"), protocolVersion: z.literal(2), seatId, credentialVersion: z.number().int().positive() }).strict(),
+    z.object({ kind: z.literal("v2.auth.challenge"), protocolVersion: z.literal(2), seatId, nonce }).strict(),
+    z.object({ kind: z.literal("v2.auth.proof"), protocolVersion: z.literal(2), seatId, nonce, proof: z.string().regex(/^[0-9a-f]{64}$/) }).strict(),
+    z.object({ kind: z.literal("v2.auth.result"), protocolVersion: z.literal(2), ok: z.boolean(), seat: seatV2Schema.optional(), message: z.string().max(500).optional() }).strict(),
+    z.object({ kind: z.literal("v2.sync.request"), requestId: z.string().uuid(), lastSequence: z.number().int().nonnegative() }).strict(),
+  ]);
+  expect(message.kind).not.toBe("chargen.preview");
+  if (message.kind.startsWith("v2.auth.") || message.kind === "v2.sync.request") legacy.parse(message);
+}
+
+/** Frozen added-field boundaries from 4f9cacb, combined with current value validation. */
+function assertLegacyChargenView(view: RoomEventViewV2): void {
+  roomEventViewV2Schema.parse(view);
+  if (view.view !== "full") return;
+  const payload = view.event.payload;
+  const onlyKeys = (value: unknown, keys: string[]) => z.object(Object.fromEntries(keys.map(key => [key, z.unknown().optional()]))).strict().parse(value);
+  switch (view.event.type) {
+    case "dice.result": {
+      onlyKeys(payload, ["result", "reason", "checkRequestId", "npcAuthorizationId", "tableCheckId"]);
+      const result = view.event.payload.result;
+      if (result.kind === "standard") {
+        z.object({ kind: z.literal("standard"), expression: z.string(), count: z.number().int().min(1).max(100), sides: z.number().int().min(2).max(1000), modifier: z.number().int().min(-100_000).max(100_000),
+          rolls: z.array(z.number().int().positive()).min(1).max(100), total: z.number().int(),
+        }).strict().superRefine((dice, context) => {
+          if (dice.count !== dice.rolls.length || dice.rolls.some(roll => roll > dice.sides) || dice.total !== dice.rolls.reduce((sum, roll) => sum + roll, dice.modifier)) context.addIssue({ code: z.ZodIssueCode.custom, message: "invalid legacy dice result" });
+        }).parse(result);
+      }
+      break;
+    }
+    case "character.updated": onlyKeys(payload, ["character"]); break;
+    case "table.seat.character.assigned": onlyKeys(payload, ["tableSeatId", "character", "portrait"]); break;
+    case "check.requested": onlyKeys(payload, ["requestId", "characterId", "characterName", "skillName", "targetItemId", "targetItemName", "proposedTarget", "suggestedDifficulty", "goal", "approach", "suggestedSkillName", "reason", "pushOfRequestId"]); break;
+    case "check.authorized": onlyKeys(payload, ["requestId", "skillName", "target", "requiredDifficulty", "bonusDice", "penaltyDice", "note", "failureConsequence"]); break;
+    case "table.action":
+      if (view.event.payload.action.kind === "checkTable.create") for (const participant of view.event.payload.action.participants) onlyKeys(participant, ["seatId", "characterId", "characterName", "target", "difficulty", "bonusDice", "penaltyDice"]);
+      break;
+    case "room.settings.updated":
+      if (view.event.payload.characterBriefing) onlyKeys(view.event.payload.characterBriefing, ["moduleId", "text", "characteristicBudget", "characteristicMin", "characteristicMax", "skillBudget", "skillMax", "skillPointMode", "occupationBudget", "interestBudget", "allowMythos", "recommendedSkills"]);
+      break;
+  }
+}
 
 function roomRecord(peerId: string, role: "host" | "player", seatId: string): RoomRecord {
   const now = "2026-01-01T00:00:00.000Z";

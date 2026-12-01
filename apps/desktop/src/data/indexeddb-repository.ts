@@ -14,12 +14,15 @@ import {
   assertSameModuleBackup,
   hydrateStoredModulePackage,
   parseStoredModuleDraft,
+  parsePersonalCharacterSnapshots,
+  preparePersonalCharacterSettlementV2,
   serializeModuleDraftForStorage,
   serializeModulePackageForStorage,
   type AssetGrantV2,
   type LocalRepository,
   type ModuleListOptions,
   type PersonalCharacterV2,
+  type PersonalCharacterSettlementV2,
   type RawStoredModule,
   type RawStoredModuleDraft,
   type RoomRecord,
@@ -144,7 +147,7 @@ function parsePersonalCharacter(candidate: PersonalCharacterV2): PersonalCharact
   if (candidate.avatarAssetId && !/^sha256:[0-9a-f]{64}$/.test(candidate.avatarAssetId)) {
     throw new Error("Personal character avatar asset ID is invalid");
   }
-  return { ...candidate, character };
+  return { ...candidate, character, ...(candidate.preSessionSnapshots ? { preSessionSnapshots: parsePersonalCharacterSnapshots(candidate.preSessionSnapshots) } : {}) };
 }
 
 function assertRoomProtocolVersionUnchanged(existing: RoomRecord | undefined, candidate: RoomRecord): void {
@@ -508,7 +511,8 @@ export class IndexedDbRepository implements LocalRepository {
         const identical = existing.revision === record.revision
           && JSON.stringify(existing.character) === JSON.stringify(record.character)
           && existing.privateNotes === record.privateNotes
-          && existing.avatarAssetId === record.avatarAssetId;
+          && existing.avatarAssetId === record.avatarAssetId
+          && (record.preSessionSnapshots === undefined || JSON.stringify(existing.preSessionSnapshots) === JSON.stringify(record.preSessionSnapshots));
         if (identical) return;
         if (record.revision !== existing.revision + 1) {
           throw new Error(`Personal character revision conflict: expected v${existing.revision + 1}`);
@@ -516,7 +520,18 @@ export class IndexedDbRepository implements LocalRepository {
       } else if (record.revision !== 1) {
         throw new Error("A new personal character must start at v1");
       }
+      await transaction.put(STORE_NAMES.personalCharactersV2, record.characterId, { ...record,
+        ...(record.preSessionSnapshots === undefined && existing?.preSessionSnapshots ? { preSessionSnapshots: existing.preSessionSnapshots } : {}),
+      });
+    });
+  }
+
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    return this.storage.transaction([STORE_NAMES.personalCharactersV2], "readwrite", async transaction => {
+      const existing = await transaction.get<PersonalCharacterV2>(STORE_NAMES.personalCharactersV2, input.characterId);
+      const record = preparePersonalCharacterSettlementV2(existing, input);
       await transaction.put(STORE_NAMES.personalCharactersV2, record.characterId, record);
+      return clone(record);
     });
   }
 

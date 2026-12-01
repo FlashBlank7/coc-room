@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { inventoryActionSchema } from "../table-inventory.js";
 import { activityActionSchema, investigationCompletionSchema } from "../table-activities.js";
-import { checkTableActionSchema } from "../table-checks.js";
+import { characterCheckEffectSchema, checkTableActionSchema } from "../table-checks.js";
 import { storyActionSchema } from "../table-story.js";
 
 import { diceRollResultSchema } from "../dice.js";
 import { coc7CharacterSchema } from "./character.js";
-import { characterBriefingSchema } from "./character-briefing.js";
+import { historicalCharacterBriefingSchema } from "./character-briefing.js";
 import { chatEventReferenceV2Schema } from "./chat-reference.js";
+import { pregenCharacterBlueprintV2Schema } from "./module-v2.js";
 import {
   entityIdSchema,
   extensionsSchema,
@@ -451,12 +452,17 @@ export const roomEventV2BaseSchema = z.object({
   hearingBasis: z.object({ eventId: z.string().uuid(), quote: z.string().trim().min(1).max(4_000) }).strict().optional(),
 });
 
+export const modulePregenClaimV2Schema = z.object({
+  moduleId: entityIdSchema, moduleRevision: revisionSchema, pregenId: entityIdSchema,
+}).strict();
+
 export const chatMessageEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("chat.message"),
     payload: z.object({
       message: z.string().min(1).max(20_000),
       format: z.enum(["plain", "markdown"]),
+      pregenClaim: modulePregenClaimV2Schema.optional(),
       /** Explicit player consent for in-character whispered replies; human stage visibility is unchanged. */
       whisperTo: z.array(z.string().min(1).max(120)).min(1).max(8).optional(),
       references: z.array(chatEventReferenceV2Schema).max(8).optional(),
@@ -486,6 +492,7 @@ export const diceResultEventV2Schema = roomEventV2BaseSchema
     type: z.literal("dice.result"),
     payload: z.object({
       result: diceRollResultSchema,
+      characterEffect: characterCheckEffectSchema.optional(),
       reason: z.string().max(500),
       checkRequestId: entityIdSchema.optional(),
       npcAuthorizationId: entityIdSchema.optional(),
@@ -494,10 +501,16 @@ export const diceResultEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+const characterWriteConditions = {
+  expectedCharacterId: entityIdSchema.nullable().optional(),
+  expectedCharacterRevision: z.number().int().nonnegative().optional(),
+  expectedSeatEpoch: z.number().int().nonnegative().optional(),
+};
+
 export const characterUpdatedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("character.updated"),
-    payload: z.object({ character: coc7CharacterSchema }).strict(),
+    payload: z.object({ character: coc7CharacterSchema, ...characterWriteConditions }).strict(),
   })
   .strict();
 
@@ -551,7 +564,7 @@ export const tableSeatReleasedEventV2Schema = roomEventV2BaseSchema.extend({
 }).strict();
 export const tableSeatCharacterAssignedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.character.assigned"),
-  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable(), portrait: seatImageAssetV1Schema.nullable().optional() }).strict(),
+  payload: z.object({ tableSeatId: entityIdSchema, character: coc7CharacterSchema.nullable(), portrait: seatImageAssetV1Schema.nullable().optional(), ...characterWriteConditions }).strict(),
 }).strict();
 export const tableSeatImageUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.image.updated"),
@@ -572,6 +585,8 @@ export const checkRequestedEventV2Schema = roomEventV2BaseSchema
       characterName: z.string().min(1).max(160),
       /** An empty label leaves the choice of skill to the Keeper. */
       skillName: z.string().trim().max(160).default(""),
+      skillId: entityIdSchema.optional(),
+      weaponInstanceId: entityIdSchema.optional(),
       targetItemId: entityIdSchema.optional(),
       targetItemName: z.string().trim().min(1).max(240).optional(),
       proposedTarget: z.number().int().min(1).max(100).optional(),
@@ -598,6 +613,8 @@ export const checkAuthorizedEventV2Schema = roomEventV2BaseSchema
       /** Keeper-authoritative skill. Older events omit it and replay with the
        * legacy skill recorded on check.requested. */
       skillName: z.string().trim().min(1).max(160).optional(),
+      skillId: entityIdSchema.optional(),
+      weaponInstanceId: entityIdSchema.optional(),
       target: z.number().int().min(1).max(100),
       requiredDifficulty: z.enum(["regular", "hard", "extreme"]),
       bonusDice: z.number().int().min(0).max(2),
@@ -665,6 +682,23 @@ export const clueUnclaimedEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+const publicPregenV2Schema = pregenCharacterBlueprintV2Schema.pick({
+  id: true, name: true, occupation: true, publicBackstory: true,
+  characteristics: true, skills: true, initialItemIds: true,
+}).strict();
+
+export function createPublicPregenDirectoryV2(pregens: readonly z.input<typeof pregenCharacterBlueprintV2Schema>[]) {
+  return pregens.map(pregen => publicPregenV2Schema.strip().parse(pregen));
+}
+
+const publicModuleFields = z.object({
+  era: z.string().max(240).optional(),
+  publicIntro: z.string().max(8_000).optional(),
+  originTier: z.enum(["official", "module", "custom"]).optional(),
+  pregenDirectory: z.array(publicPregenV2Schema).max(500)
+    .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "duplicate public pregen id").optional(),
+}).strict();
+
 export const moduleSwitchedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("module.switched"),
@@ -672,6 +706,7 @@ export const moduleSwitchedEventV2Schema = roomEventV2BaseSchema
       moduleId: entityIdSchema,
       revision: revisionSchema,
       title: z.string().min(1).max(240),
+      ...publicModuleFields.shape,
     }).strict(),
   })
   .strict();
@@ -681,7 +716,7 @@ export const roomSettingsUpdatedEventV2Schema = roomEventV2BaseSchema
     type: z.literal("room.settings.updated"),
     payload: z.object({
       defaultVisibility: z.enum(["public", "secret"]),
-      characterBriefing: characterBriefingSchema.optional(),
+      characterBriefing: historicalCharacterBriefingSchema.optional(),
     }).strict(),
   })
   .strict();
@@ -1200,3 +1235,177 @@ export function projectRoomEventV2(
 }
 
 export const toRoomEventViewV2 = projectRoomEventV2;
+
+/** Lossless transport metadata for strict 4f9cacb readers. It never contains a card or an audience. */
+export const LEGACY_CHARGEN_VIEW_EXTENSION = "coc-room.chargen.legacy-view";
+const legacyChargenBindingSchema = z.object({ skillId: entityIdSchema.optional(), weaponInstanceId: entityIdSchema.optional() }).strict();
+const legacyChargenViewMetadataSchema = z.object({
+  version: z.literal(1),
+  eventId: eventIdV2Schema,
+  eventType: roomEventTypeV2Schema,
+  characterEffect: characterCheckEffectSchema.optional(),
+  conditions: z.object(characterWriteConditions).strict().optional(),
+  binding: legacyChargenBindingSchema.optional(),
+  publicModule: publicModuleFields.optional(),
+  pregenClaim: modulePregenClaimV2Schema.optional(),
+  participants: z.array(z.object({
+    index: z.number().int().min(0).max(6), seatId: z.string().min(1).max(160), characterId: z.string().min(1).max(160),
+    binding: legacyChargenBindingSchema,
+  }).strict()).max(7).optional(),
+  briefing: z.object({
+    moduleRevision: z.number().int().positive().optional(),
+    enforceLimits: z.boolean().optional(),
+    allowAttributeRerolls: z.number().int().min(-1).max(10).optional(),
+    allowAttributeSwap: z.boolean().optional(),
+  }).strict().optional(),
+  compound: z.object({
+    expression: z.string().min(1).max(1_024),
+    terms: z.array(z.object({ count: z.number().int().min(1).max(100), sides: z.number().int().min(2).max(1_000),
+      rolls: z.array(z.number().int().positive().max(1_000)).min(1).max(100),
+    }).strict()).min(2).max(100),
+  }).strict().optional(),
+}).strict().superRefine((value, context) => {
+  const fields = Object.keys(value).filter(key => !["version", "eventId", "eventType"].includes(key));
+  const allowed = value.eventType === "dice.result" ? ["characterEffect", "compound"]
+    : value.eventType === "character.updated" || value.eventType === "table.seat.character.assigned" ? ["conditions"]
+      : value.eventType === "check.requested" || value.eventType === "check.authorized" ? ["binding"]
+        : value.eventType === "table.action" ? ["participants"]
+          : value.eventType === "room.settings.updated" ? ["briefing"]
+            : value.eventType === "module.switched" ? ["publicModule"]
+              : value.eventType === "chat.message" ? ["pregenClaim"] : [];
+  if (fields.length === 0 || fields.some(field => !allowed.includes(field))) context.addIssue({ code: z.ZodIssueCode.custom, message: "legacy chargen metadata does not match its event type" });
+  if (value.participants && new Set(value.participants.map(item => item.index)).size !== value.participants.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ["participants"], message: "duplicate legacy participant index" });
+  const maxBytes = value.publicModule ? 4 * 1024 * 1024 : 32_768;
+  if (new TextEncoder().encode(JSON.stringify(value)).byteLength > maxBytes) context.addIssue({ code: z.ZodIssueCode.custom, message: "legacy chargen metadata exceeds its byte limit" });
+});
+
+/** Restore only explicitly typed chargen fields, bound to this exact event. */
+export function normalizeLegacyChargenViewV2(candidate: RoomEventViewV2): RoomEventViewV2 {
+  const view = roomEventViewV2Schema.parse(candidate);
+  if (view.view !== "full") return view;
+  if (view.event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION] === undefined) return view;
+  const metadata = legacyChargenViewMetadataSchema.safeParse(view.event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION]);
+  if (!metadata.success || metadata.data.eventId !== view.event.eventId || metadata.data.eventType !== view.event.type) return view;
+  const data = metadata.data;
+  const event = view.event;
+  switch (event.type) {
+    case "module.switched":
+      Object.assign(event.payload, data.publicModule);
+      break;
+    case "chat.message":
+      if (data.pregenClaim) event.payload.pregenClaim = data.pregenClaim;
+      break;
+    case "dice.result":
+      if (data.characterEffect) event.payload.characterEffect = data.characterEffect;
+      if (data.compound && event.payload.result.kind === "standard") {
+        event.payload.result = { ...event.payload.result, expression: data.compound.expression, terms: data.compound.terms };
+      }
+      break;
+    case "character.updated":
+    case "table.seat.character.assigned":
+      Object.assign(event.payload, data.conditions);
+      break;
+    case "check.requested":
+    case "check.authorized":
+      Object.assign(event.payload, data.binding);
+      break;
+    case "table.action":
+      if (event.payload.action.kind === "checkTable.create" && data.participants) {
+        const participants = event.payload.action.participants;
+        for (const item of data.participants) {
+          const participant = participants[item.index];
+          if (!participant || participant.seatId !== item.seatId || participant.characterId !== item.characterId) throw new Error("legacy participant binding does not match its event");
+          Object.assign(participant, item.binding);
+        }
+      }
+      break;
+    case "room.settings.updated":
+      if (event.payload.characterBriefing && data.briefing) Object.assign(event.payload.characterBriefing, data.briefing);
+      break;
+  }
+  delete event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION];
+  return roomEventViewV2Schema.parse({ view: "full", event });
+}
+
+/** Project new optional fields into the extension map accepted by strict old seats. */
+export function encodeLegacyChargenViewV2(candidate: RoomEventViewV2): RoomEventViewV2 {
+  const view = normalizeLegacyChargenViewV2(candidate);
+  if (view.view !== "full") return view;
+  const event = view.event;
+  const data: z.infer<typeof legacyChargenViewMetadataSchema> = { version: 1, eventId: event.eventId, eventType: event.type };
+  switch (event.type) {
+    case "module.switched": {
+      const { moduleId, revision, title, ...extra } = event.payload;
+      if (Object.keys(extra).length) data.publicModule = extra;
+      event.payload = { moduleId, revision, title };
+      break;
+    }
+    case "chat.message":
+      if (event.payload.pregenClaim) {
+        data.pregenClaim = event.payload.pregenClaim;
+        delete event.payload.pregenClaim;
+      }
+      break;
+    case "dice.result": {
+      const { characterEffect } = event.payload;
+      if (characterEffect) { data.characterEffect = characterEffect; delete event.payload.characterEffect; }
+      const result = event.payload.result;
+      if (result.kind === "standard" && result.terms) {
+        data.compound = { expression: result.expression, terms: result.terms };
+        const { terms: _terms, ...legacy } = result;
+        const modifier = result.modifier === 0 ? "" : result.modifier > 0 ? `+${result.modifier}` : String(result.modifier);
+        // Preserve every sampled die and total. Old readers show an aggregate
+        // die size; upgraded readers recover the original groups exactly.
+        event.payload.result = { ...legacy, expression: `${result.count}d${result.sides}${modifier}` };
+      }
+      break;
+    }
+    case "character.updated":
+    case "table.seat.character.assigned": {
+      const { expectedCharacterId, expectedCharacterRevision, expectedSeatEpoch } = event.payload;
+      if (expectedCharacterId !== undefined || expectedCharacterRevision !== undefined || expectedSeatEpoch !== undefined) {
+        data.conditions = { ...(expectedCharacterId !== undefined ? { expectedCharacterId } : {}), ...(expectedCharacterRevision !== undefined ? { expectedCharacterRevision } : {}), ...(expectedSeatEpoch !== undefined ? { expectedSeatEpoch } : {}) };
+        delete event.payload.expectedCharacterId; delete event.payload.expectedCharacterRevision; delete event.payload.expectedSeatEpoch;
+      }
+      break;
+    }
+    case "check.requested":
+    case "check.authorized": {
+      const { skillId, weaponInstanceId } = event.payload;
+      if (skillId !== undefined || weaponInstanceId !== undefined) {
+        data.binding = { ...(skillId !== undefined ? { skillId } : {}), ...(weaponInstanceId !== undefined ? { weaponInstanceId } : {}) };
+        delete event.payload.skillId; delete event.payload.weaponInstanceId;
+      }
+      break;
+    }
+    case "table.action":
+      if (event.payload.action.kind === "checkTable.create") {
+        const participants: NonNullable<typeof data.participants> = [];
+        event.payload.action.participants.forEach((participant, index) => {
+          const { skillId, weaponInstanceId } = participant;
+          if (skillId === undefined && weaponInstanceId === undefined) return;
+          participants.push({ index, seatId: participant.seatId, characterId: participant.characterId,
+            binding: { ...(skillId !== undefined ? { skillId } : {}), ...(weaponInstanceId !== undefined ? { weaponInstanceId } : {}) } });
+          delete participant.skillId; delete participant.weaponInstanceId;
+        });
+        if (participants.length > 0) data.participants = participants;
+      }
+      break;
+    case "room.settings.updated": {
+      const briefing = event.payload.characterBriefing;
+      if (briefing) {
+        const { moduleRevision, enforceLimits, allowAttributeRerolls, allowAttributeSwap } = briefing;
+        if ([moduleRevision, enforceLimits, allowAttributeRerolls, allowAttributeSwap].some(value => value !== undefined)) {
+          data.briefing = { ...(moduleRevision !== undefined ? { moduleRevision } : {}), ...(enforceLimits !== undefined ? { enforceLimits } : {}),
+            ...(allowAttributeRerolls !== undefined ? { allowAttributeRerolls } : {}), ...(allowAttributeSwap !== undefined ? { allowAttributeSwap } : {}) };
+          delete briefing.moduleRevision; delete briefing.enforceLimits; delete briefing.allowAttributeRerolls; delete briefing.allowAttributeSwap;
+        }
+      }
+      break;
+    }
+  }
+  if (Object.keys(data).length === 3) return view;
+  if (event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION] !== undefined) throw new Error("reserved legacy chargen extension already exists");
+  event.sender.extensions[LEGACY_CHARGEN_VIEW_EXTENSION] = legacyChargenViewMetadataSchema.parse(data);
+  return roomEventViewV2Schema.parse({ view: "full", event });
+}

@@ -9,17 +9,23 @@ import httpx
 import pytest
 
 from coc_module_parser.character_provider import (
+    ACTION_INSTRUCTIONS,
+    SCOPED_CHARACTER_INSTRUCTIONS,
+    WEAPON_IDS,
+    OCCUPATION_PROFILE_IDS,
     CharacterDraftProviderOutputV1,
     CHARACTER_DRAFT_INSTRUCTIONS,
     DeepSeekCharacterDraftProvider,
     GenerateCharacterDraftTaskV1,
     character_draft_output_schema,
+    character_action_output_schema,
     generate_character_draft,
 )
 from coc_module_parser.cli import run_stream
 from coc_module_parser.client import (
     EmptyResponseError,
     InvalidStructureError,
+    ProviderResponseError,
     TruncatedResponseError,
 )
 
@@ -351,13 +357,24 @@ def test_character_provider_schema_is_closed_and_strict() -> None:
         "inventory",
         "background",
         "notes",
+        "gender",
+        "weaponIds",
+        "occupationProfileId",
     }
 
 
 def test_browser_and_sidecar_share_the_character_draft_contract() -> None:
     root = Path(__file__).resolve().parents[3]
     contract = json.loads((root / "apps/desktop/src/ai/character-draft-contract.json").read_text(encoding="utf-8"))
-    assert contract == {"instructions": CHARACTER_DRAFT_INSTRUCTIONS, "schema": character_draft_output_schema()}
+    assert contract == {
+        "instructions": CHARACTER_DRAFT_INSTRUCTIONS,
+        "schema": character_draft_output_schema(),
+        "scopedInstructions": SCOPED_CHARACTER_INSTRUCTIONS,
+        "actionInstructions": ACTION_INSTRUCTIONS,
+        "actionSchemas": {action: character_action_output_schema(action) for action in ACTION_INSTRUCTIONS},
+        "weaponIds": list(WEAPON_IDS),
+        "occupationProfileIds": list(OCCUPATION_PROFILE_IDS),
+    }
 
 
 def _draft_with_creation() -> dict[str, object]:
@@ -397,3 +414,239 @@ def test_invalid_creation_references_cannot_attach_points_to_the_wrong_skill(cha
     draft["creation"].update(change)
     with pytest.raises(ValidationError):
         CharacterDraftProviderOutputV1.model_validate(draft)
+
+
+def _scope(**updates: bool) -> dict[str, bool]:
+    return {"identity": True, "characteristics": False, "occupationAndSkills": True,
+            "weaponsAndGear": True, "backstory": True, **updates}
+
+
+def _title_input() -> dict[str, object]:
+    return {"moduleTitle": "The Haunting", "publicEnding": "调查员救出了住客。",
+            "publicFacts": ["火灾被扑灭"], "characterName": "Evelyn", "occupation": "记者",
+            "publicHighlights": ["在危急时刻救人"]}
+
+
+def test_scoped_draft_preserves_locked_attributes_and_emits_validated_extensions() -> None:
+    draft = _draft_payload()
+    draft.update(age=16, gender="女性", weaponIds=["revolver-38"], occupationProfileId="journalist")
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=_completed(json.dumps(draft)))
+
+    task = _task(prompt="帮我根据这个属性点车一个16岁女性", completionScope=_scope(),
+                 lockedCharacteristics=draft["characteristics"], gender="女性", weaponIds=[],
+                 eraHint="1920s", roomScenarioPublicContext={"moduleTitle": "旧宅", "publicIntro": "公开的邀请"})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = generate_character_draft(task, deepseek_client=client).character
+    assert result.characteristics.model_dump(by_alias=True) == draft["characteristics"]
+    assert result.age == 16
+    assert result.extensions["coc-room.chargen"] == {"version": 1, "identity": {"gender": "女性"}}
+    assert result.extensions["coc-room.ai-draft"] == {"weaponIds": ["revolver-38"], "occupationProfileId": "journalist"}
+    assert "publicIntro" in json.loads(requests[0]["input"])["roomScenarioPublicContext"]
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("bad_change,feedback", [
+    ({"characteristics": {**_draft_payload()["characteristics"], "str": 1}}, "lockedCharacteristics"),
+    ({"background": {**_draft_payload()["background"], "significantPeople": " "}}, "backstory"),
+    ({"weaponIds": ["made-up-gun"]}, "schema validation"),
+])
+def test_semantic_failure_retries_once_with_validation_feedback(bad_change: dict, feedback: str) -> None:
+    original = _draft_payload()
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        draft = {**original, **bad_change} if len(calls) == 1 else original
+        return httpx.Response(200, json=_completed(json.dumps(draft)))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        generate_character_draft(_task(completionScope=_scope(), lockedCharacteristics=original["characteristics"]), deepseek_client=client)
+    assert len(calls) == 2
+    assert feedback in json.loads(calls[1]["input"])["validationFeedback"]
+
+
+def test_semantic_retry_cap_is_two_total_model_calls() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_completed('{"age":"invalid"}'))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, pytest.raises(InvalidStructureError):
+        generate_character_draft(_task(), deepseek_client=client)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("failure", [401, 429, 500, "timeout", "network"])
+def test_operational_failures_never_retry(failure: int | str) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("test", request=request)
+        if failure == "network":
+            raise httpx.ConnectError("test", request=request)
+        return httpx.Response(failure, json={"error": "test"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client, pytest.raises(ProviderResponseError):
+        generate_character_draft(_task(), deepseek_client=client)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("action,action_input,output", [
+    ("backstory-field", {"field": "significantPeople", "characterName": "Evelyn", "currentValue": "手工文字"}, {"candidate": "曾在危难中伸出援手的老师。"}),
+    ("session-titles", _title_input(), {"titles": ["旧宅救星", "破晓归人", "余烬寻踪者"]}),
+])
+def test_lightweight_actions_use_small_closed_output_and_public_input(action: str, action_input: dict, output: dict) -> None:
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, json=_completed(json.dumps(output)))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = generate_character_draft(_task(prompt="", taskAction=action, actionInput=action_input), deepseek_client=client)
+    assert result.model_dump() == output
+    assert calls[0]["text"]["format"]["schema"] == character_action_output_schema(action)
+    assert calls[0]["instructions"] == ACTION_INSTRUCTIONS[action]
+    assert json.loads(calls[0]["input"]) == {"taskAction": action, "actionInput": action_input}
+    assert "CHARACTER-SECRET-KEY" not in calls[0]["input"]
+
+
+def test_title_action_retries_duplicate_or_empty_candidates() -> None:
+    count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal count
+        count += 1
+        output = {"titles": ["重复", "重复", " "]} if count == 1 else {"titles": ["旧宅救星", "破晓归人", "余烬寻踪者"]}
+        return httpx.Response(200, json=_completed(json.dumps(output)))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = generate_character_draft(_task(prompt="", taskAction="session-titles", actionInput=_title_input()), deepseek_client=client)
+    assert len(result.titles) == 3
+    assert count == 2
+
+
+@pytest.mark.parametrize("updates", [
+    {"prompt": ""}, {"randomMode": "true"}, {"completionScope": {**_scope(), "identity": 1}},
+    {"lockedCharacteristics": {**_draft_payload()["characteristics"], "str": True}},
+    {"weaponIds": ["invented"]}, {"weaponIds": ["small-knife", "small-knife"]},
+    {"roomScenarioPublicContext": {"moduleTitle": "公开", "secretHook": "private"}},
+    {"taskAction": "backstory-field", "actionInput": {"field": "significantPeople", "secretHook": "private"}},
+    {"taskAction": "backstory-field", "actionInput": _title_input()},
+    {"taskAction": "session-titles", "actionInput": {**_title_input(), "keeperTruth": "private"}},
+    {"actionInput": {"field": "traits"}},
+    {"prompt": "unrelated generation data", "taskAction": "backstory-field", "actionInput": {"field": "traits"}},
+    {"prompt": "", "taskAction": "backstory-field", "actionInput": {"field": "traits"}, "gender": "female"},
+    {"prompt": "", "taskAction": "session-titles", "actionInput": _title_input(), "completionScope": _scope()},
+])
+def test_new_input_is_strict_and_rejects_private_context(updates: dict) -> None:
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        _task(**updates)
+
+
+def test_random_mode_allows_empty_prompt_without_inventing_room_context() -> None:
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(json.loads(request.content)["input"]))
+        return httpx.Response(200, json=_completed(json.dumps(_draft_payload())))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        generate_character_draft(_task(prompt="", randomMode=True, eraHint="modern"), deepseek_client=client)
+    assert captured[0]["prompt"] == ""
+    assert "roomScenarioPublicContext" not in captured[0]
+
+
+def test_cli_action_result_and_sidecar_fields_match_shared_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    from coc_module_parser.character_provider import BackstoryActionOutputV1
+    import importlib.util
+
+    captured: list = []
+
+    def generate(task):
+        captured.append(task)
+        return BackstoryActionOutputV1(candidate="信任在旧日危机中结下的友谊。")
+
+    monkeypatch.setattr("coc_module_parser.cli.generate_character_draft", generate)
+    request = {"id": "test_action", "action": "generate_character_draft", "provider": "codex", "prompt": "",
+               "playerName": "Alice", "ownerSeatId": "seat:alice", "taskAction": "backstory-field",
+               "actionInput": {"field": "ideologyAndBeliefs"}}
+    output = io.StringIO()
+    run_stream(io.StringIO(json.dumps(request) + "\n"), output)
+    assert _events(output)[0]["result"] == {"candidate": "信任在旧日危机中结下的友谊。"}
+    assert captured[0].action == "backstory-field"
+    script = Path(__file__).parents[1] / "scripts/dev_bridge_sidecar.py"
+    spec = importlib.util.spec_from_file_location("character_bridge_test", script)
+    bridge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bridge)
+    assert bridge.validate_request(request) == request
+
+
+@pytest.mark.parametrize("action,action_input,output", [
+    ("backstory-field", {"field": "traits"}, {"candidate": "越是危险，越能沉住气。"}),
+    ("session-titles", _title_input(), {"titles": ["旧宅救星", "破晓归人", "余烬寻踪者"]}),
+])
+def test_codex_lightweight_actions_use_matching_schema_and_semantic_retry(
+    monkeypatch: pytest.MonkeyPatch, action: str, action_input: dict, output: dict,
+) -> None:
+    from coc_module_parser.character_provider import CodexCharacterDraftProvider
+    monkeypatch.setattr(CodexCharacterDraftProvider, "_resolve_executable", lambda self: "codex")
+    model_calls: list[dict] = []
+    schemas: list[dict] = []
+
+    def runner(command: list[str], **options) -> subprocess.CompletedProcess:
+        if command[1:] == ["login", "status"]:
+            return subprocess.CompletedProcess(command, 0)
+        model_calls.append(json.loads(options["input"]))
+        schema_path = Path(command[command.index("--output-schema") + 1])
+        schemas.append(json.loads(schema_path.read_text(encoding="utf-8")))
+        result_path = Path(command[command.index("--output-last-message") + 1])
+        result_path.write_text(json.dumps({} if len(model_calls) == 1 else output), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    result = generate_character_draft(_task(provider="codex", prompt="", taskAction=action, actionInput=action_input), codex_runner=runner)
+    assert result.model_dump() == output
+    assert len(model_calls) == 2
+    assert "validationFeedback" in model_calls[1]
+    assert schemas == [character_action_output_schema(action)] * 2
+
+
+def test_contract_catalog_ids_match_current_source_catalogs() -> None:
+    import re
+    root = Path(__file__).resolve().parents[3]
+    weapons = (root / "apps/desktop/src/lib/rules/weapon-catalog.ts").read_text(encoding="utf-8")
+    weapon_ids = set(re.findall(r'(?:melee|handgun|rifle|shotgun)\("([^"\n]+)"', weapons))
+    weapon_ids.update(re.findall(r'entry\(\{ id: "([^"\n]+)"', weapons))
+    assert set(WEAPON_IDS) == weapon_ids
+    occupations = (root / "apps/desktop/src/lib/rules/occupation-catalog.ts").read_text(encoding="utf-8")
+    assert set(OCCUPATION_PROFILE_IDS) == set(re.findall(r'profile\("([^"\n]+)"', occupations))
+
+
+def test_beliefs_alias_is_canonicalized_for_action_and_background() -> None:
+    task = _task(prompt="", taskAction="backstory-field", actionInput={"field": "ideologyBeliefs"})
+    assert task.actionInput.field == "ideologyAndBeliefs"
+    payload = _draft_payload()
+    payload["background"]["ideologyBeliefs"] = payload["background"].pop("ideologyAndBeliefs")
+    output = CharacterDraftProviderOutputV1.model_validate(payload)
+    background = output.background.model_dump(by_alias=True)
+    assert background["ideologyAndBeliefs"] == "Knowledge should be preserved."
+    assert "ideologyBeliefs" not in background
+
+
+@pytest.mark.parametrize("changes", [
+    {"age": True}, {"age": "16"},
+    {"characteristics": {**_draft_payload()["characteristics"], "str": False}},
+    {"skills": [{**_draft_payload()["skills"][0], "value": "70"}]},
+])
+def test_output_rejects_coerced_numeric_types(changes: dict) -> None:
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        CharacterDraftProviderOutputV1.model_validate({**_draft_payload(), **changes})

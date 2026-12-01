@@ -13,6 +13,7 @@ export * from "./table-inventory.js";
 export * from "./table-story.js";
 export * from "./table-action.js";
 export * from "./schemas/character.js";
+export * from "./schemas/character-chargen-ext.js";
 export * from "./schemas/character-briefing.js";
 export * from "./schemas/common.js";
 export * from "./schemas/module.js";

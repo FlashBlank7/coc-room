@@ -48,6 +48,7 @@ const MAX_PIN_CHARS: usize = 400_000;
 const MAX_MESSAGES: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 100_000;
 const MAX_CHARACTER_PROMPT_CHARS: usize = 100_000;
+const MAX_CHARACTER_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct NpcReplyExecutionState {
@@ -181,6 +182,74 @@ pub(crate) struct CharacterDraftRequest {
     prompt: String,
     player_name: String,
     owner_seat_id: String,
+    completion_scope: Option<CharacterCompletionScope>,
+    locked_characteristics: Option<HashMap<String, i64>>,
+    random_mode: Option<bool>,
+    era_hint: Option<String>,
+    room_scenario_public_context: Option<CharacterPublicContext>,
+    gender: Option<String>,
+    weapon_ids: Option<Vec<String>>,
+    task_action: Option<String>,
+    action_input: Option<CharacterAssistInput>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CharacterCompletionScope {
+    identity: bool,
+    characteristics: bool,
+    occupation_and_skills: bool,
+    weapons_and_gear: bool,
+    backstory: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CharacterPublicContext {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    era: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_intro: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    briefing_text: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum CharacterAssistInput {
+    Backstory(CharacterBackstoryInput),
+    Titles(CharacterTitlesInput),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CharacterBackstoryInput {
+    field: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    character_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occupation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_value: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CharacterTitlesInput {
+    module_title: String,
+    public_ending: String,
+    public_facts: Vec<String>,
+    character_name: String,
+    occupation: String,
+    public_highlights: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -193,6 +262,24 @@ struct SidecarCharacterDraftRequest<'a> {
     prompt: &'a str,
     player_name: &'a str,
     owner_seat_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completion_scope: Option<&'a CharacterCompletionScope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locked_characteristics: Option<&'a HashMap<String, i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    random_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    era_hint: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room_scenario_public_context: Option<&'a CharacterPublicContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gender: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon_ids: Option<&'a Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_action: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action_input: Option<&'a CharacterAssistInput>,
     api_key: Option<&'a str>,
 }
 
@@ -445,11 +532,20 @@ pub(crate) async fn run_character_draft(
             prompt: &request.prompt,
             player_name: &request.player_name,
             owner_seat_id: &request.owner_seat_id,
+            completion_scope: request.completion_scope.as_ref(),
+            locked_characteristics: request.locked_characteristics.as_ref(),
+            random_mode: request.random_mode,
+            era_hint: request.era_hint.as_deref(),
+            room_scenario_public_context: request.room_scenario_public_context.as_ref(),
+            gender: request.gender.as_deref(),
+            weapon_ids: request.weapon_ids.as_ref(),
+            task_action: request.task_action.as_deref(),
+            action_input: request.action_input.as_ref(),
             api_key: api_key.as_deref().map(String::as_str),
         })
         .map_err(|_| "无法序列化角色草稿请求".to_string())?,
     );
-    if serialized.len() > MAX_NPC_REPLY_REQUEST_BYTES {
+    if serialized.len() > MAX_CHARACTER_REQUEST_BYTES {
         return Err("角色草稿请求超过安全上限".to_string());
     }
     if permit.cancelled() {
@@ -950,9 +1046,127 @@ fn validate_character_draft_request(request: &CharacterDraftRequest) -> Result<(
     {
         return Err("角色草稿模型名称无效".to_string());
     }
-    validate_text(&request.prompt, 1, MAX_CHARACTER_PROMPT_CHARS, "角色草稿描述")?;
+    validate_text(
+        &request.prompt,
+        if request.task_action.is_some() || request.random_mode == Some(true) {
+            0
+        } else {
+            1
+        },
+        MAX_CHARACTER_PROMPT_CHARS,
+        "角色草稿描述",
+    )?;
     validate_text(&request.player_name, 1, 160, "玩家名称")?;
     validate_identifier(&request.owner_seat_id, "角色归属席位")?;
+    if let Some(scores) = &request.locked_characteristics {
+        let keys = [
+            "str", "con", "siz", "dex", "app", "int", "pow", "edu", "luck",
+        ];
+        if scores.len() != keys.len()
+            || keys
+                .iter()
+                .any(|key| !matches!(scores.get(*key), Some(0..=100)))
+        {
+            return Err("锁定属性无效".to_string());
+        }
+    }
+    if let Some(era) = &request.era_hint {
+        if !matches!(era.as_str(), "1920s" | "modern") {
+            return Err("角色年代无效".to_string());
+        }
+    }
+    if let Some(gender) = &request.gender {
+        validate_text(gender, 0, 160, "性别")?;
+    }
+    if let Some(ids) = &request.weapon_ids {
+        if ids.len() > 500 {
+            return Err("武器条目过多".to_string());
+        }
+        for id in ids {
+            validate_text(id, 1, 160, "武器 ID")?;
+        }
+    }
+    if let Some(context) = &request.room_scenario_public_context {
+        for (text, minimum, maximum) in [
+            (&context.module_id, 1, 128),
+            (&context.module_revision, 1, 128),
+            (&context.module_title, 0, 240),
+            (&context.era, 0, 240),
+            (&context.public_intro, 0, 8_000),
+            (&context.briefing_text, 0, 8_000),
+        ] {
+            if let Some(text) = text {
+                validate_text(text, minimum, maximum, "公开模组资料")?;
+            }
+        }
+    }
+    match (request.task_action.as_deref(), &request.action_input) {
+        (None, None) => {}
+        (Some("backstory-field"), Some(CharacterAssistInput::Backstory(input))) => {
+            if ![
+                "personalDescription",
+                "ideologyAndBeliefs",
+                "significantPeople",
+                "meaningfulLocations",
+                "treasuredPossessions",
+                "traits",
+                "injuriesAndScars",
+                "phobiasAndManias",
+                "arcaneTomesSpellsAndArtifacts",
+                "encountersWithStrangeEntities",
+            ]
+            .contains(&input.field.as_str())
+            {
+                return Err("背景字段无效".to_string());
+            }
+            for (text, maximum) in [
+                (&input.character_name, 160),
+                (&input.occupation, 160),
+                (&input.prompt, 20_000),
+                (&input.current_value, 4_000),
+            ] {
+                if let Some(text) = text {
+                    validate_text(text, 0, maximum, "背景公开资料")?;
+                }
+            }
+        }
+        (Some("session-titles"), Some(CharacterAssistInput::Titles(input))) => {
+            validate_text(&input.module_title, 1, 240, "模组名称")?;
+            validate_text(&input.public_ending, 0, 8_000, "公开结局")?;
+            validate_text(&input.character_name, 0, 160, "角色名称")?;
+            validate_text(&input.occupation, 0, 160, "职业")?;
+            for list in [&input.public_facts, &input.public_highlights] {
+                if list.len() > 100 {
+                    return Err("公开事实条目过多".to_string());
+                }
+                for text in list {
+                    validate_text(text, 1, 4_000, "公开事实")?;
+                    if text.trim().is_empty() {
+                        return Err("公开事实不能为空".to_string());
+                    }
+                }
+            }
+            if input.module_title.trim().is_empty()
+                || input.public_ending.trim().is_empty()
+                || input.character_name.trim().is_empty()
+            {
+                return Err("称号公开资料不能为空".to_string());
+            }
+        }
+        _ => return Err("角色辅助操作与输入不匹配".to_string()),
+    }
+    if request.task_action.is_some()
+        && (!request.prompt.is_empty()
+            || request.completion_scope.is_some()
+            || request.locked_characteristics.is_some()
+            || request.random_mode.is_some()
+            || request.era_hint.is_some()
+            || request.room_scenario_public_context.is_some()
+            || request.gender.is_some()
+            || request.weapon_ids.is_some())
+    {
+        return Err("角色辅助只接受独立公开输入".to_string());
+    }
     Ok(())
 }
 
@@ -1489,6 +1703,15 @@ mod tests {
             prompt: "A cautious antiquarian".to_string(),
             player_name: "Investigator".to_string(),
             owner_seat_id: "seat-one".to_string(),
+            completion_scope: None,
+            locked_characteristics: None,
+            random_mode: None,
+            era_hint: None,
+            room_scenario_public_context: None,
+            gender: None,
+            weapon_ids: None,
+            task_action: None,
+            action_input: None,
         };
         assert!(validate_character_draft_request(&candidate).is_ok());
 
@@ -1510,6 +1733,38 @@ mod tests {
             "path": "C:/keeper/secrets",
         });
         assert!(serde_json::from_value::<CharacterDraftRequest>(unsafe_payload).is_err());
+    }
+
+    #[test]
+    fn character_assist_strictly_bounds_public_action_input() {
+        let payload = serde_json::json!({
+            "id": "00000000-0000-4000-8000-000000000002", "action": "generate_character_draft",
+            "provider": "codex", "model": "", "prompt": "", "playerName": "Investigator", "ownerSeatId": "seat-one",
+            "taskAction": "session-titles", "actionInput": {
+                "moduleTitle": "示例模组", "publicEnding": "成功离开", "publicFacts": ["救出朋友"],
+                "characterName": "调查员", "occupation": "记者", "publicHighlights": ["保护同伴"]
+            }
+        });
+        let request: CharacterDraftRequest = serde_json::from_value(payload.clone()).unwrap();
+        assert!(validate_character_draft_request(&request).is_ok());
+        let mut unknown = payload.clone();
+        unknown["actionInput"]["privateNotes"] = serde_json::json!("secret");
+        assert!(serde_json::from_value::<CharacterDraftRequest>(unknown).is_err());
+        let mut wrong_type = payload.clone();
+        wrong_type["randomMode"] = serde_json::json!("true");
+        assert!(serde_json::from_value::<CharacterDraftRequest>(wrong_type).is_err());
+        let mut invalid = payload.clone();
+        invalid["actionInput"]["publicEnding"] = serde_json::json!(" ");
+        assert!(
+            validate_character_draft_request(&serde_json::from_value(invalid).unwrap()).is_err()
+        );
+        let mut scoped_action = payload;
+        scoped_action["roomScenarioPublicContext"] =
+            serde_json::json!({ "publicIntro": "公开简介" });
+        assert!(
+            validate_character_draft_request(&serde_json::from_value(scoped_action).unwrap())
+                .is_err()
+        );
     }
 
     #[test]

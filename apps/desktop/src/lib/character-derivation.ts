@@ -8,7 +8,11 @@ export interface Coc7DerivationInput {
   characteristics: Coc7Characteristics;
   age: number;
   skills: readonly Coc7Skill[];
-  current?: Pick<Coc7DerivedStats, "hitPoints" | "magicPoints" | "sanity">;
+  current?: Pick<Coc7DerivedStats, "hitPoints" | "magicPoints" | "sanity"> & Partial<Pick<Coc7DerivedStats, "movementRate">>;
+  /** Available when a whole card is supplied, including fresh-copy initialization. */
+  derived?: Pick<Coc7DerivedStats, "movementRate">;
+  /** Explicit chargen/new-investigator initialization; never use for a live seat. */
+  initializeResources?: boolean;
 }
 
 /**
@@ -21,15 +25,18 @@ export function deriveCoc7Stats(input: Coc7DerivationInput): Coc7DerivedStats {
   const maxHitPoints = Math.floor((characteristics.con + characteristics.siz) / 10);
   const maxMagicPoints = Math.floor(characteristics.pow / 5);
   const maxSanity = Math.max(0, 99 - findCthulhuMythos(skills));
-  const movementRate = calculateMovementRate(characteristics, input.age);
+  const existingMovementRate = input.current?.movementRate ?? input.derived?.movementRate;
+  const movementRate = input.age >= 90 && existingMovementRate !== undefined
+    ? existingMovementRate : calculateMovementRate(characteristics, input.age);
   const { build, damageBonus } = calculateBuild(characteristics.str + characteristics.siz);
+  const current = input.initializeResources ? undefined : input.current;
 
   return {
-    hitPoints: clampInteger(input.current?.hitPoints ?? maxHitPoints, 0, maxHitPoints),
+    hitPoints: clampInteger(current?.hitPoints ?? maxHitPoints, 0, maxHitPoints),
     maxHitPoints,
-    magicPoints: clampInteger(input.current?.magicPoints ?? maxMagicPoints, 0, maxMagicPoints),
+    magicPoints: clampInteger(current?.magicPoints ?? maxMagicPoints, 0, maxMagicPoints),
     maxMagicPoints,
-    sanity: clampInteger(input.current?.sanity ?? characteristics.pow, 0, maxSanity),
+    sanity: clampInteger(current?.sanity ?? characteristics.pow, 0, maxSanity),
     maxSanity,
     movementRate,
     build,
@@ -49,7 +56,8 @@ export function calculateMovementRate(
   }
 
   const normalizedAge = Number.isFinite(age) ? Math.trunc(age) : 15;
-  const agePenalty = normalizedAge >= 40
+  // The published chargen table stops at 89. At 90+ the keeper supplies rules.
+  const agePenalty = normalizedAge >= 40 && normalizedAge < 90
     ? Math.min(5, Math.floor(normalizedAge / 10) - 3)
     : 0;
   return Math.max(0, movementRate - agePenalty);

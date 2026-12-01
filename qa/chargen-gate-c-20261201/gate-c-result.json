@@ -1,0 +1,821 @@
+{
+  "spec": "SPEC-C22",
+  "startedAt": "2026-12-01T04:29:21.629Z",
+  "worktree": "F:\\code\\coc-room",
+  "commit": "4f9cacb24932c67e59e3e1e57979ac04bd79a05a",
+  "node": {
+    "version": "v24.22.3",
+    "executable": "F:\\CodexData\\user-cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\bin\\node.exe"
+  },
+  "origins": {
+    "web": "http://127.0.0.1:19824",
+    "relay": "http://127.0.0.1:18798"
+  },
+  "workflow": {
+    "implementationAgents": [
+      {
+        "task": "table",
+        "model": "gpt-6.1-sol",
+        "reasoningEffort": "high"
+      },
+      {
+        "task": "settlement",
+        "model": "gpt-6.1-sol",
+        "reasoningEffort": "high"
+      }
+    ],
+    "requestedScheduling": "priority",
+    "confirmedServiceTier": null
+  },
+  "steps": [
+    {
+      "name": "official-metadata-fixture",
+      "status": "PASS",
+      "ms": 168,
+      "detail": {
+        "moduleId": "chargen-gate-c-qa",
+        "title": "鬼屋",
+        "originTier": "official",
+        "character": "Original synthetic QA pregen",
+        "scenarioText": "Synthetic sample from the prior Gate C",
+        "sha256": "93c63618bc1f22b0f0dc9ed6ffe1ebb36eff5ba2664108bcc56a01fa3ed378b6"
+      },
+      "specs": [
+        "SPEC-C01"
+      ]
+    },
+    {
+      "name": "local-edge-and-relay",
+      "status": "PASS",
+      "ms": 4570,
+      "detail": {
+        "browser": {
+          "executable": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+          "version": "158.0.4370.45",
+          "pid": 37432,
+          "headless": true
+        },
+        "isolatedContexts": 2,
+        "transport": "Worker WebSocket fallback with RTCPeerConnection unavailable in both contexts",
+        "relayHealth": {
+          "ok": true,
+          "service": "coc-room-relay",
+          "protocolVersion": 1,
+          "maxPeers": 8,
+          "maxFrameBytes": 65536
+        },
+        "viteEntry": "/src/main.tsx",
+        "services": [
+          {
+            "name": "relay",
+            "pid": 28988
+          },
+          {
+            "name": "vite",
+            "pid": 12756
+          }
+        ]
+      },
+      "specs": [
+        "SPEC-C22"
+      ]
+    },
+    {
+      "name": "room-and-empty-seat",
+      "status": "PASS",
+      "ms": 9388,
+      "detail": {
+        "initialPlayerDatabases": [
+          {
+            "name": "coc-room-web-dev",
+            "version": 3
+          }
+        ],
+        "localPlayerModules": 0,
+        "localPlayerCards": 0,
+        "seatRole": "investigator",
+        "initialSeatCard": null,
+        "entryOptions": [
+          "带卡入座",
+          "现场车卡"
+        ],
+        "publicPregenCount": 1,
+        "moduleId": "chargen-gate-c-qa",
+        "moduleRevision": 1
+      },
+      "specs": [
+        "SPEC-C01",
+        "SPEC-C02"
+      ]
+    },
+    {
+      "name": "official-template-badge",
+      "status": "PASS",
+      "ms": 1139,
+      "detail": {
+        "classicLabel": "调查记者",
+        "classTier": "official",
+        "tooltip": "来源：《鬼屋》",
+        "publicModulePregenClaimed": true,
+        "playerModuleRecords": 0
+      },
+      "specs": [
+        "SPEC-C01",
+        "SPEC-C13"
+      ]
+    },
+    {
+      "name": "live-spectator",
+      "status": "PASS",
+      "ms": 852,
+      "detail": {
+        "seatBadge": "正在车卡",
+        "openedModal": "现场车卡围观",
+        "initialDraftName": "QA 见习记者",
+        "liveDraftName": "林泉 Gate C",
+        "liveSTR": {
+          "before": 55,
+          "after": 65
+        },
+        "privateNoteEntered": true
+      },
+      "specs": [
+        "SPEC-C13",
+        "SPEC-C14"
+      ]
+    },
+    {
+      "name": "catalog-firearm",
+      "status": "PASS",
+      "ms": 297,
+      "detail": {
+        "weapon": ".357 马格南左轮",
+        "damageFormula": "1D8+1D4",
+        "addedViaCatalog": true,
+        "liveHostWeaponUpdate": true
+      },
+      "specs": [
+        "SPEC-C08"
+      ]
+    },
+    {
+      "name": "finish-and-durable-save",
+      "status": "PASS",
+      "ms": 197,
+      "detail": {
+        "indexedDbStore": "personal-characters-v2",
+        "revision": 1,
+        "durablePrivateNotes": true,
+        "characterId": "001125f2-f211-444a-97ee-faa4dfbf36cf",
+        "weaponAmmo": 6,
+        "tableCharacterAssignments": 0,
+        "independentSeatActionVisible": true
+      },
+      "specs": [
+        "SPEC-C03"
+      ]
+    },
+    {
+      "name": "independent-seat-assignment",
+      "status": "PASS",
+      "ms": 418,
+      "detail": {
+        "persistedCardId": "001125f2-f211-444a-97ee-faa4dfbf36cf",
+        "liveCharacterId": "7e111773-eb1d-4529-b5b9-577821e479fc",
+        "assignmentEventId": "7ef44973-6dae-4dec-8523-07c60ffd2ef2",
+        "playerAndHostShowSeatedCharacter": true,
+        "localPlayerModules": 0
+      },
+      "specs": [
+        "SPEC-C03"
+      ]
+    },
+    {
+      "name": "table.seated-character-baseline",
+      "status": "PASS",
+      "ms": 279,
+      "detail": {
+        "characterId": "7e111773-eb1d-4529-b5b9-577821e479fc",
+        "tableSeatId": "human:07977a5e-5a42-4308-a7ea-bf17086ab987",
+        "hp": 12,
+        "ammo": 6,
+        "capacity": 6,
+        "weaponInstanceId": "weapon-e19ca13b-7879-4d6e-957d-277565e24988"
+      },
+      "specs": [
+        "SPEC-C09",
+        "SPEC-C21"
+      ]
+    },
+    {
+      "name": "table.firearm-attack-consumes-exactly-one-round",
+      "status": "PASS",
+      "ms": 3274,
+      "detail": {
+        "requestId": "74d1115b-d589-46d3-a729-fb152b6400ca",
+        "ammoBefore": 6,
+        "ammoAfter": 5,
+        "receipt": {
+          "characterId": "7e111773-eb1d-4529-b5b9-577821e479fc",
+          "skillId": "pregen-skill-1",
+          "skillName": "射击",
+          "sessionId": "c61cc93a-4b68-4a5e-acde-85ec3d370c60",
+          "weaponAttack": {
+            "instanceId": "weapon-e19ca13b-7879-4d6e-957d-277565e24988",
+            "ammoAfter": 5,
+            "malfunctioned": false
+          }
+        },
+        "roll": {
+          "kind": "percentile",
+          "expression": "1d100",
+          "bonusDice": 0,
+          "penaltyDice": 0,
+          "unitsDie": 9,
+          "tensDice": [
+            7
+          ],
+          "candidates": [
+            79
+          ],
+          "total": 79,
+          "check": {
+            "roll": 79,
+            "target": 55,
+            "requiredDifficulty": "regular",
+            "outcome": "failure",
+            "success": false,
+            "thresholds": {
+              "regular": 55,
+              "hard": 27,
+              "extreme": 11
+            }
+          }
+        }
+      },
+      "specs": [
+        "SPEC-C09"
+      ]
+    },
+    {
+      "name": "table.multi-term-weapon-damage-in-dice-inbox",
+      "status": "PASS",
+      "ms": 1971,
+      "detail": {
+        "expression": "1d8+1d4",
+        "groups": "1D8 [7] + 1D4 [3] = 10",
+        "result": {
+          "kind": "standard",
+          "expression": "1d8+1d4",
+          "count": 2,
+          "sides": 8,
+          "modifier": 0,
+          "rolls": [
+            7,
+            3
+          ],
+          "total": 10,
+          "terms": [
+            {
+              "count": 1,
+              "sides": 8,
+              "rolls": [
+                7
+              ]
+            },
+            {
+              "count": 1,
+              "sides": 4,
+              "rolls": [
+                3
+              ]
+            }
+          ]
+        },
+        "ammunitionUnchanged": 5
+      },
+      "specs": [
+        "SPEC-C10"
+      ]
+    },
+    {
+      "name": "table.seated-own-hp-edit-preserves-ammunition",
+      "status": "PASS",
+      "ms": 1177,
+      "detail": {
+        "hpBefore": 12,
+        "hpAfter": 10,
+        "ammoAfter": 5,
+        "characterId": "7e111773-eb1d-4529-b5b9-577821e479fc",
+        "libraryCardId": "001125f2-f211-444a-97ee-faa4dfbf36cf"
+      },
+      "specs": [
+        "SPEC-C21"
+      ]
+    },
+    {
+      "name": "table.full-player-and-host-reload-reconnect-exact-hp-ammo",
+      "status": "PASS",
+      "ms": 5847,
+      "detail": {
+        "hp": 10,
+        "ammo": 5,
+        "capacity": 6,
+        "playerAndHostReloaded": true,
+        "liveRoundTrip": {
+          "message": "Gate C 重连后状态确认 HP=10 弹药=5/6",
+          "format": "plain"
+        },
+        "firearm": ".357 马格南左轮"
+      },
+      "specs": [
+        "SPEC-C21"
+      ]
+    },
+    {
+      "name": "settlement-card-ready-after-seat-reload",
+      "status": "PASS",
+      "ms": 17,
+      "detail": {
+        "characterId": "7e111773-eb1d-4529-b5b9-577821e479fc",
+        "libraryId": "001125f2-f211-444a-97ee-faa4dfbf36cf",
+        "skills": [
+          {
+            "id": "pregen-skill-0",
+            "name": "侦查",
+            "value": 60
+          },
+          {
+            "id": "pregen-skill-1",
+            "name": "射击",
+            "value": 55
+          }
+        ]
+      },
+      "specs": [
+        "SPEC-C18"
+      ]
+    },
+    {
+      "name": "real-regular-skill-checks-highest-success-ledger",
+      "status": "PASS",
+      "ms": 86883,
+      "detail": {
+        "rolls": [
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "requestId": "38936cad-ccb1-49a1-90a8-cea067e298ad",
+            "total": 79,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "requestId": "6c231b76-a150-4000-9004-7233fa09b046",
+            "total": 10,
+            "outcome": "extreme",
+            "success": true
+          },
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "requestId": "e546d53f-ee6c-401a-a310-6deca42d6c17",
+            "total": 72,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "requestId": "03ae200b-9f68-4191-9d55-7b1bac3a8e2f",
+            "total": 87,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "requestId": "f6524b01-b22c-49fc-bf58-b0eca1444b29",
+            "total": 47,
+            "outcome": "regular",
+            "success": true
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "16b996a0-87c2-4399-87fb-1a09ff7c340b",
+            "total": 74,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "0cee2813-1f9b-468c-91dd-cf11d10827aa",
+            "total": 59,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "9a06eadb-42f4-465b-8dd6-3ebe3bd43058",
+            "total": 94,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "f1030df3-ccb0-4101-abd9-a9c7fa7270fb",
+            "total": 22,
+            "outcome": "hard",
+            "success": true
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "35bba58d-8c9a-4c21-a48b-6f15d95f02c4",
+            "total": 60,
+            "outcome": "failure",
+            "success": false
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "1aa7cd43-7e33-4b2e-adf1-cb722c2c0a91",
+            "total": 3,
+            "outcome": "extreme",
+            "success": true
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "requestId": "f6749d4a-ca0f-4108-81ae-48cdb80ae121",
+            "total": 53,
+            "outcome": "regular",
+            "success": true
+          }
+        ],
+        "highestSuccesses": [
+          {
+            "skillId": "pregen-skill-0",
+            "skillName": "侦查",
+            "highestDegree": "extreme",
+            "sessionId": "c61cc93a-4b68-4a5e-acde-85ec3d370c60",
+            "eventId": "376e85ec-5966-4a01-babe-1afe68fb959d",
+            "recordedAt": "2026-12-01T04:29:57.817Z"
+          },
+          {
+            "skillId": "pregen-skill-1",
+            "skillName": "射击",
+            "highestDegree": "extreme",
+            "sessionId": "c61cc93a-4b68-4a5e-acde-85ec3d370c60",
+            "eventId": "27b82ab6-2c47-4d8e-986f-80d5141c9523",
+            "recordedAt": "2026-12-01T04:31:00.157Z"
+          }
+        ],
+        "skillCheckedFlags": {
+          "pregen-skill-0": false,
+          "pregen-skill-1": false
+        }
+      },
+      "specs": [
+        "SPEC-C18"
+      ]
+    },
+    {
+      "name": "publish-story-ending-and-open-four-step-settlement",
+      "status": "PASS",
+      "ms": 6793,
+      "detail": {
+        "ending": {
+          "kind": "story.ending",
+          "causeEventId": "e180a9ab-f762-406d-9f87-70d821dd1dc9",
+          "title": "Gate C 安全归来",
+          "text": "调查员带着调查记录离开鬼屋。本局结束，现由 KP 与调查员共同清算。"
+        },
+        "moduleTitle": "鬼屋"
+      },
+      "specs": [
+        "SPEC-C19"
+      ]
+    },
+    {
+      "name": "highest-success-badges-do-not-auto-select-growth",
+      "status": "PASS",
+      "ms": 145,
+      "detail": {
+        "autoChecked": false
+      },
+      "specs": [
+        "SPEC-C18"
+      ]
+    },
+    {
+      "name": "selected-growth-real-roll-and-per-item-exact-undo",
+      "status": "PASS",
+      "ms": 11069,
+      "detail": {
+        "growth": {
+          "opId": "1c2cc054-34e0-459d-81fa-84cb70530455",
+          "kind": "skill_growth",
+          "skillId": "pregen-skill-0",
+          "beforeValue": 60,
+          "delta": 6,
+          "roll": 67
+        },
+        "independentOp": {
+          "opId": "36b9fb86-7e75-40c6-b8f1-351ad2569891",
+          "kind": "san_delta",
+          "beforeValue": 60,
+          "delta": -1,
+          "maxCap": 99
+        },
+        "expectedAfterUndo": {
+          "sanity": 59,
+          "skills": {
+            "pregen-skill-0": 60,
+            "pregen-skill-1": 55,
+            "fighting-brawl": 25
+          }
+        },
+        "attempts": [
+          {
+            "roll": 60,
+            "delta": 0,
+            "opId": "a74e6085-9746-4c00-9728-91fcd98a9ce2"
+          },
+          {
+            "roll": 67,
+            "delta": 6,
+            "opId": "1c2cc054-34e0-459d-81fa-84cb70530455"
+          }
+        ]
+      },
+      "specs": [
+        "SPEC-C19"
+      ]
+    },
+    {
+      "name": "official-module-settlement-title-visible-and-persistent",
+      "status": "PASS",
+      "ms": 2594,
+      "detail": {
+        "title": {
+          "id": "4c9e1905-cde2-4f8c-a369-3def55e345e6",
+          "label": "鬼屋归来的见证者",
+          "sourceTitle": "鬼屋",
+          "sourceTier": "official",
+          "grantKind": "settlement",
+          "equipped": true,
+          "moduleId": "chargen-gate-c-qa",
+          "moduleRevision": 1,
+          "settlementId": "settlement-4a77b2dd2112e3d9",
+          "earnedAt": "2026-12-01T04:31:37.307Z"
+        }
+      },
+      "specs": [
+        "SPEC-C19"
+      ]
+    },
+    {
+      "name": "retired-original-detaches-and-cannot-be-seated",
+      "status": "PASS",
+      "ms": 11598,
+      "detail": {
+        "retirement": {
+          "kind": "retired",
+          "retiredAt": "2026-12-01T04:31:43.157Z",
+          "sessionId": "c61cc93a-4b68-4a5e-acde-85ec3d370c60",
+          "moduleTitle": "鬼屋",
+          "epitaph": "把鬼屋中的经历留给后来的人。",
+          "finalHp": 10,
+          "finalSanity": 59
+        },
+        "detachedSeatId": "human:07977a5e-5a42-4308-a7ea-bf17086ab987",
+        "seatingDisabled": true,
+        "saveAttempts": 2,
+        "firstAttemptNotice": "角色离席尚未同步；伤痕与退场草稿已保留，请稍后重试。"
+      },
+      "specs": [
+        "SPEC-C20"
+      ]
+    },
+    {
+      "name": "clone-retired-template-fresh-full-hp-and-playable",
+      "status": "PASS",
+      "ms": 2467,
+      "detail": {
+        "originalId": "001125f2-f211-444a-97ee-faa4dfbf36cf",
+        "cloneId": "f5bcad12-13e5-4658-8efb-259e1751db91",
+        "cloneLiveId": "e1c17877-9a7f-4f8b-a85e-6a2eee486602",
+        "hitPoints": 12,
+        "maxHitPoints": 12,
+        "seated": true
+      },
+      "specs": [
+        "SPEC-C20"
+      ]
+    },
+    {
+      "name": "private-notes-audit",
+      "status": "PASS",
+      "ms": 2,
+      "detail": {
+        "hostFramesScanned": 185,
+        "hostFrameMatches": 0,
+        "hostDomChecks": 6,
+        "hostDomMatches": 0,
+        "remoteNoteProven": true,
+        "hostPreviewFrames": 17
+      },
+      "specs": [
+        "SPEC-C14"
+      ]
+    },
+    {
+      "name": "page-errors",
+      "status": "PASS",
+      "ms": 1,
+      "detail": {
+        "count": 0
+      },
+      "specs": [
+        "SPEC-C22"
+      ]
+    },
+    {
+      "name": "cleanup",
+      "status": "PASS",
+      "ms": 1530,
+      "detail": {
+        "portsReleased": [
+          19824,
+          18798
+        ],
+        "browserPid": 37432,
+        "servicePids": [
+          28988,
+          12756
+        ],
+        "trackedProcesses": [
+          {
+            "pid": 5152,
+            "name": "esbuild"
+          },
+          {
+            "pid": 39480,
+            "name": "esbuild"
+          },
+          {
+            "pid": 6828,
+            "name": "workerd"
+          },
+          {
+            "pid": 46700,
+            "name": "workerd"
+          },
+          {
+            "pid": 37432,
+            "name": "Edge browser"
+          },
+          {
+            "pid": 26248,
+            "name": "Edge GPU"
+          },
+          {
+            "pid": 47372,
+            "name": "Edge network.mojom.NetworkService"
+          },
+          {
+            "pid": 50064,
+            "name": "Edge storage.mojom.StorageService"
+          },
+          {
+            "pid": 7496,
+            "name": "Edge renderer"
+          },
+          {
+            "pid": 36356,
+            "name": "Edge renderer"
+          },
+          {
+            "pid": 49012,
+            "name": "Edge renderer"
+          },
+          {
+            "pid": 48504,
+            "name": "Edge entity_extraction_service.mojom.Extractor"
+          },
+          {
+            "pid": 38636,
+            "name": "Edge renderer"
+          },
+          {
+            "pid": 46052,
+            "name": "Edge renderer"
+          },
+          {
+            "pid": 9220,
+            "name": "Edge renderer"
+          }
+        ],
+        "trackedSurvivors": [],
+        "unmatchedProcessIds": [
+          {
+            "ProcessName": "msedge",
+            "Id": 42912
+          }
+        ],
+        "scratchRemoved": true
+      },
+      "specs": [
+        "SPEC-C22"
+      ]
+    }
+  ],
+  "screenshots": [
+    "qa/chargen-gate-c-20261201/01-empty-seat-two-entry-paths.png",
+    "qa/chargen-gate-c-20261201/02-official-classic-tooltip.png",
+    "qa/chargen-gate-c-20261201/03-host-live-spectator.png",
+    "qa/chargen-gate-c-20261201/04-wizard-preset-firearm.png",
+    "qa/chargen-gate-c-20261201/05-host-live-weapon-update.png",
+    "qa/chargen-gate-c-20261201/06-complete-before-independent-seat.png",
+    "qa/chargen-gate-c-20261201/07-host-seat-after-explicit-assignment.png",
+    "qa/chargen-gate-c-20261201/20-table-loaded-firearm.png",
+    "qa/chargen-gate-c-20261201/21-player-ammo-after-one-shot.png",
+    "qa/chargen-gate-c-20261201/22-host-ammo-after-one-shot.png",
+    "qa/chargen-gate-c-20261201/23-host-multi-term-damage-inbox.png",
+    "qa/chargen-gate-c-20261201/24-host-reduced-hp-public-card.png",
+    "qa/chargen-gate-c-20261201/25-player-full-reload-exact-hp.png",
+    "qa/chargen-gate-c-20261201/25b-player-full-reload-exact-ammo.png",
+    "qa/chargen-gate-c-20261201/26-host-full-reload-exact-ammo.png",
+    "qa/chargen-gate-c-20261201/27-host-full-reload-exact-hp.png",
+    "qa/chargen-gate-c-20261201/28-player-live-reconnected-ammo.png",
+    "qa/chargen-gate-c-20261201/settlement-01-real-skill-successes.png",
+    "qa/chargen-gate-c-20261201/settlement-02-public-ending-four-steps.png",
+    "qa/chargen-gate-c-20261201/settlement-03-highest-success-unchecked.png",
+    "qa/chargen-gate-c-20261201/settlement-04-selected-growth.png",
+    "qa/chargen-gate-c-20261201/settlement-05-growth-undo-preserves-independent-san.png",
+    "qa/chargen-gate-c-20261201/settlement-06-official-module-title.png",
+    "qa/chargen-gate-c-20261201/settlement-07a-first-retirement-save-needs-retry.png",
+    "qa/chargen-gate-c-20261201/settlement-07-retired-original-blocked.png",
+    "qa/chargen-gate-c-20261201/settlement-08-fresh-clone-seated-full-hp.png"
+  ],
+  "pageErrors": [],
+  "sockets": [
+    {
+      "page": "host",
+      "endpoint": "127.0.0.1:18798/v1/rooms/[room]/ws",
+      "sent": 39,
+      "received": 36,
+      "closed": false
+    },
+    {
+      "page": "player",
+      "endpoint": "127.0.0.1:18798/v1/rooms/[room]/ws",
+      "sent": 25,
+      "received": 32,
+      "closed": false
+    },
+    {
+      "page": "player",
+      "endpoint": "127.0.0.1:18798/v1/rooms/[room]/ws",
+      "sent": 34,
+      "received": 81,
+      "closed": false
+    },
+    {
+      "page": "host",
+      "endpoint": "127.0.0.1:18798/v1/rooms/[room]/ws",
+      "sent": 77,
+      "received": 33,
+      "closed": false
+    },
+    {
+      "page": "player",
+      "endpoint": "127.0.0.1:18798/v1/rooms/[room]/ws",
+      "sent": 6,
+      "received": 6,
+      "closed": false
+    }
+  ],
+  "fixture": {
+    "moduleId": "chargen-gate-c-qa",
+    "title": "鬼屋",
+    "originTier": "official",
+    "character": "Original synthetic QA pregen",
+    "scenarioText": "Synthetic sample from the prior Gate C",
+    "sha256": "93c63618bc1f22b0f0dc9ed6ffe1ebb36eff5ba2664108bcc56a01fa3ed378b6"
+  },
+  "sourceFingerprint": {
+    "before": "70311e88767d439f73f57efdc8c6adcf20bbda08181a6d6e4dfd6ec7dcd16f6b",
+    "after": "70311e88767d439f73f57efdc8c6adcf20bbda08181a6d6e4dfd6ec7dcd16f6b",
+    "unchanged": true
+  },
+  "overall": "PASS",
+  "completedAt": "2026-12-01T04:31:55.393Z"
+}

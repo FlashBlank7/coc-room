@@ -5,6 +5,7 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { Plugin } from "vite";
+import { z } from "zod";
 import { listWorkspaceModulePackages, readWorkspaceModulePackage, WorkspaceModulePackageError } from "./workspace-module-packages";
 
 import {
@@ -33,6 +34,22 @@ const MAX_REGULAR_SOURCE_BYTES = 100 * 1024 * 1024;
 const MAX_PDF_SOURCE_BYTES = 200 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 300 * 1024 * 1024;
 const MAX_CHARACTER_DRAFT_REQUEST_BYTES = 8 * 1024 * 1024;
+// Keep these public wire DTOs independent of the browser dependency graph.
+const completionScopeSchema = z.object({ identity: z.boolean(), characteristics: z.boolean(), occupationAndSkills: z.boolean(), weaponsAndGear: z.boolean(), backstory: z.boolean() }).strict();
+const publicScenarioContextSchema = z.object({
+  moduleId: z.string().min(1).max(128).optional(), moduleRevision: z.string().min(1).max(128).optional(), moduleTitle: z.string().max(240).optional(),
+  era: z.string().max(240).optional(), publicIntro: z.string().max(8_000).optional(), briefingText: z.string().max(8_000).optional(),
+}).strict();
+const characterAssistActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("backstory-field"), actionInput: z.object({
+    field: z.enum(["personalDescription", "ideologyAndBeliefs", "significantPeople", "meaningfulLocations", "treasuredPossessions", "traits", "injuriesAndScars", "phobiasAndManias", "arcaneTomesSpellsAndArtifacts", "encountersWithStrangeEntities"]),
+    characterName: z.string().max(160).optional(), occupation: z.string().max(160).optional(), prompt: z.string().max(20_000).optional(), currentValue: z.string().max(4_000).optional(),
+  }).strict() }).strict(),
+  z.object({ action: z.literal("session-titles"), actionInput: z.object({
+    moduleTitle: z.string().trim().min(1).max(240), publicEnding: z.string().trim().min(1).max(8_000), publicFacts: z.array(z.string().trim().min(1).max(4_000)).max(100),
+    characterName: z.string().trim().min(1).max(160), occupation: z.string().max(160), publicHighlights: z.array(z.string().trim().min(1).max(4_000)).max(100),
+  }).strict() }).strict(),
+]);
 const MAX_NPC_STATS_DRAFT_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_KEEPER_GUIDE_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_NPC_REPLY_REQUEST_BYTES = 32 * 1024 * 1024;
@@ -427,6 +444,7 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
             if (pathname === CHARACTER_DRAFT_ROUTE) {
               const parsed = validateCharacterDraftRequest(raw);
               payload = {
+                ...parsed,
                 id: parsed.id,
                 action: "generate_character_draft",
                 provider: parsed.provider,
@@ -631,14 +649,43 @@ export function validateCharacterDraftRequest(raw: unknown): {
   prompt: string;
   playerName: string;
   ownerSeatId: string;
+  completionScope?: z.infer<typeof completionScopeSchema>;
+  lockedCharacteristics?: Record<string, number>;
+  randomMode?: boolean;
+  eraHint?: string;
+  roomScenarioPublicContext?: z.infer<typeof publicScenarioContextSchema>;
+  gender?: string;
+  weaponIds?: string[];
+  taskAction?: "backstory-field" | "session-titles";
+  actionInput?: Record<string, unknown>;
 } {
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "provider", "model", "prompt", "playerName", "ownerSeatId"]);
+  assertExactKeys(value, ["id", "provider", "model", "prompt", "playerName", "ownerSeatId", "completionScope", "lockedCharacteristics", "randomMode", "eraHint", "roomScenarioPublicContext", "gender", "weaponIds", "taskAction", "actionInput"]);
+  const score = z.number().int().min(0).max(100);
+  const optionalFields = z.object({
+    completionScope: completionScopeSchema.optional(),
+    lockedCharacteristics: z.object({ str: score, con: score, siz: score, dex: score, app: score, int: score, pow: score, edu: score, luck: score }).strict().optional(),
+    randomMode: z.boolean().optional(),
+    eraHint: z.enum(["1920s", "modern"]).optional(),
+    roomScenarioPublicContext: publicScenarioContextSchema.optional(),
+    gender: z.string().max(160).optional(),
+    weaponIds: z.array(z.string().min(1).max(160)).max(500).optional(),
+  }).strict().safeParse(Object.fromEntries(["completionScope", "lockedCharacteristics", "randomMode", "eraHint", "roomScenarioPublicContext", "gender", "weaponIds"].filter(key => value[key] !== undefined).map(key => [key, value[key]])));
+  if (!optionalFields.success) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色草稿范围或公开资料无效");
+  let assist: { taskAction?: "backstory-field" | "session-titles"; actionInput?: Record<string, unknown> } = {};
+  if (value.taskAction !== undefined || value.actionInput !== undefined) {
+    const parsed = characterAssistActionSchema.safeParse({ action: value.taskAction, actionInput: value.actionInput });
+    if (!parsed.success) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色辅助请求无效");
+    assist = { taskAction: parsed.data.action, actionInput: parsed.data.actionInput };
+    if (value.prompt !== "" || Object.keys(optionalFields.data).length) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色辅助只接受独立公开输入");
+  }
   return {
+    ...optionalFields.data,
+    ...assist,
     id: validateFixedAiRequestId(value.id),
     provider: validateProvider(value.provider),
     model: validateModel(value.model),
-    prompt: requireBoundedText(value.prompt, 1, 100_000, "角色草稿描述"),
+    prompt: requireBoundedText(value.prompt, assist.taskAction || optionalFields.data.randomMode ? 0 : 1, 100_000, "角色草稿描述"),
     playerName: requireBoundedText(value.playerName, 1, 160, "玩家称呼"),
     ownerSeatId: requireIdentifier(value.ownerSeatId, "玩家席位"),
   };

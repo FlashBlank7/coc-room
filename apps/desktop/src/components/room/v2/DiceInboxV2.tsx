@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ChatEventReferenceV2, RoomEventViewV2, RoomWorldStateV2 } from "@coc-room/protocol";
 import { inboxReferenceEvents, inboxReferenceForEvent, publicReferenceForEvent, referenceKindLabels, resolveInboxEventReference, ROOM_EVENT_REFERENCE_MIME } from "../../../lib/public-event-reference-v2";
 import { EventDetailsDisclosureV2 } from "./PublicEventReferenceV2";
+import { CheckResultBadges } from "./TableCheckStage";
 
 export function useDiceInboxV2(roomId: string, seatId: string, views: readonly RoomEventViewV2[], world: RoomWorldStateV2, open: boolean) {
   const key = `coc-room:v2:dice-inbox-seen:${roomId}:${seatId}`;
@@ -36,9 +37,17 @@ export function DiceInboxV2({ views, onReference, disabled }: { views: readonly 
       const reference = inboxReferenceForEvent(event)!;
       const publicReference = publicReferenceForEvent(event);
       const presentation = resolveInboxEventReference(reference, views)!;
+      const dice = event.type === "dice.result" ? event.payload : undefined;
+      const result = dice?.result;
+      const groups = result?.kind === "standard" ? result.terms : undefined;
       return <article key={event.eventId} draggable={!disabled && !!publicReference} onDragStart={drag=>{if(!publicReference){drag.preventDefault();return;}drag.dataTransfer.setData(ROOM_EVENT_REFERENCE_MIME, JSON.stringify(publicReference));drag.dataTransfer.effectAllowed="copy";}} className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-2">
         <p className="text-[10px] text-zinc-500">{event.sender.displayName} · {new Date(event.occurredAt).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · {publicReference ? "公开" : "私密，仅限获准成员"}</p>
         <EventDetailsDisclosureV2 presentation={presentation} kind={reference.kind} detailLabel={publicReference ? "公开引用" : "私密事件"} open={expanded===event.eventId} onToggle={()=>setExpanded(value=>value===event.eventId?undefined:event.eventId)}/>
+        {groups && result?.kind === "standard" && <p aria-label="分组骰点" className="my-1 break-words text-xs tabular-nums text-zinc-300">
+          {groups.map(term => `${term.count}D${term.sides} [${term.rolls.join("、")}]`).join(" + ")}
+          {result.modifier !== 0 && ` ${result.modifier > 0 ? "+" : "−"} ${Math.abs(result.modifier)}`} = <b>{result.total}</b>
+        </p>}
+        {dice?.characterEffect && <div className="my-1"><CheckResultBadges effect={dice.characterEffect} /></div>}
         {onReference && publicReference && <button type="button" disabled={disabled} className="text-xs text-brass disabled:opacity-40" aria-label={`引用${referenceKindLabels[reference.kind]}：${presentation.title}`} onClick={()=>onReference(publicReference)}>引用到发言</button>}
         {!publicReference && <p className="text-[10px] text-zinc-500">此事件不能引用到公开发言。</p>}
       </article>;

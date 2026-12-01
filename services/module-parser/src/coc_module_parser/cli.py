@@ -827,6 +827,14 @@ def process_request(raw: Any, emit: Emit) -> None:
             }
             task = GenerateCharacterDraftTaskV1.model_validate(task_payload)
             generated = generate_character_draft(task)
+            if task.action is not None:
+                emit({
+                    "protocol_version": PROTOCOL_VERSION,
+                    "request_id": request_id,
+                    "type": "result",
+                    "result": generated.model_dump(mode="json", by_alias=True, exclude_none=True),
+                })
+                return
             emit(
                 {
                     "protocol_version": PROTOCOL_VERSION,

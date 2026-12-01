@@ -1,8 +1,8 @@
-import { validateTableCheckRoll } from "./table-checks.js";
+import { bindingForCharacterRoll, resolveCharacterCheckEffect, validateCharacterCheckBinding, validateTableCheckRoll } from "./table-checks.js";
 import { investigationRevealAudience } from "./table-activities.js";
 import { validateNpcRollCommandV2 } from "./npc-opposition.js";
 import { chatReferenceKindForEventV2 } from "./schemas/chat-reference.js";
-import { rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
+import { parseDiceExpression, rollDice, secureRandomInt, type RandomIntSource } from "./dice.js";
 import {
   audienceV2Schema,
   isAudienceMemberV2,
@@ -11,9 +11,9 @@ import {
   isHumanKeeperWorkbenchArtifactV2,
   isSameAudienceV2,
   projectRoomEventV2,
+  normalizeLegacyChargenViewV2,
   roomCommandV2Schema,
   roomEventV2Schema,
-  roomEventViewV2Schema,
   seatV2Schema,
   type AudienceMemberV2,
   type AudienceV2,
@@ -133,29 +133,8 @@ export class HostEventSequencerV2 {
     // Relay display names and command bodies are untrusted. Event audit fields
     // always come from the host's authenticated seat roster.
     const sender = authenticatedGameplaySeat(expectedSender, command.sender, this.state);
-    if (command.type === "dice.roll") validateDiceAuthorization(command, sender, this.state);
-
     const proposal = command.type === "dice.roll"
-      ? {
-          type: "dice.result" as const,
-          audience: (command.payload.checkRequestId ? this.state.checkRequests.get(command.payload.checkRequestId)?.audience : undefined)
-            ?? (isKeeperV2(sender) ? command.audience : { kind: "room" as const }),
-          payload: {
-            reason: command.payload.reason,
-            ...(command.payload.npcAuthorizationId ? { npcAuthorizationId: command.payload.npcAuthorizationId } : {}),
-            ...(command.payload.tableCheckId ? { tableCheckId: command.payload.tableCheckId } : {}),
-            ...(command.payload.checkRequestId === undefined
-              ? {}
-              : { checkRequestId: command.payload.checkRequestId }),
-            result: rollDice(command.payload.expression, {
-              rng: this.rng,
-              bonusDice: command.payload.bonusDice,
-              penaltyDice: command.payload.penaltyDice,
-              target: command.payload.target,
-              requiredDifficulty: command.payload.requiredDifficulty,
-            }),
-          },
-        }
+      ? this.resolveDiceCommand(command, sender)
       : normalizeProposal(command.proposal as RoomEventProposalV2, sender, this.state, this.rng ?? secureRandomInt);
 
     const event = roomEventV2Schema.parse({
@@ -180,6 +159,25 @@ export class HostEventSequencerV2 {
     }
     this.remember(event);
     return { event, duplicate: false };
+  }
+
+  private resolveDiceCommand(command: Extract<RoomCommandV2, { type: "dice.roll" }>, sender: SeatV2): RoomEventProposalV2 {
+    validateDiceAuthorization(command, sender, this.state);
+    const payload = command.payload;
+    const result = rollDice(payload.expression, { ...payload, rng: this.rng });
+    const characterEffect = resolveCharacterCheckEffect(this.state, payload, result);
+    return {
+      type: "dice.result",
+      audience: (payload.checkRequestId ? this.state.checkRequests.get(payload.checkRequestId)?.audience : undefined)
+        ?? (isKeeperV2(sender) ? command.audience : { kind: "room" }),
+      payload: {
+        result, reason: payload.reason,
+        ...(payload.tableCheckId ? { tableCheckId: payload.tableCheckId } : {}),
+        ...(payload.checkRequestId ? { checkRequestId: payload.checkRequestId } : {}),
+        ...(payload.npcAuthorizationId ? { npcAuthorizationId: payload.npcAuthorizationId } : {}),
+        ...(characterEffect ? { characterEffect } : {}),
+      },
+    };
   }
 
   eventsAfter(lastSequence: number, limit = Number.POSITIVE_INFINITY): RoomEventV2[] {
@@ -250,7 +248,7 @@ export class EventViewReplicaV2 {
   }
 
   apply(candidate: RoomEventViewV2): "applied" | "upgraded" | "duplicate" {
-    const view = roomEventViewV2Schema.parse(candidate);
+    const view = normalizeLegacyChargenViewV2(candidate);
     const metadata = viewMetadata(view);
     if (metadata.roomId !== this.roomId) throw new Error("V2 event view belongs to another room");
     const knownSequence = this.sequenceById.get(metadata.eventId);
@@ -615,10 +613,19 @@ function validateDiceAuthorization(
   sender: SeatV2,
   state: RoomWorldStateV2,
 ): void {
+  const parsed = parseDiceExpression(command.payload.expression);
+  if ((command.payload.target !== undefined || command.payload.bonusDice || command.payload.penaltyDice)
+    && parsed.normalized !== "1d100") throw new Error("CoC checks require an unmodified 1d100");
   validateNpcRollCommandV2(state, sender, command.payload);
   if (command.payload.tableCheckId) {
     if (command.audience.kind !== "room" || command.payload.checkRequestId) throw new Error("桌上检定需要公开且独立的掷骰");
     validateTableCheckRoll(state.tableChecks, command.payload.tableCheckId, sender.seatId, command.payload);
+  }
+  const binding = bindingForCharacterRoll(state, command.payload);
+  if (binding?.weaponInstanceId || binding?.skillId) {
+    const card = state.latestCharacters.get(binding.characterId);
+    if (!card) throw new Error("检定角色不存在");
+    validateCharacterCheckBinding(card, binding);
   }
   const requestId = command.payload.checkRequestId;
   if (requestId === undefined) return;

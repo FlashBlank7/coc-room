@@ -1,6 +1,27 @@
 import { exportEventsV2ToHtml, exportEventsV2ToMarkdown, projectRoomViewsForSeatV2, type RoomEventViewV2 } from "@coc-room/protocol";
 import { getRepository, type LocalRepository, type RoomRecord } from "../data/repository";
 import { prepareTranscriptAssetsV2 } from "./transcript-assets-v2";
+import { buildSessionSettlementPlaque } from "./rules/session-growth-settlement";
+
+export type PublicRoomRecordPlaque = ReturnType<typeof buildSessionSettlementPlaque>;
+
+/** Project at the boundary, never save table character objects in a public archive. */
+export function buildPublicRoomRecordPlaque(...args: Parameters<typeof buildSessionSettlementPlaque>): PublicRoomRecordPlaque {
+  return buildSessionSettlementPlaque(...args);
+}
+
+function renderPlaque(plaque: PublicRoomRecordPlaque): { html: string; markdown: string } {
+  const escape = (text: string) => text.replace(/[&<>"']/gu, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+  const markdown = (text: string) => escape(text).replace(/\r?\n/gu, " ").replace(/[\\|*_`\[\]]/gu, "\\$&");
+  const retirement = { deceased: "已故", permanently_insane: "永久疯狂", retired: "退役" };
+  const rows = plaque.seats.map(seat => [seat.name, seat.gameRole === "keeper" ? "KP" : "调查员",
+    seat.characterName ?? "", seat.title?.label ?? "", seat.retirementKind ? retirement[seat.retirementKind] : ""]);
+  const headings = ["席位", "身份", "角色", "称号", "退场状态"];
+  return {
+    html: `<section class="settlement-plaque"><h2>本团纪念牌</h2><p>${escape(plaque.roomTitle)} · ${escape(plaque.moduleTitle)}</p><table><thead><tr>${headings.map(text => `<th>${text}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(text => `<td>${escape(text)}</td>`).join("")}</tr>`).join("")}</tbody></table></section>`,
+    markdown: `\n\n## 本团纪念牌\n\n${markdown(plaque.roomTitle)} · ${markdown(plaque.moduleTitle)}\n\n| ${headings.join(" | ")} |\n| ${headings.map(() => "---").join(" | ")} |\n${rows.map(row => `| ${row.map(markdown).join(" | ")} |`).join("\n")}\n`,
+  };
+}
 
 const INDEX_KEY = "coc-room:record-archives:v1";
 const archiveKey = (id: string) => `${INDEX_KEY}:${id}`;
@@ -20,7 +41,7 @@ export interface LocalRecordArchiveSummary {
   createdAt: string;
   eventCount: number;
 }
-export interface LocalRecordArchive extends LocalRecordArchiveSummary { html: string; markdown: string }
+export interface LocalRecordArchive extends LocalRecordArchiveSummary { html: string; markdown: string; settlementPlaque?: PublicRoomRecordPlaque }
 
 export async function listLocalRecordArchives(repository?: LocalRepository): Promise<LocalRecordArchiveSummary[]> {
   const repo = repository ?? await getRepository();
@@ -39,6 +60,7 @@ export async function archiveLocalRecord(options: {
   room: RoomRecord;
   views: readonly RoomEventViewV2[];
   seat: { seatId: string; role: "host" | "player"; displayName: string };
+  settlementPlaque?: Parameters<typeof buildSessionSettlementPlaque>;
 }, repository?: LocalRepository): Promise<LocalRecordArchiveSummary> {
   const repo = repository ?? await getRepository();
   const views = projectRoomViewsForSeatV2(options.views, options.seat);
@@ -48,7 +70,13 @@ export async function archiveLocalRecord(options: {
     createdAt: new Date().toISOString(), eventCount: views.filter(view => view.view === "full").length,
   };
   const exportOptions = { roomName: summary.roomName, roomId: options.room.id, seatName: summary.seatName, seatId: options.seat.seatId, generatedAt: summary.createdAt, embeddedAssets };
-  const archive: LocalRecordArchive = { ...summary, html: exportEventsV2ToHtml(views, exportOptions), markdown: exportEventsV2ToMarkdown(views, exportOptions) };
+  const settlementPlaque = options.settlementPlaque && buildPublicRoomRecordPlaque(...options.settlementPlaque);
+  const plaqueContent = settlementPlaque && renderPlaque(settlementPlaque);
+  const transcriptHtml = exportEventsV2ToHtml(views, exportOptions);
+  const html = plaqueContent ? transcriptHtml.includes("</body>") ? transcriptHtml.replace("</body>", `${plaqueContent.html}</body>`) : transcriptHtml + plaqueContent.html : transcriptHtml;
+  const archive: LocalRecordArchive = { ...summary, html, markdown: exportEventsV2ToMarkdown(views, exportOptions) + (plaqueContent?.markdown ?? ""),
+    ...(settlementPlaque ? { settlementPlaque } : {}),
+  };
   await repo.setSetting(archiveKey(summary.id), JSON.stringify(archive));
   // Read back the actual stored artifact before advertising a completed archive.
   const stored = await readLocalRecordArchive(summary.id, repo);

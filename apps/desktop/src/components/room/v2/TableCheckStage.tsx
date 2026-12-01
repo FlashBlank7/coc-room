@@ -1,9 +1,42 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Clock3, Dices, X } from "lucide-react";
-import type { AssetDescriptorV1, RoomWorldStateV2, TableCheck, TableCheckParticipant } from "@coc-room/protocol";
+import { readChargenExtension, type AssetDescriptorV1, type CharacterCheckEffect, type RoomWorldStateV2, type SkillSuccessDegree, type TableCheck, type TableCheckParticipant, type TableCheckRoll } from "@coc-room/protocol";
 import { useResolvedArtifactAssetV2, type ResolveRoomAssetV2 } from "./ArtifactAttachmentViewerV2";
 import { Button } from "../../ui/Button";
+
+const degreeLabels: Record<SkillSuccessDegree, string> = {
+  regular: "常规成功", hard: "困难成功", extreme: "极难成功", critical: "大成功",
+};
+
+export function checkWeaponSnapshot(world: RoomWorldStateV2, characterId?: string, weaponInstanceId?: string) {
+  const character = characterId && weaponInstanceId ? world.latestCharacters.get(characterId) : undefined;
+  return character && readChargenExtension(character)?.weapons?.find(weapon => weapon.instanceId === weaponInstanceId)?.snapshot;
+}
+
+export function checkRollMalfunctioned(world: RoomWorldStateV2, roll: TableCheckRoll, participant?: TableCheckParticipant): boolean {
+  if (roll.skipped) return false;
+  const receipt = roll.characterEffect?.weaponAttack;
+  if (receipt) return receipt.malfunctioned;
+  const threshold = checkWeaponSnapshot(world, participant?.characterId, participant?.weaponInstanceId)?.malfunction;
+  return threshold != null && roll.total >= threshold;
+}
+
+export function checkResultLabels(effect?: CharacterCheckEffect, malfunctioned = effect?.weaponAttack?.malfunctioned ?? false) {
+  return {
+    malfunction: malfunctioned ? "⚠️ 卡壳 / 故障" : undefined,
+    growth: effect?.highestDegree ? `✨ 本局最高战绩：${degreeLabels[effect.highestDegree]}（结团可申请成长）` : undefined,
+  };
+}
+
+export function CheckResultBadges({ effect, malfunctioned }: { effect?: CharacterCheckEffect; malfunctioned?: boolean }) {
+  const { malfunction, growth } = checkResultLabels(effect, malfunctioned);
+  if (!malfunction && !growth) return null;
+  return <span className="inline-flex flex-wrap items-baseline gap-1.5 text-xs">
+    {malfunction && <span className="rounded border border-red-400/70 bg-red-950 px-2 py-0.5 font-semibold text-red-200">{malfunction}</span>}
+    {growth && <span className="rounded border border-emerald-800/70 bg-emerald-950/60 px-2 py-0.5 text-emerald-200">{growth}</span>}
+  </span>;
+}
 
 interface Props {
   check: TableCheck;
@@ -40,14 +73,25 @@ export function TableCheckStage({ check, world, resolveAsset, localSeatId, remai
   const ready = check.readySeatIds.includes(localSeatId);
   const choosing = check.phase === "choosing";
   const preparing = check.phase === "ready";
+  const showingResults = ["rolling", "complete", "cancelled"].includes(check.phase);
+  const phaseLabel = { queued: "等待前一项检定", ready: "等待全员就绪", choosing: "选择掷骰席位",
+    rolling: "依次掷骰", complete: "检定结果", cancelled: "检定停止" }[check.phase];
   const eligible = check.participants.filter((participant) => check.readySeatIds.includes(participant.seatId));
   const positions = choosing ? eligible : check.participants;
   const chosen = check.choices[localSeatId];
   const expired = remainingSeconds !== undefined && remainingSeconds <= 0;
   return createPortal(<div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
     <div ref={dialog} role="dialog" aria-modal="true" aria-label={`多人检定台：${check.skill}`} className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl border border-brass/50 bg-[#171b20] p-5 shadow-2xl sm:p-7">
-      <div className="flex items-start justify-between gap-4"><div><p className="flex items-center gap-2 text-xs tracking-widest text-brass"><Dices className="h-4 w-4" />多人检定台</p><h2 className="mt-2 font-serif text-xl text-ink">{check.skill} · {choosing ? "选择掷骰席位" : check.phase === "queued" ? "等待前一项检定" : "等待全员就绪"}</h2></div><button ref={close} type="button" aria-label="关闭检定台，回到聊天" className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-ink" onClick={onClose}><X className="h-5 w-5" /></button></div>
+      <div className="flex items-start justify-between gap-4"><div><p className="flex items-center gap-2 text-xs tracking-widest text-brass"><Dices className="h-4 w-4" />多人检定台</p><h2 className="mt-2 font-serif text-xl text-ink">{check.skill} · {phaseLabel}</h2></div><button ref={close} type="button" aria-label="关闭检定台，回到聊天" className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-ink" onClick={onClose}><X className="h-5 w-5" /></button></div>
       {check.reason && <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-zinc-300">{check.reason}</p>}
+      {showingResults ? <ul aria-label="本次检定结果" className="mt-4 grid gap-2">{check.rolls.map(roll => {
+        const participant = check.participants.find(entry => entry.seatId === roll.seatId);
+        const malfunctioned = checkRollMalfunctioned(world, roll, participant);
+        return <li key={roll.eventId} className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-950/50 p-2 text-xs text-zinc-300">
+          {participant?.characterName} · {roll.skipped ? roll.outcome : `${roll.total} · ${roll.success ? "成功" : "失败"}`}
+          {!roll.skipped && <CheckResultBadges effect={roll.characterEffect} malfunctioned={malfunctioned} />}
+        </li>;
+      })}</ul> : <>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-700 bg-zinc-950/50 px-4 py-3"><span className="text-xs text-zinc-400">{choosing ? `${eligible.filter((participant) => check.choices[participant.seatId] !== undefined).length} / ${eligible.length} 位已选` : preparing ? `${check.readySeatIds.length} / ${check.participants.length} 位已就绪` : `${check.participants.length} 位参与者 · 排队中`}</span>{remainingSeconds !== undefined && <span role="timer" className={`flex items-center gap-2 text-lg tabular-nums ${remainingSeconds <= 5 ? "text-amber-300" : "text-brass"}`}><Clock3 className="h-4 w-4" />{remainingSeconds} 秒</span>}</div>
       <div className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-6 py-2" aria-label="检定席位">
         {positions.map((participant, index) => {
@@ -70,6 +114,7 @@ export function TableCheckStage({ check, world, resolveAsset, localSeatId, remai
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-zinc-500">{me ? `${me.characterName} · ${choosing ? !ready ? "不在本轮选位名单中" : chosen === undefined ? "尚未选位" : `已选第 ${chosen} 席` : preparing ? ready ? "已就绪" : "等待你准备" : "等待轮到本次检定"}` : "你正在观看这次检定"}</span>{me && preparing && <Button disabled={disabled || expired || ready} onClick={onReady}>{ready ? "已就绪" : "我已就绪"}</Button>}</div>
         <p className="mt-3 text-[10px] text-zinc-500">关闭或按 Esc 回到聊天，准备和选位进度保留。开始掷骰时检定台自动让出画面。</p>
       </div>
+      </>}
     </div>
   </div>, document.body);
 }

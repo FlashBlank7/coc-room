@@ -15,6 +15,8 @@ export interface ParsedDiceExpression {
   readonly count: number;
   readonly sides: number;
   readonly modifier: number;
+  /** Present only when the expression contains multiple dice groups. */
+  readonly terms?: readonly { readonly count: number; readonly sides: number }[];
 }
 
 export const checkResolutionSchema = z
@@ -48,6 +50,13 @@ export const checkResolutionSchema = z
         });
       }
     }
+    const outcome = checkOutcome(check.roll, check.target);
+    if (check.outcome !== outcome) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["outcome"], message: "outcome is inconsistent with roll and target" });
+    }
+    if (check.success !== checkSucceeded(outcome, check.requiredDifficulty)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["success"], message: "success is inconsistent with roll, target and required difficulty" });
+    }
   });
 
 export const standardDiceResultSchema = z
@@ -59,9 +68,43 @@ export const standardDiceResultSchema = z
     modifier: z.number().int().min(-100_000).max(100_000),
     rolls: z.array(z.number().int().positive()).min(1).max(100),
     total: z.number().int(),
+    /** Compound groups retain their individual die sizes; legacy fields remain aggregate values. */
+    terms: z.array(z.object({
+      count: z.number().int().min(1).max(100),
+      sides: z.number().int().min(2).max(1_000),
+      rolls: z.array(z.number().int().positive()).min(1).max(100),
+    }).strict()).min(2).max(100).optional(),
   })
   .strict()
   .superRefine((result, context) => {
+    let parsed: ParsedDiceExpression;
+    try {
+      parsed = parseDiceExpression(result.expression);
+    } catch {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["expression"], message: "invalid dice expression" });
+      return;
+    }
+    for (const key of ["count", "sides", "modifier"] as const) {
+      if (result[key] !== parsed[key]) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} is inconsistent with expression` });
+      }
+    }
+    if (parsed.terms === undefined) {
+      if (result.terms !== undefined) context.addIssue({ code: z.ZodIssueCode.custom, path: ["terms"], message: "single-group expressions must omit terms" });
+    } else if (result.terms === undefined || result.terms.length !== parsed.terms.length) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["terms"], message: "dice groups are inconsistent with expression" });
+    } else {
+      parsed.terms.forEach((term, index) => {
+        const actual = result.terms![index]!;
+        if (actual.count !== term.count || actual.sides !== term.sides || actual.rolls.length !== term.count || actual.rolls.some((roll) => roll > term.sides)) {
+          context.addIssue({ code: z.ZodIssueCode.custom, path: ["terms", index], message: "dice group is inconsistent with expression or rolls" });
+        }
+      });
+      const flattened = result.terms.flatMap((term) => term.rolls);
+      if (flattened.length !== result.rolls.length || flattened.some((roll, index) => result.rolls[index] !== roll)) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ["rolls"], message: "rolls must match ordered dice groups" });
+      }
+    }
     if (result.rolls.length !== result.count) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -160,36 +203,72 @@ export type StandardDiceResult = z.infer<typeof standardDiceResultSchema>;
 export type PercentileDiceResult = z.infer<typeof percentileDiceResultSchema>;
 export type DiceRollResult = z.infer<typeof diceRollResultSchema>;
 
-const DICE_EXPRESSION = /^(\d*)d(\d+)([+-]\d+)?$/i;
+const DICE_GROUP = /^(\d*)d(\d+)$/i;
 
 export function parseDiceExpression(expression: string): ParsedDiceExpression {
   const compact = expression.replace(/\s+/g, "");
-  const match = DICE_EXPRESSION.exec(compact);
-  if (match === null) {
+  // A 64-character wire expression can grow when implicit counts are spelled
+  // out in the durable result. Allow every normalized form of up to 100 dice.
+  if (compact.length > 1024) throw new Error("Dice expression is too long");
+  const tokens = compact.match(/[+-]?[^+-]+/g);
+  if (tokens === null || tokens.join("") !== compact) {
     throw new Error(`Invalid dice expression: ${expression}`);
   }
-
-  const count = match[1] === "" ? 1 : Number(match[1]);
-  const sides = Number(match[2]);
-  const modifier = match[3] === undefined ? 0 : Number(match[3]);
-
-  if (!Number.isSafeInteger(count) || count < 1 || count > 100) {
-    throw new RangeError("Dice count must be an integer between 1 and 100");
+  const terms: { count: number; sides: number }[] = [];
+  let modifier = 0;
+  for (const [index, token] of tokens.entries()) {
+    const match = DICE_GROUP.exec(token.startsWith("+") ? token.slice(1) : token);
+    if (match !== null && !(index === 0 && token.startsWith("+"))) {
+      const count = match[1] === "" ? 1 : Number(match[1]);
+      const sides = Number(match[2]);
+      if (!Number.isSafeInteger(count) || count < 1 || count > 100) throw new RangeError("Dice count must be an integer between 1 and 100");
+      if (!Number.isSafeInteger(sides) || sides < 2 || sides > 1_000) throw new RangeError("Die sides must be an integer between 2 and 1000");
+      terms.push({ count, sides });
+    } else if (index > 0 && /^[+-]\d+$/.test(token)) {
+      const value = Number(token);
+      if (!Number.isSafeInteger(value) || Math.abs(value) > 100_000) throw new RangeError("Dice modifier must be an integer between -100000 and 100000");
+      modifier += value;
+    } else {
+      throw new Error(`Invalid dice expression: ${expression}`);
+    }
   }
-  if (!Number.isSafeInteger(sides) || sides < 2 || sides > 1_000) {
-    throw new RangeError("Die sides must be an integer between 2 and 1000");
-  }
-  if (!Number.isSafeInteger(modifier) || Math.abs(modifier) > 100_000) {
-    throw new RangeError("Dice modifier must be an integer between -100000 and 100000");
-  }
-
+  const count = terms.reduce((sum, term) => sum + term.count, 0);
+  if (count < 1 || count > 100) throw new RangeError("Total dice count must be between 1 and 100");
+  if (Math.abs(modifier) > 100_000) throw new RangeError("Dice modifier must be an integer between -100000 and 100000");
+  const sides = Math.max(...terms.map((term) => term.sides));
   const modifierSuffix = modifier === 0 ? "" : modifier > 0 ? `+${modifier}` : String(modifier);
   return {
-    normalized: `${count}d${sides}${modifierSuffix}`,
+    normalized: `${terms.map((term) => `${term.count}d${term.sides}`).join("+")}${modifierSuffix}`,
     count,
     sides,
     modifier,
+    ...(terms.length > 1 ? { terms } : {}),
   };
+}
+
+/** Half DB rounds fixed penalties down (-1 stays -1); dice are halved by count, then by sides. */
+export function resolveWeaponDamageExpression(template: string, damageBonus: string): string {
+  const compact = template.replace(/\s+/g, "");
+  if (!/\+(?:halfDB|半DB|DB)/i.test(compact)) return parseDiceExpression(compact).normalized;
+  const bonus = damageBonus.replace(/\s+/g, "");
+  const fixed = /^[+-]?\d+$/.test(bonus) ? Number(bonus) : undefined;
+  const dice = /^\+?(\d*)d(\d+)$/i.exec(bonus);
+  if (fixed === undefined && dice === null) throw new Error(`Invalid damage bonus: ${damageBonus}`);
+  if (fixed !== undefined && (!Number.isSafeInteger(fixed) || Math.abs(fixed) > 100_000)) throw new RangeError("Invalid fixed damage bonus");
+  const parsedBonus = dice === null ? undefined : parseDiceExpression(`${dice[1] || "1"}d${dice[2]}`);
+  const expanded = compact.replace(/\+(halfDB|半DB|DB)/gi, (_match, token: string) => {
+    const half = token.toLowerCase() !== "db";
+    if (fixed !== undefined) {
+      const value = half ? Math.floor(fixed / 2) : fixed;
+      return value === 0 ? "" : value > 0 ? `+${value}` : String(value);
+    }
+    const { count, sides } = parsedBonus!;
+    if (!half) return `+${count}d${sides}`;
+    if (count % 2 === 0) return `+${count / 2}d${sides}`;
+    if (count === 1 && sides % 2 === 0 && sides >= 4) return `+1d${sides / 2}`;
+    throw new Error("Half damage bonus requires an even dice count or one even-sided die of at least four sides");
+  });
+  return parseDiceExpression(expanded).normalized;
 }
 
 /**
@@ -225,6 +304,19 @@ export interface ResolveCheckOptions {
   readonly requiredDifficulty?: CheckDifficulty;
 }
 
+function checkOutcome(roll: number, target: number): CheckOutcome {
+  if (roll === 1) return "critical";
+  if (roll === 100 || (target < 50 && roll >= 96)) return "fumble";
+  if (roll <= Math.floor(target / 5)) return "extreme";
+  if (roll <= Math.floor(target / 2)) return "hard";
+  return roll <= target ? "regular" : "failure";
+}
+
+function checkSucceeded(outcome: CheckOutcome, difficulty: CheckDifficulty): boolean {
+  const rank = { critical: 4, extreme: 3, hard: 2, regular: 1, failure: 0, fumble: 0 };
+  return rank[outcome] >= { regular: 1, hard: 2, extreme: 3 }[difficulty];
+}
+
 export function resolveCheck(
   roll: number,
   target: number,
@@ -243,42 +335,15 @@ export function resolveCheck(
     extreme: Math.floor(target / 5),
   };
   const requiredDifficulty = options.requiredDifficulty ?? "regular";
-
-  let outcome: CheckOutcome;
-  if (roll === 1) {
-    outcome = "critical";
-  } else if (roll === 100 || (target < 50 && roll >= 96)) {
-    outcome = "fumble";
-  } else if (roll <= thresholds.extreme) {
-    outcome = "extreme";
-  } else if (roll <= thresholds.hard) {
-    outcome = "hard";
-  } else if (roll <= thresholds.regular) {
-    outcome = "regular";
-  } else {
-    outcome = "failure";
-  }
-
-  const outcomeRank: Record<CheckOutcome, number> = {
-    critical: 4,
-    extreme: 3,
-    hard: 2,
-    regular: 1,
-    failure: 0,
-    fumble: 0,
-  };
-  const requiredRank: Record<CheckDifficulty, number> = {
-    regular: 1,
-    hard: 2,
-    extreme: 3,
-  };
+  if (!["regular", "hard", "extreme"].includes(requiredDifficulty)) throw new RangeError("Invalid required difficulty");
+  const outcome = checkOutcome(roll, target);
 
   return {
     roll,
     target,
     requiredDifficulty,
     outcome,
-    success: outcomeRank[outcome] >= requiredRank[requiredDifficulty],
+    success: checkSucceeded(outcome, requiredDifficulty),
     thresholds,
   };
 }
@@ -294,6 +359,7 @@ export function rollPercentile(options: RollPercentileOptions = {}): PercentileD
   const rng = options.rng ?? secureRandomInt;
   const bonusDice = options.bonusDice ?? 0;
   const penaltyDice = options.penaltyDice ?? 0;
+  if (options.requiredDifficulty !== undefined && options.target === undefined) throw new Error("requiredDifficulty requires a target");
 
   if (!Number.isInteger(bonusDice) || bonusDice < 0 || bonusDice > 2) {
     throw new RangeError("bonusDice must be an integer between 0 and 2");
@@ -340,15 +406,16 @@ export function rollDice(expression: string, options: RollDiceOptions = {}): Dic
   const bonusDice = options.bonusDice ?? 0;
   const penaltyDice = options.penaltyDice ?? 0;
 
-  if (parsed.count === 1 && parsed.sides === 100 && parsed.modifier === 0) {
+  if (parsed.terms === undefined && parsed.count === 1 && parsed.sides === 100 && parsed.modifier === 0) {
     return rollPercentile(options);
   }
-  if (bonusDice !== 0 || penaltyDice !== 0 || options.target !== undefined) {
+  if (bonusDice !== 0 || penaltyDice !== 0 || options.target !== undefined || options.requiredDifficulty !== undefined) {
     throw new Error("Bonus/penalty dice and CoC checks require an unmodified 1d100 expression");
   }
 
   const rng = options.rng ?? secureRandomInt;
-  const rolls = Array.from({ length: parsed.count }, () => nextRandom(rng, parsed.sides) + 1);
+  const terms = parsed.terms?.map((term) => ({ ...term, rolls: Array.from({ length: term.count }, () => nextRandom(rng, term.sides) + 1) }));
+  const rolls = terms === undefined ? Array.from({ length: parsed.count }, () => nextRandom(rng, parsed.sides) + 1) : terms.flatMap((term) => term.rolls);
   const total = rolls.reduce((sum, roll) => sum + roll, parsed.modifier);
   return standardDiceResultSchema.parse({
     kind: "standard",
@@ -358,5 +425,6 @@ export function rollDice(expression: string, options: RollDiceOptions = {}): Dic
     modifier: parsed.modifier,
     rolls,
     total,
+    ...(terms === undefined ? {} : { terms }),
   });
 }

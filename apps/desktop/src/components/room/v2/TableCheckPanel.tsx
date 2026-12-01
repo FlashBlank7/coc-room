@@ -5,7 +5,7 @@ import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
 import { hasManagedAssetStore, resolveManagedAssetUrl } from "../../../lib/asset-store";
 import type { ResolveRoomAssetV2 } from "./ArtifactAttachmentViewerV2";
-import { TableCheckStage } from "./TableCheckStage";
+import { CheckResultBadges, checkResultLabels, checkRollMalfunctioned, checkWeaponSnapshot, TableCheckStage } from "./TableCheckStage";
 import { RoomTaskDialog } from "./RoomTaskDialog";
 import { hasConcreteSkill } from "./TableCheckComposer";
 
@@ -41,6 +41,7 @@ export function TableCheckCard({ session, world, resolveAsset, checkId, disabled
   if (!check) return null;
   const participant = check.participants.find((entry) => entry.seatId === session.localSeat.seatId);
   const current = currentTableCheckParticipant(check);
+  const needsReload = checkWeaponSnapshot(world, current?.characterId, current?.weaponInstanceId)?.ammo === 0;
   const expired = check.deadline !== undefined && now >= Date.parse(check.deadline);
   const run = async (work: () => Promise<unknown>) => {
     if (disabled || inFlight.current) return;
@@ -50,21 +51,28 @@ export function TableCheckCard({ session, world, resolveAsset, checkId, disabled
   };
   const action = (value: CheckTableAction) => run(() => session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: value } }));
   const label = { queued: "排队中", ready: "等待全员就绪", choosing: "选择掷骰顺序", rolling: "依次掷骰", complete: "检定完成", cancelled: "检定停止" }[check.phase];
-  const canOpenStage = check.participants.length > 1 && ["queued", "ready", "choosing"].includes(check.phase);
+  const stagePreparing = ["queued", "ready", "choosing"].includes(check.phase);
+  const canOpenStage = check.participants.length > 1 && (stagePreparing || check.rolls.length > 0);
   return <><article className="rounded-xl border border-brass/30 bg-zinc-950/70 p-3" aria-label={`桌上检定：${check.skill}`}>
     <header className="flex items-center justify-between"><b className="text-sm text-brass">{check.skill} · {label}</b>{check.deadline && <span className="text-xs text-zinc-400">剩余 {Math.max(0, Math.ceil((Date.parse(check.deadline) - now) / 1000))} 秒</span>}</header>
     {check.reason && <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{check.reason}</p>}
-    {canOpenStage && <button type="button" className="mt-3 rounded-lg border border-brass/40 bg-brass/10 px-3 py-2 text-xs text-brass hover:border-brass" onClick={() => setStageOpen(true)}>{check.phase === "ready" ? "打开多人检定台 · 准备与选位" : check.phase === "queued" ? "打开多人检定台 · 查看排队" : "打开多人检定台 · 抢选掷骰顺位"}</button>}
+    {canOpenStage && <button type="button" className="mt-3 rounded-lg border border-brass/40 bg-brass/10 px-3 py-2 text-xs text-brass hover:border-brass" onClick={() => setStageOpen(true)}>{check.phase === "ready" ? "打开多人检定台 · 准备与选位" : check.phase === "queued" ? "打开多人检定台 · 查看排队" : check.phase === "choosing" ? "打开多人检定台 · 抢选掷骰顺位" : "打开多人检定台 · 查看掷骰结果"}</button>}
     <div className="mt-2 flex flex-wrap gap-2 text-xs">{check.participants.map((entry) => <span key={entry.seatId} className="rounded bg-zinc-900 px-2 py-1">{entry.characterName} · {entry.target} · {{ regular: "常规", hard: "困难", extreme: "极难" }[entry.difficulty]}{check.phase === "ready" && (check.readySeatIds.includes(entry.seatId) ? " ✓" : " · 未就绪")}</span>)}</div>
     {check.phase === "ready" && <div className="mt-3"><p className="mb-2 text-xs text-zinc-400">须在 15 秒内全员点击就绪，否则整次检定停止。</p>{participant && <Button disabled={disabled || busy || expired || check.readySeatIds.includes(participant.seatId)} onClick={() => void action({ kind: "checkTable.ready", id: check.id })}>{check.readySeatIds.includes(participant.seatId) ? "已就绪" : "我已就绪"}</Button>}</div>}
     {check.phase === "queued" && <p className="mt-2 text-xs text-zinc-400">{check.legacyReady ? "轮到后开始准备计时。" : "轮到后直接开始选位计时，无需先点击就绪。"}</p>}
     {check.phase === "choosing" && <div className="mt-3"><p className="mb-2 text-xs text-zinc-400">选择希望的掷骰顺位。倒计时结束时撞位者等概率抽签，未选和落选者随机分配剩余位置，不会因未选位而取消检定。</p>{participant && check.readySeatIds.includes(participant.seatId) && <div className="flex flex-wrap gap-2">{check.readySeatIds.map((_, index) => <Button key={index} variant="secondary" aria-pressed={check.choices[participant.seatId] === index + 1} disabled={disabled || busy || expired || check.choices[participant.seatId] !== undefined} onClick={() => void action({ kind: "checkTable.choose", id: check.id, position: index + 1 })}>{index + 1}</Button>)}</div>}</div>}
     {check.order.length > 1 && <p className="mt-2 text-xs text-zinc-500">顺序：{check.order.map((seatId) => check.participants.find((entry) => entry.seatId === seatId)?.characterName).join(" → ")}</p>}
-    {current && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-sm text-zinc-200">轮到 {current.characterName}{rollPending ? " · 正在掷骰" : ""}</span>{current.seatId === session.localSeat.seatId && <Button className="min-h-11 px-5 font-semibold" disabled={disabled || busy || rollPending} onClick={() => void run(async () => {
+    {current && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="text-sm text-zinc-200">轮到 {current.characterName}{rollPending ? " · 正在掷骰" : ""}</span>{current.seatId === session.localSeat.seatId && <Button className="min-h-11 px-5 font-semibold" disabled={disabled || busy || rollPending || needsReload} onClick={() => void run(async () => {
       await confirmedCheckRoll(session, check.id, { expression: "1d100", reason: check.reason.slice(0, 500), target: current.target, requiredDifficulty: current.difficulty, bonusDice: current.bonusDice, penaltyDice: current.penaltyDice, tableCheckId: check.id });
       onReturnToChat?.(check.id);
-    })}>{rollPending ? "正在掷骰…" : "确认掷骰并回到聊天"}</Button>}{sessionCanKeep(session) && <button type="button" className="rounded px-2 py-1 text-xs text-zinc-400 underline underline-offset-2 hover:text-ink disabled:opacity-50" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.skip", id: check.id, note: "KP 略过未响应者：断线或不再参与" })}>略过未响应者</button>}</div>}
-    {check.rolls.map((roll) => <p key={roll.eventId} className={`mt-2 text-xs ${roll.success ? "text-emerald-300" : "text-amber-200"}`}>{check.participants.find((entry) => entry.seatId === roll.seatId)?.characterName}：{roll.skipped ? roll.outcome : `${roll.total} · ${roll.success ? "成功" : "失败"}（${roll.outcome}）`}</p>)}
+    })}>{rollPending ? "正在掷骰…" : needsReload ? "需要装弹" : "确认掷骰并回到聊天"}</Button>}{sessionCanKeep(session) && <button type="button" className="rounded px-2 py-1 text-xs text-zinc-400 underline underline-offset-2 hover:text-ink disabled:opacity-50" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.skip", id: check.id, note: "KP 略过未响应者：断线或不再参与" })}>略过未响应者</button>}</div>}
+    {check.rolls.map(roll => {
+      const entry = check.participants.find(item => item.seatId === roll.seatId);
+      return <div key={roll.eventId} className="mt-2 flex flex-wrap items-center gap-2">
+        <span className={`text-xs ${roll.success ? "text-emerald-300" : "text-amber-200"}`}>{entry?.characterName}：{roll.skipped ? roll.outcome : `${roll.total} · ${roll.success ? "成功" : "失败"}（${roll.outcome}）`}</span>
+        {!roll.skipped && <CheckResultBadges effect={roll.characterEffect} malfunctioned={checkRollMalfunctioned(world, roll, entry)} />}
+      </div>;
+    })}
     {check.phase === "cancelled" && <p className="mt-2 text-xs text-zinc-500">本次检定已停止，可由 KP 重新发起。</p>}
     {sessionCanKeep(session) && !["complete", "cancelled"].includes(check.phase) && <button className="mt-3 text-xs text-zinc-500 underline" disabled={disabled || busy} onClick={() => void action({ kind: "checkTable.cancel", id: check.id })}>停止本次检定</button>}
   </article>{stageOpen && canOpenStage && <TableCheckStage check={check} world={world} resolveAsset={resolveAsset} localSeatId={session.localSeat.seatId} remainingSeconds={check.deadline ? Math.max(0, Math.ceil((Date.parse(check.deadline) - now) / 1000)) : undefined} disabled={disabled || busy} onClose={() => setStageOpen(false)} onReady={() => void action({kind:"checkTable.ready",id:check.id})} onChoose={position => void action({kind:"checkTable.choose",id:check.id,position})}/>}</>;
@@ -90,14 +98,21 @@ export function TableCheckRequestCard({ session, world, requestId, disabled, onE
   const rollPending = useRollPending(session, requestId);
   if (!request) return null;
   const authorization = world.checkAuthorizations.get(requestId); const closure = world.checkClosures.get(requestId);
+  const weapon = checkWeaponSnapshot(world, request.characterId, authorization?.weaponInstanceId ?? request.weaponInstanceId);
+  const boundAttack = request.weaponInstanceId !== undefined;
+  const approvalTarget = boundAttack ? tableCheckTarget(world, request.characterId, skill, request.skillId) ?? 0 : target;
+  const needsReload = weapon?.ammo === 0;
   const own = request.requesterSeatId === session.localSeat.seatId;
   const skillLabel = authorization?.skillName?.trim() || (hasConcreteSkill(request.skillName) ? request.skillName.trim() : "") || "行动裁定（待 KP 指定技能）";
   const run = async (work: () => Promise<unknown>) => { if (disabled || flight.current) return; flight.current = true; setBusy(true);
     try { await work(); } catch (error) { onError?.(error instanceof Error ? error.message : String(error)); } finally { flight.current = false; setBusy(false); } };
-  const canApprove = hasConcreteSkill(skill) && Number.isFinite(target) && target >= 1 && target <= 100 && (!request.pushOfRequestId || !!note.trim());
+  const canApprove = hasConcreteSkill(skill) && Number.isFinite(approvalTarget) && approvalTarget >= 1 && approvalTarget <= 100
+    && (!boundAttack || Boolean(weapon) && !needsReload) && (!request.pushOfRequestId || !!note.trim());
   const approve = () => {
     if (!canApprove) return;
-    void run(() => session.submitConfirmed({ type: "check.authorized", audience: request.audience, payload: { requestId, skillName: skill.trim(), target, requiredDifficulty: difficulty, bonusDice: bonus, penaltyDice: penalty, note: note.trim() || "KP 批准检定", ...(request.pushOfRequestId ? { failureConsequence: note.trim() } : {}) } }));
+    void run(() => session.submitConfirmed({ type: "check.authorized", audience: request.audience, payload: { requestId, skillName: skill.trim(), target: approvalTarget,
+      ...(boundAttack ? { weaponInstanceId: request.weaponInstanceId, ...(request.skillId ? { skillId: request.skillId } : {}) } : {}),
+      requiredDifficulty: difficulty, bonusDice: bonus, penaltyDice: penalty, note: note.trim() || "KP 批准检定", ...(request.pushOfRequestId ? { failureConsequence: note.trim() } : {}) } }));
   };
   const ApprovalSection = compactApproval ? "details" : "div";
   return <article aria-label={`检定申请：${skillLabel}`} className="rounded-xl border border-zinc-700 bg-zinc-950/70 p-3">
@@ -105,18 +120,20 @@ export function TableCheckRequestCard({ session, world, requestId, disabled, onE
     {request.goal && request.goal !== request.approach && request.goal !== request.reason && <p className="mt-2 text-sm text-zinc-400">{request.goal}</p>}
     <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-300">{requestDescription(request)}</p>
     {authorization && <p className="mt-1 text-xs text-zinc-400">检定值 {authorization.target} · {{ regular: "常规", hard: "困难", extreme: "极难" }[authorization.requiredDifficulty]}{authorization.note && ` · ${authorization.note}`}</p>}
+    {authorization?.characterEffect && <div className="mt-2"><CheckResultBadges effect={authorization.characterEffect} /></div>}
+    {needsReload && !authorization?.resolvedByEventId && !closure && <p className="mt-1 text-xs text-amber-300">需要装弹</p>}
     {closure && <p className="mt-1 text-xs text-zinc-400">{closure.note}</p>}
     {!authorization && !closure && sessionCanKeep(session) && <ApprovalSection className="mt-2">
       {compactApproval && <summary className="cursor-pointer text-xs text-brass">处理检定</summary>}
       <div className="mt-2 grid gap-2">
-      <label className="text-xs">检定项目<input aria-label="批准检定项目" className="ml-2 rounded bg-zinc-900 p-1" value={skill} maxLength={160} onChange={(event) => { setSkill(event.target.value); setTarget(tableCheckTarget(world, request.characterId, event.target.value) ?? 0); }} /></label>
-      <div className="flex gap-2"><label className="text-xs">检定值 <input aria-label="批准检定值" className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} value={target || ""} onChange={(event) => setTarget(Number(event.target.value))} /></label><select aria-label="批准检定难度" className="rounded bg-zinc-900 p-1 text-xs" value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></div>
+      <label className="text-xs">检定项目<input aria-label="批准检定项目" className="ml-2 rounded bg-zinc-900 p-1" value={skill} maxLength={160} readOnly={boundAttack} onChange={(event) => { setSkill(event.target.value); setTarget(tableCheckTarget(world, request.characterId, event.target.value) ?? 0); }} /></label>
+      <div className="flex gap-2"><label className="text-xs">检定值 <input aria-label="批准检定值" className="w-16 rounded bg-zinc-900 p-1" type="number" min={1} max={100} value={approvalTarget || ""} readOnly={boundAttack} onChange={(event) => setTarget(Number(event.target.value))} /></label><select aria-label="批准检定难度" className="rounded bg-zinc-900 p-1 text-xs" value={difficulty} onChange={(event) => setDifficulty(event.target.value as CheckDifficulty)}><option value="regular">常规</option><option value="hard">困难</option><option value="extreme">极难</option></select></div>
       <div className="flex gap-2 text-xs"><label>奖励骰 <input aria-label="批准奖励骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={bonus} onChange={(event) => { setBonus(Math.min(2, Math.max(0, Number(event.target.value)))); setPenalty(0); }} /></label><label>惩罚骰 <input aria-label="批准惩罚骰" className="w-12 rounded bg-zinc-900" type="number" min={0} max={2} value={penalty} onChange={(event) => { setPenalty(Math.min(2, Math.max(0, Number(event.target.value)))); setBonus(0); }} /></label></div>
       <input aria-label="检定裁定说明" maxLength={1000} className="rounded bg-zinc-900 p-2 text-xs" placeholder={request.pushOfRequestId ? "强推再次失败的严重代价（必填）" : "裁定说明或无需检定的直接结果"} value={note} onChange={(event) => setNote(event.target.value)} />
       <div className="flex flex-wrap gap-2"><Button disabled={disabled || busy || !canApprove} onClick={approve}>批准检定</Button><Button variant="secondary" disabled={disabled || busy || !note.trim()} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "no-roll", note: note.trim() } }))}>无需掷骰，直接裁定</Button><Button variant="secondary" disabled={disabled || busy} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "declined", note: note.trim() || "KP 未批准此检定" } }))}>不批准</Button></div>
       </div>
     </ApprovalSection>}
-    {own && !closure && !authorization?.resolvedByEventId && <div className="mt-3 flex flex-wrap items-center gap-2">{authorization && <><p className="w-full text-xs text-amber-200">{authorization.failureConsequence || "裁定已就绪，点击确认后才会掷骰。"}</p><Button className="min-h-11 px-5 font-semibold" disabled={disabled || busy || rollPending} onClick={() => void run(async () => { await confirmedCheckRoll(session, requestId, { expression: "1d100", reason: request.reason.slice(0, 500), target: authorization.target, requiredDifficulty: authorization.requiredDifficulty, bonusDice: authorization.bonusDice, penaltyDice: authorization.penaltyDice, checkRequestId: requestId }, request.audience); onReturnToChat?.(requestId); })}>{rollPending ? "正在掷骰…" : request.pushOfRequestId ? "接受强推代价并确认掷骰" : "确认本人掷骰"}</Button></>}<Button variant="secondary" disabled={disabled || busy || rollPending} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "cancelled", note: "调查员撤回检定申请" } }))}>撤回</Button></div>}
+    {own && !closure && !authorization?.resolvedByEventId && <div className="mt-3 flex flex-wrap items-center gap-2">{authorization && <><p className="w-full text-xs text-amber-200">{authorization.failureConsequence || "裁定已就绪，点击确认后才会掷骰。"}</p><Button className="min-h-11 px-5 font-semibold" disabled={disabled || busy || rollPending || needsReload} onClick={() => void run(async () => { await confirmedCheckRoll(session, requestId, { expression: "1d100", reason: request.reason.slice(0, 500), target: authorization.target, requiredDifficulty: authorization.requiredDifficulty, bonusDice: authorization.bonusDice, penaltyDice: authorization.penaltyDice, checkRequestId: requestId }, request.audience); onReturnToChat?.(requestId); })}>{rollPending ? "正在掷骰…" : request.pushOfRequestId ? "接受强推代价并确认掷骰" : "确认本人掷骰"}</Button></>}<Button variant="secondary" disabled={disabled || busy || rollPending} onClick={() => void run(() => session.submitConfirmed({ type: "check.closed", audience: request.audience, payload: { requestId, outcome: "cancelled", note: "调查员撤回检定申请" } }))}>撤回</Button></div>}
   </article>;
 }
 export interface TableCheckAnimationProps { check: TableCheck; roll: TableCheckRoll }
@@ -190,7 +207,7 @@ export function TableCheckResults({ world, views = [], renderAnimation, effectPl
       const authorization = event.payload.checkRequestId ? world.checkAuthorizations.get(event.payload.checkRequestId) : undefined;
       const seat = [...world.tableSeats.values()].find((entry) => entry.occupantSeatId === event.sender.seatId || !entry.occupantSeatId && entry.keeperSeatId === event.sender.seatId);
       const participant = { seatId: event.sender.seatId, characterId: request?.characterId ?? seat?.characterId ?? event.sender.seatId, characterName: request?.characterName ?? event.sender.displayName, target: result.kind === "percentile" ? result.check?.target ?? 100 : 100, difficulty: result.kind === "percentile" ? result.check?.requiredDifficulty ?? "regular" : "regular", bonusDice: 0, penaltyDice: 0 } as const;
-      const roll: TableCheckRoll = { eventId: event.eventId, seatId: event.sender.seatId, total: result.total, success: result.kind === "percentile" ? result.check?.success ?? true : true, outcome: result.kind === "percentile" ? result.check?.outcome ?? "掷骰" : "掷骰" };
+      const roll: TableCheckRoll = { eventId: event.eventId, seatId: event.sender.seatId, total: result.total, success: result.kind === "percentile" ? result.check?.success ?? true : true, outcome: result.kind === "percentile" ? result.check?.outcome ?? "掷骰" : "掷骰", characterEffect: event.payload.characterEffect };
       const reason = request ? requestDescription(request) : event.payload.reason;
       const check: TableCheck = { id: event.eventId, skill: authorization?.skillName?.trim() || request?.skillName.trim() || "公开掷骰", reason, createdAt: event.occurredAt, participants: [participant], readySeatIds: [participant.seatId], choices: {}, order: [participant.seatId], phase: "complete", rolls: [roll], effects: world.tableChecks.effects };
       return [{ check, roll }];
@@ -254,8 +271,13 @@ export function TableCheckResults({ world, views = [], renderAnimation, effectPl
     const isCheck = roll.outcome !== "掷骰";
     const person = `${seat?.name ? `${seat.name} · ` : ""}${participant?.characterName ?? "调查员"}`;
     const verdict = isCheck ? `${roll.success ? "通过" : "未通过"}${difficulty}要求` : "掷骰结果";
-    const summary = `${person} · ${check.skill}${isCheck ? `（${difficulty} ≤${threshold}）` : ""}：${roll.total} · ${level}${isCheck ? ` · ${verdict}` : ""}${check.reason ? ` · ${check.reason}` : ""}`;
-    return { person, difficulty, target, threshold, level, isCheck, verdict, summary };
+    const malfunctioned = checkRollMalfunctioned(world, roll, participant);
+    const { malfunction, growth } = checkResultLabels(roll.characterEffect, malfunctioned);
+    const summary = [
+      `${person} · ${check.skill}${isCheck ? `（${difficulty} ≤${threshold}）` : ""}：${roll.total} · ${level}`,
+      isCheck ? verdict : undefined, malfunction, growth, check.reason,
+    ].filter(Boolean).join(" · ");
+    return { person, difficulty, target, threshold, level, isCheck, verdict, summary, malfunctioned };
   };
   const activeDescription = activeAnimation && describe(activeAnimation);
   const settings = <div className="my-2 grid max-w-md gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400">
@@ -270,7 +292,9 @@ export function TableCheckResults({ world, views = [], renderAnimation, effectPl
     {notices.length > 0 && <aside aria-label="检定结果提示" aria-live="polite" className={`relative grid min-w-0 gap-1 ${notices.some((entry) => !entry.exiting) ? "mt-1" : ""}`}>{notices.map((entry) => {
       const info = describe(entry);
       const transition = entry.exiting === "evicted" ? "-translate-y-3 opacity-0 transition-[opacity,transform]" : entry.exiting === "expired" ? "opacity-0 transition-opacity" : "translate-y-0 opacity-100";
-      return <p key={entry.roll.eventId} title={info.summary} data-exit={entry.exiting} aria-hidden={entry.exiting ? true : undefined} className={`${entry.exiting ? "pointer-events-none absolute inset-x-0 top-0" : "relative"} truncate rounded border px-3 py-1 text-xs duration-300 motion-reduce:transition-none ${transition} ${entry.roll.success ? "border-emerald-800/40 bg-emerald-950/20 text-emerald-200" : "border-amber-800/40 bg-amber-950/20 text-amber-200"}`}>{info.summary}</p>;
+      const tone = info.malfunctioned ? "border-red-500/60 bg-red-950/70 text-red-200"
+        : entry.roll.success ? "border-emerald-800/40 bg-emerald-950/20 text-emerald-200" : "border-amber-800/40 bg-amber-950/20 text-amber-200";
+      return <p key={entry.roll.eventId} title={info.summary} data-exit={entry.exiting} aria-hidden={entry.exiting ? true : undefined} className={`${entry.exiting ? "pointer-events-none absolute inset-x-0 top-0" : "relative"} truncate rounded border px-3 py-1 text-xs duration-300 motion-reduce:transition-none ${transition} ${tone}`}>{info.summary}</p>;
     })}</aside>}
     {animations && activeAnimation && activeDescription && <aside aria-label="检定掷骰演出" className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-md">
       <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,226,173,0.16)_0%,transparent_55%)]" aria-hidden="true" />
@@ -282,6 +306,7 @@ export function TableCheckResults({ world, views = [], renderAnimation, effectPl
         <p className="mt-3 text-4xl font-semibold text-ink">{activeAnimation.roll.total}</p>
         <p className="mt-2 text-sm text-zinc-300">骰面：{activeDescription.level}</p>
         <p className={`mt-1 text-lg font-semibold ${activeAnimation.roll.success ? "text-emerald-300" : "text-amber-300"}`}>{activeDescription.verdict}</p>
+        <CheckResultBadges effect={activeAnimation.roll.characterEffect} malfunctioned={activeDescription.malfunctioned} />
         {animationQueue.length > 1 && <p className="mt-3 text-[10px] text-zinc-600">后续还有 {animationQueue.length - 1} 次演出</p>}
         {activeAnimation.check.reason && <p className="mt-3 max-h-28 overflow-hidden whitespace-pre-wrap break-words border-t border-zinc-800 pt-3 text-xs leading-5 text-zinc-400 line-clamp-4">{activeAnimation.check.reason}</p>}
       </div>

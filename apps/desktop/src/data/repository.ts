@@ -5,6 +5,8 @@ import {
   asModulePackageV1View,
   assetDescriptorV1Schema,
   coc7CharacterSchema,
+  readChargenExtension,
+  settlementRecordV1Schema,
   extractModuleV2Blueprint,
   roomEventV2Schema,
   roomEventViewV2Schema,
@@ -19,6 +21,7 @@ import {
   type RoomEventViewV2,
   type SeatV2,
 } from "@coc-room/protocol";
+import { replaySettlementOps, sanitizeTeammateCommemorativeSnapshot } from "../lib/rules/session-growth-settlement";
 
 export interface RoomRecord {
   id: string;
@@ -56,6 +59,28 @@ export interface PersonalCharacterV2 {
   avatarAssetId?: string;
   createdAt: string;
   updatedAt: string;
+  /** Private local archive; never copy into a room character payload. */
+  preSessionSnapshots?: PersonalCharacterSnapshotV2[];
+}
+
+export interface PersonalCharacterSnapshotV2 {
+  snapshotId: string;
+  sessionId: string;
+  character: Coc7Character;
+  privateNotes: string;
+  savedAt: string;
+}
+
+export interface PersonalCharacterSettlementV2 {
+  characterId: string;
+  /** Zero creates a library card that has not previously been saved. */
+  expectedRevision: number;
+  before: Coc7Character;
+  after: Coc7Character;
+  settlementId: string;
+  preSessionCharacter?: Coc7Character;
+  preSessionSnapshotId?: string;
+  updatedAt?: string;
 }
 
 export interface AssetGrantV2 {
@@ -104,6 +129,8 @@ export interface LocalRepository {
   saveAssetGrantV2(grant: AssetGrantV2): Promise<void>;
   hasAssetGrantV2(roomId: string, seatId: string, asset: AssetDescriptorV1): Promise<boolean>;
   savePersonalCharacterV2(record: PersonalCharacterV2): Promise<void>;
+  /** Scoped repositories may intentionally disallow library mutations. */
+  settlePersonalCharacterV2?(settlement: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2>;
   listPersonalCharactersV2(): Promise<PersonalCharacterV2[]>;
   deletePersonalCharacterV2(characterId: string): Promise<void>;
   saveModule(value: StoredModule, mode?: "restore"): Promise<void>;
@@ -214,11 +241,120 @@ function parsePersonalCharacterV2(candidate: PersonalCharacterV2): PersonalChara
   return {
     ...candidate,
     character,
+    ...(candidate.preSessionSnapshots ? { preSessionSnapshots: parsePersonalCharacterSnapshots(candidate.preSessionSnapshots) } : {}),
   };
+}
+
+export function parsePersonalCharacterSnapshots(value: unknown): PersonalCharacterSnapshotV2[] {
+  if (!Array.isArray(value) || value.length > 500) throw new Error("角色开团快照无效或过多");
+  const ids = new Set<string>();
+  return value.map(snapshot => {
+    if (!snapshot || typeof snapshot !== "object" || typeof snapshot.snapshotId !== "string" || !snapshot.snapshotId
+      || typeof snapshot.sessionId !== "string" || !snapshot.sessionId || typeof snapshot.privateNotes !== "string"
+      || snapshot.privateNotes.length > 100_000 || !Number.isFinite(Date.parse(snapshot.savedAt))) throw new Error("角色开团快照无效");
+    if (ids.has(snapshot.snapshotId)) throw new Error("角色开团快照 ID 重复");
+    ids.add(snapshot.snapshotId);
+    return { snapshotId: snapshot.snapshotId, sessionId: snapshot.sessionId, character: coc7CharacterSchema.parse(snapshot.character),
+      privateNotes: snapshot.privateNotes, savedAt: snapshot.savedAt };
+  });
+}
+
+/** Build from the authority's card, retaining only library-owned local fields. */
+export function preparePersonalCharacterSettlementV2(existing: PersonalCharacterV2 | undefined, input: PersonalCharacterSettlementV2): PersonalCharacterV2 {
+  if (!Number.isInteger(input.expectedRevision) || input.expectedRevision < 0 || (existing?.revision ?? 0) !== input.expectedRevision) {
+    throw new Error("个人角色修订冲突，请刷新角色库后重试");
+  }
+  const before = coc7CharacterSchema.parse(input.before);
+  const after = coc7CharacterSchema.parse(input.after);
+  const preSession = input.preSessionCharacter && coc7CharacterSchema.parse(input.preSessionCharacter);
+  if (before.id !== input.characterId || after.id !== input.characterId || (preSession && preSession.id !== input.characterId)) {
+    throw new Error("结算角色 ID 不一致");
+  }
+  const history = readChargenExtension(after)?.settlementHistory;
+  const settlement = history?.find(record => record.id === input.settlementId);
+  if (!settlement) throw new Error("结算卡缺少对应的结算记录");
+  settlementRecordV1Schema.parse(settlement);
+  const replay = replaySettlementOps(settlement.baseline, settlement.operations);
+  if (after.derived.sanity !== replay.sanity || after.skills.some(skill => replay.skills[skill.id] !== skill.value)) {
+    throw new Error("结算卡与因果操作记录不一致");
+  }
+  const updatedAt = input.updatedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(updatedAt))) throw new Error("结算保存时间无效");
+  const snapshots = existing?.preSessionSnapshots ?? [];
+  const snapshotId = input.preSessionSnapshotId ?? `pre-session:${settlement.sessionId}`;
+  const snapshot = snapshots.find(item => item.snapshotId === snapshotId);
+  if (snapshot && snapshot.sessionId !== settlement.sessionId) throw new Error("开团快照 ID 已被其他场次使用");
+  return parsePersonalCharacterV2({ characterId: input.characterId, revision: input.expectedRevision + 1, character: after,
+    privateNotes: existing?.privateNotes ?? "", ...(existing?.avatarAssetId ? { avatarAssetId: existing.avatarAssetId } : {}),
+    createdAt: existing?.createdAt ?? updatedAt, updatedAt,
+    preSessionSnapshots: snapshot ? snapshots : [...snapshots, { snapshotId, sessionId: settlement.sessionId, character: preSession ?? existing?.character ?? before,
+      privateNotes: existing?.privateNotes ?? "", savedAt: updatedAt }],
+  });
+}
+
+export interface TeammateCommemorativeSnapshot {
+  readonly id: string;
+  readonly roomId: string;
+  readonly sessionId: string;
+  readonly sourceCharacterId: string;
+  readonly character: Coc7Character;
+  readonly savedAt: string;
+}
+
+const TEAMMATE_SNAPSHOTS_KEY = "coc-room:teammate-commemorative-snapshots:v1";
+let teammateSnapshotQueue: Promise<unknown> = Promise.resolve();
+
+export async function listTeammateCommemorativeSnapshots(repository: LocalRepository,
+  filter: { roomId?: string; sessionId?: string } = {}): Promise<TeammateCommemorativeSnapshot[]> {
+  const rows: TeammateCommemorativeSnapshot[] = JSON.parse(await repository.getSetting(TEAMMATE_SNAPSHOTS_KEY) ?? "[]");
+  if (!Array.isArray(rows)) throw new Error("本地队友纪念记录无效");
+  return rows.filter(row => (!filter.roomId || row.roomId === filter.roomId) && (!filter.sessionId || row.sessionId === filter.sessionId))
+    .map(row => ({ id: row.id, roomId: row.roomId, sessionId: row.sessionId, sourceCharacterId: row.sourceCharacterId,
+      character: sanitizeTeammateCommemorativeSnapshot(coc7CharacterSchema.parse(row.character)), savedAt: row.savedAt }));
+}
+
+export async function readTeammateCommemorativeSnapshot(id: string, repository: LocalRepository): Promise<TeammateCommemorativeSnapshot> {
+  const record = (await listTeammateCommemorativeSnapshots(repository)).find(row => row.id === id);
+  if (!record) throw new Error("这份队友纪念记录尚未保存在本机");
+  return record;
+}
+
+/** Explicit read-only archive, outside the editable personal library and all seat pickers. */
+export async function saveTeammateCommemorativeSnapshot(character: Coc7Character, repository: LocalRepository,
+  options: { roomId: string; sessionId: string; savedAt?: string }): Promise<TeammateCommemorativeSnapshot> {
+  if (!options.roomId || !options.sessionId) throw new Error("队友纪念记录需要房间与场次");
+  const sanitized = sanitizeTeammateCommemorativeSnapshot(character);
+  const savedAt = options.savedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(savedAt))) throw new Error("纪念记录保存时间无效");
+  const record: TeammateCommemorativeSnapshot = {
+    id: `commemorative:${[options.roomId, options.sessionId, sanitized.id].map(encodeURIComponent).join(":")}`,
+    roomId: options.roomId, sessionId: options.sessionId, sourceCharacterId: sanitized.id, character: sanitized, savedAt,
+  };
+  const save = async () => {
+    const rows = await listTeammateCommemorativeSnapshots(repository);
+    await repository.setSetting(TEAMMATE_SNAPSHOTS_KEY, JSON.stringify([record, ...rows.filter(row => row.id !== record.id)]));
+    const stored = await readTeammateCommemorativeSnapshot(record.id, repository);
+    if (JSON.stringify(stored) !== JSON.stringify(record)) throw new Error("队友纪念记录写入不完整，请重试");
+    return stored;
+  };
+  if (typeof navigator !== "undefined" && navigator.locks) return navigator.locks.request(TEAMMATE_SNAPSHOTS_KEY, save);
+  const pending = teammateSnapshotQueue.then(save, save);
+  teammateSnapshotQueue = pending.catch(() => undefined);
+  return pending;
 }
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && window.__TAURI_INTERNALS__ !== undefined;
+}
+
+function personalCharacterFromSqliteRow(row: Record<string, unknown>): PersonalCharacterV2 {
+  const snapshots = parsePersonalCharacterSnapshots(JSON.parse(String(row.local_archive_json ?? "[]")));
+  return parsePersonalCharacterV2({ characterId: String(row.character_id), revision: Number(row.revision),
+    character: coc7CharacterSchema.parse(JSON.parse(String(row.character_json))), privateNotes: String(row.private_notes),
+    ...(row.avatar_asset_id ? { avatarAssetId: String(row.avatar_asset_id) } : {}),
+    createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+    ...(snapshots.length ? { preSessionSnapshots: snapshots } : {}),
+  });
 }
 
 async function initializeSmokeSchema(db: Database): Promise<void> {
@@ -320,8 +456,11 @@ async function initializeSmokeSchema(db: Database): Promise<void> {
   `);
 }
 
-class SqliteRepository implements LocalRepository {
-  private constructor(private readonly db: Database) {}
+export class SqliteRepository implements LocalRepository {
+  private archiveColumnReady = false;
+  private archiveColumnCheck?: Promise<void>;
+
+  constructor(private readonly db: Database) {}
 
   static async open(): Promise<SqliteRepository> {
     let databaseName = "coc-room.db";
@@ -332,6 +471,24 @@ class SqliteRepository implements LocalRepository {
     const db = await Database.load(`sqlite:${databaseName}`);
     if (databaseName !== "coc-room.db") await initializeSmokeSchema(db);
     return new SqliteRepository(db);
+  }
+
+  private async ensurePersonalCharacterArchiveColumn(): Promise<void> {
+    if (this.archiveColumnReady) return;
+    this.archiveColumnCheck ??= this.checkPersonalCharacterArchiveColumn().finally(() => {
+      this.archiveColumnCheck = undefined;
+    });
+    await this.archiveColumnCheck;
+  }
+
+  private async checkPersonalCharacterArchiveColumn(): Promise<void> {
+    const hasArchiveColumn = async () => (await this.db.select<Array<{ name: string }>>("PRAGMA table_info(personal_characters_v2)"))
+      .some(column => column.name === "local_archive_json");
+    if (!await hasArchiveColumn()) {
+      try { await this.db.execute("ALTER TABLE personal_characters_v2 ADD COLUMN local_archive_json TEXT NOT NULL DEFAULT '[]'"); }
+      catch (error) { if (!await hasArchiveColumn()) throw error; }
+    }
+    this.archiveColumnReady = true;
   }
 
   async saveRoom(room: RoomRecord): Promise<void> {
@@ -585,8 +742,9 @@ class SqliteRepository implements LocalRepository {
 
   async savePersonalCharacterV2(candidate: PersonalCharacterV2): Promise<void> {
     const record = parsePersonalCharacterV2(candidate);
-    const rows = await this.db.select<Array<{ revision: number; character_json: string; private_notes: string; avatar_asset_id?: string }>>(
-      "SELECT revision, character_json, private_notes, avatar_asset_id FROM personal_characters_v2 WHERE character_id=?",
+    await this.ensurePersonalCharacterArchiveColumn();
+    const rows = await this.db.select<Array<{ revision: number; character_json: string; private_notes: string; avatar_asset_id?: string; local_archive_json: string }>>(
+      "SELECT revision, character_json, private_notes, avatar_asset_id, local_archive_json FROM personal_characters_v2 WHERE character_id=?",
       [record.characterId],
     );
     const existing = rows[0];
@@ -594,7 +752,8 @@ class SqliteRepository implements LocalRepository {
       const identical = Number(existing.revision) === record.revision
         && JSON.stringify(coc7CharacterSchema.parse(JSON.parse(existing.character_json))) === JSON.stringify(record.character)
         && existing.private_notes === record.privateNotes
-        && (existing.avatar_asset_id ?? undefined) === record.avatarAssetId;
+        && (existing.avatar_asset_id ?? undefined) === record.avatarAssetId
+        && (record.preSessionSnapshots === undefined || existing.local_archive_json === JSON.stringify(record.preSessionSnapshots));
       if (identical) return;
       if (record.revision !== Number(existing.revision) + 1) {
         throw new Error(`个人角色修订冲突：期望 v${Number(existing.revision) + 1}`);
@@ -602,31 +761,51 @@ class SqliteRepository implements LocalRepository {
     } else if (record.revision !== 1) {
       throw new Error("新个人角色必须从 v1 开始");
     }
-    await this.db.execute(
+    const saved = await this.db.execute(
       `INSERT INTO personal_characters_v2
-       (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at, local_archive_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(character_id) DO UPDATE SET
          revision=excluded.revision, character_json=excluded.character_json,
          private_notes=excluded.private_notes, avatar_asset_id=excluded.avatar_asset_id,
-         updated_at=excluded.updated_at`,
-      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null, record.createdAt, record.updatedAt],
+         updated_at=excluded.updated_at, local_archive_json=excluded.local_archive_json
+       WHERE personal_characters_v2.revision=excluded.revision-1`,
+      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null, record.createdAt, record.updatedAt,
+        JSON.stringify(record.preSessionSnapshots ?? (existing ? JSON.parse(existing.local_archive_json) : []))],
     );
+    if (saved.rowsAffected !== 1) throw new Error("个人角色修订冲突，请刷新角色库后重试");
+  }
+
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    await this.ensurePersonalCharacterArchiveColumn();
+    const rows = await this.db.select<Array<Record<string, unknown>>>("SELECT * FROM personal_characters_v2 WHERE character_id=?", [input.characterId]);
+    const row = rows[0];
+    const existing = row ? personalCharacterFromSqliteRow(row) : undefined;
+    const record = preparePersonalCharacterSettlementV2(existing, input);
+    // One statement owns both the pre-session archive and current card. Plugin
+    // execute() uses pooled connections, so JS BEGIN/COMMIT is intentionally avoided.
+    const result = row ? await this.db.execute(
+      `UPDATE personal_characters_v2 SET revision=?, character_json=?, local_archive_json=?, updated_at=?
+       WHERE character_id=? AND revision=? AND character_json=? AND private_notes=? AND updated_at=?
+         AND avatar_asset_id IS ? AND local_archive_json=?`,
+      [record.revision, JSON.stringify(record.character), JSON.stringify(record.preSessionSnapshots), record.updatedAt,
+        input.characterId, input.expectedRevision, row.character_json, row.private_notes, row.updated_at, row.avatar_asset_id ?? null, row.local_archive_json],
+    ) : await this.db.execute(
+      `INSERT INTO personal_characters_v2 (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at, local_archive_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(character_id) DO NOTHING`,
+      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null,
+        record.createdAt, record.updatedAt, JSON.stringify(record.preSessionSnapshots)],
+    );
+    if (result.rowsAffected !== 1) throw new Error("个人角色修订冲突，请刷新角色库后重试");
+    return structuredClone(record);
   }
 
   async listPersonalCharactersV2(): Promise<PersonalCharacterV2[]> {
+    await this.ensurePersonalCharacterArchiveColumn();
     const rows = await this.db.select<Array<Record<string, unknown>>>(
       "SELECT * FROM personal_characters_v2 ORDER BY updated_at DESC",
     );
-    return rows.map((row) => parsePersonalCharacterV2({
-      characterId: String(row.character_id),
-      revision: Number(row.revision),
-      character: coc7CharacterSchema.parse(JSON.parse(String(row.character_json))),
-      privateNotes: String(row.private_notes),
-      ...(row.avatar_asset_id ? { avatarAssetId: String(row.avatar_asset_id) } : {}),
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-    }));
+    return rows.map(personalCharacterFromSqliteRow);
   }
 
   async deletePersonalCharacterV2(characterId: string): Promise<void> {
@@ -961,7 +1140,14 @@ export class MemoryRepository implements LocalRepository {
     } else if (record.revision !== 1) {
       throw new Error("新个人角色必须从 v1 开始");
     }
+    this.personalCharactersV2.set(record.characterId, structuredClone({ ...record,
+      ...(record.preSessionSnapshots === undefined && existing?.preSessionSnapshots ? { preSessionSnapshots: existing.preSessionSnapshots } : {}),
+    }));
+  }
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    const record = preparePersonalCharacterSettlementV2(this.personalCharactersV2.get(input.characterId), input);
     this.personalCharactersV2.set(record.characterId, structuredClone(record));
+    return structuredClone(record);
   }
   async listPersonalCharactersV2(): Promise<PersonalCharacterV2[]> {
     return [...this.personalCharactersV2.values()]

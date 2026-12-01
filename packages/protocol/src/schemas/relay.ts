@@ -11,6 +11,8 @@ import {
 } from "./room-v2.js";
 import { syncChunkSchema } from "../sync.js";
 import { modulePackageSchema } from "./module.js";
+import { publicChargenPreviewDtoSchema } from "./character-chargen-ext.js";
+import { entityIdSchema } from "./common.js";
 
 // Named output anchors keep generated declaration files bounded as gameplay
 // event unions grow. These preserve the exact runtime parsers.
@@ -40,6 +42,33 @@ const seatProofSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const seatNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
 export const ASSET_CHUNK_BYTES = 24 * 1024;
 export const MAX_ASSET_CHUNK_BASE64_CHARS = 4 * Math.ceil(ASSET_CHUNK_BYTES / 3);
+
+/** Advertised inside an existing seat, never in the strict legacy auth envelope. */
+export const CHARGEN_PREVIEW_CAPABILITY = "coc-room.chargen.preview";
+export const CHARGEN_PREVIEW_TTL_MS = 30_000;
+export const chargenPreviewCapabilitySchema = z.object({
+  version: z.literal(1),
+  connectionId: z.string().uuid(),
+  /** Host clock sample keeps preview expiry independent of player wall-clock skew. */
+  serverTime: z.string().datetime({ offset: true }).optional(),
+}).strict();
+
+/** Ephemeral public data; absence of preview is an ordered cancellation tombstone. */
+export const chargenPreviewMessageSchema = z.object({
+  kind: z.literal("chargen.preview"),
+  seatId: seatIdWireSchema,
+  tableSeatId: entityIdSchema,
+  seatEpoch: z.number().int().nonnegative(),
+  connectionId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  expiresAt: z.string().datetime({ offset: true }),
+  preview: publicChargenPreviewDtoSchema.optional(),
+}).strict().superRefine((message, context) => {
+  if (message.preview && message.preview.seatId !== message.seatId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["preview", "seatId"], message: "preview seat must match its authenticated envelope" });
+  }
+});
+export type ChargenPreviewMessage = z.infer<typeof chargenPreviewMessageSchema>;
 
 export const publicPeerSchema = z
   .object({
@@ -92,6 +121,7 @@ export const webRtcSignalSchema = z.discriminatedUnion("type", [
 
 /** Application payload carried by either DataChannel or Worker relay. */
 export const peerMessageSchema = z.union([
+  chargenPreviewMessageSchema,
   z.object({ kind: z.literal("v2.keeper.module.request"), requestId: z.string().uuid() }).strict(),
   z.object({ kind: z.literal("v2.keeper.module.offer"), requestId: z.string().uuid(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict() }).strict(),
   z.object({ kind: z.literal("v2.keeper.module.result"), requestId: z.string().uuid(), ok: z.boolean(), message: z.string().max(500).optional(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict().optional() }).strict(),
@@ -171,6 +201,8 @@ export const peerMessageSchema = z.union([
     kind: z.literal("v2.sync.request"),
     requestId: z.string().uuid(),
     lastSequence: z.number().int().nonnegative(),
+    /** Sent only after the host advertises support in auth.result.seat.extensions. */
+    seat: seatV2Schema.optional(),
   }).strict(),
   z.object({
     kind: z.literal("v2.sync.page"),
