@@ -2,9 +2,14 @@ import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { BookOpen, Check, Code2, Download, Eye, FlaskConical, History, LayoutList, Loader2, Play, Save, Square, Trash2, Upload } from "lucide-react";
 import {
+  anyModulePackageSchema,
+  asModulePackageV1View,
   deriveRoomWorldState,
+  extractModuleV2Blueprint,
   modulePackageSchema,
+  modulePackageV2Schema,
   type AudienceV2,
+  type KeeperGuideV1,
   type ModulePackageV1,
   type PlayerVisibleLocationV1,
   type RoomEntityV2,
@@ -168,9 +173,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const hasUnsavedWork = draftDirty || parsing || guideBusy || (sourcePending && hasSource);
   const unsavedWorkRef = useRef(hasUnsavedWork);
   const unsavedWorkMessageRef = useRef("");
-  const parsedDraft = useMemo(() => {
-    try { return modulePackageSchema.safeParse(JSON.parse(draft)); } catch { return undefined; }
-  }, [draft]);
+  const parsedDraft = useMemo(() => safeParseModuleDraftJson(draft), [draft]);
+  const draftBlueprint = parsedDraft?.success ? extractModuleV2Blueprint(parsedDraft.data) : undefined;
   const isMockDraft = draftOrigin === "mock" || Boolean(
     parsedDraft?.success && getModuleParserProvenance(parsedDraft.data)?.provider === "mock",
   );
@@ -292,7 +296,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     setLibraryLookup(undefined);
     setSelectedModuleId(stored.package.moduleId);
     setSelectedRevision(stored.package.revision);
-    setDraft(JSON.stringify(stored.package, null, 2));
+    setDraft(stringifyModuleDraft(stored.package));
     setDraftSourceText(stored.sourceText);
     setDraftDirty(false);
     setDraftOrigin("stored");
@@ -472,7 +476,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
   const restoreRecoveryDraft = () => {
     if (!recoveryDraft) return;
-    setDraft(JSON.stringify(recoveryDraft.package, null, 2));
+    setDraft(stringifyModuleDraft(recoveryDraft.package));
     setDraftSourceText(recoveryDraft.sourceText);
     setSourceName(recoveryDraft.sourceName || "恢复的模组");
     setWarnings([...recoveryDraft.warnings]);
@@ -704,8 +708,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
           && Number.isInteger(attachment.height) && attachment.height > 0
           && /^image\/(?:png|jpeg|webp|gif)$/u.test(attachment.mediaType)
       ));
-      const moduleWithVisualSelection = {
-        ...result.module,
+      const moduleWithVisualSelection = asModulePackageV1View({
+        ...(extractModuleV2Blueprint(result.module) ?? result.module),
         extensions: {
           ...result.module.extensions,
           ...(result.visualPages?.length ? { "org.coc-room.pdf-visual-selection.v1": {
@@ -717,10 +721,10 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
             items: sourceAttachments,
           } } : {}),
         },
-      };
+      });
       await invalidateDraftRecovery();
       setWarnings(moduleSourceWarnings(moduleWithVisualSelection, result.warnings ?? []));
-      setDraft(JSON.stringify(moduleWithVisualSelection, null, 2));
+      setDraft(stringifyModuleDraft(moduleWithVisualSelection));
       setDraftSourceText(result.normalizedText ?? sourceText);
       setDraftDirty(true);
       setDraftOrigin(mock ? "mock" : "parsed");
@@ -739,13 +743,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         if (task.stopped || activeParseTaskRef.current !== task) return;
         setGuideBusy(true);
         try {
-          let expectedDraft = JSON.stringify(moduleWithVisualSelection, null, 2);
+          let expectedDraft = stringifyModuleDraft(moduleWithVisualSelection);
           await prepareKeeperGuide({ modulePackage: moduleWithVisualSelection, sourceText: normalizedText, provider: parserProvider, model, signal: task.controller.signal,
             onPartial: async (guide) => {
               if (task.stopped || activeParseTaskRef.current !== task) throw new Error("主持引导已停止");
               if (draftValueRef.current !== expectedDraft) throw new Error("资料在生成期间已改变，请基于当前内容继续整理；你的修改没有被覆盖。");
-              const prepared = { ...moduleWithVisualSelection, keeperGuide: guide };
-              expectedDraft = JSON.stringify(prepared, null, 2);
+              const prepared = withModuleDraftKeeperGuide(moduleWithVisualSelection, guide);
+              expectedDraft = stringifyModuleDraft(prepared);
               draftValueRef.current = expectedDraft;
               setDraft(expectedDraft);
               await persistDraftRecovery({ draftId: ACTIVE_MODULE_DRAFT_ID, package: prepared, sourceText: normalizedText, sourceName, warnings: result.warnings ?? [], updatedAt: new Date().toISOString() });
@@ -794,8 +798,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         onPartial: async (keeperGuide) => {
           if (controller.signal.aborted) throw new Error("主持引导已停止");
           if (draftValueRef.current !== expectedDraft) throw new Error("资料在生成期间已改变，请基于当前内容继续整理；你的修改没有被覆盖。");
-          const prepared = { ...modulePackage, keeperGuide };
-          expectedDraft = JSON.stringify(prepared, null, 2);
+          const prepared = withModuleDraftKeeperGuide(modulePackage, keeperGuide);
+          expectedDraft = stringifyModuleDraft(prepared);
           draftValueRef.current = expectedDraft;
           setDraft(expectedDraft);
           setDraftDirty(true);
@@ -827,7 +831,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     setSavingDraft(true);
     setWorkflowError(undefined);
     try {
-      const candidate = modulePackageSchema.parse(JSON.parse(draft));
+      const candidate = parseModuleDraftJson(draft);
       const repository = await getRepository();
       const storedModules = await repository.listModules();
       const modulePackage = nextModuleRevision(candidate, storedModules.map((item) => item.package));
@@ -848,7 +852,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       // just saved; a pending, unrestored recovery draft must survive.
       if (!recoveryDraft) await invalidateDraftRecovery();
       await refreshLibrary();
-      setDraft(JSON.stringify(modulePackage, null, 2));
+      setDraft(stringifyModuleDraft(modulePackage));
       setDraftDirty(false);
       setDraftOrigin("stored");
       setSelectedModuleId(modulePackage.moduleId);
@@ -958,7 +962,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     // replace in the import confirmation.
     if (draftDirty && !recoveryDraft) await invalidateDraftRecovery();
     await refreshLibrary();
-    setDraft(JSON.stringify(modulePackage, null, 2));
+    setDraft(stringifyModuleDraft(modulePackage));
     setDraftSourceText(sourceText);
     setDraftDirty(false);
     setDraftOrigin("stored");
@@ -972,7 +976,15 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
   const importLegacyPackageContent = async (content: string) => {
     try {
-      await saveImportedModule(parseLegacyCocmodJson(content));
+      if (new TextEncoder().encode(content).byteLength > 16 * 1024 * 1024) {
+        throw new Error("JSON 模组包超过 16 MiB，已拒绝导入");
+      }
+      const raw = JSON.parse(content);
+      const candidate = raw?.schemaVersion === 2
+        ? asModulePackageV1View(modulePackageV2Schema.parse(raw))
+        : parseLegacyCocmodJson(content);
+      await saveImportedModule(candidate);
+      setWarnings(moduleSourceWarnings(candidate));
       setError(undefined);
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   };
@@ -980,7 +992,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const importCocmodBytes = async (bytes: Uint8Array) => {
     try {
       const imported = await parseCocmodPackage(bytes);
-      const hasPackagedContents = imported.boards.length > 0 || imported.assets.length > 0;
+      const hasPackagedContents = imported.boards.length > 0 || imported.assets.length > 0 || imported.vectors !== undefined;
       if (imported.sourceText !== undefined) {
         const savedContents = storedCocmodContents(imported.module);
         if (savedContents.boards.some(saved => !imported.boards.some(board => board.id === saved.id)) ||
@@ -991,6 +1003,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       const enriched = imported.sourceText === undefined || hasPackagedContents ? withStoredCocmodContents(imported.module, {
         boards: imported.boards,
         assets: imported.assets.map(({ bytes: _bytes, ...asset }) => asset),
+        vectors: imported.vectors,
       }) : imported.module;
       await saveImportedModule(enriched, {
         backupSource: imported.sourceText,
@@ -1036,7 +1049,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     if (files.length !== 1) { setError("请一次拖入一份已整理的模组包。"); return; }
     const file = files[0]!;
     const name = typeof file === "string" ? file : file.name;
-    if (!/\.(cocmod|json)$/i.test(name)) { setError("这里接收 .cocmod 或旧版 JSON 模组包；PDF 等原文请放入原文区。"); return; }
+    if (!/\.(cocmod|json)$/i.test(name)) { setError("这里接收 .cocmod 或 JSON 模组包；PDF 等原文请放入原文区。"); return; }
     if (typeof file !== "string") return importPackageFile(file);
     if (!confirmReplaceDraft("导入另一份备团资料")) return;
     try {
@@ -1080,7 +1093,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
         ...asset,
         bytes: await readCompleteManagedAsset(asset.assetId, asset.byteLength),
       })));
-      const content = await createCocmodPackage(modulePackage, { boards: stored.boards, assets, sourceText: saved?.sourceText });
+      const content = await createCocmodPackage(modulePackage, { boards: stored.boards, assets, sourceText: saved?.sourceText, vectors: stored.vectors });
       const fileName = `${safeName(modulePackage.metadata.title)}-v${modulePackage.revision}${includeSource ? "-备份" : ""}.cocmod`;
       if (window.__TAURI_INTERNALS__) {
         const path = await save({ defaultPath: fileName, filters: [{ name: "CoC module", extensions: ["cocmod"] }] });
@@ -1673,12 +1686,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                   <button
                     type="button"
                     role="tab"
-                    aria-selected={workspaceMode === "structured"}
+                    aria-selected={workspaceMode === (draftBlueprint ? "json" : "structured")}
                     disabled={!parsedDraft?.success}
-                    onClick={() => setWorkspaceMode("structured")}
-                    className={`flex h-8 items-center gap-1.5 rounded px-2.5 text-xs transition disabled:opacity-30 ${workspaceMode === "structured" ? "bg-zinc-800 text-brass" : "text-zinc-500 hover:text-zinc-200"}`}
+                    onClick={() => setWorkspaceMode(draftBlueprint ? "json" : "structured")}
+                    className={`flex h-8 items-center gap-1.5 rounded px-2.5 text-xs transition disabled:opacity-30 ${workspaceMode === (draftBlueprint ? "json" : "structured") ? "bg-zinc-800 text-brass" : "text-zinc-500 hover:text-zinc-200"}`}
                   >
-                    <LayoutList className="h-3.5 w-3.5" />检查并修正
+                    {draftBlueprint ? <Code2 className="h-3.5 w-3.5" /> : <LayoutList className="h-3.5 w-3.5" />}
+                    {draftBlueprint ? "编辑 V2 JSON" : "检查并修正"}
                   </button>
                 </div>
                 <details className="relative rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-500">
@@ -1717,21 +1731,32 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     const currentGuide = parsedDraft.data.keeperGuide;
                     if (!currentGuide) return;
                     const index = guideNotes(currentGuide).indexOf(original);
-                    const updated = JSON.parse(JSON.stringify(parsedDraft.data)) as ModulePackageV1;
-                    const target = guideNotes(updated.keeperGuide!)[index];
+                    const keeperGuide = structuredClone(currentGuide);
+                    const target = guideNotes(keeperGuide)[index];
                     if (!target) return;
                     Object.assign(target, next);
-                    if (original === currentGuide.preparation?.truth) updated.keeperGuide!.truth = next.text;
-                    if (original === currentGuide.preparation?.hook) updated.keeperGuide!.hook = next.text;
-                    setDraft(JSON.stringify(updated, null, 2));
+                    if (original === currentGuide.preparation?.truth) keeperGuide.truth = next.text;
+                    if (original === currentGuide.preparation?.hook) keeperGuide.hook = next.text;
+                    setDraft(stringifyModuleDraft(withModuleDraftKeeperGuide(parsedDraft.data, keeperGuide)));
                     setDraftDirty(true);
                   }}
                   onApplyOpening={(sceneId, text) => {
-                    setDraft(JSON.stringify({ ...parsedDraft.data, scenes: parsedDraft.data.scenes.map((scene) => scene.id === sceneId ? { ...scene, playerDescription: text } : scene) }, null, 2));
+                    const pkg = draftBlueprint ?? parsedDraft.data;
+                    const scenes = pkg.scenes.map((scene) => scene.id === sceneId ? { ...scene, playerDescription: text } : scene);
+                    setDraft(stringifyModuleDraft(asModulePackageV1View({ ...pkg, scenes })));
                     setDraftDirty(true);
                   }}
                   onApplyClue={(clueId, text) => {
-                    setDraft(JSON.stringify({ ...parsedDraft.data, clues: parsedDraft.data.clues.map((clue) => clue.id === clueId ? { ...clue, revealText: text } : clue) }, null, 2));
+                    const pkg = parsedDraft.data;
+                    const updated = draftBlueprint
+                      ? asModulePackageV1View({
+                          ...draftBlueprint,
+                          clues: draftBlueprint.clues.map((clue) => clue.id === clueId
+                            ? { ...clue, publicDraft: text, draftOrigin: "safe_paraphrase" as const }
+                            : clue),
+                        })
+                      : { ...pkg, clues: pkg.clues.map((clue) => clue.id === clueId ? { ...clue, revealText: text } : clue) };
+                    setDraft(stringifyModuleDraft(updated));
                     setDraftDirty(true);
                   }}
                 /> : <section aria-label="补充主持参考" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 p-4">
@@ -1742,7 +1767,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                   modulePackage={parsedDraft.data}
                   sourceFile={sourceFile}
                   onChange={(next) => {
-                    setDraft(JSON.stringify(next, null, 2));
+                    setDraft(stringifyModuleDraft(next));
                     setDraftDirty(true);
                     setWarnings((current) => moduleSourceWarnings(next, current));
                   }}
@@ -1773,12 +1798,12 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
               </div>
             )}
 
-            {draft && workspaceMode === "structured" && parsedDraft?.success && (
+            {draft && workspaceMode === "structured" && parsedDraft?.success && !draftBlueprint && (
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
                 <StructuredModuleEditor
                   modulePackage={parsedDraft.data}
                   onChange={(next) => {
-                    setDraft(JSON.stringify(next, null, 2));
+                    setDraft(stringifyModuleDraft(next));
                     setDraftDirty(true);
                   }}
                 />
@@ -2109,12 +2134,23 @@ async function readCompleteManagedAsset(assetId: string, byteLength: number): Pr
 function safeName(value: string) { return value.replace(/[<>:"/\\|?*]/g, "_"); }
 
 function moduleSourceWarnings(modulePackage: ModulePackageV1, parserWarnings: readonly string[] = []): string[] {
+  const diagnostics = extractModuleV2Blueprint(modulePackage)?.diagnostics;
+  const quarantinedItems = diagnostics?.quarantinedItems.map((item) => (
+    `${item.rawKind}${item.rawId ? ` (${item.rawId})` : ""}：${item.reason}`
+  )) ?? [];
+  const ambiguousAliases = diagnostics?.ambiguousAliases.map((alias) => (
+    `别名「${alias.alias}」${alias.scope ? `（${alias.scope}）` : ""}对应多个实体：${alias.candidateEntityIds.join("、")}`
+  )) ?? [];
+  const summarizedWarnings = new Set([...quarantinedItems, ...ambiguousAliases]);
   const retained = parserWarnings.filter((warning) => (
     !/^Archive includes \d+ validated static image attachment\(s\)/iu.test(warning)
     && !/^源压缩包中检测到 \d+ 张安全图片/iu.test(warning)
     && !/^源压缩包的 \d+ 张图片已收入备团素材/iu.test(warning)
     && !/^模组包带有 \d+ 个场景画面或地图/iu.test(warning)
     && !/^模组包引用 \d+ 个图片或音频资源/iu.test(warning)
+    && !/^模组蓝图中有 \d+ 项内容已隔离/u.test(warning)
+    && !/^模组蓝图中有 \d+ 处别名歧义/u.test(warning)
+    && !summarizedWarnings.has(warning)
   ));
   let sourceImages = { items: [] as ReturnType<typeof moduleSourceImages>["items"], importedCount: 0, pendingCount: 0 };
   try {
@@ -2125,6 +2161,15 @@ function moduleSourceWarnings(modulePackage: ModulePackageV1, parserWarnings: re
   const warnings = [
     ...retained,
   ];
+  if (quarantinedItems.length > 0) {
+    warnings.push(`模组蓝图中有 ${quarantinedItems.length} 项内容已隔离，未纳入可用条目：${quarantinedItems.slice(0, 3).join("；")}${quarantinedItems.length > 3 ? "；其余内容请在高级数据的 diagnostics 中查看" : ""}。`);
+  }
+  if (ambiguousAliases.length > 0) {
+    warnings.push(`模组蓝图中有 ${ambiguousAliases.length} 处别名歧义，尚未自动合并：${ambiguousAliases.slice(0, 3).join("；")}${ambiguousAliases.length > 3 ? "；其余内容请在高级数据的 diagnostics 中查看" : ""}。`);
+  }
+  for (const warning of diagnostics?.warnings ?? []) {
+    if (!warnings.includes(warning)) warnings.push(warning);
+  }
   if (sourceImages.pendingCount > 0) {
     warnings.push(`源压缩包中检测到 ${sourceImages.items.length} 张安全图片，其中 ${sourceImages.pendingCount} 张尚未进入模组资源库。请先在下方预览，需要时再收入备团素材。`);
   } else if (sourceImages.importedCount > 0) {
@@ -2142,16 +2187,38 @@ function moduleSourceWarnings(modulePackage: ModulePackageV1, parserWarnings: re
   return warnings;
 }
 
+function stringifyModuleDraft(pkg: ModulePackageV1): string {
+  return JSON.stringify(extractModuleV2Blueprint(pkg) ?? pkg, null, 2);
+}
+
+function parseModuleDraftJson(jsonText: string): ModulePackageV1 {
+  return asModulePackageV1View(anyModulePackageSchema.parse(JSON.parse(jsonText)));
+}
+
+function safeParseModuleDraftJson(jsonText: string) {
+  try {
+    const parsed = anyModulePackageSchema.safeParse(JSON.parse(jsonText));
+    return parsed.success ? { success: true as const, data: asModulePackageV1View(parsed.data) } : parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+function withModuleDraftKeeperGuide(pkg: ModulePackageV1, keeperGuide: KeeperGuideV1): ModulePackageV1 {
+  return asModulePackageV1View({ ...(extractModuleV2Blueprint(pkg) ?? pkg), keeperGuide });
+}
+
 function nextModuleRevision(candidate: ModulePackageV1, modules: ModulePackageV1[]): ModulePackageV1 {
   const existing = modules.find((item) => item.moduleId === candidate.moduleId);
   const now = new Date().toISOString();
-  return modulePackageSchema.parse({
-    ...candidate,
-    revision: existing ? Math.max(candidate.revision, existing.revision + 1) : candidate.revision,
-    metadata: {
-      ...candidate.metadata,
-      createdAt: existing?.metadata.createdAt ?? candidate.metadata.createdAt,
-      updatedAt: now,
-    },
-  });
+  const blueprint = extractModuleV2Blueprint(candidate);
+  const revision = existing ? Math.max(candidate.revision, existing.revision + 1) : candidate.revision;
+  const metadata = {
+    ...(blueprint ?? candidate).metadata,
+    createdAt: existing?.metadata.createdAt ?? candidate.metadata.createdAt,
+    updatedAt: now,
+  };
+  return blueprint
+    ? asModulePackageV1View(modulePackageV2Schema.parse({ ...blueprint, revision, metadata }))
+    : modulePackageSchema.parse({ ...candidate, revision, metadata });
 }

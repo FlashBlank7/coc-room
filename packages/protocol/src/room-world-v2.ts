@@ -9,8 +9,8 @@ import {
   isAudienceSubsetV2,
   isSameAudienceV2,
   projectRoomEventV2,
+  normalizeLegacyChargenViewV2,
   roomEventV2Schema,
-  roomEventViewV2Schema,
   type AudienceMemberV2,
   type AudienceTargetV2,
   type AudienceV2,
@@ -26,10 +26,12 @@ import {
   type TableSeatV2,
 } from "./schemas/room-v2.js";
 import type { Coc7Character } from "./schemas/character.js";
+import { CHARGEN_EXTENSION_NAMESPACE, isRetiredCharacter, readChargenExtension } from "./schemas/character-chargen-ext.js";
+import { validateHouseRuleConsistency } from "./schemas/character-briefing.js";
 import type { CharacterBriefingV1 } from "./schemas/character-briefing.js";
 
 import { applyActivityAction, createActivityState, investigationRevealAudience, type ActivityState } from "./table-activities.js";
-import { applyCheckTableAction, applyTableCheckDiceResult, createCheckTableState, type CheckTableState } from "./table-checks.js";
+import { applyCharacterCheckEffect, applyCheckTableAction, applyTableCheckDiceResult, createCheckTableState, resolveCharacterCheckEffect, validateCharacterCheckBinding, type CharacterCheckEffect, type CheckTableState } from "./table-checks.js";
 import { applyStoryAction, createStoryState, publishedTableClue, recordStoryFact, type StoryState } from "./table-story.js";
 import { recordTablePerception } from "./table-perception.js";
 import { validateHearingScopeV2 } from "./table-hearing.js";
@@ -46,6 +48,7 @@ export type NpcSessionMessageV2 = Extract<RoomEventV2, { type: "npc.session.mess
   readonly speakerDisplayName?: string;
 };
 export type ActiveAudioCueV2 = Extract<RoomEventV2, { type: "audio.cued" }>["payload"];
+export type ActiveModuleV2 = Extract<RoomEventV2, { type: "module.switched" }>["payload"];
 export type CheckRequestV2 = Extract<RoomEventV2, { type: "check.requested" }>["payload"] & {
   readonly requestEventId?: string;
   readonly requestedSequence?: number;
@@ -66,6 +69,7 @@ export type CheckAuthorizationV2 = Omit<
   readonly authorizedAt: string;
   readonly resolvedByEventId?: string;
   readonly resolvedSuccess?: boolean;
+  readonly characterEffect?: CharacterCheckEffect;
 };
 export type CheckClosureV2 = Extract<RoomEventV2, { type: "check.closed" }>["payload"] & {
   readonly closedBySeatId: string;
@@ -96,6 +100,11 @@ export interface RoomWorldStateV2 {
   readonly npcSessions: ReadonlyMap<string, NpcInteractionSessionV1>;
   readonly npcMessages: ReadonlyMap<string, readonly NpcSessionMessageV2[]>;
   readonly latestCharacters: ReadonlyMap<string, Coc7Character>;
+  /** Last authoritative mutation sequence, including transfers of control. */
+  readonly characterRevisions: ReadonlyMap<string, number>;
+  readonly seatEpochs: ReadonlyMap<string, number>;
+  /** A room starts one session. Selecting a different module starts another. */
+  readonly sessionId?: string;
   readonly tableSeats: ReadonlyMap<string, TableSeatV2>;
   readonly sharedTable: boolean;
   readonly members: ReadonlyMap<string, TableMemberV2>;
@@ -108,7 +117,7 @@ export interface RoomWorldStateV2 {
   readonly activeBoardId?: string;
   /** The host-selected narrative scene, independent from the active board. */
   readonly activeSceneEntityId?: string;
-  readonly activeModule?: Readonly<{ moduleId: string; revision: number; title: string }>;
+  readonly activeModule?: Readonly<ActiveModuleV2>;
   readonly defaultVisibility: "public" | "secret";
   readonly characterBriefing?: CharacterBriefingV1;
   /** Effective audiences include monotonic `audience.expanded` updates. */
@@ -131,6 +140,9 @@ export function createRoomWorldStateV2(roomId?: string): RoomWorldStateV2 {
     npcSessions: new Map(),
     npcMessages: new Map(),
     latestCharacters: new Map(),
+    characterRevisions: new Map(),
+    seatEpochs: new Map(),
+    sessionId: roomId,
     tableSeats: new Map(),
     sharedTable: false,
     members: new Map(),
@@ -173,7 +185,7 @@ export function assertSharedTableCanOpenV2(world: RoomWorldStateV2, joiningSeatI
 export function reduceRoomWorldStateV2(
   candidateState: RoomWorldStateV2,
   candidateEvent: RoomEventV2,
-  options: { readonly replay?: boolean } = {},
+  options: { readonly replay?: boolean; readonly projected?: boolean } = {},
 ): RoomWorldStateV2 {
   const event = roomEventV2Schema.parse(candidateEvent);
   validateHearingScopeV2(candidateState, event);
@@ -208,6 +220,9 @@ export function reduceRoomWorldStateV2(
       [...candidateState.npcMessages].map(([sessionId, messages]) => [sessionId, [...messages]]),
     ),
     latestCharacters: new Map(candidateState.latestCharacters),
+    characterRevisions: new Map(candidateState.characterRevisions),
+    seatEpochs: new Map(candidateState.seatEpochs),
+    sessionId: candidateState.sessionId ?? event.roomId,
     tableSeats: new Map(candidateState.tableSeats),
     sharedTable: candidateState.sharedTable,
     members: new Map(candidateState.members),
@@ -289,7 +304,7 @@ export function reduceRoomWorldStateV2(
       else if (isInventoryAction(action)) state.tableInventory = applyInventoryAction(state.tableInventory, action, { ...context, replay: options.replay === true });
       else if (isTableCheckAction(action)) {
         const legacyReady = action.kind === "checkTable.create" && action.participants.length > 1 && action.orderSelection === undefined;
-        state.tableChecks = applyCheckTableAction(state.tableChecks, action, { ...context, legacyReady });
+        state.tableChecks = applyCheckTableAction(state.tableChecks, action, { ...context, legacyReady, replay: options.replay, projected: options.projected });
       } else {
         state.tableStory = applyStoryAction(state.tableStory, action, context);
         if (action.kind === "story.clue.publish") applyArtifact(state, publishedTableClue(action), event.audience);
@@ -303,6 +318,17 @@ export function reduceRoomWorldStateV2(
       break;
     }
     case "chat.message":
+      if (event.payload.pregenClaim) {
+        const claim = event.payload.pregenClaim;
+        const selected = state.activeModule;
+        if (selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision
+          || !selected.pregenDirectory?.some(pregen => pregen.id === claim.pregenId)) {
+          throw new Error("预设卡与本桌选定的模组修订不符");
+        }
+        if (![...state.tableSeats.values()].some(seat => seat.occupantSeatId === event.sender.seatId && activeInvestigatorSeat(seat))) {
+          throw new Error("只有已入座的调查员可以领取预设卡");
+        }
+      }
       if (event.payload.persona !== undefined && !isKeeperV2(event.sender)) {
         throw new Error("only the host may speak as an NPC");
       }
@@ -312,9 +338,21 @@ export function reduceRoomWorldStateV2(
     case "dice.result": {
       state.tableStory = recordNpcRollReceiptV2(state, event);
       const requestId = event.payload.checkRequestId;
+      // Old logs contain no character receipt. A projected replay can be missing
+      // earlier private shots, so consume the recorded absolute ammo count.
+      const receipt = event.payload.characterEffect;
+      const expected = !options.projected && (!options.replay || receipt)
+        ? resolveCharacterCheckEffect(candidateState, event.payload, event.payload.result) : undefined;
+      if (receipt && !options.projected && JSON.stringify(expected) !== JSON.stringify(receipt)) throw new Error("骰子与角色结算记录不符");
+      const effect = receipt ?? expected;
       if (event.payload.tableCheckId) {
         if (requestId || event.audience.kind !== "room") throw new Error("桌上检定需要公开且独立的结果");
-        state.tableChecks = applyTableCheckDiceResult(state.tableChecks, event.payload.tableCheckId, event.sender.seatId, event.payload.result, event.eventId, event.occurredAt);
+        state.tableChecks = applyTableCheckDiceResult(state.tableChecks, event.payload.tableCheckId, event.sender.seatId,
+          event.payload.result, event.eventId, event.occurredAt, effect);
+      }
+      if (effect) {
+        const card = state.latestCharacters.get(effect.characterId);
+        if (card) setRoomCharacter(state, applyCharacterCheckEffect(card, effect, event.eventId, event.occurredAt));
       }
       if (requestId === undefined) break;
       if (state.checkClosures.has(requestId)) throw new Error(`check ${requestId} was closed`);
@@ -339,6 +377,7 @@ export function reduceRoomWorldStateV2(
         ...authorization,
         resolvedByEventId: event.eventId,
         resolvedSuccess: result.check.success,
+        ...(effect ? { characterEffect: effect } : {}),
       });
       break;
     }
@@ -375,14 +414,28 @@ export function reduceRoomWorldStateV2(
       requireTableControl(seat, event.sender);
       requireCharacterNotAwaitingRoll(state, seat.characterId);
       const character = event.payload.character;
+      const existing = character && state.latestCharacters.get(character.id);
+      if (!options.replay) {
+        checkCharacterWrite(state, event.payload, seat.characterId ?? character?.id, seat);
+        if (state.sharedTable && seat.characterId && seat.characterId !== character?.id
+          && (event.payload.expectedCharacterId === undefined || event.payload.expectedCharacterRevision === undefined || event.payload.expectedSeatEpoch === undefined)) {
+          throw new Error("character revision conflict: clearing or replacing a card requires its identity, revision and seat epoch");
+        }
+        if (character) {
+          validateLiveCharacter(existing ?? undefined, character, state.sessionId, seat);
+          // Re-seating can carry a pre-session library card with a fresh timestamp.
+          // A replacement's revision refers to the outgoing card, never the incoming one.
+          if (existing && (seat.characterId !== character.id || event.payload.expectedCharacterRevision === undefined)
+            && liveResourcesDiffer(existing, character)) throw new Error("character revision conflict: use the current room card");
+        }
+      }
       if (character) {
         requireCharacterNotAwaitingRoll(state, character.id);
         const owner = seat.occupantSeatId ?? seat.keeperSeatId;
         if (character.ownerPeerId !== owner) throw new Error("角色卡必须归属于这个座位的玩家；空位由 KP 保管");
         if ([...state.tableSeats.values()].some((item) => item.tableSeatId !== seat.tableSeatId && item.characterId === character.id)) throw new Error("这张角色卡已放在另一个座位，请使用独立副本");
-        const existing = state.latestCharacters.get(character.id);
         if (existing && existing.ownerPeerId !== owner) throw new Error("不能借放置角色卡取得其他玩家的角色");
-        state.latestCharacters.set(character.id, character);
+        setRoomCharacter(state, character);
         const { portrait: _portrait, ...base } = seat;
         const portrait = event.payload.portrait === undefined && seat.characterId === character.id ? seat.portrait : event.payload.portrait;
         state.tableSeats.set(seat.tableSeatId, { ...base, characterId: character.id, ...(portrait ? { portrait } : {}) });
@@ -411,6 +464,16 @@ export function reduceRoomWorldStateV2(
     case "character.updated": {
       const character = event.payload.character;
       const existing = state.latestCharacters.get(character.id);
+      if (!options.replay) {
+        const seat = [...state.tableSeats.values()].find(item => item.characterId === character.id);
+        checkCharacterWrite(state, event.payload, character.id, seat);
+        validateLiveCharacter(existing, character, state.sessionId, seat);
+        if (existing && event.payload.expectedCharacterRevision === undefined
+          && ((activeInvestigatorSeat(seat) && restoresSpentResources(existing, character))
+            || (Date.parse(character.updatedAt) < Date.parse(existing.updatedAt) && liveResourcesDiffer(existing, character)))) {
+          throw new Error("character revision conflict: stale resource snapshot");
+        }
+      }
       if (existing !== undefined && existing.ownerPeerId !== character.ownerPeerId) {
         throw new Error(`character ${character.id} changed owner in authoritative history`);
       }
@@ -423,7 +486,7 @@ export function reduceRoomWorldStateV2(
       ) {
         throw new Error(`character ${character.id} is already referenced by an unowned token; only the host may establish its owner`);
       }
-      state.latestCharacters.set(character.id, character);
+      setRoomCharacter(state, character);
       break;
     }
     case "check.requested": {
@@ -440,6 +503,7 @@ export function reduceRoomWorldStateV2(
       if (character.name !== event.payload.characterName) {
         throw new Error("check request character name does not match the room character");
       }
+      if (!options.projected && (event.payload.weaponInstanceId || event.payload.skillId)) validateCharacterCheckBinding(character, event.payload);
       if (event.payload.pushOfRequestId !== undefined) {
         const originalRequest = state.checkRequests.get(event.payload.pushOfRequestId);
         const originalAuthorization = state.checkAuthorizations.get(event.payload.pushOfRequestId);
@@ -520,9 +584,19 @@ export function reduceRoomWorldStateV2(
       }
       const skillName = event.payload.skillName ?? request.skillName;
       if (!skillName) throw new Error("批准行动申请时，KP 必须指定检定技能");
+      if (request.weaponInstanceId && event.payload.weaponInstanceId && request.weaponInstanceId !== event.payload.weaponInstanceId) throw new Error("武器实例与检定申请不符");
+      const weaponInstanceId = event.payload.weaponInstanceId ?? request.weaponInstanceId;
+      const skillId = event.payload.skillId ?? (skillName === request.skillName ? request.skillId : undefined);
+      if (!options.projected && (skillId || weaponInstanceId)) {
+        const character = state.latestCharacters.get(request.characterId);
+        if (!character) throw new Error("检定角色不存在");
+        validateCharacterCheckBinding(character, { characterId: character.id, skillId, skillName, weaponInstanceId });
+      }
       state.checkAuthorizations.set(event.payload.requestId, {
         ...event.payload,
         skillName,
+        ...(weaponInstanceId ? { weaponInstanceId } : {}),
+        ...(skillId ? { skillId } : {}),
         requesterSeatId: request.requesterSeatId,
         authorizedAt: event.occurredAt,
       });
@@ -657,9 +731,19 @@ export function reduceRoomWorldStateV2(
       break;
     }
     case "module.switched":
+      if (event.payload.pregenDirectory && event.audience.kind !== "room") throw new Error("预设卡公开目录必须让全房间可见");
+      if (state.activeModule?.moduleId !== event.payload.moduleId) state.sessionId = event.eventId;
+      if (state.activeModule && (state.activeModule.moduleId !== event.payload.moduleId || state.activeModule.revision !== event.payload.revision)
+        && (state.characterBriefing?.moduleId !== event.payload.moduleId || state.characterBriefing.moduleRevision !== event.payload.revision)) {
+        state.characterBriefing = undefined;
+      }
       state.activeModule = event.payload;
       break;
     case "room.settings.updated":
+      if (event.payload.characterBriefing && !options.replay) {
+        const issues = validateHouseRuleConsistency(event.payload.characterBriefing);
+        if (issues.length) throw new Error(issues.join("；"));
+      }
       if (!isKeeperV2(event.sender)) throw new Error("only the host may change room settings");
       if (event.payload.characterBriefing && event.audience.kind !== "room") throw new Error("character briefing must be public");
       if (event.payload.characterBriefing) state.characterBriefing = event.payload.characterBriefing;
@@ -781,6 +865,18 @@ export function reduceRoomWorldStateV2(
       break;
   }
 
+  if (event.type.startsWith("table.seat.") || event.type.startsWith("table.member.")) {
+    for (const [id, seat] of state.tableSeats) {
+      const previous = candidateState.tableSeats.get(id);
+      if (previous && previous.occupantSeatId === seat.occupantSeatId && previous.gameRole === seat.gameRole
+        && !(event.type === "table.seat.character.assigned" && event.payload.tableSeatId === id)) continue;
+      const character = seat.characterId && state.latestCharacters.get(seat.characterId);
+      if (!options.replay && character && activeInvestigatorSeat(seat) && isRetiredCharacter(character)) throw new Error("已退场角色不能进入调查员席位");
+      state.seatEpochs.set(id, event.sequence);
+      if (previous?.characterId) state.characterRevisions.set(previous.characterId, event.sequence);
+      if (seat.characterId) state.characterRevisions.set(seat.characterId, event.sequence);
+    }
+  }
   if (event.type === "check.requested") {
     const inbox = [event.payload.requestId, ...state.tableChecks.inbox].slice(0, state.tableChecks.queueLimit);
     state.tableChecks = { ...state.tableChecks, inbox };
@@ -829,7 +925,7 @@ export function deriveRoomWorldStateV2(
 export function deriveRoomWorldStateFromViewsV2(
   candidateViews: readonly RoomEventViewV2[],
 ): RoomWorldStateV2 {
-  const views = roomEventViewV2Schema.array().parse(candidateViews).sort((left, right) => viewSequence(left) - viewSequence(right));
+  const views = candidateViews.map(normalizeLegacyChargenViewV2).sort((left, right) => viewSequence(left) - viewSequence(right));
   let state = createRoomWorldStateV2(viewRoomId(views[0]));
   for (const view of views) {
     const sequence = viewSequence(view);
@@ -848,7 +944,7 @@ export function deriveRoomWorldStateFromViewsV2(
       }
       state = { ...state, lastSequence: sequence };
     } else {
-      state = reduceRoomWorldStateV2(state, view.event, { replay: true });
+      state = reduceRoomWorldStateV2(state, view.event, { replay: true, projected: true });
     }
   }
   return state;
@@ -883,7 +979,10 @@ export function projectRoomViewsForSeatV2(
 ): RoomEventViewV2[] {
   const raw = deriveRoomWorldStateFromViewsV2(views);
   const effective = resolveAudienceMemberV2(raw, member);
-  return views.map(view => view.view === "full" ? projectRoomEventV2(view.event, effective, raw.eventAudiences.get(view.event.eventId)) : view);
+  return views.map(candidate => {
+    const view = normalizeLegacyChargenViewV2(candidate);
+    return view.view === "full" ? projectRoomEventV2(view.event, effective, raw.eventAudiences.get(view.event.eventId)) : view;
+  });
 }
 
 interface MutableRoomWorldStateV2 {
@@ -899,6 +998,9 @@ interface MutableRoomWorldStateV2 {
   npcSessions: Map<string, NpcInteractionSessionV1>;
   npcMessages: Map<string, NpcSessionMessageV2[]>;
   latestCharacters: Map<string, Coc7Character>;
+  characterRevisions: Map<string, number>;
+  seatEpochs: Map<string, number>;
+  sessionId: string;
   tableSeats: Map<string, TableSeatV2>;
   sharedTable: boolean;
   members: Map<string, TableMemberV2>;
@@ -910,7 +1012,7 @@ interface MutableRoomWorldStateV2 {
   activeAudio: Map<string, ActiveAudioCueV2>;
   activeBoardId?: string;
   activeSceneEntityId?: string;
-  activeModule?: { moduleId: string; revision: number; title: string };
+  activeModule?: ActiveModuleV2;
   defaultVisibility: "public" | "secret";
   characterBriefing?: CharacterBriefingV1;
   eventAudiences: Map<string, AudienceV2>;
@@ -919,6 +1021,60 @@ interface MutableRoomWorldStateV2 {
 
 function requirePublicTableEvent(event: RoomEventV2): void {
   if (event.audience.kind !== "room") throw new Error("桌上座位变更必须让全房间可见");
+}
+
+function activeInvestigatorSeat(seat?: TableSeatV2): boolean {
+  return !!seat?.occupantSeatId && (seat.gameRole === "investigator" || seat.gameRole === undefined);
+}
+
+function validateLiveCharacter(previous: Coc7Character | undefined, next: Coc7Character, sessionId: string, seat?: TableSeatV2): void {
+  if (isRetiredCharacter(next)) {
+    if (activeInvestigatorSeat(seat)) throw new Error("已退场角色不能进入调查员席位");
+  } else if (previous && isRetiredCharacter(previous)) throw new Error("不能移除同一角色的退场记录");
+  const raw = next.extensions[CHARGEN_EXTENSION_NAMESPACE];
+  if (raw && typeof raw === "object" && "version" in raw && raw.version === 1 && !readChargenExtension(next)) {
+    throw new Error("invalid chargen extension");
+  }
+  const ledger = (card?: Coc7Character) => {
+    const records = card ? readChargenExtension(card)?.sessionSkillSuccesses : undefined;
+    return Object.entries(records ?? {}).filter(([, record]) => record.sessionId === sessionId)
+      .sort(([left], [right]) => left.localeCompare(right));
+  };
+  if (JSON.stringify(ledger(previous)) !== JSON.stringify(ledger(next))) throw new Error("character revision conflict: only resolved checks may change the session ledger");
+}
+
+function checkCharacterWrite(state: MutableRoomWorldStateV2, conditions: { expectedCharacterId?: string | null; expectedCharacterRevision?: number; expectedSeatEpoch?: number }, characterId?: string, seat?: TableSeatV2): void {
+  if (conditions.expectedCharacterId !== undefined && conditions.expectedCharacterId !== (seat ? seat.characterId ?? null : characterId ?? null)) throw new Error("character identity conflict");
+  const revision = characterId ? state.characterRevisions.get(characterId) ?? 0 : 0;
+  if (conditions.expectedCharacterRevision !== undefined && conditions.expectedCharacterRevision !== revision) throw new Error("character revision conflict");
+  const epoch = seat ? state.seatEpochs.get(seat.tableSeatId) ?? 0 : 0;
+  if (conditions.expectedSeatEpoch !== undefined && conditions.expectedSeatEpoch !== epoch) throw new Error("seat epoch conflict");
+}
+
+function liveResourcesDiffer(previous: Coc7Character, next: Coc7Character): boolean {
+  const resources = (card: Coc7Character) => {
+    const extension = readChargenExtension(card);
+    return [card.derived.hitPoints, card.derived.magicPoints, card.derived.sanity,
+      extension?.weapons?.map(weapon => [weapon.instanceId, weapon.snapshot.ammo]), extension?.sessionSkillSuccesses];
+  };
+  return JSON.stringify(resources(previous)) !== JSON.stringify(resources(next));
+}
+
+/** A library snapshot may have a brand-new updatedAt. Explicit healing and
+ * reloading on a seated card therefore use its observed room revision. */
+function restoresSpentResources(previous: Coc7Character, next: Coc7Character): boolean {
+  if (next.derived.hitPoints > previous.derived.hitPoints || next.derived.magicPoints > previous.derived.magicPoints
+    || next.derived.sanity > previous.derived.sanity) return true;
+  const nextWeapons = new Map(readChargenExtension(next)?.weapons?.map(weapon => [weapon.instanceId, weapon.snapshot]));
+  return readChargenExtension(previous)?.weapons?.some(({ instanceId, snapshot }) => {
+    const replacement = nextWeapons.get(instanceId);
+    return replacement && snapshot.ammo !== null && (replacement.ammo === null || replacement.ammo > snapshot.ammo);
+  }) ?? false;
+}
+
+function setRoomCharacter(state: MutableRoomWorldStateV2, character: Coc7Character): void {
+  state.latestCharacters.set(character.id, character);
+  state.characterRevisions.set(character.id, state.lastSequence);
 }
 
 function requireTableSeat(state: MutableRoomWorldStateV2, id: string): TableSeatV2 {
@@ -949,7 +1105,7 @@ function transferTableCharacter(state: MutableRoomWorldStateV2, seat: TableSeatV
   requireCharacterNotAwaitingRoll(state, seat.characterId);
   const character = seat.characterId ? state.latestCharacters.get(seat.characterId) : undefined;
   if (!character || character.ownerPeerId === ownerSeatId) return;
-  state.latestCharacters.set(character.id, { ...character, ownerPeerId: ownerSeatId, updatedAt, ...(playerName ? { playerName } : {}) });
+  setRoomCharacter(state, { ...character, ownerPeerId: ownerSeatId, updatedAt, ...(playerName ? { playerName } : {}) });
   // Existing tokens follow the same explicit transfer, including after replay.
   for (const entity of state.entities.values()) if (entity.kind === "character" && entity.data.characterId === character.id
     && (typeof entity.data.ownerSeatId !== "string" || entity.data.ownerSeatId === character.ownerPeerId)) {
@@ -1523,6 +1679,9 @@ function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
       [...state.npcMessages].map(([sessionId, messages]) => [sessionId, [...messages]]),
     ),
     latestCharacters: new Map(state.latestCharacters),
+    characterRevisions: state.characterRevisions,
+    seatEpochs: state.seatEpochs,
+    sessionId: state.sessionId,
     tableSeats: new Map(state.tableSeats),
     sharedTable: state.sharedTable,
     members: new Map(state.members),

@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "coc-room-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-20",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "ratelimits": [
+    { "name": "ROOM_CREATION_LIMIT", "namespace_id": "1015", "simple": { "limit": 20, "period": 60 } },
+    { "name": "SOCKET_UPGRADE_LIMIT", "namespace_id": "1016", "simple": { "limit": 240, "period": 60 } }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "RelayRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RelayRoom"]
+    }
+  ]
+}

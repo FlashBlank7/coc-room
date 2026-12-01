@@ -1,10 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { Plugin } from "vite";
+import { z } from "zod";
 import { listWorkspaceModulePackages, readWorkspaceModulePackage, WorkspaceModulePackageError } from "./workspace-module-packages";
 
 import {
@@ -33,6 +35,22 @@ const MAX_REGULAR_SOURCE_BYTES = 100 * 1024 * 1024;
 const MAX_PDF_SOURCE_BYTES = 200 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 300 * 1024 * 1024;
 const MAX_CHARACTER_DRAFT_REQUEST_BYTES = 8 * 1024 * 1024;
+// Keep these public wire DTOs independent of the browser dependency graph.
+const completionScopeSchema = z.object({ identity: z.boolean(), characteristics: z.boolean(), occupationAndSkills: z.boolean(), weaponsAndGear: z.boolean(), backstory: z.boolean() }).strict();
+const publicScenarioContextSchema = z.object({
+  moduleId: z.string().min(1).max(128).optional(), moduleRevision: z.string().min(1).max(128).optional(), moduleTitle: z.string().max(240).optional(),
+  era: z.string().max(240).optional(), publicIntro: z.string().max(8_000).optional(), briefingText: z.string().max(8_000).optional(),
+}).strict();
+const characterAssistActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("backstory-field"), actionInput: z.object({
+    field: z.enum(["personalDescription", "ideologyAndBeliefs", "significantPeople", "meaningfulLocations", "treasuredPossessions", "traits", "injuriesAndScars", "phobiasAndManias", "arcaneTomesSpellsAndArtifacts", "encountersWithStrangeEntities"]),
+    characterName: z.string().max(160).optional(), occupation: z.string().max(160).optional(), prompt: z.string().max(20_000).optional(), currentValue: z.string().max(4_000).optional(),
+  }).strict() }).strict(),
+  z.object({ action: z.literal("session-titles"), actionInput: z.object({
+    moduleTitle: z.string().trim().min(1).max(240), publicEnding: z.string().trim().min(1).max(8_000), publicFacts: z.array(z.string().trim().min(1).max(4_000)).max(100),
+    characterName: z.string().trim().min(1).max(160), occupation: z.string().max(160), publicHighlights: z.array(z.string().trim().min(1).max(4_000)).max(100),
+  }).strict() }).strict(),
+]);
 const MAX_NPC_STATS_DRAFT_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_KEEPER_GUIDE_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_NPC_REPLY_REQUEST_BYTES = 32 * 1024 * 1024;
@@ -131,6 +149,7 @@ interface WireSourceFile {
 
 interface BridgeParseRequest {
   id?: string;
+  schemaVersion?: 1 | 2;
   sourceText?: string;
   sourceFile?: WireSourceFile;
   sourceName?: string;
@@ -279,6 +298,7 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
                 const payload = {
                   id: parsed.id,
                   action: "parse_module",
+                  schemaVersion: parsed.schemaVersion,
                   source_text: parsed.sourceText,
                   source_path: sourcePath,
                   source_name: parsed.sourceName,
@@ -425,6 +445,7 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
             if (pathname === CHARACTER_DRAFT_ROUTE) {
               const parsed = validateCharacterDraftRequest(raw);
               payload = {
+                ...parsed,
                 id: parsed.id,
                 action: "generate_character_draft",
                 provider: parsed.provider,
@@ -560,10 +581,14 @@ function isMatchingSessionToken(candidate: string | undefined, expected: string)
   return timingSafeEqual(Buffer.from(candidate, "utf8"), Buffer.from(expected, "utf8"));
 }
 
-export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "sourceName" | "provider" | "model" | "mock">>
+export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "schemaVersion" | "sourceName" | "provider" | "model" | "mock">>
   & Pick<BridgeParseRequest, "sourceText" | "sourceFile" | "pdfVisualPageNumbers"> {
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  assertExactKeys(value, ["id", "schemaVersion", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  const schemaVersion = value.schemaVersion === undefined ? 2 : value.schemaVersion;
+  if (schemaVersion !== 1 && schemaVersion !== 2) {
+    throw new BridgeHttpError(400, "INVALID_SCHEMA_VERSION", "模组解析版本只能是 1 或 2");
+  }
   const sourceText = optionalString(value.sourceText);
   const sourceFile = value.sourceFile === undefined ? undefined : validateWireSourceFile(value.sourceFile);
   if ((sourceText === undefined) === (sourceFile === undefined)) {
@@ -593,6 +618,7 @@ export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseReq
   }
   return {
     id: validateRequestId(value.id),
+    schemaVersion,
     sourceName,
     provider,
     model,
@@ -624,14 +650,43 @@ export function validateCharacterDraftRequest(raw: unknown): {
   prompt: string;
   playerName: string;
   ownerSeatId: string;
+  completionScope?: z.infer<typeof completionScopeSchema>;
+  lockedCharacteristics?: Record<string, number>;
+  randomMode?: boolean;
+  eraHint?: string;
+  roomScenarioPublicContext?: z.infer<typeof publicScenarioContextSchema>;
+  gender?: string;
+  weaponIds?: string[];
+  taskAction?: "backstory-field" | "session-titles";
+  actionInput?: Record<string, unknown>;
 } {
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "provider", "model", "prompt", "playerName", "ownerSeatId"]);
+  assertExactKeys(value, ["id", "provider", "model", "prompt", "playerName", "ownerSeatId", "completionScope", "lockedCharacteristics", "randomMode", "eraHint", "roomScenarioPublicContext", "gender", "weaponIds", "taskAction", "actionInput"]);
+  const score = z.number().int().min(0).max(100);
+  const optionalFields = z.object({
+    completionScope: completionScopeSchema.optional(),
+    lockedCharacteristics: z.object({ str: score, con: score, siz: score, dex: score, app: score, int: score, pow: score, edu: score, luck: score }).strict().optional(),
+    randomMode: z.boolean().optional(),
+    eraHint: z.enum(["1920s", "modern"]).optional(),
+    roomScenarioPublicContext: publicScenarioContextSchema.optional(),
+    gender: z.string().max(160).optional(),
+    weaponIds: z.array(z.string().min(1).max(160)).max(500).optional(),
+  }).strict().safeParse(Object.fromEntries(["completionScope", "lockedCharacteristics", "randomMode", "eraHint", "roomScenarioPublicContext", "gender", "weaponIds"].filter(key => value[key] !== undefined).map(key => [key, value[key]])));
+  if (!optionalFields.success) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色草稿范围或公开资料无效");
+  let assist: { taskAction?: "backstory-field" | "session-titles"; actionInput?: Record<string, unknown> } = {};
+  if (value.taskAction !== undefined || value.actionInput !== undefined) {
+    const parsed = characterAssistActionSchema.safeParse({ action: value.taskAction, actionInput: value.actionInput });
+    if (!parsed.success) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色辅助请求无效");
+    assist = { taskAction: parsed.data.action, actionInput: parsed.data.actionInput };
+    if (value.prompt !== "" || Object.keys(optionalFields.data).length) throw new BridgeHttpError(400, "INVALID_AI_REQUEST", "角色辅助只接受独立公开输入");
+  }
   return {
+    ...optionalFields.data,
+    ...assist,
     id: validateFixedAiRequestId(value.id),
     provider: validateProvider(value.provider),
     model: validateModel(value.model),
-    prompt: requireBoundedText(value.prompt, 1, 100_000, "角色草稿描述"),
+    prompt: requireBoundedText(value.prompt, assist.taskAction || optionalFields.data.randomMode ? 0 : 1, 100_000, "角色草稿描述"),
     playerName: requireBoundedText(value.playerName, 1, 160, "玩家称呼"),
     ownerSeatId: requireIdentifier(value.ownerSeatId, "玩家席位"),
   };
@@ -1075,8 +1130,29 @@ async function streamSidecar(response: ServerResponse, options: RunSidecarOption
     if (!response.destroyed && !response.writableEnded) writeMessage(message);
   }) : () => {};
   try {
-    const messages = await runSidecar(options, buffered ? undefined : writeMessage);
-    if (buffered) messages.forEach(writeMessage);
+    if (options.payload.action === "parse_module" && options.payload.schemaVersion === 2) {
+      // An older wrapper can reject the selector before invoking the compiler.
+      // Retry only that admission failure, through the same validated wrapper.
+      const messages = await runSidecar(options, message => {
+        if (started || message.type !== "error" || isPlainRecord(message.error)?.code !== "INVALID_BRIDGE_REQUEST") {
+          writeMessage(message);
+        }
+      });
+      if (!started && messages.length === 1) {
+        const { schemaVersion, ...payload } = options.payload;
+        await runSidecar({ ...options, payload }, message => {
+          if (message.type === "result" && isPlainRecord(message.module)?.schemaVersion !== schemaVersion) {
+            writeMessage({ request_id: payload.id, protocol_version: "1.0", type: "error",
+              message: "当前本地解析器未返回 V2 蓝图，请更新模组解析器" });
+          } else {
+            writeMessage(message);
+          }
+        });
+      }
+    } else {
+      const messages = await runSidecar(options, buffered ? undefined : writeMessage);
+      if (buffered) messages.forEach(writeMessage);
+    }
     response.end();
   } catch (error) {
     if (started && !response.destroyed && !response.writableEnded) {
@@ -1247,9 +1323,11 @@ function resolveSidecarCommand(parserRoot: string): SidecarCommand {
   const virtualEnvironmentPython = process.platform === "win32"
     ? join(parserRoot, ".venv", "Scripts", "python.exe")
     : join(parserRoot, ".venv", "bin", "python");
-  return process.platform === "win32"
-    ? { executable: virtualEnvironmentPython, args: [] }
-    : { executable: virtualEnvironmentPython, args: [] };
+  if (process.platform === "win32" && !existsSync(virtualEnvironmentPython)) {
+    const localFallback = join(parserRoot, ".venv-windows-f", "Scripts", "python.exe");
+    if (existsSync(localFallback)) return { executable: localFallback, args: [] };
+  }
+  return { executable: virtualEnvironmentPython, args: [] };
 }
 
 async function terminateChildTree(child: ChildProcessWithoutNullStreams): Promise<void> {

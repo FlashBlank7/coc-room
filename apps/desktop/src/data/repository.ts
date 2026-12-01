@@ -1,13 +1,18 @@
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  anyModulePackageSchema,
+  asModulePackageV1View,
   assetDescriptorV1Schema,
   coc7CharacterSchema,
-  modulePackageSchema,
+  readChargenExtension,
+  settlementRecordV1Schema,
+  extractModuleV2Blueprint,
   roomEventV2Schema,
   roomEventViewV2Schema,
   roomEventSchema,
   seatV2Schema,
+  type AnyModulePackage,
   type Coc7Character,
   type AssetDescriptorV1,
   type ModulePackageV1,
@@ -16,6 +21,7 @@ import {
   type RoomEventViewV2,
   type SeatV2,
 } from "@coc-room/protocol";
+import { replaySettlementOps, sanitizeTeammateCommemorativeSnapshot } from "../lib/rules/session-growth-settlement";
 
 export interface RoomRecord {
   id: string;
@@ -53,6 +59,28 @@ export interface PersonalCharacterV2 {
   avatarAssetId?: string;
   createdAt: string;
   updatedAt: string;
+  /** Private local archive; never copy into a room character payload. */
+  preSessionSnapshots?: PersonalCharacterSnapshotV2[];
+}
+
+export interface PersonalCharacterSnapshotV2 {
+  snapshotId: string;
+  sessionId: string;
+  character: Coc7Character;
+  privateNotes: string;
+  savedAt: string;
+}
+
+export interface PersonalCharacterSettlementV2 {
+  characterId: string;
+  /** Zero creates a library card that has not previously been saved. */
+  expectedRevision: number;
+  before: Coc7Character;
+  after: Coc7Character;
+  settlementId: string;
+  preSessionCharacter?: Coc7Character;
+  preSessionSnapshotId?: string;
+  updatedAt?: string;
 }
 
 export interface AssetGrantV2 {
@@ -77,6 +105,9 @@ export interface StoredModuleDraft {
   updatedAt: string;
 }
 
+export type RawStoredModule = Omit<StoredModule, "package"> & { package: AnyModulePackage };
+export type RawStoredModuleDraft = Omit<StoredModuleDraft, "package"> & { package: AnyModulePackage };
+
 export interface ModuleListOptions {
   /** The library normally shows one card per module. Set false to inspect revision history. */
   latestOnly?: boolean;
@@ -98,6 +129,8 @@ export interface LocalRepository {
   saveAssetGrantV2(grant: AssetGrantV2): Promise<void>;
   hasAssetGrantV2(roomId: string, seatId: string, asset: AssetDescriptorV1): Promise<boolean>;
   savePersonalCharacterV2(record: PersonalCharacterV2): Promise<void>;
+  /** Scoped repositories may intentionally disallow library mutations. */
+  settlePersonalCharacterV2?(settlement: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2>;
   listPersonalCharactersV2(): Promise<PersonalCharacterV2[]>;
   deletePersonalCharacterV2(characterId: string): Promise<void>;
   saveModule(value: StoredModule, mode?: "restore"): Promise<void>;
@@ -113,8 +146,15 @@ export interface LocalRepository {
   setSetting(key: string, value: string): Promise<void>;
 }
 
-export function parseStoredModuleDraft(candidate: StoredModuleDraft): StoredModuleDraft {
-  const modulePackage = modulePackageSchema.parse(candidate.package);
+export function serializeModulePackageForStorage(pkg: AnyModulePackage): AnyModulePackage {
+  return structuredClone(anyModulePackageSchema.parse(extractModuleV2Blueprint(pkg) ?? pkg));
+}
+
+export function hydrateStoredModulePackage(raw: unknown): ModulePackageV1 {
+  return asModulePackageV1View(anyModulePackageSchema.parse(structuredClone(raw)));
+}
+
+function cloneModuleDraftMetadata(candidate: Omit<StoredModuleDraft, "package">) {
   if (!candidate.draftId) throw new Error("Module draft ID is required");
   if (!Array.isArray(candidate.warnings) || candidate.warnings.some((warning) => typeof warning !== "string")) {
     throw new Error("Module draft warnings must be strings");
@@ -122,24 +162,32 @@ export function parseStoredModuleDraft(candidate: StoredModuleDraft): StoredModu
   if (!Number.isFinite(Date.parse(candidate.updatedAt))) {
     throw new Error("Module draft updatedAt must be an ISO date-time string");
   }
-  return structuredClone({
-    ...candidate,
-    package: modulePackage,
-    warnings: [...candidate.warnings],
-  });
+  return structuredClone(candidate);
 }
 
-export function assertSameModuleBackup(existing: StoredModule, candidate: StoredModule): void {
+export function serializeModuleDraftForStorage({ package: pkg, ...metadata }: StoredModuleDraft): RawStoredModuleDraft {
+  return { ...cloneModuleDraftMetadata(metadata), package: serializeModulePackageForStorage(pkg) };
+}
+
+export function parseStoredModuleDraft(
+  { package: rawPackage, ...metadata }: Omit<StoredModuleDraft, "package"> & { package: unknown },
+): StoredModuleDraft {
+  return { ...cloneModuleDraftMetadata(metadata), package: hydrateStoredModulePackage(rawPackage) };
+}
+
+export function assertSameModuleBackup(existing: RawStoredModule, candidate: RawStoredModule): void {
   // Object member order is irrelevant to JSON. Ordered scene and clue arrays are significant.
   const ordered = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value;
+  const existingPackage = extractModuleV2Blueprint(existing.package) ?? existing.package;
+  const candidatePackage = extractModuleV2Blueprint(candidate.package) ?? candidate.package;
   if (existing.sourceText !== candidate.sourceText ||
-      JSON.stringify(existing.package, ordered) !== JSON.stringify(candidate.package, ordered)) {
+      JSON.stringify(existingPackage, ordered) !== JSON.stringify(candidatePackage, ordered)) {
     throw new Error(`本机已有内容不同的 v${candidate.package.revision}，这份备份没有写入。`);
   }
 }
 
-function assertNewerModuleRevision(existing: ModulePackageV1 | undefined, candidate: ModulePackageV1): void {
+function assertNewerModuleRevision(existing: AnyModulePackage | undefined, candidate: AnyModulePackage): void {
   if (existing && candidate.revision <= existing.revision) {
     throw new Error(`模组修订号必须高于已保存的 v${existing.revision}`);
   }
@@ -193,11 +241,120 @@ function parsePersonalCharacterV2(candidate: PersonalCharacterV2): PersonalChara
   return {
     ...candidate,
     character,
+    ...(candidate.preSessionSnapshots ? { preSessionSnapshots: parsePersonalCharacterSnapshots(candidate.preSessionSnapshots) } : {}),
   };
+}
+
+export function parsePersonalCharacterSnapshots(value: unknown): PersonalCharacterSnapshotV2[] {
+  if (!Array.isArray(value) || value.length > 500) throw new Error("角色开团快照无效或过多");
+  const ids = new Set<string>();
+  return value.map(snapshot => {
+    if (!snapshot || typeof snapshot !== "object" || typeof snapshot.snapshotId !== "string" || !snapshot.snapshotId
+      || typeof snapshot.sessionId !== "string" || !snapshot.sessionId || typeof snapshot.privateNotes !== "string"
+      || snapshot.privateNotes.length > 100_000 || !Number.isFinite(Date.parse(snapshot.savedAt))) throw new Error("角色开团快照无效");
+    if (ids.has(snapshot.snapshotId)) throw new Error("角色开团快照 ID 重复");
+    ids.add(snapshot.snapshotId);
+    return { snapshotId: snapshot.snapshotId, sessionId: snapshot.sessionId, character: coc7CharacterSchema.parse(snapshot.character),
+      privateNotes: snapshot.privateNotes, savedAt: snapshot.savedAt };
+  });
+}
+
+/** Build from the authority's card, retaining only library-owned local fields. */
+export function preparePersonalCharacterSettlementV2(existing: PersonalCharacterV2 | undefined, input: PersonalCharacterSettlementV2): PersonalCharacterV2 {
+  if (!Number.isInteger(input.expectedRevision) || input.expectedRevision < 0 || (existing?.revision ?? 0) !== input.expectedRevision) {
+    throw new Error("个人角色修订冲突，请刷新角色库后重试");
+  }
+  const before = coc7CharacterSchema.parse(input.before);
+  const after = coc7CharacterSchema.parse(input.after);
+  const preSession = input.preSessionCharacter && coc7CharacterSchema.parse(input.preSessionCharacter);
+  if (before.id !== input.characterId || after.id !== input.characterId || (preSession && preSession.id !== input.characterId)) {
+    throw new Error("结算角色 ID 不一致");
+  }
+  const history = readChargenExtension(after)?.settlementHistory;
+  const settlement = history?.find(record => record.id === input.settlementId);
+  if (!settlement) throw new Error("结算卡缺少对应的结算记录");
+  settlementRecordV1Schema.parse(settlement);
+  const replay = replaySettlementOps(settlement.baseline, settlement.operations);
+  if (after.derived.sanity !== replay.sanity || after.skills.some(skill => replay.skills[skill.id] !== skill.value)) {
+    throw new Error("结算卡与因果操作记录不一致");
+  }
+  const updatedAt = input.updatedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(updatedAt))) throw new Error("结算保存时间无效");
+  const snapshots = existing?.preSessionSnapshots ?? [];
+  const snapshotId = input.preSessionSnapshotId ?? `pre-session:${settlement.sessionId}`;
+  const snapshot = snapshots.find(item => item.snapshotId === snapshotId);
+  if (snapshot && snapshot.sessionId !== settlement.sessionId) throw new Error("开团快照 ID 已被其他场次使用");
+  return parsePersonalCharacterV2({ characterId: input.characterId, revision: input.expectedRevision + 1, character: after,
+    privateNotes: existing?.privateNotes ?? "", ...(existing?.avatarAssetId ? { avatarAssetId: existing.avatarAssetId } : {}),
+    createdAt: existing?.createdAt ?? updatedAt, updatedAt,
+    preSessionSnapshots: snapshot ? snapshots : [...snapshots, { snapshotId, sessionId: settlement.sessionId, character: preSession ?? existing?.character ?? before,
+      privateNotes: existing?.privateNotes ?? "", savedAt: updatedAt }],
+  });
+}
+
+export interface TeammateCommemorativeSnapshot {
+  readonly id: string;
+  readonly roomId: string;
+  readonly sessionId: string;
+  readonly sourceCharacterId: string;
+  readonly character: Coc7Character;
+  readonly savedAt: string;
+}
+
+const TEAMMATE_SNAPSHOTS_KEY = "coc-room:teammate-commemorative-snapshots:v1";
+let teammateSnapshotQueue: Promise<unknown> = Promise.resolve();
+
+export async function listTeammateCommemorativeSnapshots(repository: LocalRepository,
+  filter: { roomId?: string; sessionId?: string } = {}): Promise<TeammateCommemorativeSnapshot[]> {
+  const rows: TeammateCommemorativeSnapshot[] = JSON.parse(await repository.getSetting(TEAMMATE_SNAPSHOTS_KEY) ?? "[]");
+  if (!Array.isArray(rows)) throw new Error("本地队友纪念记录无效");
+  return rows.filter(row => (!filter.roomId || row.roomId === filter.roomId) && (!filter.sessionId || row.sessionId === filter.sessionId))
+    .map(row => ({ id: row.id, roomId: row.roomId, sessionId: row.sessionId, sourceCharacterId: row.sourceCharacterId,
+      character: sanitizeTeammateCommemorativeSnapshot(coc7CharacterSchema.parse(row.character)), savedAt: row.savedAt }));
+}
+
+export async function readTeammateCommemorativeSnapshot(id: string, repository: LocalRepository): Promise<TeammateCommemorativeSnapshot> {
+  const record = (await listTeammateCommemorativeSnapshots(repository)).find(row => row.id === id);
+  if (!record) throw new Error("这份队友纪念记录尚未保存在本机");
+  return record;
+}
+
+/** Explicit read-only archive, outside the editable personal library and all seat pickers. */
+export async function saveTeammateCommemorativeSnapshot(character: Coc7Character, repository: LocalRepository,
+  options: { roomId: string; sessionId: string; savedAt?: string }): Promise<TeammateCommemorativeSnapshot> {
+  if (!options.roomId || !options.sessionId) throw new Error("队友纪念记录需要房间与场次");
+  const sanitized = sanitizeTeammateCommemorativeSnapshot(character);
+  const savedAt = options.savedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(savedAt))) throw new Error("纪念记录保存时间无效");
+  const record: TeammateCommemorativeSnapshot = {
+    id: `commemorative:${[options.roomId, options.sessionId, sanitized.id].map(encodeURIComponent).join(":")}`,
+    roomId: options.roomId, sessionId: options.sessionId, sourceCharacterId: sanitized.id, character: sanitized, savedAt,
+  };
+  const save = async () => {
+    const rows = await listTeammateCommemorativeSnapshots(repository);
+    await repository.setSetting(TEAMMATE_SNAPSHOTS_KEY, JSON.stringify([record, ...rows.filter(row => row.id !== record.id)]));
+    const stored = await readTeammateCommemorativeSnapshot(record.id, repository);
+    if (JSON.stringify(stored) !== JSON.stringify(record)) throw new Error("队友纪念记录写入不完整，请重试");
+    return stored;
+  };
+  if (typeof navigator !== "undefined" && navigator.locks) return navigator.locks.request(TEAMMATE_SNAPSHOTS_KEY, save);
+  const pending = teammateSnapshotQueue.then(save, save);
+  teammateSnapshotQueue = pending.catch(() => undefined);
+  return pending;
 }
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && window.__TAURI_INTERNALS__ !== undefined;
+}
+
+function personalCharacterFromSqliteRow(row: Record<string, unknown>): PersonalCharacterV2 {
+  const snapshots = parsePersonalCharacterSnapshots(JSON.parse(String(row.local_archive_json ?? "[]")));
+  return parsePersonalCharacterV2({ characterId: String(row.character_id), revision: Number(row.revision),
+    character: coc7CharacterSchema.parse(JSON.parse(String(row.character_json))), privateNotes: String(row.private_notes),
+    ...(row.avatar_asset_id ? { avatarAssetId: String(row.avatar_asset_id) } : {}),
+    createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+    ...(snapshots.length ? { preSessionSnapshots: snapshots } : {}),
+  });
 }
 
 async function initializeSmokeSchema(db: Database): Promise<void> {
@@ -299,8 +456,11 @@ async function initializeSmokeSchema(db: Database): Promise<void> {
   `);
 }
 
-class SqliteRepository implements LocalRepository {
-  private constructor(private readonly db: Database) {}
+export class SqliteRepository implements LocalRepository {
+  private archiveColumnReady = false;
+  private archiveColumnCheck?: Promise<void>;
+
+  constructor(private readonly db: Database) {}
 
   static async open(): Promise<SqliteRepository> {
     let databaseName = "coc-room.db";
@@ -311,6 +471,24 @@ class SqliteRepository implements LocalRepository {
     const db = await Database.load(`sqlite:${databaseName}`);
     if (databaseName !== "coc-room.db") await initializeSmokeSchema(db);
     return new SqliteRepository(db);
+  }
+
+  private async ensurePersonalCharacterArchiveColumn(): Promise<void> {
+    if (this.archiveColumnReady) return;
+    this.archiveColumnCheck ??= this.checkPersonalCharacterArchiveColumn().finally(() => {
+      this.archiveColumnCheck = undefined;
+    });
+    await this.archiveColumnCheck;
+  }
+
+  private async checkPersonalCharacterArchiveColumn(): Promise<void> {
+    const hasArchiveColumn = async () => (await this.db.select<Array<{ name: string }>>("PRAGMA table_info(personal_characters_v2)"))
+      .some(column => column.name === "local_archive_json");
+    if (!await hasArchiveColumn()) {
+      try { await this.db.execute("ALTER TABLE personal_characters_v2 ADD COLUMN local_archive_json TEXT NOT NULL DEFAULT '[]'"); }
+      catch (error) { if (!await hasArchiveColumn()) throw error; }
+    }
+    this.archiveColumnReady = true;
   }
 
   async saveRoom(room: RoomRecord): Promise<void> {
@@ -564,8 +742,9 @@ class SqliteRepository implements LocalRepository {
 
   async savePersonalCharacterV2(candidate: PersonalCharacterV2): Promise<void> {
     const record = parsePersonalCharacterV2(candidate);
-    const rows = await this.db.select<Array<{ revision: number; character_json: string; private_notes: string; avatar_asset_id?: string }>>(
-      "SELECT revision, character_json, private_notes, avatar_asset_id FROM personal_characters_v2 WHERE character_id=?",
+    await this.ensurePersonalCharacterArchiveColumn();
+    const rows = await this.db.select<Array<{ revision: number; character_json: string; private_notes: string; avatar_asset_id?: string; local_archive_json: string }>>(
+      "SELECT revision, character_json, private_notes, avatar_asset_id, local_archive_json FROM personal_characters_v2 WHERE character_id=?",
       [record.characterId],
     );
     const existing = rows[0];
@@ -573,7 +752,8 @@ class SqliteRepository implements LocalRepository {
       const identical = Number(existing.revision) === record.revision
         && JSON.stringify(coc7CharacterSchema.parse(JSON.parse(existing.character_json))) === JSON.stringify(record.character)
         && existing.private_notes === record.privateNotes
-        && (existing.avatar_asset_id ?? undefined) === record.avatarAssetId;
+        && (existing.avatar_asset_id ?? undefined) === record.avatarAssetId
+        && (record.preSessionSnapshots === undefined || existing.local_archive_json === JSON.stringify(record.preSessionSnapshots));
       if (identical) return;
       if (record.revision !== Number(existing.revision) + 1) {
         throw new Error(`个人角色修订冲突：期望 v${Number(existing.revision) + 1}`);
@@ -581,31 +761,51 @@ class SqliteRepository implements LocalRepository {
     } else if (record.revision !== 1) {
       throw new Error("新个人角色必须从 v1 开始");
     }
-    await this.db.execute(
+    const saved = await this.db.execute(
       `INSERT INTO personal_characters_v2
-       (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+       (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at, local_archive_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(character_id) DO UPDATE SET
          revision=excluded.revision, character_json=excluded.character_json,
          private_notes=excluded.private_notes, avatar_asset_id=excluded.avatar_asset_id,
-         updated_at=excluded.updated_at`,
-      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null, record.createdAt, record.updatedAt],
+         updated_at=excluded.updated_at, local_archive_json=excluded.local_archive_json
+       WHERE personal_characters_v2.revision=excluded.revision-1`,
+      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null, record.createdAt, record.updatedAt,
+        JSON.stringify(record.preSessionSnapshots ?? (existing ? JSON.parse(existing.local_archive_json) : []))],
     );
+    if (saved.rowsAffected !== 1) throw new Error("个人角色修订冲突，请刷新角色库后重试");
+  }
+
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    await this.ensurePersonalCharacterArchiveColumn();
+    const rows = await this.db.select<Array<Record<string, unknown>>>("SELECT * FROM personal_characters_v2 WHERE character_id=?", [input.characterId]);
+    const row = rows[0];
+    const existing = row ? personalCharacterFromSqliteRow(row) : undefined;
+    const record = preparePersonalCharacterSettlementV2(existing, input);
+    // One statement owns both the pre-session archive and current card. Plugin
+    // execute() uses pooled connections, so JS BEGIN/COMMIT is intentionally avoided.
+    const result = row ? await this.db.execute(
+      `UPDATE personal_characters_v2 SET revision=?, character_json=?, local_archive_json=?, updated_at=?
+       WHERE character_id=? AND revision=? AND character_json=? AND private_notes=? AND updated_at=?
+         AND avatar_asset_id IS ? AND local_archive_json=?`,
+      [record.revision, JSON.stringify(record.character), JSON.stringify(record.preSessionSnapshots), record.updatedAt,
+        input.characterId, input.expectedRevision, row.character_json, row.private_notes, row.updated_at, row.avatar_asset_id ?? null, row.local_archive_json],
+    ) : await this.db.execute(
+      `INSERT INTO personal_characters_v2 (character_id, revision, character_json, private_notes, avatar_asset_id, created_at, updated_at, local_archive_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(character_id) DO NOTHING`,
+      [record.characterId, record.revision, JSON.stringify(record.character), record.privateNotes, record.avatarAssetId ?? null,
+        record.createdAt, record.updatedAt, JSON.stringify(record.preSessionSnapshots)],
+    );
+    if (result.rowsAffected !== 1) throw new Error("个人角色修订冲突，请刷新角色库后重试");
+    return structuredClone(record);
   }
 
   async listPersonalCharactersV2(): Promise<PersonalCharacterV2[]> {
+    await this.ensurePersonalCharacterArchiveColumn();
     const rows = await this.db.select<Array<Record<string, unknown>>>(
       "SELECT * FROM personal_characters_v2 ORDER BY updated_at DESC",
     );
-    return rows.map((row) => parsePersonalCharacterV2({
-      characterId: String(row.character_id),
-      revision: Number(row.revision),
-      character: coc7CharacterSchema.parse(JSON.parse(String(row.character_json))),
-      privateNotes: String(row.private_notes),
-      ...(row.avatar_asset_id ? { avatarAssetId: String(row.avatar_asset_id) } : {}),
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-    }));
+    return rows.map(personalCharacterFromSqliteRow);
   }
 
   async deletePersonalCharacterV2(characterId: string): Promise<void> {
@@ -613,7 +813,8 @@ class SqliteRepository implements LocalRepository {
   }
 
   async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const modulePackage = modulePackageSchema.parse(value.package);
+    const rawPackage = serializeModulePackageForStorage(value.package);
+    const modulePackage = asModulePackageV1View(rawPackage);
     if (mode !== "restore") {
       const existing = await this.getModule(modulePackage.moduleId);
       assertNewerModuleRevision(existing?.package, modulePackage);
@@ -621,7 +822,7 @@ class SqliteRepository implements LocalRepository {
     const result = await this.db.execute(
       `INSERT INTO modules (id, revision, title, schema_version, source_text, module_json, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)${mode === "restore" ? " ON CONFLICT(id, revision) DO NOTHING" : ""}`,
-      [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, modulePackage.schemaVersion, value.sourceText, JSON.stringify(modulePackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
+      [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, rawPackage.schemaVersion, value.sourceText, JSON.stringify(rawPackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
     );
     if (mode === "restore" && !result.rowsAffected) {
       const existing = await this.getModule(modulePackage.moduleId, modulePackage.revision);
@@ -642,7 +843,7 @@ class SqliteRepository implements LocalRepository {
         );
     const row = rows[0];
     return row
-      ? { package: modulePackageSchema.parse(JSON.parse(row.module_json)), sourceText: row.source_text }
+      ? { package: hydrateStoredModulePackage(JSON.parse(row.module_json)), sourceText: row.source_text }
       : undefined;
   }
 
@@ -665,7 +866,7 @@ class SqliteRepository implements LocalRepository {
       query,
       params,
     );
-    return rows.map((row) => ({ package: modulePackageSchema.parse(JSON.parse(row.module_json)), sourceText: row.source_text }));
+    return rows.map((row) => ({ package: hydrateStoredModulePackage(JSON.parse(row.module_json)), sourceText: row.source_text }));
   }
 
   async deleteModule(moduleId: string): Promise<void> {
@@ -677,7 +878,7 @@ class SqliteRepository implements LocalRepository {
   }
 
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
-    const draft = parseStoredModuleDraft(candidate);
+    const draft = serializeModuleDraftForStorage(candidate);
     await this.db.execute(
       `INSERT INTO module_drafts
        (draft_id, module_json, source_text, source_name, warnings_json, updated_at)
@@ -716,7 +917,7 @@ class SqliteRepository implements LocalRepository {
     return row
       ? parseStoredModuleDraft({
           draftId: row.draft_id,
-          package: modulePackageSchema.parse(JSON.parse(row.module_json)),
+          package: JSON.parse(row.module_json),
           sourceText: row.source_text,
           sourceName: row.source_name,
           warnings: JSON.parse(row.warnings_json) as string[],
@@ -739,7 +940,7 @@ class SqliteRepository implements LocalRepository {
     );
     return rows.map((row) => parseStoredModuleDraft({
       draftId: row.draft_id,
-      package: modulePackageSchema.parse(JSON.parse(row.module_json)),
+      package: JSON.parse(row.module_json),
       sourceText: row.source_text,
       sourceName: row.source_name,
       warnings: JSON.parse(row.warnings_json) as string[],
@@ -772,8 +973,8 @@ export class MemoryRepository implements LocalRepository {
   private readonly seatsV2 = new Map<string, Map<string, RoomSeatRecordV2>>();
   private readonly assetGrantsV2 = new Map<string, AssetGrantV2>();
   private readonly personalCharactersV2 = new Map<string, PersonalCharacterV2>();
-  private readonly modules = new Map<string, Map<number, StoredModule>>();
-  private readonly moduleDrafts = new Map<string, StoredModuleDraft>();
+  private readonly modules = new Map<string, Map<number, RawStoredModule>>();
+  private readonly moduleDrafts = new Map<string, RawStoredModuleDraft>();
   private readonly settings = new Map<string, string>();
 
   async saveRoom(room: RoomRecord): Promise<void> {
@@ -939,7 +1140,14 @@ export class MemoryRepository implements LocalRepository {
     } else if (record.revision !== 1) {
       throw new Error("新个人角色必须从 v1 开始");
     }
+    this.personalCharactersV2.set(record.characterId, structuredClone({ ...record,
+      ...(record.preSessionSnapshots === undefined && existing?.preSessionSnapshots ? { preSessionSnapshots: existing.preSessionSnapshots } : {}),
+    }));
+  }
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    const record = preparePersonalCharacterSettlementV2(this.personalCharactersV2.get(input.characterId), input);
     this.personalCharactersV2.set(record.characterId, structuredClone(record));
+    return structuredClone(record);
   }
   async listPersonalCharactersV2(): Promise<PersonalCharacterV2[]> {
     return [...this.personalCharactersV2.values()]
@@ -950,15 +1158,16 @@ export class MemoryRepository implements LocalRepository {
     this.personalCharactersV2.delete(characterId);
   }
   async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const modulePackage = modulePackageSchema.parse(value.package);
-    const revisions = this.modules.get(modulePackage.moduleId) ?? new Map<number, StoredModule>();
+    const rawPackage = serializeModulePackageForStorage(value.package);
+    const stored = { package: rawPackage, sourceText: value.sourceText };
+    const revisions = this.modules.get(rawPackage.moduleId) ?? new Map<number, RawStoredModule>();
     const latest = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0];
     if (mode === "restore") {
-      const existing = revisions.get(modulePackage.revision);
-      if (existing) return assertSameModuleBackup(existing, { ...value, package: modulePackage });
-    } else assertNewerModuleRevision(latest?.package, modulePackage);
-    revisions.set(modulePackage.revision, structuredClone({ package: modulePackage, sourceText: value.sourceText }));
-    this.modules.set(modulePackage.moduleId, revisions);
+      const existing = revisions.get(rawPackage.revision);
+      if (existing) return assertSameModuleBackup(existing, stored);
+    } else assertNewerModuleRevision(latest?.package, rawPackage);
+    revisions.set(rawPackage.revision, stored);
+    this.modules.set(rawPackage.moduleId, revisions);
   }
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
     const revisions = this.modules.get(moduleId);
@@ -966,24 +1175,24 @@ export class MemoryRepository implements LocalRepository {
     const value = revision === undefined
       ? [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0]
       : revisions.get(revision);
-    return value ? structuredClone(value) : undefined;
+    return value ? { package: hydrateStoredModulePackage(value.package), sourceText: value.sourceText } : undefined;
   }
   async listModules(options: ModuleListOptions = {}): Promise<StoredModule[]> {
     const { latestOnly = true, moduleId } = options;
     const revisionGroups = moduleId
-      ? [this.modules.get(moduleId) ?? new Map<number, StoredModule>()]
+      ? [this.modules.get(moduleId) ?? new Map<number, RawStoredModule>()]
       : [...this.modules.values()];
     const values = revisionGroups.flatMap((revisions) => {
       const ordered = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision);
       return latestOnly ? ordered.slice(0, 1) : ordered;
     });
     return values
-      .map((value) => structuredClone(value))
       .sort((a, b) => moduleId
         ? b.package.revision - a.package.revision
         : b.package.metadata.updatedAt.localeCompare(a.package.metadata.updatedAt)
           || a.package.moduleId.localeCompare(b.package.moduleId)
-          || b.package.revision - a.package.revision);
+          || b.package.revision - a.package.revision)
+      .map((value) => ({ package: hydrateStoredModulePackage(value.package), sourceText: value.sourceText }));
   }
   async deleteModule(moduleId: string): Promise<void> {
     this.modules.delete(moduleId);
@@ -995,8 +1204,8 @@ export class MemoryRepository implements LocalRepository {
     if (revisions.size === 0) this.modules.delete(moduleId);
   }
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
-    const draft = parseStoredModuleDraft(candidate);
-    this.moduleDrafts.set(draft.draftId, structuredClone(draft));
+    const draft = serializeModuleDraftForStorage(candidate);
+    this.moduleDrafts.set(draft.draftId, draft);
   }
   async getModuleDraft(draftId: string): Promise<StoredModuleDraft | undefined> {
     const draft = this.moduleDrafts.get(draftId);

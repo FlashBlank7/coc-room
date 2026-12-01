@@ -1,8 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ModulePackageV1 } from "@coc-room/protocol";
+import {
+  anyModulePackageSchema,
+  asModulePackageV1View,
+  isModulePackageV2,
+  modulePackageV2Schema,
+  type AnyModulePackage,
+  type DiagnosticsQuarantineV2,
+  type ModulePackageV1,
+  type ModulePackageV2,
+} from "@coc-room/protocol";
+import { sha256HexUtf8 } from "../ai/module-retrieval/hybrid-graph-rag";
 
 export interface ParseModuleInput {
+  /** New parses use V2 unless a caller explicitly requests the legacy V1 parser. */
+  schemaVersion?: 1 | 2;
   sourceText?: string;
   sourcePath?: string;
   /** Browser-only in-memory upload. It is sent to the same-origin Vite bridge and never persisted. */
@@ -109,6 +121,7 @@ export interface ParserResult {
   warnings?: string[];
   parseStatus?: string;
   issues?: ParserIssue[];
+  diagnostics?: DiagnosticsQuarantineV2;
   usage?: ParserUsage;
   visualPages?: PdfVisualTranscript[];
   /** Validated, path-free metadata only. Attachment bytes are not returned by the text parser. */
@@ -184,6 +197,7 @@ export function describeParserFailure(failure: ParserError): string {
 }
 
 export type ParserMessage = ParserProgress | ParserResult | ParserError | Record<string, unknown>;
+type WireParserResult = Omit<ParserResult, "module"> & { module: AnyModulePackage };
 
 export class ModuleParserCancelledError extends Error {
   constructor() {
@@ -271,11 +285,15 @@ export async function parseModule(
   signal?: AbortSignal,
 ): Promise<ParserMessage[]> {
   throwIfModuleParserCancelled(signal);
+  const schemaVersion = input.schemaVersion === undefined ? 2 : input.schemaVersion;
+  if (schemaVersion !== 1 && schemaVersion !== 2) throw new Error("模组解析版本只能是 1 或 2");
   if (!window.__TAURI_INTERNALS__) {
     if (input.mock) {
       return [withParserProvenance({
         type: "result",
-        module: createMockModule(input.sourceName, input.sourceText ?? ""),
+        module: schemaVersion === 1
+          ? createMockModule(input.sourceName, input.sourceText ?? "")
+          : createMockModuleV2(input.sourceName, input.sourceText ?? ""),
         warnings: ["浏览器预览生成的模拟模组"],
         parseStatus: "ready_for_review",
         issues: [],
@@ -289,6 +307,7 @@ export async function parseModule(
     try {
       messages = await fetchBridgeMessages(`${LOCAL_AI_BRIDGE_PREFIX}/parse-module`, {
         id: crypto.randomUUID(),
+        schemaVersion,
         sourceText: input.sourceText,
         sourceFile,
         sourceName: input.sourceName,
@@ -314,19 +333,30 @@ export async function parseModule(
     });
   }
   try {
-    const messages = await invoke<ParserMessage[]>("run_module_parser", {
-      request: {
-        id: requestId,
-        action: "parse_module",
-        source_text: input.sourceText,
-        source_path: input.sourcePath,
-        source_name: input.sourceName,
-        provider: input.provider,
-        model: input.model,
-        pdf_visual_page_numbers: input.mock ? undefined : input.pdfVisualPageNumbers,
-        mock: input.mock ?? false,
-      },
-    });
+    const request = {
+      id: requestId,
+      action: "parse_module",
+      source_text: input.sourceText,
+      source_path: input.sourcePath,
+      source_name: input.sourceName,
+      provider: input.provider,
+      model: input.model,
+      pdf_visual_page_numbers: input.mock ? undefined : input.pdfVisualPageNumbers,
+      mock: input.mock ?? false,
+    };
+    let messages: ParserMessage[];
+    try {
+      messages = await invoke("run_module_parser", { request: { ...request, schemaVersion } });
+    } catch (error) {
+      // Older Tauri commands reject the selector during deserialization, before
+      // starting a parser. Their canonical parse_module action defaults to V2
+      // with the V2 sidecar. Check the returned version for older installations.
+      if (schemaVersion !== 2 || !/unknown field [`'"]schemaVersion[`'"]/u.test(String(error))) throw error;
+      messages = await invoke("run_module_parser", { request });
+      if (messages.some(message => isParserResult(message) && message.module.schemaVersion !== 2)) {
+        throw new Error("当前桌面解析器未返回 V2 蓝图，请更新模组解析器");
+      }
+    }
     return messages.map((message) => isParserResult(message) ? withParserProvenance(message, input) : message);
   } finally {
     unlisten?.();
@@ -459,8 +489,18 @@ export function getModuleParserProvenance(modulePackage: ModulePackageV1): Modul
   };
 }
 
-function withParserProvenance(result: ParserResult, input: ParseModuleInput): ParserResult {
-  const issues = (result.issues ?? []).map(sanitizeIssue).filter(isDefined);
+function withParserProvenance(result: WireParserResult, input: ParseModuleInput): ParserResult {
+  const module = anyModulePackageSchema.parse(result.module);
+  const diagnostics = isModulePackageV2(module) ? module.diagnostics : undefined;
+  const v2Issues: ParserIssue[] = diagnostics ? [
+    ...diagnostics.quarantinedItems.map(item => ({ severity: "warning", code: "V2_QUARANTINED_ITEM",
+      stage: item.stage, entityId: item.rawId, message: `${item.rawKind}${item.rawId ? ` (${item.rawId})` : ""}：${item.reason}` })),
+    ...diagnostics.ambiguousAliases.map(alias => ({ severity: "warning", code: "V2_AMBIGUOUS_ALIAS",
+      message: `别名「${alias.alias}」${alias.scope ? `（${alias.scope}）` : ""}对应多个实体：${alias.candidateEntityIds.join("、")}` })),
+    ...diagnostics.warnings.map(message => ({ severity: "warning", code: "V2_WARNING", message })),
+  ] : [];
+  const parserIssues = [...(result.issues ?? []), ...v2Issues];
+  const issues = parserIssues.map(sanitizeIssue).filter(isDefined);
   const status = result.parseStatus
     ?? (issues.some((issue) => issue.severity === "error" || issue.severity === "warning") ? "needs_review" : "ready_for_review");
   const provenance: ModuleParserProvenance = {
@@ -474,13 +514,17 @@ function withParserProvenance(result: ParserResult, input: ParseModuleInput): Pa
   };
   return {
     ...result,
-    module: {
-      ...result.module,
+    ...(diagnostics ? { diagnostics, issues: parserIssues,
+      warnings: [...new Set([...(result.warnings ?? []), ...v2Issues.flatMap(issue => issue.message ?? [])])],
+      parseStatus: status,
+    } : {}),
+    module: asModulePackageV1View({
+      ...module,
       extensions: {
-        ...result.module.extensions,
+        ...module.extensions,
         [PARSER_PROVENANCE_NAMESPACE]: provenance,
       },
-    },
+    }),
   };
 }
 
@@ -508,7 +552,7 @@ function sanitizeUsage(value: unknown): ParserUsage {
   return usage;
 }
 
-function isParserResult(message: ParserMessage): message is ParserResult {
+function isParserResult(message: ParserMessage): message is WireParserResult {
   return message.type === "result" && isRecord(message.module);
 }
 
@@ -536,4 +580,59 @@ function createMockModule(title: string, sourceText: string): ModulePackageV1 {
     sourceDocuments: [{ id: `source-${id}`, name: title || "pasted-text.md", mediaType: "text/markdown" }],
     chapters: [], scenes: [], locations: [], npcs: [], clues: [], handouts: [], suggestedChecks: [], keeperNotes: [], relations: [], extensions: {},
   };
+}
+
+function createMockModuleV2(title: string, sourceText: string): ModulePackageV2 {
+  const now = new Date().toISOString();
+  const moduleId = crypto.randomUUID();
+  const sourceId = `source-${moduleId}`;
+  const passageId = `passage-${moduleId}`;
+  const locationId = `location-${moduleId}`;
+  const npcId = `npc-${moduleId}`;
+  const digest = sha256HexUtf8(sourceText);
+  // JavaScript offsets are UTF-16 units. Preserve the input (including CRLF)
+  // and keep the bounded exact quote clear of a split surrogate pair.
+  const boundedText = (text: string, maximum: number) => {
+    let end = Math.min(text.length, maximum);
+    if (end < text.length && /[\uD800-\uDBFF]/u.test(text.charAt(end - 1))
+        && /[\uDC00-\uDFFF]/u.test(text.charAt(end))) end -= 1;
+    return text.slice(0, end);
+  };
+  const excerpt = boundedText(sourceText, 2_000);
+  const anchors = sourceText.length ? [{
+    passageId, sourceId, utf16Start: 0, utf16End: excerpt.length, exactQuote: excerpt,
+  }] : [];
+  return modulePackageV2Schema.parse({
+    schemaVersion: 2,
+    moduleId,
+    revision: 1,
+    metadata: { title: boundedText(title || "未命名模组", 240), authors: [], language: "zh-CN",
+      summary: boundedText(sourceText, 240), createdAt: now, updatedAt: now },
+    overview: excerpt,
+    sourceDocuments: [{ id: sourceId, name: boundedText(title || "pasted-text.md", 240),
+      mediaType: /\.txt$/i.test(title) ? "text/plain" : "text/markdown",
+      fileSha256: digest, normalizedTextSha256: digest, utf16Length: sourceText.length }],
+    passages: sourceText.length ? [{ passageId, sourceId, utf16Start: 0, utf16End: sourceText.length,
+      headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }] : [],
+    chapters: [],
+    scenes: sourceText.length ? [{
+      id: `scene-${moduleId}`, name: "模拟场景", description: "用于检查模组流程的模拟场景。",
+      synopsis: "用于检查模组流程的模拟场景。", keeperNotes: "",
+      locationIds: [locationId], npcIds: [npcId], clueIds: [], handoutIds: [], suggestedCheckIds: [],
+      sourceRefs: [], anchors,
+    }] : [],
+    locations: sourceText.length ? [{
+      id: locationId, trueName: "模拟地点", safePublicName: "模拟地点", aliases: [],
+      keeperOverview: "用于检查模组流程的模拟地点。", conditionalVariants: [], anchors,
+    }] : [],
+    npcs: sourceText.length ? [{
+      id: npcId, trueName: "模拟人物", safePublicAlias: "模拟人物", aliases: [],
+      role: "流程测试", coreTruthConstraint: "模拟人物不代表对原文人物的解析。",
+      roleplayHooks: [], dialogueTopics: [], mergeEvidencePassageIds: [passageId], anchors,
+    }] : [],
+    locationEdges: [], items: [], pregenCharacters: [], checks: [], clues: [], handouts: [],
+    sentinelRules: [], endings: [], keeperNotes: [],
+    diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    extensions: {},
+  });
 }

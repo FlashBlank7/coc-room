@@ -106,7 +106,7 @@ export function createDuoProcessSpecs(workspaceRoot, options, nodeExecutable = p
       {
         label: "relay",
         executable: nodeExecutable,
-        args: [wranglerEntry, "dev", "--ip", "127.0.0.1", "--port", String(options.relayPort)],
+        args: [wranglerEntry, "dev", "--config", "wrangler.dev.jsonc", "--ip", "127.0.0.1", "--port", String(options.relayPort)],
         cwd: relayRoot,
         env: {},
       },

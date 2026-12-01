@@ -10,6 +10,18 @@ import {
   roomCommandV2Schema,
   roomEventViewV2Schema,
   roomInvitationPayloadV2Schema,
+  tableSeatCharacterAssignedEventV2Schema,
+  CHARGEN_PREVIEW_CAPABILITY,
+  CHARGEN_PREVIEW_TTL_MS,
+  chargenPreviewCapabilitySchema,
+  chargenPreviewMessageSchema,
+  createPublicChargenPreviewDto,
+  createPublicPregenDirectoryV2,
+  extractModuleV2Blueprint,
+  moduleSwitchedEventV2Schema,
+  encodeLegacyChargenViewV2,
+  normalizeLegacyChargenViewV2,
+  type ChargenPreviewMessage,
   type AudienceTargetV2,
   type AudienceV2,
   type AssetDescriptorV1,
@@ -49,6 +61,7 @@ const AUTH_CHALLENGE_TTL_MS = 30_000;
 const ASSET_UPLOAD_LEASE_TTL_MS = 120_000;
 const SYNC_PAGE_TIMEOUT_MS = 5_000;
 const MAX_SYNC_PAGE_RETRIES = 3;
+type ModulePregenClaim = NonNullable<Extract<RoomEventV2, { type: "chat.message" }>["payload"]["pregenClaim"]>;
 
 interface RoomTransportV2Like {
   onWireMessage?: (fromPeerId: string, message: RoomWireMessage) => void;
@@ -173,6 +186,16 @@ export class RoomSessionV2 {
   private readonly assetReadinessWaiters = new Set<PendingAssetReadiness>();
   private stopped = false;
   private readonly sceneChangeDelivery = new SceneChangeDeliveryWindow();
+  private hostChargenConnectionId?: string;
+  private hostChargenClockOffsetMs = 0;
+  private readonly chargenConnections = new Map<string, { connectionId: string; negotiated: boolean }>();
+  private readonly chargenCache = new Map<string, ChargenPreviewMessage>();
+  private readonly chargenReceivedRevisions = new Map<string, number>();
+  private readonly chargenSentRevisions = new Map<string, number>();
+  private readonly chargenSourceRevisions = new Map<string, number>();
+  private readonly chargenDraftSequences = new Map<string, { draftId: string; seq: number }>();
+  private chargenRevision = 0;
+  private chargenExpiryTimer?: ReturnType<typeof globalThis.setTimeout>;
 
   onViews?: (views: RoomEventViewV2[]) => void;
   onWorld?: (world: RoomWorldStateV2) => void;
@@ -181,6 +204,8 @@ export class RoomSessionV2 {
   onPathChange?: (peerId: string, path: ConnectionPath) => void;
   onRelayStateChange?: (connected: boolean, ingress?: RelayIngress) => void;
   onPreview?: (fromSeat: SeatV2, preview: Extract<RoomWireMessage, { kind: "board.preview" }>) => void;
+  /** A transient public spectator view, keyed by the stable author seat ID. */
+  onChargenPreviews?: (previews: ReadonlyMap<string, ChargenPreviewMessage>) => void;
   onCommandRejected?: (commandId: string, message: string) => void;
   onUnhandledWireMessage?: (fromSeat: SeatV2, message: RoomWireMessage) => void;
   /** Host only: a seat completed (or re-completed) authentication. */
@@ -225,12 +250,61 @@ export class RoomSessionV2 {
     return this.room.localRole === "host";
   }
 
+  get chargenPreviews(): ReadonlyMap<string, ChargenPreviewMessage> {
+    return new Map([...this.chargenCache].map(([seatId, message]) => [seatId, structuredClone(message)]));
+  }
+
+  /** Builds the public whitelist before any data reaches a transport. */
+  sendChargenPreview(tableSeatId: string, input: unknown): boolean {
+    const preview = createPublicChargenPreviewDto(input);
+    if (preview.seatId !== this.localSeat.seatId) return false;
+    return this.sendChargenPreviewMessage(tableSeatId, preview);
+  }
+
+  clearChargenPreview(tableSeatId: string): boolean {
+    return this.sendChargenPreviewMessage(tableSeatId);
+  }
+
+  private sendChargenPreviewMessage(tableSeatId: string, preview?: ChargenPreviewMessage["preview"]): boolean {
+    if (this.stopped || !this.isAuthenticated) return false;
+    const world = this.sequencer?.world ?? this.replica.deriveWorld();
+    const tableSeat = world.tableSeats.get(tableSeatId);
+    if (tableSeat?.occupantKind !== "human" || tableSeat.occupantSeatId !== this.localSeat.seatId) return false;
+    const connectionId = this.isHost ? this.localChargenConnectionId : this.hostChargenConnectionId;
+    if (!connectionId) return false;
+    const revision = (this.chargenSentRevisions.get(tableSeatId) ?? 0) + 1;
+    const message = chargenPreviewMessageSchema.parse({
+      kind: "chargen.preview", seatId: this.localSeat.seatId, tableSeatId,
+      seatEpoch: world.seatEpochs.get(tableSeatId) ?? 0,
+      connectionId,
+      revision, expiresAt: new Date(this.chargenNow() + CHARGEN_PREVIEW_TTL_MS).toISOString(),
+      ...(preview ? { preview } : {}),
+    });
+    this.chargenSentRevisions.set(tableSeatId, revision);
+    if (this.isHost) return this.acceptChargenPreview(this.room.localPeerId, this.localSeat, message);
+    return this.transport.sendToHost(message);
+  }
+
+  private readonly localChargenConnectionId = globalThis.crypto.randomUUID();
+
   get gameRole(): GameRoleV2 {
     const raw = this.sequencer?.world ?? this.replica.deriveWorld();
     return raw.sharedTable ? raw.members.get(this.localSeat.seatId)?.gameRole ?? "unassigned" : this.isHost ? "keeper" : "investigator";
   }
 
   get canKeep(): boolean { return this.gameRole === "keeper"; }
+
+  /** Claim from the published directory. The authority delivers the private hook to this seat. */
+  async claimModulePregen(claim: ModulePregenClaim, commandId = globalThis.crypto.randomUUID()): Promise<string> {
+    if (!this.isHost && !this.hostChargenConnectionId) throw new Error("房主连接尚未支持领取模组预设卡");
+    const selected = this.world.activeModule;
+    const pregen = selected?.pregenDirectory?.find(row => row.id === claim.pregenId);
+    if (!pregen || selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision) {
+      throw new Error("预设卡与本桌选定的模组修订不符");
+    }
+    return this.submitConfirmed({ type: "chat.message", audience: { kind: "room" },
+      payload: { message: `领取模组预设卡「${pregen.name}」`, format: "plain", pregenClaim: claim } }, commandId);
+  }
 
   async getKeeperModule(): Promise<StoredModule | undefined> {
     if (!this.canKeep) throw new Error("只有 KP 可以读取主持模组资料");
@@ -344,6 +418,7 @@ export class RoomSessionV2 {
     this.requireHost();
     const actor = this.getAiSeat(tableSeatId);
     if (!actor) throw new Error("AI 已离开这个座位");
+    proposal = this.proposalForHost(proposal);
     await this.enqueueCommand(createRoomCommandV2(this.room.id, actor, proposal, commandId, this.clock().toISOString()), actor);
     return commandId;
   }
@@ -406,6 +481,8 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    this.resetChargenPreviews();
+    this.chargenConnections.clear();
     for (const pending of this.keeperModuleRequests.values()) { globalThis.clearTimeout(pending.timer); pending.reject(new Error("房间连接已关闭")); }
     this.keeperModuleRequests.clear();
     this.sceneChangeDelivery.clear();
@@ -543,6 +620,7 @@ export class RoomSessionV2 {
 
   async submit(proposal: RoomEventProposalV2, commandId = globalThis.crypto.randomUUID()): Promise<string> {
     if (!this.isAuthenticated) throw new Error("席位认证完成前不能发送房间内容");
+    proposal = this.proposalForHost(proposal);
     const command = createRoomCommandV2(
       this.room.id,
       this.localSeat,
@@ -576,6 +654,7 @@ export class RoomSessionV2 {
       await this.submit(proposal, commandId);
       return commandId;
     }
+    proposal = this.proposalForHost(proposal);
     const command = createRoomCommandV2(
       this.room.id,
       this.localSeat,
@@ -584,6 +663,34 @@ export class RoomSessionV2 {
       this.clock().toISOString(),
     );
     return this.awaitCommandAck(command, timeoutMs);
+  }
+
+  /** Old hosts parse command payloads strictly; only negotiated hosts accept guards. */
+  private proposalForHost(proposal: RoomEventProposalV2): RoomEventProposalV2 {
+    if (!this.isHost && !this.hostChargenConnectionId && proposal.type === "module.switched") {
+      const { moduleId, revision, title } = proposal.payload;
+      return { ...proposal, payload: { moduleId, revision, title } };
+    }
+    if (proposal.type !== "character.updated" && proposal.type !== "table.seat.character.assigned") return proposal;
+    const payload = { ...proposal.payload };
+    if (!this.isHost && !this.hostChargenConnectionId) {
+      delete payload.expectedCharacterId;
+      delete payload.expectedCharacterRevision;
+      delete payload.expectedSeatEpoch;
+    } else if (proposal.type === "table.seat.character.assigned") {
+      const world = this.sequencer?.world ?? this.replica.deriveWorld();
+      const seat = world.tableSeats.get(proposal.payload.tableSeatId);
+      // A freshly claimed empty seat may reach the authority before its event
+      // reaches this replica. Initial placement needs no invented epoch; a
+      // concurrent occupied seat is still protected by the authority's guard.
+      if (seat?.characterId || payload.expectedCharacterId !== undefined || payload.expectedCharacterRevision !== undefined || payload.expectedSeatEpoch !== undefined) {
+        const characterId = seat?.characterId ?? proposal.payload.character?.id;
+        if (payload.expectedCharacterId === undefined) payload.expectedCharacterId = seat?.characterId ?? null;
+        payload.expectedCharacterRevision ??= characterId ? world.characterRevisions.get(characterId) ?? 0 : 0;
+        payload.expectedSeatEpoch ??= world.seatEpochs.get(proposal.payload.tableSeatId) ?? 0;
+      }
+    }
+    return { ...proposal, payload } as RoomEventProposalV2;
   }
 
   async rollDiceConfirmed(
@@ -810,6 +917,7 @@ export class RoomSessionV2 {
 
   private resetPlayerAuthentication(state: "waiting" | "failed" = "waiting"): void {
     if (this.isHost || this.stopped) return;
+    this.resetChargenPreviews();
     this.activeSyncRequest = undefined;
     if (this.repairTimer !== undefined) globalThis.clearTimeout(this.repairTimer);
     this.repairTimer = undefined;
@@ -967,7 +1075,12 @@ export class RoomSessionV2 {
       }
       this.authenticatedByPeer.set(peerId, seat);
       this.peerBySeat.set(seat.seatId, peerId);
-      this.transport.sendToPeer(peerId, { kind: "v2.auth.result", protocolVersion: 2, ok: true, seat });
+      const connectionId = globalThis.crypto.randomUUID();
+      this.chargenConnections.set(peerId, { connectionId, negotiated: false });
+      // Legacy readers already accept arbitrary seat.extensions. Do not add
+      // fields to hello/challenge/proof: those old envelopes are strict.
+      this.transport.sendToPeer(peerId, { kind: "v2.auth.result", protocolVersion: 2, ok: true,
+        seat: { ...seat, extensions: { ...seat.extensions, [CHARGEN_PREVIEW_CAPABILITY]: { version: 1, connectionId, serverTime: this.clock().toISOString() } } } });
       this.emitPresence();
       this.onSeatAuthenticated?.(seat.seatId);
     });
@@ -989,6 +1102,10 @@ export class RoomSessionV2 {
       this.onError?.(message.message ?? "席位认证失败；邀请可能已轮换或失效");
       return;
     }
+    const capability = chargenPreviewCapabilitySchema.safeParse(message.seat.extensions[CHARGEN_PREVIEW_CAPABILITY]);
+    this.hostChargenConnectionId = capability.success ? capability.data.connectionId : undefined;
+    this.hostChargenClockOffsetMs = capability.success && capability.data.serverTime
+      ? Date.parse(capability.data.serverTime) - this.clock().getTime() : 0;
     this.setAuthenticationState("authenticated");
     this.requestSync();
     this.emitPresence();
@@ -1032,6 +1149,7 @@ export class RoomSessionV2 {
         await this.prepareRemoteCommand(message.command, seat, peerId);
         return;
       case "v2.sync.request":
+        this.negotiateChargenPreview(peerId, seat, message.seat);
         await this.beginSync(peerId, seat, message.requestId, message.lastSequence);
         return;
       case "v2.sync.ack":
@@ -1039,6 +1157,9 @@ export class RoomSessionV2 {
         return;
       case "board.preview":
         this.forwardPreview(seat, message);
+        return;
+      case "chargen.preview":
+        this.acceptChargenPreview(peerId, seat, message);
         return;
       case "asset.ready":
         if (await this.repository.hasAssetGrantV2(this.room.id, seat.seatId, message.asset)) {
@@ -1079,6 +1200,9 @@ export class RoomSessionV2 {
         this.settleCommandConfirmation(message);
         if (!message.ok) this.onCommandRejected?.(message.commandId, message.message ?? "命令被房主拒绝");
         return;
+      case "chargen.preview":
+        this.receiveChargenPreview(message);
+        return;
       case "board.preview": {
         const host = this.hostSeatFromRelay();
         if (host) this.onPreview?.(host, message);
@@ -1101,7 +1225,10 @@ export class RoomSessionV2 {
   private async prepareRemoteCommand(command: RoomCommandV2, seat: SeatV2, peerId: string): Promise<void> {
     try {
       const { duplicate } = this.requireSequencer().preflightCommand(command, seat);
-      if (!duplicate) await this.receiveCommandAssets(command, peerId);
+      if (!duplicate) {
+        this.requireCharacterWriteConditions(command);
+        await this.receiveCommandAssets(command, peerId);
+      }
     } catch (error) {
       this.transport.sendToPeer(peerId, {
         kind: "v2.command.result",
@@ -1116,20 +1243,57 @@ export class RoomSessionV2 {
     await this.enqueueCommand(command, seat, peerId);
   }
 
+  /** Even legacy rooms must reject a delayed clear or replacement of an occupied seat. */
+  private requireCharacterWriteConditions(command: RoomCommandV2): void {
+    if (command.type !== "event.submit" || command.proposal.type !== "table.seat.character.assigned") return;
+    const payload = tableSeatCharacterAssignedEventV2Schema.shape.payload.parse(command.proposal.payload);
+    const seat = this.requireSequencer().world.tableSeats.get(payload.tableSeatId);
+    if (seat?.characterId && seat.characterId !== payload.character?.id
+      && (payload.expectedCharacterId === undefined || payload.expectedCharacterRevision === undefined || payload.expectedSeatEpoch === undefined)) {
+      throw new Error("character revision conflict: clearing or replacing a card requires its identity, revision and seat epoch");
+    }
+  }
+
   private async commitCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string): Promise<void> {
     try {
       const sequencer = this.requireSequencer();
+      if (command.type === "event.submit" && command.proposal.type === "module.switched" && command.proposal.audience.kind === "room"
+        && !sequencer.preflightCommand(command, this.effectiveSeat(seat)).duplicate) {
+        const selection = moduleSwitchedEventV2Schema.shape.payload.parse(command.proposal.payload);
+        const stored = await this.repository.getModule(selection.moduleId, selection.revision);
+        if (stored) {
+          const blueprint = extractModuleV2Blueprint(stored.package);
+          const { era, publicIntro, originTier } = stored.package.extensions;
+          const payload = moduleSwitchedEventV2Schema.shape.payload.parse({
+            ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }),
+            ...(originTier !== undefined && { originTier }),
+            ...(blueprint && { pregenDirectory: createPublicPregenDirectoryV2(blueprint.pregenCharacters) }),
+            ...selection,
+          });
+          command = { ...command, proposal: { ...command.proposal, payload } };
+        }
+      }
       // Revalidate the live identity inside the serialized queue. A preceding
       // role change or AI removal must invalidate already prepared work.
       if (peerId && this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId) throw new Error("Seat is no longer authenticated");
       if (seat.seatId.startsWith("ai:") && ![...sequencer.world.tableSeats.values()].some(item => item.occupantKind === "ai" && item.occupantSeatId === seat.seatId && item.aiAssignmentId === seat.extensions.tableAiAssignmentId)) throw new Error("AI seat is no longer assigned");
       if (command.type === "event.submit" && (command.proposal.type === "table.seat.image.updated" || command.proposal.type === "table.seat.character.assigned")) {
         const { duplicate } = sequencer.preflightCommand(command, this.effectiveSeat(seat));
-        if (!duplicate) await this.verifyCommandSeatImages(command);
+        if (!duplicate) {
+          this.requireCharacterWriteConditions(command);
+          await this.verifyCommandSeatImages(command);
+        }
       }
       const { event, duplicate } = sequencer.commitCommand(command, this.effectiveSeat(seat));
+      let privateHook: string | undefined;
+      if (event.type === "chat.message" && event.payload.pregenClaim) {
+        const delivered = duplicate && sequencer.eventsAfter(event.sequence).some(item =>
+          item.type === "system.notice" && item.causedByCommandId === event.eventId);
+        if (!delivered) privateHook = await this.readClaimedPregenHook(event.payload.pregenClaim);
+      }
       if (!duplicate) {
         assertViewFitsSyncPage({ view: "full", event });
+        if (event.type === "module.switched" && event.payload.pregenDirectory) assertViewFitsSyncPage(encodeLegacyChargenViewV2({ view: "full", event }));
         await this.persistEventAssetReferences(event);
         await this.repository.saveAuthorityEventV2(event);
         this.replica.apply({ view: "full", event });
@@ -1144,7 +1308,7 @@ export class RoomSessionV2 {
             if (isKeeperV2(changed)) {
               for (const view of sequencer.viewsAfter(changed, 0).filter(view => view.view === "full" && view.event.sequence < event.sequence)) {
                 await this.persistDeliveredAssetGrants(changed, view);
-                this.transport.sendToPeer(changedPeer, { kind: "v2.event", view });
+                this.sendEventViewToPeer(changedPeer, view);
               }
             }
           }
@@ -1163,7 +1327,7 @@ export class RoomSessionV2 {
             sequencer.world.eventAudiences.get(event.eventId),
           );
           await this.persistDeliveredAssetGrants(targetSeat, view);
-          this.transport.sendToPeer(targetPeerId, { kind: "v2.event", view });
+          this.sendEventViewToPeer(targetPeerId, view);
         }
         if (event.type === "scene.focused") {
           this.sceneChangeDelivery.open(() => {
@@ -1173,11 +1337,12 @@ export class RoomSessionV2 {
             for (const [targetPeerId, targetSeat] of this.authenticatedByPeer) {
               if (targetPeerId === this.room.localPeerId) continue;
               const view = projectRoomEventV2(event, this.effectiveSeat(targetSeat), this.requireSequencer().world.eventAudiences.get(event.eventId));
-              this.transport.sendToPeer(targetPeerId, { kind: "v2.event", view });
+              this.sendEventViewToPeer(targetPeerId, view);
             }
           });
         }
       }
+      if (privateHook) await this.deliverPregenSecretHook(event, privateHook);
       if (peerId) {
         this.transport.sendToPeer(peerId, {
           kind: "v2.command.result",
@@ -1205,6 +1370,26 @@ export class RoomSessionV2 {
     }
   }
 
+  private async readClaimedPregenHook(claim: ModulePregenClaim): Promise<string | undefined> {
+    const world = this.requireSequencer().world;
+    const selected = world.activeModule;
+    if (selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision) throw new Error("本桌模组已更换");
+    const stored = await this.repository.getModule(claim.moduleId, claim.moduleRevision);
+    const pregen = stored && extractModuleV2Blueprint(stored.package)?.pregenCharacters.find(row => row.id === claim.pregenId);
+    if (!pregen) throw new Error("房主缺少该版本的预设卡");
+    return pregen.secretHook;
+  }
+
+  /** Run in the authority queue. A retry of the claim reuses the private notice's command ID. */
+  private async deliverPregenSecretHook(event: RoomEventV2, hook: string): Promise<void> {
+    const service: SeatV2 = { seatId: "system:table", role: "host", gameRole: "keeper", displayName: "桌上规则", extensions: {} };
+    const notice = createRoomCommandV2(this.room.id, service, {
+      type: "system.notice", audience: { kind: "seats", seatIds: [event.sender.seatId] },
+      payload: { level: "info", message: hook },
+    }, event.eventId, this.clock().toISOString());
+    await this.commitCommand(notice, service);
+  }
+
   private async beginSync(peerId: string, seat: SeatV2, requestId: string, lastSequence: number): Promise<void> {
     const sequencer = this.requireSequencer();
     seat = this.effectiveSeat(seat);
@@ -1219,10 +1404,10 @@ export class RoomSessionV2 {
       // A reconnect cursor can already be past an audience expansion. Replay
       // redacted-to-full upgrades independently of the forward-only cursor.
       if (view.view === "full" && (!isAudienceMemberV2(event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
-        this.transport.sendToPeer(peerId, { kind: "v2.event", view });
+        this.sendEventViewToPeer(peerId, view);
       }
     }
-    const views = sequencer.viewsAfter(seat, boundedSequence);
+    const views = sequencer.viewsAfter(seat, boundedSequence).map(view => this.wireEventViewForPeer(peerId, view));
     const pages = paginateRoomEventViewsV2(views);
     const previous = this.syncByPeer.get(peerId);
     if (previous?.timer) globalThis.clearTimeout(previous.timer);
@@ -1280,7 +1465,10 @@ export class RoomSessionV2 {
     pending.timer = undefined;
     pending.retryCount = 0;
     pending.nextPageIndex += 1;
-    if (pending.nextPageIndex >= pending.pages.length) this.syncByPeer.delete(peerId);
+    if (pending.nextPageIndex >= pending.pages.length) {
+      this.syncByPeer.delete(peerId);
+      for (const message of this.chargenCache.values()) this.sendChargenPreviewToPeer(peerId, message);
+    }
     else await this.sendCurrentSyncPage(peerId);
   }
 
@@ -1325,7 +1513,7 @@ export class RoomSessionV2 {
   }
 
   private async receiveView(candidate: RoomEventViewV2, emit = true): Promise<void> {
-    const view = roomEventViewV2Schema.parse(candidate);
+    const view = normalizeLegacyChargenViewV2(candidate);
     await this.repository.saveEventViewV2(view);
     this.replica.apply(view);
     if (emit) this.emitProjection();
@@ -1341,8 +1529,19 @@ export class RoomSessionV2 {
       kind: "v2.sync.request",
       requestId,
       lastSequence: this.replica.lastContiguousSequence,
+      ...(this.hostChargenConnectionId ? { seat: { ...this.localSeat, extensions: {
+        ...this.localSeat.extensions, [CHARGEN_PREVIEW_CAPABILITY]: { version: 1 as const, connectionId: this.hostChargenConnectionId },
+      } } } : {}),
     })) this.activeSyncRequest = undefined;
     else this.armClientSyncTimeout(active);
+  }
+
+  private wireEventViewForPeer(peerId: string, view: RoomEventViewV2): RoomEventViewV2 {
+    return this.chargenConnections.get(peerId)?.negotiated ? view : encodeLegacyChargenViewV2(view);
+  }
+
+  private sendEventViewToPeer(peerId: string, view: RoomEventViewV2): void {
+    this.transport.sendToPeer(peerId, { kind: "v2.event", view: this.wireEventViewForPeer(peerId, view) });
   }
 
   private armClientSyncTimeout(active: { requestId: string; nextPageIndex: number; timer?: ReturnType<typeof globalThis.setTimeout> }): void {
@@ -1360,6 +1559,123 @@ export class RoomSessionV2 {
       this.repairTimer = undefined;
       this.requestSync();
     }, 25);
+  }
+
+  private negotiateChargenPreview(peerId: string, seat: SeatV2, advertised?: SeatV2): void {
+    const connection = this.chargenConnections.get(peerId);
+    if (!connection || advertised?.seatId !== seat.seatId) return;
+    const capability = chargenPreviewCapabilitySchema.safeParse(advertised.extensions[CHARGEN_PREVIEW_CAPABILITY]);
+    if (capability.success && capability.data.connectionId === connection.connectionId) connection.negotiated = true;
+  }
+
+  private acceptChargenPreview(peerId: string, seat: SeatV2, candidate: ChargenPreviewMessage): boolean {
+    const parsed = chargenPreviewMessageSchema.safeParse(candidate);
+    if (!parsed.success) return false;
+    const message = parsed.data;
+    const connection = this.chargenConnections.get(peerId);
+    const expectedConnection = peerId === this.room.localPeerId ? this.localChargenConnectionId
+      : connection?.negotiated ? connection.connectionId : undefined;
+    if (!expectedConnection || message.connectionId !== expectedConnection || message.seatId !== seat.seatId) return false;
+    const world = this.requireSequencer().world;
+    const tableSeat = world.tableSeats.get(message.tableSeatId);
+    if (tableSeat?.occupantKind !== "human" || tableSeat.occupantSeatId !== seat.seatId
+      || message.seatEpoch !== (world.seatEpochs.get(message.tableSeatId) ?? 0)) return false;
+    const now = this.clock().getTime();
+    const expiry = Date.parse(message.expiresAt);
+    if (expiry <= now || expiry > now + CHARGEN_PREVIEW_TTL_MS) return false;
+    const key = `${peerId}/${expectedConnection}/${message.tableSeatId}`;
+    if (message.revision <= (this.chargenSourceRevisions.get(key) ?? 0)) return false;
+    const draftKey = `${key}/${message.seatEpoch}`;
+    const previousDraft = this.chargenDraftSequences.get(draftKey);
+    if (message.preview && previousDraft?.draftId === message.preview.draftId && message.preview.seq <= previousDraft.seq) return false;
+    this.chargenSourceRevisions.set(key, message.revision);
+    if (message.preview) this.chargenDraftSequences.set(draftKey, { draftId: message.preview.draftId, seq: message.preview.seq });
+    else this.chargenDraftSequences.delete(draftKey);
+    const forwarded = chargenPreviewMessageSchema.parse({ ...message, revision: ++this.chargenRevision, connectionId: this.localChargenConnectionId });
+    if (forwarded.preview) this.chargenCache.set(seat.seatId, forwarded);
+    else this.chargenCache.delete(seat.seatId);
+    this.emitChargenPreviews();
+    for (const targetPeerId of this.authenticatedByPeer.keys()) this.sendChargenPreviewToPeer(targetPeerId, forwarded);
+    return true;
+  }
+
+  private sendChargenPreviewToPeer(peerId: string, message: ChargenPreviewMessage): void {
+    const connection = this.chargenConnections.get(peerId);
+    if (!connection?.negotiated || !this.authenticatedByPeer.has(peerId)) return;
+    this.transport.sendToPeer(peerId, { ...message, connectionId: connection.connectionId });
+  }
+
+  private receiveChargenPreview(candidate: ChargenPreviewMessage): void {
+    const parsed = chargenPreviewMessageSchema.safeParse(candidate);
+    if (!parsed.success || !this.hostChargenConnectionId) return;
+    const message = parsed.data;
+    if (message.connectionId !== this.hostChargenConnectionId) return;
+    const world = this.replica.deriveWorld();
+    if (message.seatEpoch !== (world.seatEpochs.get(message.tableSeatId) ?? 0)) return;
+    const tableSeat = world.tableSeats.get(message.tableSeatId);
+    if (message.preview && (tableSeat?.occupantKind !== "human" || tableSeat.occupantSeatId !== message.seatId)) return;
+    const now = this.chargenNow();
+    if (Date.parse(message.expiresAt) <= now) return;
+    // A host sample can lag by one handshake's transit time. Bound local
+    // retention without rejecting a valid host frame because clocks differ.
+    const retained = { ...message, expiresAt: new Date(Math.min(Date.parse(message.expiresAt), now + CHARGEN_PREVIEW_TTL_MS)).toISOString() };
+    if (message.revision <= (this.chargenReceivedRevisions.get(message.tableSeatId) ?? 0)) return;
+    this.chargenReceivedRevisions.set(message.tableSeatId, message.revision);
+    if (message.preview) this.chargenCache.set(message.seatId, retained);
+    else this.chargenCache.delete(message.seatId);
+    this.emitChargenPreviews();
+  }
+
+  private removeChargenPreview(seatId: string, broadcast: boolean): void {
+    const current = this.chargenCache.get(seatId);
+    if (!current) return;
+    this.chargenCache.delete(seatId);
+    if (broadcast && this.isHost && !this.stopped) {
+      const { preview: _preview, ...envelope } = current;
+      const clear: ChargenPreviewMessage = { ...envelope, revision: ++this.chargenRevision,
+        seatEpoch: this.requireSequencer().world.seatEpochs.get(current.tableSeatId) ?? 0,
+        expiresAt: new Date(this.clock().getTime() + CHARGEN_PREVIEW_TTL_MS).toISOString() };
+      for (const peerId of this.authenticatedByPeer.keys()) this.sendChargenPreviewToPeer(peerId, clear);
+    }
+    this.emitChargenPreviews();
+  }
+
+  private invalidateChargenPreviews(): void {
+    const world = this.sequencer?.world ?? this.replica.deriveWorld();
+    const now = this.chargenNow();
+    for (const [seatId, message] of this.chargenCache) {
+      const seat = world.tableSeats.get(message.tableSeatId);
+      if (Date.parse(message.expiresAt) <= now || message.seatEpoch !== (world.seatEpochs.get(message.tableSeatId) ?? 0)
+        || seat?.occupantKind !== "human" || seat.occupantSeatId !== seatId) {
+        this.removeChargenPreview(seatId, this.isHost);
+      }
+    }
+  }
+
+  private emitChargenPreviews(): void {
+    if (this.chargenExpiryTimer !== undefined) globalThis.clearTimeout(this.chargenExpiryTimer);
+    this.chargenExpiryTimer = undefined;
+    const expiries = [...this.chargenCache.values()].map(message => Date.parse(message.expiresAt));
+    if (!this.stopped && expiries.length > 0) this.chargenExpiryTimer = globalThis.setTimeout(() => {
+      this.chargenExpiryTimer = undefined;
+      this.invalidateChargenPreviews();
+    }, Math.max(0, Math.min(...expiries) - this.chargenNow()));
+    this.onChargenPreviews?.(this.chargenPreviews);
+  }
+
+  private resetChargenPreviews(): void {
+    this.hostChargenConnectionId = undefined;
+    this.hostChargenClockOffsetMs = 0;
+    this.chargenCache.clear();
+    this.chargenReceivedRevisions.clear();
+    this.chargenSentRevisions.clear();
+    this.chargenSourceRevisions.clear();
+    this.chargenDraftSequences.clear();
+    this.emitChargenPreviews();
+  }
+
+  private chargenNow(): number {
+    return this.clock().getTime() + (this.isHost ? 0 : this.hostChargenClockOffsetMs);
   }
 
   private forwardPreview(
@@ -1388,7 +1704,7 @@ export class RoomSessionV2 {
       for (const event of candidates) {
         const view: RoomEventViewV2 = { view: "full", event };
         await this.persistDeliveredAssetGrants(seat, view);
-        this.transport.sendToPeer(peerId, { kind: "v2.event", view });
+        this.sendEventViewToPeer(peerId, view);
       }
     }
   }
@@ -1537,12 +1853,14 @@ export class RoomSessionV2 {
   private emitProjection(): void {
     this.scheduleCheckPhase();
     this.refreshGameplaySeats();
+    this.invalidateChargenPreviews();
     const { views, world } = this.localProjection();
     this.onViews?.(views);
     this.onWorld?.(world);
   }
 
   private effectiveSeat(seat: SeatV2): SeatV2 {
+    if (seat.role === "host" && seat.seatId === "system:table") return seat;
     const world = this.sequencer?.world ?? this.replica.deriveWorld();
     if (!world.sharedTable) return seat;
     const ai = [...world.tableSeats.values()].find(item => item.occupantKind === "ai" && item.occupantSeatId === seat.seatId);
@@ -1587,6 +1905,9 @@ export class RoomSessionV2 {
 
   private forgetAuthenticatedPeer(peerId: string): void {
     const seat = this.authenticatedByPeer.get(peerId);
+    this.chargenConnections.delete(peerId);
+    for (const key of this.chargenSourceRevisions.keys()) if (key.startsWith(`${peerId}/`)) this.chargenSourceRevisions.delete(key);
+    if (seat) this.removeChargenPreview(seat.seatId, true);
     this.authenticatedByPeer.delete(peerId);
     const pendingSync = this.syncByPeer.get(peerId);
     if (pendingSync?.timer) globalThis.clearTimeout(pendingSync.timer);

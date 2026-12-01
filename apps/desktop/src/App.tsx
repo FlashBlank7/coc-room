@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ContextType } from "react";
 import { BookOpen, Home, MessageSquare, Settings, UserRound } from "lucide-react";
 import {
   createRoomWorldStateV2,
   coc7CharacterSchema,
   deriveRoomWorldStateFromViewsV2,
   projectRoomViewsForSeatV2,
+  readChargenExtension,
   type ParticipantV1,
   type AssetDescriptorV1,
   type RoomCommandV1,
@@ -27,7 +28,8 @@ import { hasManagedAssetStore, managedAssetStoreKind, resolveManagedAssetUrl } f
 import { SynchronizedAudioRuntime, type AudioSyncStatus } from "./lib/audio-sync";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import type { RoomAssetCoordinator } from "./network/RoomAssetCoordinator";
-import type { CharacterDraftExecutionRequest, RoomAiJobCoordinator } from "./ai/room-ai-job-coordinator";
+import type { LocalCharacterExecutionRequest, RoomAiJobCoordinator, ScopedRoomDraftOptions } from "./ai/room-ai-job-coordinator";
+import { CharacterAiRequestsContext, HostCharacterRequests, type HostCharacterDraftRequest } from "./components/characters/HostCharacterRequests";
 import type { SoloRoomRuntime } from "./network/solo-session";
 import type { SoloKeeperEngine } from "./ai/solo-keeper-engine";
 import { SoloKeeperControls } from "./components/SoloKeeperControls";
@@ -44,12 +46,13 @@ const ModulesView = lazy(async () => ({ default: (await import("./views/ModulesV
 const SettingsView = lazy(async () => ({ default: (await import("./views/SettingsView")).SettingsView }));
 const CharactersView = lazy(async () => ({ default: (await import("./views/CharactersView")).CharactersView }));
 
-interface HostCharacterDraftRequest {
-  jobId: string;
-  requesterSeatId: string;
-  requesterName: string;
-  playerName: string;
-  prompt: string;
+async function executeWithLocalSettings(request: LocalCharacterExecutionRequest, signal: AbortSignal) {
+  const { TauriCharacterDraftExecutor } = await import("./ai/tauri-character-draft-executor");
+  const settings = useAppStore.getState();
+  return new TauriCharacterDraftExecutor().executeCharacterDraft({
+    ...request, provider: settings.parserProvider,
+    model: settings.parserProvider === "codex" ? settings.codexModel : settings.deepseekModel,
+  }, signal);
 }
 
 type AppHydrationState =
@@ -141,7 +144,7 @@ export function App() {
   const [soloEngine, setSoloEngine] = useState<SoloKeeperEngine>();
   const connectionAttemptIdRef = useRef(0);
   const pendingConnectionAttemptRef = useRef<PendingConnectionAttempt>();
-  const [requestCharacterDraft, setRequestCharacterDraft] = useState<((prompt: string, playerName: string) => Promise<Coc7Character>)>();
+  const [requestCharacterDraft, setRequestCharacterDraft] = useState<RoomAiJobCoordinator["requestCharacterDraft"]>();
   const [hostCharacterRequests, setHostCharacterRequests] = useState<HostCharacterDraftRequest[]>([]);
   const [aiDraftStage, setAiDraftStage] = useState<string>();
   const [lateApprovedDraft, setLateApprovedDraft] = useState<Coc7Character>();
@@ -353,47 +356,13 @@ export function App() {
         const settings = useAppStore.getState();
         const aiProvider = settings.parserProvider;
         const aiModel = aiProvider === "codex" ? settings.codexModel : settings.deepseekModel;
-        // The provider choice must follow the CURRENT settings, not the ones
-        // from the moment the room was joined — a keeper who switches to
-        // DeepSeek mid-session expects the next draft to honor it.
-        const characterDraftExecutor = next.isHost
-          ? await (async () => {
-            const inner = new (await import("./ai/tauri-character-draft-executor")).TauriCharacterDraftExecutor();
-            return {
-              executeCharacterDraft: (request: CharacterDraftExecutionRequest, signal: AbortSignal) => {
-                const state = useAppStore.getState();
-                const provider = state.parserProvider;
-                return inner.executeCharacterDraft({
-                  ...request,
-                  provider,
-                  model: provider === "codex" ? state.codexModel : state.deepseekModel,
-                }, signal);
-              },
-            };
-          })()
-          : undefined;
-        assertAttemptOwner();
         const aiCoordinator = new RoomAiJobCoordinatorRuntime({
           session: next,
           provider: aiProvider,
           model: aiModel,
-          ...(characterDraftExecutor ? { executor: characterDraftExecutor } : {}),
-          onHostStatus: (seat, status) => {
-            if (!active) return;
-            const result = status.result && typeof status.result === "object"
-              ? status.result as { approvalRequest?: unknown; prompt?: unknown; playerName?: unknown }
-              : undefined;
-            const prompt = result?.prompt;
-            if (result?.approvalRequest !== true || typeof prompt !== "string") return;
-            setHostCharacterRequests((current) => [...current.filter(({ jobId }) => jobId !== status.jobId), {
-              jobId: status.jobId,
-              requesterSeatId: seat.seatId,
-              requesterName: seat.displayName,
-              playerName: typeof result.playerName === "string" && result.playerName.length > 0
-                ? result.playerName
-                : seat.displayName,
-              prompt,
-            }].slice(-200));
+          ...(next.isHost ? { executor: { executeCharacterDraft: executeWithLocalSettings } } : {}),
+          onHostStatus: () => {
+            if (active && sessionV2Ref.current === next) setHostCharacterRequests(aiCoordinator.listPendingApprovals());
           },
           onClientStatus: (status) => {
             if (!active || sessionV2Ref.current !== next) return;
@@ -417,6 +386,9 @@ export function App() {
         };
         next.onSeatCredentialRotated = (seatId) => {
           aiCoordinator.forgetSeat(seatId);
+          if (active && sessionV2Ref.current === next) {
+            setHostCharacterRequests(current => current.filter(request => request.requesterSeatId !== seatId));
+          }
         };
         let coordinator: RoomAssetCoordinator | undefined;
         let latestViews: RoomEventViewV2[] = [];
@@ -544,9 +516,10 @@ export function App() {
         attempt.soloHostAssets = undefined;
         setSoloEngine(nextSoloEngine);
         active = true;
-        if (!soloRuntime) setRequestCharacterDraft(() => (prompt: string, playerName: string) => {
+        if (next.isHost) setHostCharacterRequests(aiCoordinator.listPendingApprovals());
+        if (!soloRuntime) setRequestCharacterDraft(() => (prompt: string, playerName: string, scoped?: ScopedRoomDraftOptions) => {
           setAiDraftStage(undefined);
-          return aiCoordinator.requestCharacterDraft(prompt, playerName)
+          return aiCoordinator.requestCharacterDraft(prompt, playerName, scoped)
             .finally(() => setAiDraftStage(undefined));
         });
         if (coordinator) setResolveRoomAsset(() => (asset: AssetDescriptorV1) => coordinator.resolve(asset));
@@ -686,6 +659,59 @@ export function App() {
   };
 
   const relayDegraded = Boolean(connectionPhase === "live" && currentRoom && !isViewingLocalRecord && !relayConnected);
+  const characterAi: NonNullable<ContextType<typeof CharacterAiRequestsContext>> = {
+    async complete(input, baseline, currentBinding) {
+      const [{ scopedAiCompletionRequestSchema, isScopedAiCompletionCurrent, mergeScopedAiCandidate,
+        extractRoomPublicScenarioContext, StaleScopedAiCompletionError }, { currentCharacterBriefing }, { WEAPON_PACK_ID, weaponCatalog }] = await Promise.all([
+        import("./ai/scoped-character-completion"), import("./lib/character-creation-guidance"), import("./lib/rules/weapon-catalog"),
+      ]);
+      const request = scopedAiCompletionRequestSchema.parse(input);
+      const binding = currentBinding();
+      if (!binding || !isScopedAiCompletionCurrent(request, binding) || sessionV2Ref.current !== sessionV2)
+        throw new StaleScopedAiCompletionError();
+      const extension = readChargenExtension(baseline);
+      const locked = {
+        lockedCharacteristics: request.mask.characteristics ? undefined : baseline.characteristics,
+        gender: request.mask.identity ? undefined : extension?.identity?.gender,
+        weaponIds: request.mask.weaponsAndGear ? undefined : [...new Set(extension?.weapons?.flatMap(({ ref }) =>
+          ref?.packId === WEAPON_PACK_ID && weaponCatalog.some(weapon => weapon.id === ref.entryId) ? [ref.entryId] : []))],
+      };
+      const world = sessionV2?.world;
+      const briefing = world?.activeModule && currentCharacterBriefing(world);
+      let character: Coc7Character;
+      if (sessionV2 && !soloRuntimeRef.current) {
+        const coordinator = aiCoordinatorRef.current;
+        if (!coordinator) throw new Error("房间 AI 尚未连接");
+        character = await coordinator.requestCharacterDraft(request.prompt, baseline.playerName, { request, currentBinding, ...locked });
+      } else {
+        const raw = await executeWithLocalSettings({
+          jobId: crypto.randomUUID(), task: "character-draft", playerName: baseline.playerName, ownerSeatId: baseline.ownerPeerId,
+          prompt: request.prompt, completionScope: request.mask, randomMode: !request.prompt.trim() || request.randomMode === true,
+          eraHint: request.eraHint, roomScenarioPublicContext: extractRoomPublicScenarioContext({
+            activeModule: world?.activeModule, publishedBriefing: briefing,
+          }), ...locked,
+        }, new AbortController().signal);
+        character = coc7CharacterSchema.parse(raw && typeof raw === "object" && "character" in raw ? raw.character : raw);
+      }
+      if (sessionV2Ref.current !== sessionV2) throw new StaleScopedAiCompletionError();
+      return mergeScopedAiCandidate(baseline, character, request.mask, { request, currentBinding: currentBinding(), briefing });
+    },
+    async assist(action) {
+      const seat = sessionV2?.localSeat;
+      if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
+      if (sessionV2 && !soloRuntimeRef.current) {
+        const coordinator = aiCoordinatorRef.current;
+        if (!coordinator) throw new Error("房间 AI 尚未连接");
+        return coordinator.requestCharacterAssist(action, sessionV2.localSeat.displayName);
+      }
+      const result = await executeWithLocalSettings({
+        jobId: crypto.randomUUID(), task: "character-draft", prompt: "", playerName: seat?.displayName || "调查员",
+        ownerSeatId: seat?.seatId || "local-investigator", ...action,
+      }, new AbortController().signal);
+      if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
+      return result;
+    },
+  };
   const connectionLabel = connectionPhase === "connecting"
     ? "正在连接房间…"
     : isViewingLocalRecord
@@ -744,7 +770,21 @@ export function App() {
           </details>}
         </div>
       </aside>
-      <main className="min-w-0 flex-1 pb-16 md:pb-0">
+      <main className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
+        {sessionV2?.isHost && !isViewingLocalRecord && hostCharacterRequests.length > 0 &&
+          <div className="max-h-[45vh] shrink-0 overflow-y-auto p-2">
+            <HostCharacterRequests requests={hostCharacterRequests}
+              onApprove={jobId => {
+                aiCoordinatorRef.current?.approveRequest(jobId);
+                setHostCharacterRequests(current => current.filter(request => request.jobId !== jobId));
+              }}
+              onReject={jobId => {
+                aiCoordinatorRef.current?.rejectRequest(jobId);
+                setHostCharacterRequests(current => current.filter(request => request.jobId !== jobId));
+              }} />
+          </div>}
+        <div className="min-h-0 flex-1">
+        <CharacterAiRequestsContext.Provider value={characterAi}>
         <ViewErrorBoundary resetKey={activeView}>
         <Suspense fallback={<AppViewLoading />}>
           {activeView === "lobby" && <LobbyView onConnect={connect} onOpenLocalRecord={openLocalRecord} sharedTable={worldV2.sharedTable} />}
@@ -806,15 +846,6 @@ export function App() {
                 onAudioVolumeChange={setAudioVolume}
                 onAudioMutedChange={setAudioMuted}
                 onLeave={leave}
-                hostCharacterRequests={hostCharacterRequests}
-                onApproveHostCharacterRequest={(jobId) => {
-                  aiCoordinatorRef.current?.approveRequest(jobId);
-                  setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
-                }}
-                onRejectHostCharacterRequest={(jobId) => {
-                  aiCoordinatorRef.current?.rejectRequest(jobId);
-                  setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
-                }}
               /></div>
               </div>
             : activeView === "room" && <RoomView session={session} readOnly={isViewingLocalRecord} onLeave={leave} />}
@@ -825,20 +856,13 @@ export function App() {
             aiDraftStage={aiDraftStage}
             lateApprovedDraft={lateApprovedDraft}
             onConsumeLateApprovedDraft={() => setLateApprovedDraft(undefined)}
-            hostCharacterRequests={hostCharacterRequests}
-            onApproveHostCharacterRequest={(jobId) => {
-              aiCoordinatorRef.current?.approveRequest(jobId);
-              setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
-            }}
-            onRejectHostCharacterRequest={(jobId) => {
-              aiCoordinatorRef.current?.rejectRequest(jobId);
-              setHostCharacterRequests((current) => current.filter((request) => request.jobId !== jobId));
-            }}
           />}
           {activeView === "modules" && canPrepare && <ModulesView session={sessionV2 ?? session} />}
           {activeView === "settings" && <SettingsView />}
         </Suspense>
         </ViewErrorBoundary>
+        </CharacterAiRequestsContext.Provider>
+        </div>
       </main>
       <nav aria-label="主导航" className={cn("fixed inset-x-0 bottom-0 z-50 grid h-16 border-t border-zinc-800 bg-zinc-950/95 px-1 backdrop-blur md:hidden", visibleNavigation.length === 4 ? "grid-cols-4" : "grid-cols-5")}>
         {visibleNavigation.map(({ id, label, icon: Icon }) => {

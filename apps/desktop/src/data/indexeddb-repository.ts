@@ -1,7 +1,6 @@
 import {
   assetDescriptorV1Schema,
   coc7CharacterSchema,
-  modulePackageSchema,
   roomEventSchema,
   roomEventV2Schema,
   roomEventViewV2Schema,
@@ -13,11 +12,19 @@ import {
 } from "@coc-room/protocol";
 import {
   assertSameModuleBackup,
+  hydrateStoredModulePackage,
   parseStoredModuleDraft,
+  parsePersonalCharacterSnapshots,
+  preparePersonalCharacterSettlementV2,
+  serializeModuleDraftForStorage,
+  serializeModulePackageForStorage,
   type AssetGrantV2,
   type LocalRepository,
   type ModuleListOptions,
   type PersonalCharacterV2,
+  type PersonalCharacterSettlementV2,
+  type RawStoredModule,
+  type RawStoredModuleDraft,
   type RoomRecord,
   type RoomSeatRecordV2,
   type StoredModule,
@@ -140,7 +147,7 @@ function parsePersonalCharacter(candidate: PersonalCharacterV2): PersonalCharact
   if (candidate.avatarAssetId && !/^sha256:[0-9a-f]{64}$/.test(candidate.avatarAssetId)) {
     throw new Error("Personal character avatar asset ID is invalid");
   }
-  return { ...candidate, character };
+  return { ...candidate, character, ...(candidate.preSessionSnapshots ? { preSessionSnapshots: parsePersonalCharacterSnapshots(candidate.preSessionSnapshots) } : {}) };
 }
 
 function assertRoomProtocolVersionUnchanged(existing: RoomRecord | undefined, candidate: RoomRecord): void {
@@ -504,7 +511,8 @@ export class IndexedDbRepository implements LocalRepository {
         const identical = existing.revision === record.revision
           && JSON.stringify(existing.character) === JSON.stringify(record.character)
           && existing.privateNotes === record.privateNotes
-          && existing.avatarAssetId === record.avatarAssetId;
+          && existing.avatarAssetId === record.avatarAssetId
+          && (record.preSessionSnapshots === undefined || JSON.stringify(existing.preSessionSnapshots) === JSON.stringify(record.preSessionSnapshots));
         if (identical) return;
         if (record.revision !== existing.revision + 1) {
           throw new Error(`Personal character revision conflict: expected v${existing.revision + 1}`);
@@ -512,7 +520,18 @@ export class IndexedDbRepository implements LocalRepository {
       } else if (record.revision !== 1) {
         throw new Error("A new personal character must start at v1");
       }
+      await transaction.put(STORE_NAMES.personalCharactersV2, record.characterId, { ...record,
+        ...(record.preSessionSnapshots === undefined && existing?.preSessionSnapshots ? { preSessionSnapshots: existing.preSessionSnapshots } : {}),
+      });
+    });
+  }
+
+  async settlePersonalCharacterV2(input: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2> {
+    return this.storage.transaction([STORE_NAMES.personalCharactersV2], "readwrite", async transaction => {
+      const existing = await transaction.get<PersonalCharacterV2>(STORE_NAMES.personalCharactersV2, input.characterId);
+      const record = preparePersonalCharacterSettlementV2(existing, input);
       await transaction.put(STORE_NAMES.personalCharactersV2, record.characterId, record);
+      return clone(record);
     });
   }
 
@@ -530,45 +549,42 @@ export class IndexedDbRepository implements LocalRepository {
   }
 
   async saveModule(candidate: StoredModule, mode?: "restore"): Promise<void> {
-    const modulePackage = modulePackageSchema.parse(candidate.package);
+    const rawPackage = serializeModulePackageForStorage(candidate.package);
+    const stored = { package: rawPackage, sourceText: candidate.sourceText };
     await this.storage.transaction([STORE_NAMES.modules], "readwrite", async (transaction) => {
-      const key = compositeKey(modulePackage.moduleId, modulePackage.revision);
+      const key = compositeKey(rawPackage.moduleId, rawPackage.revision);
       if (mode === "restore") {
-        const existing = await transaction.get<StoredModule>(STORE_NAMES.modules, key);
-        const restored = { package: modulePackage, sourceText: candidate.sourceText };
-        if (existing) return assertSameModuleBackup(existing, restored);
-        return transaction.put(STORE_NAMES.modules, key, restored);
+        const existing = await transaction.get<RawStoredModule>(STORE_NAMES.modules, key);
+        if (existing) {
+          return assertSameModuleBackup({ ...existing, package: hydrateStoredModulePackage(existing.package) }, stored);
+        }
+        return transaction.put(STORE_NAMES.modules, key, stored);
       }
-      const revisions = (await transaction.getAll<StoredModule>(STORE_NAMES.modules))
+      const revisions = (await transaction.getAll<RawStoredModule>(STORE_NAMES.modules))
         .map(({ value }) => value)
-        .filter((stored) => stored.package.moduleId === modulePackage.moduleId);
+        .filter((record) => record.package.moduleId === rawPackage.moduleId);
       const latest = revisions.sort((left, right) => right.package.revision - left.package.revision)[0];
-      if (latest && modulePackage.revision <= latest.package.revision) {
+      if (latest && rawPackage.revision <= latest.package.revision) {
         throw new Error(`Module revision must be newer than saved v${latest.package.revision}`);
       }
-      await transaction.put(
-        STORE_NAMES.modules,
-        compositeKey(modulePackage.moduleId, modulePackage.revision),
-        { package: modulePackage, sourceText: candidate.sourceText },
-      );
+      await transaction.put(STORE_NAMES.modules, key, stored);
     });
   }
 
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
     const revisions = await this.listModules({ moduleId, latestOnly: false });
-    const result = revision === undefined
+    return revision === undefined
       ? revisions[0]
       : revisions.find((stored) => stored.package.revision === revision);
-    return result ? clone(result) : undefined;
   }
 
   async listModules(options: ModuleListOptions = {}): Promise<StoredModule[]> {
     const { latestOnly = true, moduleId } = options;
     return this.storage.transaction([STORE_NAMES.modules], "readonly", async (transaction) => {
       const grouped = new Map<string, StoredModule[]>();
-      for (const { value } of await transaction.getAll<StoredModule>(STORE_NAMES.modules)) {
+      for (const { value } of await transaction.getAll<RawStoredModule>(STORE_NAMES.modules)) {
         const stored: StoredModule = {
-          package: modulePackageSchema.parse(value.package),
+          package: hydrateStoredModulePackage(value.package),
           sourceText: value.sourceText,
         };
         if (moduleId && stored.package.moduleId !== moduleId) continue;
@@ -585,14 +601,13 @@ export class IndexedDbRepository implements LocalRepository {
           ? right.package.revision - left.package.revision
           : right.package.metadata.updatedAt.localeCompare(left.package.metadata.updatedAt)
             || left.package.moduleId.localeCompare(right.package.moduleId)
-            || right.package.revision - left.package.revision)
-        .map(clone);
+            || right.package.revision - left.package.revision);
     });
   }
 
   async deleteModule(moduleId: string): Promise<void> {
     await this.storage.transaction([STORE_NAMES.modules], "readwrite", async (transaction) => {
-      for (const record of await transaction.getAll<StoredModule>(STORE_NAMES.modules)) {
+      for (const record of await transaction.getAll<RawStoredModule>(STORE_NAMES.modules)) {
         if (record.value.package.moduleId === moduleId) await transaction.delete(STORE_NAMES.modules, record.key);
       }
     });
@@ -604,21 +619,21 @@ export class IndexedDbRepository implements LocalRepository {
   }
 
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
-    const draft = parseStoredModuleDraft(candidate);
+    const draft = serializeModuleDraftForStorage(candidate);
     await this.storage.transaction([STORE_NAMES.moduleDrafts], "readwrite", (transaction) =>
       transaction.put(STORE_NAMES.moduleDrafts, draft.draftId, draft));
   }
 
   async getModuleDraft(draftId: string): Promise<StoredModuleDraft | undefined> {
     return this.storage.transaction([STORE_NAMES.moduleDrafts], "readonly", async (transaction) => {
-      const draft = await transaction.get<StoredModuleDraft>(STORE_NAMES.moduleDrafts, draftId);
+      const draft = await transaction.get<RawStoredModuleDraft>(STORE_NAMES.moduleDrafts, draftId);
       return draft ? parseStoredModuleDraft(draft) : undefined;
     });
   }
 
   async listModuleDrafts(): Promise<StoredModuleDraft[]> {
     return this.storage.transaction([STORE_NAMES.moduleDrafts], "readonly", async (transaction) =>
-      (await transaction.getAll<StoredModuleDraft>(STORE_NAMES.moduleDrafts))
+      (await transaction.getAll<RawStoredModuleDraft>(STORE_NAMES.moduleDrafts))
         .map(({ value }) => parseStoredModuleDraft(value))
         .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.draftId.localeCompare(right.draftId)));
   }

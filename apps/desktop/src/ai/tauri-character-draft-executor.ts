@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { getRepository } from "../data/repository";
-import { generateBrowserDeepSeekCharacterDraft } from "./browser-deepseek-character-draft";
+import { characterAssistActionSchema, parseCharacterAssistResult } from "./scoped-character-completion";
+import { generateBrowserDeepSeekCharacterAssist, generateBrowserDeepSeekCharacterDraft } from "./browser-deepseek-character-draft";
 import type {
   CharacterDraftExecutionRequest,
   RoomAiDraftExecutor,
@@ -28,6 +29,7 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
     signal: AbortSignal,
   ): Promise<unknown> {
     if (signal.aborted) throw signal.reason ?? new Error("角色草稿已取消");
+    if (input.action !== undefined || input.actionInput !== undefined) characterAssistActionSchema.parse({ action: input.action, actionInput: input.actionInput });
 
     // Explicit construction is the trust boundary from an untrusted player job.
     const request: Record<string, unknown> = {
@@ -38,6 +40,10 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
       playerName: input.playerName,
       ownerSeatId: input.ownerSeatId,
     };
+    for (const key of ["completionScope", "lockedCharacteristics", "randomMode", "eraHint", "roomScenarioPublicContext", "gender", "weaponIds", "actionInput"] as const) {
+      if (input[key] !== undefined) request[key] = input[key];
+    }
+    if (input.action !== undefined) request.taskAction = input.action;
     if (!("__TAURI_INTERNALS__" in globalThis)) {
       // DeepSeek is a plain HTTPS API with browser CORS: when the keeper has
       // stored a key in this browser, call it directly — the deployed test
@@ -45,19 +51,14 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
       if (input.provider === "deepseek") {
         const apiKey = (await (await getRepository()).getSetting("deepseekApiKey"))?.trim();
         if (apiKey) {
-          return {
-            character: await generateBrowserDeepSeekCharacterDraft({
-              prompt: input.prompt,
-              playerName: input.playerName,
-              ownerSeatId: input.ownerSeatId,
-              apiKey,
-              model: input.model,
-              signal,
-            }),
-          };
+          const browserRequest = { ...input, apiKey, signal };
+          if (input.action && input.actionInput) {
+            return generateBrowserDeepSeekCharacterAssist({ ...browserRequest, action: input.action, actionInput: input.actionInput });
+          }
+          return { character: await generateBrowserDeepSeekCharacterDraft(browserRequest) };
         }
         try {
-          return extractCharacterDraft(await this.runWeb("character-draft", request, signal));
+          return extractCharacterDraft(await this.runWeb("character-draft", request, signal), input.action);
         } catch (error) {
           if (error instanceof Error && error.message.includes("本地 AI 开发会话")) {
             throw new Error("要在网页端使用 DeepSeek 车卡，请先到 设置 → AI 文字服务(DeepSeek) 保存 API Key。");
@@ -65,32 +66,30 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
           throw error;
         }
       }
-      return extractCharacterDraft(await this.runWeb("character-draft", request, signal));
+      return extractCharacterDraft(await this.runWeb("character-draft", request, signal), input.action);
     }
 
-    const nativeRequest = {
-      id: input.jobId,
-      action: "generate_character_draft",
-      provider: input.provider,
-      model: input.model,
-      prompt: input.prompt,
-      playerName: input.playerName,
-      ownerSeatId: input.ownerSeatId,
-    };
+    const { id, ...fields } = request;
+    const nativeRequest = { id, action: "generate_character_draft", ...fields };
     const operation = this.invokeNative("run_character_draft", { request: nativeRequest });
     const cancel = () => {
       void this.invokeNative("cancel_character_draft", { requestId: input.jobId }).catch(() => undefined);
     };
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      return extractCharacterDraft(await raceAbort(operation, signal));
+      return extractCharacterDraft(await raceAbort(operation, signal), input.action);
     } finally {
       signal.removeEventListener("abort", cancel);
     }
   }
+
+  async executeCharacterAssist(input: CharacterDraftExecutionRequest, signal: AbortSignal): Promise<unknown> {
+    if (!input.action) throw new Error("角色辅助请求缺少操作类型");
+    return this.executeCharacterDraft(input, signal);
+  }
 }
 
-function extractCharacterDraft(value: unknown): unknown {
+function extractCharacterDraft(value: unknown, action?: "backstory-field" | "session-titles"): unknown {
   if (!Array.isArray(value)) throw new Error("角色草稿 sidecar 返回了非法消息列表");
   for (const message of value) {
     if (!isRecord(message) || message.type !== "error") continue;
@@ -99,6 +98,7 @@ function extractCharacterDraft(value: unknown): unknown {
   }
   for (const message of value) {
     if (!isRecord(message) || message.type !== "result" || !isRecord(message.result)) continue;
+    if (action) return parseCharacterAssistResult(action, message.result);
     if (message.result.character !== undefined) return message.result.character;
   }
   throw new Error("角色草稿提供者没有返回角色卡");

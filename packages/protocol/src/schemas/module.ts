@@ -6,6 +6,12 @@ import {
   isoDateTimeSchema,
   sourceReferenceSchema,
 } from "./common.js";
+import {
+  modulePackageV2Schema,
+  type AnchorRefV2,
+  type ModuleConditionExprV2,
+  type ModulePackageV2,
+} from "./module-v2.js";
 
 export const moduleMetadataSchema = z
   .object({
@@ -460,3 +466,229 @@ export type ModuleNpcV1 = z.infer<typeof moduleNpcSchema>;
 export type ModuleClueV1 = z.infer<typeof moduleClueSchema>;
 export type ModuleHandoutV1 = z.infer<typeof moduleHandoutSchema>;
 export type ModuleSuggestedCheckV1 = z.infer<typeof moduleSuggestedCheckSchema>;
+
+// module-v2 imports the V1 building blocks above. Defer its runtime lookup until
+// parsing so either module can be the first entry point of the ESM import graph.
+export type AnyModulePackage = ModulePackageV1 | ModulePackageV2;
+type ModulePackageInput = z.input<typeof modulePackageSchema> | z.input<typeof modulePackageV2Schema>;
+export const anyModulePackageSchema: z.ZodType<AnyModulePackage, z.ZodTypeDef, ModulePackageInput> = z.union([
+  modulePackageSchema,
+  z.lazy(() => modulePackageV2Schema),
+]);
+
+export function isModulePackageV2(pkg: AnyModulePackage): pkg is ModulePackageV2 {
+  return pkg.schemaVersion === 2;
+}
+
+const v2Blueprints = new WeakMap<ModulePackageV1, ModulePackageV2>();
+
+/** The blueprint remains keeper-only and is never serialized with a V1 view. */
+export function extractModuleV2Blueprint(pkg: AnyModulePackage): ModulePackageV2 | undefined {
+  return isModulePackageV2(pkg) ? pkg : v2Blueprints.get(pkg);
+}
+
+/** Bound UTF-16 text without introducing a split surrogate pair at the cut. */
+function v1Text(text: string, maximum: number): string {
+  if (text.length <= maximum) return text;
+  const last = text.charCodeAt(maximum - 1);
+  const next = text.charCodeAt(maximum);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+    ? maximum - 1 : maximum);
+}
+
+function v1Stat(value: number): number {
+  return Math.max(0, Math.min(999, Math.round(value)));
+}
+
+function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined): string[] {
+  switch (condition?.kind) {
+    case "quarantined_ref": return [`${condition.rawRef}(${condition.reason})`];
+    case "all":
+    case "any": return condition.items.flatMap(quarantinedConditionRefs);
+    case "not": return quarantinedConditionRefs(condition.item);
+    default: return [];
+  }
+}
+
+/**
+ * A bounded compatibility view, not a V2 serialization or a disclosure decision.
+ * Rich conditions, passages and private blueprints remain available through
+ * extractModuleV2Blueprint. V1 capacity limits can truncate this view only.
+ * Existing V1 packages retain object identity and are never rewritten.
+ */
+export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
+  if (!isModulePackageV2(pkg)) return pkg;
+
+  const sourceDocuments: ModulePackageV1["sourceDocuments"] = pkg.sourceDocuments.map(source => ({
+    id: source.id,
+    name: source.name,
+    // V1 consumes normalized text, including when the original file was binary.
+    mediaType: source.mediaType === "text/markdown" ? "text/markdown" : "text/plain",
+    contentHash: source.normalizedTextSha256,
+  }));
+  const sourceRefs = (anchors: readonly AnchorRefV2[]) => anchors.map(anchor => ({
+    sourceId: anchor.sourceId,
+    start: anchor.utf16Start,
+    end: anchor.utf16End,
+    ...(anchor.exactQuote === undefined ? {} : { excerpt: anchor.exactQuote }),
+  }));
+  const locations: ModulePackageV1["locations"] = pkg.locations.map(location => ({
+    id: location.id,
+    name: location.safePublicName,
+    description: location.keeperOverview,
+    ...(location.publicFirstImpression === undefined ? {} : { playerDescription: location.publicFirstImpression }),
+    // V2 aliases are not guaranteed safe public names.
+    aliases: [],
+    sourceRefs: sourceRefs(location.anchors),
+  }));
+  const items: NonNullable<ModulePackageV1["items"]> = pkg.items.map(item => ({
+    id: item.id,
+    name: item.publicName,
+    // V1 has no separate public item description. Never insert keeperTruth here.
+    description: item.publicAppearance,
+    sourceRefs: sourceRefs(item.anchors),
+  }));
+  const npcs: ModulePackageV1["npcs"] = pkg.npcs.map(npc => ({
+    id: npc.id,
+    name: npc.safePublicAlias,
+    description: npc.coreTruthConstraint,
+    ...(npc.publicAppearance === undefined ? {} : { playerDescription: npc.publicAppearance }),
+    role: npc.role,
+    motivation: npc.coreTruthConstraint,
+    traits: npc.roleplayHooks.map(hook => v1Text(hook, 500)),
+    ...(npc.statBlock === undefined ? {} : { character: {
+      characteristics: Object.fromEntries(Object.entries(npc.statBlock.characteristics).map(([key, value]) => [key, v1Stat(value)])),
+      skills: Object.fromEntries(Object.entries(npc.statBlock.skills).map(([key, value]) => [key, v1Stat(value)])),
+      ...(npc.statBlock.hitPoints === undefined ? {} : { hitPoints: v1Stat(npc.statBlock.hitPoints) }),
+      ...(npc.statBlock.sanity === undefined ? {} : { sanity: v1Stat(npc.statBlock.sanity) }),
+    } }),
+    sourceRefs: sourceRefs(npc.anchors),
+  }));
+  const clues: ModulePackageV1["clues"] = pkg.clues.map((clue, index) => ({
+    id: clue.id,
+    name: clue.publicTitle?.trim() || (clue.draftOrigin === "keeper_manual_needed"
+      || clue.title.trim() === clue.keeperTruth.trim() ? `待整理线索（${index + 1}）` : clue.title),
+    description: clue.keeperTruth,
+    revealText: clue.draftOrigin === "keeper_manual_needed" ? "" : clue.publicDraft,
+    isCore: clue.isCore,
+    sourceRefs: sourceRefs(clue.anchors),
+  }));
+  const suggestedChecks: ModulePackageV1["suggestedChecks"] = pkg.checks.map(check => {
+    const quarantinedRefs = quarantinedConditionRefs(check.precondition);
+    const pendingRuling = quarantinedRefs.length === 0 ? ""
+      : `\n\n【待 KP 裁定的前置条件引用（未知）】${quarantinedRefs.join("、")}`;
+    return {
+      id: check.id,
+      skill: check.primarySkill,
+      difficulty: check.difficulty,
+      purpose: v1Text(check.triggerAction + pendingRuling, 20_000),
+      onSuccess: v1Text(check.onSuccess.narrative, 50_000),
+      onFailure: v1Text([check.onFailure.narrative, check.onFailure.failForwardHint, check.onFailure.consequence]
+        .filter((text): text is string => text !== undefined).join("\n\n"), 50_000),
+      sourceRefs: sourceRefs(check.anchors),
+    };
+  });
+  const { handouts, chapters } = pkg;
+  const scenes = pkg.scenes.map(({ anchors, ...scene }) => {
+    if (scene.sourceRefs.length === 0 && anchors?.length) scene.sourceRefs = sourceRefs(anchors);
+    return scene;
+  });
+  const keeperNotes: ModulePackageV1["keeperNotes"] = pkg.keeperNotes
+    .map(note => ({ ...note, relatedEntityIds: [...note.relatedEntityIds] }));
+
+  // V1 relations can only target V1 entities. A keeper-note proxy gives an edge
+  // a valid address, preserving check -> edge links without inventing a room.
+  const referencedIds = new Set(keeperNotes.flatMap(note => note.relatedEntityIds));
+  for (const check of pkg.checks) {
+    if (check.carrier.kind === "edge") referencedIds.add(check.carrier.entityId);
+    for (const entity of check.involvedEntities) {
+      if (entity.role === "target_edge") referencedIds.add(entity.entityId);
+    }
+    for (const edgeId of check.onSuccess.unlockedEdgeIds) referencedIds.add(edgeId);
+  }
+  for (const edge of pkg.locationEdges) {
+    if (keeperNotes.length >= 5_000) break;
+    const needsProxy = referencedIds.has(edge.id) || edge.hiddenUntilDiscovered || edge.locked
+      || edge.discoveryCheckId || edge.unlockItemId || edge.keeperNote;
+    if (!needsProxy) continue;
+    keeperNotes.push({
+      id: edge.id,
+      title: edge.publicLabel?.trim() || edge.kind,
+      content: edge.keeperNote?.trim() ? edge.keeperNote
+        : `[${edge.kind}] ${edge.fromLocationId} -> ${edge.toLocationId}${edge.hiddenUntilDiscovered ? " (hidden)" : ""}${edge.locked ? " (locked)" : ""}`,
+      relatedEntityIds: [edge.fromLocationId, edge.toLocationId],
+      sourceRefs: sourceRefs(edge.anchors),
+    });
+  }
+  const allIds = new Set<string>();
+  for (const entities of [chapters, scenes, locations, items, npcs, clues, handouts, suggestedChecks, keeperNotes]) {
+    for (const entity of entities) allIds.add(entity.id);
+  }
+  for (const note of keeperNotes) note.relatedEntityIds = note.relatedEntityIds.filter(id => allIds.has(id));
+
+  const relations: ModulePackageV1["relations"] = [];
+  const appendRelation = (from: string, to: string, kind: string, description: string,
+    refs: z.infer<typeof sourceReferenceSchema>[] = []) => {
+    if (relations.length >= 20_000 || !allIds.has(from) || !allIds.has(to)) return;
+    relations.push({
+      id: `v2-view-relation-${relations.length + 1}`, fromEntityId: from, toEntityId: to,
+      kind, description, sourceRefs: refs,
+    });
+  };
+  const relationKeys = new Set<string>();
+  const addRelation = (from: string, to: string, kind: string, description = "",
+    refs: z.infer<typeof sourceReferenceSchema>[] = []) => {
+    if (relations.length >= 20_000) return;
+    const key = JSON.stringify([from, to, kind]);
+    if (relationKeys.has(key)) return;
+    relationKeys.add(key);
+    appendRelation(from, to, kind, description, refs);
+  };
+  for (const edge of pkg.locationEdges) {
+    const refs = sourceRefs(edge.anchors);
+    // Parallel doors or routes can have different evidence and public labels.
+    appendRelation(edge.fromLocationId, edge.toLocationId, edge.kind, edge.publicLabel ?? "", refs);
+    if (edge.bidirectional && edge.toLocationId !== edge.fromLocationId) {
+      appendRelation(edge.toLocationId, edge.fromLocationId, edge.kind, edge.publicLabel ?? "", refs);
+    }
+    if (edge.discoveryCheckId) addRelation(edge.discoveryCheckId, edge.id, "reveals", "", refs);
+    if (edge.unlockItemId) addRelation(edge.unlockItemId, edge.id, "unlocks", "", refs);
+  }
+  for (const location of pkg.locations) {
+    if (location.parentLocationId) addRelation(location.id, location.parentLocationId, "located_at");
+  }
+  for (const item of pkg.items) {
+    const holder = item.initialHolder;
+    if (holder.kind === "location") addRelation(item.id, holder.locationId, "located_at");
+    else if (holder.kind === "npc") addRelation(item.id, holder.npcId, "located_at");
+    else if (holder.kind === "scene") addRelation(item.id, holder.sceneId, "located_at");
+  }
+  for (const check of pkg.checks) {
+    const refs = sourceRefs(check.anchors);
+    addRelation(check.id, check.carrier.entityId, "examines", "", refs);
+    for (const involved of check.involvedEntities) addRelation(check.id, involved.entityId, "examines", involved.role, refs);
+    for (const clueId of check.onSuccess.unlockedClueIds) addRelation(check.id, clueId, "reveals", "", refs);
+    for (const edgeId of check.onSuccess.unlockedEdgeIds) addRelation(check.id, edgeId, "unlocks", "", refs);
+  }
+  for (const clue of pkg.clues) {
+    const refs = sourceRefs(clue.anchors);
+    for (const path of clue.discoveryPaths) {
+      if (path.carrierEntityId) addRelation(path.carrierEntityId, clue.id, "reveals", path.method, refs);
+      if (path.checkId) addRelation(path.checkId, clue.id, "reveals", path.method, refs);
+    }
+  }
+
+  const view = modulePackageSchema.parse({
+    schemaVersion: 1,
+    moduleId: pkg.moduleId,
+    revision: pkg.revision,
+    metadata: pkg.metadata,
+    overview: pkg.overview,
+    sourceDocuments, chapters, scenes, locations, items, npcs, clues, handouts,
+    suggestedChecks, keeperNotes, relations,
+    ...(pkg.keeperGuide === undefined ? {} : { keeperGuide: pkg.keeperGuide }),
+    extensions: pkg.extensions,
+  });
+  v2Blueprints.set(view, pkg);
+  return view;
+}

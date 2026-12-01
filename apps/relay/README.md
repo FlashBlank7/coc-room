@@ -26,9 +26,7 @@ Node.js 22 or newer and pnpm 9 are required by the current Wrangler and Cloudfla
 From the repository root:
 
 ```powershell
-pnpm install --frozen-lockfile
-pnpm --filter @coc-room/protocol build
-pnpm --filter @coc-room/desktop build
+pnpm install
 pnpm --filter @coc-room/relay dev
 ```
 

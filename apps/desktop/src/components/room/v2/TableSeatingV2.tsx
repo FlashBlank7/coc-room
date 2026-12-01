@@ -1,16 +1,20 @@
 import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState } from "react";
 import { LEGACY_TABLE_SEAT_LIMIT, SHARED_TABLE_SEAT_LIMIT } from "@coc-room/protocol";
-import type { Coc7Character, RoomEventProposalV2, RoomWorldStateV2, SeatV2, TableSeatV2 } from "@coc-room/protocol";
+import type { AssetDescriptorV1, Coc7Character, RoomEventProposalV2, RoomWorldStateV2, SeatV2, TableSeatV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { getRepository, type PersonalCharacterV2 } from "../../../data/repository";
 import { useAppStore } from "../../../store/app-store";
 import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing } from "../../../lib/character-creation-guidance";
-import { cardForTable, prepareGeneratedCharacter } from "../../../lib/table-seating";
+import { assertTableSeatUnchanged, cardForTable, characterAssignmentConditions, libraryCardForTable, prepareGeneratedCharacter } from "../../../lib/table-seating";
+import { cloneAsFreshInvestigator } from "../../../lib/rules/chargen-rules-engine";
+import { resolveCardPortrait } from "../../../lib/seat-media";
+import { LiveChargenSpectatorModal } from "../../characters/wizard/LiveChargenSpectatorModal";
+import { TitleBadgesBar } from "../../characters/badges/TitleBadgesBar";
 import type { ModulePackageV1 } from "@coc-room/protocol";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Field";
-import { SharedTableSeatsV2, type TableSeatingPropsV2 } from "./SharedTableSeatsV2";
+import { livePreviewForSeat, SharedLibraryPicker, SharedTableSeatsV2, useChargenPreviews, useSeatAssignmentSubmission, type TableSeatingPropsV2 } from "./SharedTableSeatsV2";
 
 export { SharedTableSeatsV2, SharedTableSeatsReadOnlyV2 } from "./SharedTableSeatsV2";
 export type { TableSeatingPropsV2 } from "./SharedTableSeatsV2";
@@ -27,6 +31,10 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [watchingId, setWatchingId] = useState<string>();
+  const previews = useChargenPreviews(session);
+  const assignment = useSeatAssignmentSubmission(session);
+  const blocked = disabled || Boolean(busy) || Boolean(assignment.pending);
   const inFlight = useRef(false);
   const alive = useRef(true);
   const latestWorld = useRef(world); latestWorld.current = world;
@@ -54,21 +62,45 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     finally { inFlight.current = false; if (alive.current) setBusy(undefined); }
   };
   const submit = (proposal: RoomEventProposalV2) => session.submitConfirmed(proposal);
-  const assign = async (seat: TableSeatV2, character: Coc7Character | null) => {
+  const assign = async (seat: TableSeatV2, character: Coc7Character | null, portrait?: AssetDescriptorV1) => {
+    const conditions = characterAssignmentConditions(latestWorld.current, seat, character?.id);
+    assertTableSeatUnchanged(seat, latestWorld.current, conditions, character?.id);
     const previous = seat.characterId ? latestWorld.current.latestCharacters.get(seat.characterId) : undefined;
-    if (previous && previous.id !== character?.id) {
+    const archivePrevious = previous && previous.id !== character?.id
+      && (seat.occupantSeatId === session.localSeat.seatId || (!seat.occupantSeatId && seat.keeperSeatId === session.localSeat.seatId));
+    if (archivePrevious) {
       const repository = await getRepository();
       const records = await repository.listPersonalCharactersV2();
       const existing = records.find((record) => record.characterId === previous.id);
       const now = new Date().toISOString();
-      await repository.savePersonalCharacterV2({ ...existing, characterId: previous.id, revision: (existing?.revision ?? 0) + 1, character: previous, privateNotes: existing?.privateNotes ?? "", createdAt: existing?.createdAt ?? now, updatedAt: now });
+      await repository.savePersonalCharacterV2({ ...existing, characterId: previous.id, revision: (existing?.revision ?? 0) + 1, character: previous, privateNotes: existing?.privateNotes ?? "", ...(seat.portrait?.assetId ? { avatarAssetId: seat.portrait.assetId } : {}), createdAt: existing?.createdAt ?? now, updatedAt: now });
       if (alive.current) setLibrary(await repository.listPersonalCharactersV2());
     }
-    await submit({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId, character } });
-    if (previous && previous.id !== character?.id && alive.current) setNotice(`“${previous.name}”已存入你的角色库，可再次放回座位。`);
+    assertTableSeatUnchanged(seat, latestWorld.current, conditions, character?.id);
+    await assignment.submit({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId, character, portrait: portrait ?? null, ...conditions } });
+    if (archivePrevious && alive.current) setNotice(`“${previous.name}”已存入你的角色库，可再次放回座位。`);
+  };
+  const placeLibraryCard = async (seat: TableSeatV2, record: PersonalCharacterV2) => {
+    const conditions = characterAssignmentConditions(latestWorld.current, seat, record.characterId);
+    assertTableSeatUnchanged(seat, latestWorld.current, conditions, record.characterId);
+    const portrait = await resolveCardPortrait(record.avatarAssetId);
+    assertTableSeatUnchanged(seat, latestWorld.current, conditions, record.characterId);
+    // The picker also lists detached room cards. Keep their existing provenance on reseating.
+    const card = library.some(item => item.characterId === record.characterId)
+      ? libraryCardForTable(record, seat, latestWorld.current)
+      : cardForTable(record.character, seat, latestWorld.current, true);
+    await assign(seat, card, portrait);
+  };
+  const cloneLibraryCard = async (record: PersonalCharacterV2) => {
+    const character = { ...cloneAsFreshInvestigator(record.character), ownerPeerId: session.localSeat.seatId };
+    const now = new Date().toISOString();
+    const repository = await getRepository();
+    await repository.savePersonalCharacterV2({ characterId: character.id, revision: 1, character, privateNotes: "", ...(record.avatarAssetId ? { avatarAssetId: record.avatarAssetId } : {}), createdAt: now, updatedAt: now });
+    if (alive.current) { setLibrary(await repository.listPersonalCharactersV2()); setNotice(`已以“${character.name}”为模板保存全新调查员，可在角色库中选择后入座。`); }
   };
   const generate = async (seat: TableSeatV2) => {
     if (!requestCharacterDraft || !briefing) return;
+    const conditions = characterAssignmentConditions(latestWorld.current, seat);
     const playerName = participants.find((item) => item.seatId === seat.occupantSeatId)?.displayName ?? session.localSeat.displayName;
     const generated = prepareGeneratedCharacter(await requestCharacterDraft(characterPromptWithBriefing(`为${seat.name}创建一名适合本团时代、公开背景和调查动机的调查员。完整填写属性、职业、技能及人物背景，供玩家认领后修改。`, briefing), playerName), briefing);
     const character = cardForTable(generated, seat, latestWorld.current, true);
@@ -79,18 +111,19 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     setLibrary(await repository.listPersonalCharactersV2());
     const currentSeat = latestWorld.current.tableSeats.get(seat.tableSeatId);
     if (!currentSeat || currentSeat.occupantSeatId !== seat.occupantSeatId || currentSeat.characterId !== seat.characterId) throw new Error("生成期间座位发生了变化。新卡已保存到你的角色库，请重新选择放置位置。");
+    assertTableSeatUnchanged(seat, latestWorld.current, conditions);
     await assign(currentSeat, character);
     setNotice(`“${character.name}”已放在${seat.name}，也已存入你的角色库。可打开详细车卡调整点数与背景。`);
   };
   return <section id="room-table-seats" aria-label={shared ? "桌上座位与分工" : "调查员座位"} className="mx-auto mb-5 max-w-4xl scroll-mt-4 rounded-xl border border-zinc-700 bg-zinc-950/40 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-serif text-lg text-ink">{shared ? "桌上座位与分工" : "调查员座位"}</h2>{shared && !showDetails && <p className="mt-1 text-xs text-zinc-400">{positions.length} 个座位 · {positions.filter(seat => seat.gameRole === "keeper").length} 位 KP · 我的分工：{myRole === "keeper" ? "KP" : "调查员"}</p>}<p hidden={!showDetails} className="mt-1 text-xs leading-5 text-zinc-400">{shared ? "每个人进房后都有自己的座位，在这里选择 KP 或调查员。可以有多位 KP；创建者与 KP 可以添加空位或 AI。" : session.isHost ? "先添加座位，可以提前放好角色卡。玩家通过邀请进房后，自行选择空位。" : "选一个空位入座。你可以修改座位上的卡，也可以从自己的角色库带入。断线会保留你的座位。"}</p></div>
       <div className="flex flex-wrap gap-2">{shared && myRole !== "unassigned" && <Button variant="secondary" aria-expanded={showDetails} onClick={() => setExpanded(value => !value)}>{showDetails ? "收起座位" : "管理座位"}</Button>}
-      {showDetails && canManageTable && <Button variant="secondary" disabled={disabled || Boolean(busy) || positions.length >= (shared ? SHARED_TABLE_SEAT_LIMIT : LEGACY_TABLE_SEAT_LIMIT)} onClick={() => void run("new", () => shared ? session.createEmptyTableSeat(`座位 ${positions.length + 1}`) : submit({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: crypto.randomUUID(), name: `座位 ${positions.length + 1}` } }))}>添加座位</Button>}</div>
+      {showDetails && canManageTable && <Button variant="secondary" disabled={blocked || positions.length >= (shared ? SHARED_TABLE_SEAT_LIMIT : LEGACY_TABLE_SEAT_LIMIT)} onClick={() => void run("new", () => shared ? session.createEmptyTableSeat(`座位 ${positions.length + 1}`) : submit({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: crypto.randomUUID(), name: `座位 ${positions.length + 1}` } }))}>添加座位</Button>}</div>
     </div>
     <div hidden={!showDetails}>
-    {shared && <div aria-label="选择我的桌上角色" className={`mt-4 rounded-lg border p-4 ${myRole === "unassigned" ? "border-brass bg-brass/10" : "border-zinc-700"}`}><h3 className="text-base font-semibold">{myRole === "unassigned" ? "你已经入座，选择本团分工" : `我的分工：${myRole === "keeper" ? "KP" : "调查员"}`}</h3><p className="mt-1 text-xs text-zinc-400">KP 查看主持资料并推进剧情；调查员使用自己的角色卡参与调查。</p><div className="mt-3 flex flex-wrap gap-2"><Button aria-pressed={myRole === "keeper"} variant={myRole === "keeper" ? "primary" : "secondary"} disabled={disabled || Boolean(busy)} onClick={() => void run("role", () => session.selectGameRole("keeper"))}>我来当 KP</Button><Button aria-pressed={myRole === "investigator"} variant={myRole === "investigator" ? "primary" : "secondary"} disabled={disabled || Boolean(busy)} onClick={() => void run("role", () => session.selectGameRole("investigator"))}>我来当调查员</Button>{myRole !== "unassigned" && <Button variant="ghost" disabled={disabled || Boolean(busy)} onClick={() => void run("role", () => session.selectGameRole("unassigned"))}>暂不分工</Button>}</div></div>}
+    {shared && <div aria-label="选择我的桌上角色" className={`mt-4 rounded-lg border p-4 ${myRole === "unassigned" ? "border-brass bg-brass/10" : "border-zinc-700"}`}><h3 className="text-base font-semibold">{myRole === "unassigned" ? "你已经入座，选择本团分工" : `我的分工：${myRole === "keeper" ? "KP" : "调查员"}`}</h3><p className="mt-1 text-xs text-zinc-400">KP 查看主持资料并推进剧情；调查员使用自己的角色卡参与调查。</p><div className="mt-3 flex flex-wrap gap-2"><Button aria-pressed={myRole === "keeper"} variant={myRole === "keeper" ? "primary" : "secondary"} disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("keeper"))}>我来当 KP</Button><Button aria-pressed={myRole === "investigator"} variant={myRole === "investigator" ? "primary" : "secondary"} disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("investigator"))}>我来当调查员</Button>{myRole !== "unassigned" && <Button variant="ghost" disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("unassigned"))}>暂不分工</Button>}</div></div>}
 
-    {shared && session.isHost && <TableModulePicker session={session} world={world} disabled={disabled || Boolean(busy)} run={run} />}
+    {shared && session.isHost && <TableModulePicker session={session} world={world} disabled={blocked} run={run} />}
     {positions.length === 0 && <p className="mt-3 text-sm text-zinc-400">{session.isHost ? "还没有座位。添加后即可放卡，不用等玩家上线。" : "KP 还没有设置座位。"}</p>}
     <div className="mt-3 grid gap-3 sm:grid-cols-2">{positions.map((seat) => {
       const character = seat.characterId ? world.latestCharacters.get(seat.characterId) : undefined;
@@ -103,26 +136,33 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
       const issues = character ? auditCharacterCreation(character, briefing).issues : [];
       return <article key={seat.tableSeatId} aria-label={seat.name} className="rounded-lg border border-zinc-800 bg-panel p-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-medium text-ink">{seat.name}</h3><span className="text-xs text-zinc-400">{mine ? "我的座位" : ai ? seat.name : seat.occupantSeatId ? occupant?.displayName ?? world.members?.get(seat.occupantSeatId)?.displayName ?? "已被认领" : "空位 · 可安排"}{shared && <span className="ml-2 rounded bg-zinc-800 px-2 py-1">{ai ? "AI · " : empty ? "" : "真人 · "}{seat.gameRole === "keeper" ? "KP" : seat.gameRole === "investigator" ? "调查员" : "未分工"}</span>}</span></div>
-        {canManageTable && <details className="mt-1 text-xs text-zinc-400"><summary className="cursor-pointer">修改座位名称</summary><SeatName seat={seat} disabled={disabled || Boolean(busy)} onSave={(name) => void run(seat.tableSeatId, () => submit({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId, name } }))} /></details>}
+        {canManageTable && <details className="mt-1 text-xs text-zinc-400"><summary className="cursor-pointer">修改座位名称</summary><SeatName seat={seat} disabled={blocked} onSave={(name) => void run(seat.tableSeatId, () => submit({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId, name } }))} /></details>}
         <p className="mt-3 text-sm">{investigator ? character ? `${character.name} · ${character.occupation || "职业待填写"}` : "尚未放置角色卡" : seat.gameRole === "keeper" ? "负责主持与推进剧情" : "入座后选择本团分工"}</p>
+        {character && <TitleBadgesBar character={character} equippedOnly editable={false} />}
+        {livePreviewForSeat(previews, seat, world) && <Button variant="secondary" className="mt-2" onClick={() => setWatchingId(seat.tableSeatId)}>{livePreviewForSeat(previews, seat, world)?.mode === "ai" ? "✨ 正在 AI 车卡" : "🎲 正在车卡"} · {livePreviewForSeat(previews, seat, world)?.stepLabel} · 围观</Button>}
         {character?.background.personalDescription && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-zinc-400">{character.background.personalDescription}</p>}
         {issues.length > 0 && <p className="mt-2 text-xs text-amber-300">车卡待调整：{issues[0]}{issues.length > 1 ? `（共 ${issues.length} 项）` : ""}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
-          {shared && canManageTable && (empty || ai) && <><Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => void run(seat.tableSeatId, () => session.assignAiSeat(seat.tableSeatId, "keeper", ai ? seat.name : "AI KP"))}>设为 AI KP</Button><Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => void run(seat.tableSeatId, () => session.assignAiSeat(seat.tableSeatId, "investigator", ai ? seat.name : "AI 调查员"))}>设为 AI 调查员</Button></>}
+          {shared && canManageTable && (empty || ai) && <><Button variant="secondary" disabled={blocked} onClick={() => void run(seat.tableSeatId, () => session.assignAiSeat(seat.tableSeatId, "keeper", ai ? seat.name : "AI KP"))}>设为 AI KP</Button><Button variant="secondary" disabled={blocked} onClick={() => void run(seat.tableSeatId, () => session.assignAiSeat(seat.tableSeatId, "investigator", ai ? seat.name : "AI 调查员"))}>设为 AI 调查员</Button></>}
 
-          {!shared && !session.isHost && !seat.occupantSeatId && !myPosition && <Button disabled={disabled || Boolean(busy)} onClick={() => void run(seat.tableSeatId, () => submit({ type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId } }))}>坐在这里</Button>}
-          {canManage && investigator && <Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => useAppStore.getState().openTableCharacter(world.roomId!, seat.tableSeatId)}>{character ? "查看并修改角色卡" : "详细车卡"}</Button>}
-          {canManage && investigator && !character && <Button variant="secondary" disabled={disabled || Boolean(busy) || !requestCharacterDraft || !briefing} onClick={() => void run(seat.tableSeatId, () => generate(seat))}>{busy === seat.tableSeatId ? aiDraftStage || "正在生成…" : "按模组背景 AI 车卡"}</Button>}
-          {canManage && seat.occupantSeatId && (!shared || ai) && <Button variant="ghost" disabled={disabled || Boolean(busy)} onClick={() => void run(seat.tableSeatId, () => submit({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId } }))}>{ai ? "移除 AI" : mine ? "离开座位" : "腾出座位"}</Button>}
+          {!shared && !session.isHost && !seat.occupantSeatId && !myPosition && <Button disabled={blocked} onClick={() => void run(seat.tableSeatId, () => submit({ type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId } }))}>坐在这里</Button>}
+          {canManage && investigator && <Button variant="secondary" disabled={blocked} onClick={() => useAppStore.getState().openTableCharacter(world.roomId!, seat.tableSeatId)}>{character ? "查看并修改角色卡" : "🎲 现场车卡"}</Button>}
+          {canManage && investigator && !character && <Button variant="secondary" disabled={blocked || !requestCharacterDraft || !briefing} onClick={() => void run(seat.tableSeatId, () => generate(seat))}>{busy === seat.tableSeatId ? aiDraftStage || "正在生成…" : "按模组背景 AI 车卡"}</Button>}
+          {canManage && seat.occupantSeatId && (!shared || ai) && <Button variant="ghost" disabled={blocked} onClick={() => void run(seat.tableSeatId, () => submit({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId } }))}>{ai ? "移除 AI" : mine ? "离开座位" : "腾出座位"}</Button>}
         </div>
-        {canManage && investigator && <LibraryPicker cards={availableCards} seat={seat} disabled={disabled || Boolean(busy)} onPlace={(card) => void run(seat.tableSeatId, () => assign(seat, cardForTable(card, seat, latestWorld.current, true)))} />}
-        {canManage && investigator && !character && !briefing && <p className="mt-2 text-xs text-zinc-500">AI 车卡需要 KP 先确认本团公开背景。{sessionCanKeep(session) && <a href="#room-character-briefing" className="ml-1 text-brass underline" onClick={() => { const editor = document.getElementById("room-character-briefing"); if (editor instanceof HTMLDetailsElement) editor.open = true; }}>填写或采用模组车卡说明</a>}</p>}
-        {canManage && investigator && character && <Button variant="ghost" className="mt-2 text-xs" disabled={disabled || Boolean(busy)} onClick={() => void run(seat.tableSeatId, () => assign(seat, null))}>从座位取下角色卡</Button>}
+        {canManage && investigator && <SharedLibraryPicker cards={availableCards} seat={seat} briefing={briefing} disabled={blocked} onPlace={record => void run(seat.tableSeatId, () => placeLibraryCard(seat, record))} onClone={record => void run("clone", () => cloneLibraryCard(record))} />}
+        {canManage && investigator && !character && requestCharacterDraft && <p className="mt-2 text-xs text-zinc-500">
+          {briefing ? "快捷 AI 车卡会保存成品并请求入座。可从现场车卡预览和圈选补全。" : "快捷 AI 车卡使用 KP 发布的公开背景。"}
+          {!briefing && sessionCanKeep(session) && <a href="#room-character-briefing" className="ml-1 text-brass underline" onClick={() => { const editor = document.getElementById("room-character-briefing"); if (editor instanceof HTMLDetailsElement) editor.open = true; }}>填写或采用模组车卡说明</a>}
+        </p>}
+        {canManage && investigator && character && <Button variant="ghost" className="mt-2 text-xs" disabled={blocked} onClick={() => void run(seat.tableSeatId, () => assign(seat, null))}>从座位取下角色卡</Button>}
       </article>;
     })}</div>
     {busy && <p role="status" className="mt-3 text-xs text-brass">{aiDraftStage || "正在处理，请稍候…"}</p>}
     {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
     {notice && <p role="status" className="mt-3 text-sm text-brass">{notice}</p>}
+    {assignment.pending && <div role="status" className="mt-2 text-xs text-amber-300">入座结果尚未确认；重试会沿用同一次请求。<Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => void run("retry", assignment.retry)}>重试原入座请求</Button></div>}
+    {watchingId && <LiveChargenSpectatorModal preview={world.tableSeats.has(watchingId) ? livePreviewForSeat(previews, world.tableSeats.get(watchingId)!, world) : undefined} seatLabel={world.tableSeats.get(watchingId)?.name} onClose={() => setWatchingId(undefined)} />}
     </div>
   </section>;
 }
@@ -131,11 +171,6 @@ function SeatName({ seat, disabled, onSave }: { seat: TableSeatV2; disabled?: bo
   const [name, setName] = useState(seat.name);
   useEffect(() => setName(seat.name), [seat.name]);
   return <div className="mt-2 flex gap-2"><Input aria-label={`${seat.name}的名称`} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} disabled={disabled} /><Button variant="secondary" disabled={disabled || !name.trim() || name.trim() === seat.name} onClick={() => onSave(name.trim())}>保存名称</Button></div>;
-}
-
-function LibraryPicker({ cards, seat, disabled, onPlace }: { cards: PersonalCharacterV2[]; seat: TableSeatV2; disabled?: boolean; onPlace(card: Coc7Character): void }) {
-  const [id, setId] = useState("");
-  return <div className="mt-3 flex flex-wrap gap-2"><select className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-xs" aria-label={`${seat.name}的角色库`} disabled={disabled} value={id} onChange={(event) => setId(event.target.value)}><option value="">{cards.length ? "从我的角色库选择…" : "角色库为空，可先详细车卡"}</option>{cards.map((record) => <option key={record.characterId} value={record.characterId}>{record.character.name} · {record.character.occupation}</option>)}</select><Button variant="secondary" disabled={disabled || !cards.some((record) => record.characterId === id)} onClick={() => { const card = cards.find((record) => record.characterId === id); if (card) onPlace(card.character); }}>{seat.characterId ? "换成这张卡" : "放到座位"}</Button></div>;
 }
 
 /** Only metadata is rendered here, including when the room creator plays an investigator. */

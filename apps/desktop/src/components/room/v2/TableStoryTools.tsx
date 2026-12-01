@@ -10,17 +10,23 @@ import { moduleLocationReferenceId } from "./TableActivities.helpers";
 const clueDrag = "application/x-coc-module-clue";
 const field = "rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-ink";
 type Props = { session: RoomSessionV2; world: RoomWorldStateV2; modulePackage?: ModulePackageV1; disabled?: boolean };
-type StoryToolsProps = Props & { events?: readonly RoomEventV2[]; focusCause?: { eventId: string; request: number }; presentation?: "disclosure" | "embedded" };
+type StoryToolsProps = Props & {
+  events?: readonly RoomEventV2[];
+  focusCause?: { eventId: string; request: number };
+  presentation?: "disclosure" | "embedded";
+  onOpenSettlement?(): void;
+};
 type ClueDraft = { id: string; title: string; body: string; recipients: string[]; sourceClueId?: string };
 
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
 
-export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure" }: StoryToolsProps) {
+export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure", onOpenSettlement }: StoryToolsProps) {
   const [draft, setDraft] = useState<ClueDraft>();
   const [cause, setCause] = useState("");
   const [incident, setIncident] = useState("");
   const [endingTitle, setEndingTitle] = useState("");
   const [ending, setEnding] = useState("");
+  const [endingPublished, setEndingPublished] = useState(false);
   const [npc, setNpc] = useState("");
   const [location, setLocation] = useState("");
   const [status, setStatus] = useState("");
@@ -32,7 +38,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   const causeSelect = useRef<HTMLSelectElement>(null);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setDraft(undefined); setCause(""); setEnding(""); setEndingTitle(""); setStatus(""); }, [world.roomId, modulePackage?.moduleId, modulePackage?.revision]);
+  useEffect(() => { setDraft(undefined); setCause(""); setEnding(""); setEndingTitle(""); setEndingPublished(false); setStatus(""); }, [world.roomId, world.sessionId, modulePackage?.moduleId, modulePackage?.revision]);
   useEffect(() => setNextDay(String(Math.min(100000, world.tableActivities.day + 1))), [world.tableActivities.day]);
   useEffect(() => {
     let cancelled = false; setClueArtifactIds(new Map()); setLocationReferenceIds(new Map());
@@ -94,6 +100,9 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   const requestedDay = Number(nextDay);
   const dayValid = Number.isInteger(requestedDay) && requestedDay >= 1 && requestedDay <= 100000 && requestedDay !== world.tableActivities.day;
   const contents = <div className="grid gap-4 text-sm">
+      {onOpenSettlement && <Button variant={endingPublished ? undefined : "secondary"} disabled={locked} onClick={onOpenSettlement}>
+        {endingPublished ? "🏅 进入结团清算" : "🏅 结团清算"}
+      </Button>}
       <section className="grid gap-2" aria-label="发放线索">
         <div className="flex flex-wrap items-center gap-2"><b>线索栏</b><Button variant="secondary" disabled={locked} onClick={() => setDraft({ id: crypto.randomUUID(), title: "", body: "", recipients: [] })}>新建线索</Button></div>
         <div className="flex flex-wrap gap-2">{modulePackage?.clues.map(clue => <button key={clue.id} type="button" disabled={locked} draggable={!locked} onDragStart={event => event.dataTransfer.setData(clueDrag, clue.id)} onClick={() => void run(() => chooseClue(clue.id))} className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"><GripVertical size={13}/>{clue.name}</button>)}</div>
@@ -135,7 +144,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
           </details>
           <label>结局标题<input className={field+" block w-full"} maxLength={240} value={endingTitle} onChange={e=>setEndingTitle(e.target.value)}/></label>
           <label>给玩家的结局<textarea className={field+" block w-full"} maxLength={8000} value={ending} onChange={e=>setEnding(e.target.value)}/></label>
-          <Button disabled={locked || !ending.trim() || !endingTitle.trim() || world.tableStory.endings.has(cause)} onClick={()=>void run(async()=>{await send({kind:"story.ending",causeEventId:cause,title:endingTitle,text:ending});setCause("");setEndingTitle("");setEnding("");})}>确认公布结局</Button></>}
+          <Button disabled={locked || !ending.trim() || !endingTitle.trim() || world.tableStory.endings.has(cause)} onClick={()=>void run(async()=>{await send({kind:"story.ending",causeEventId:cause,title:endingTitle,text:ending});setEndingPublished(true);setCause("");setEndingTitle("");setEnding("");})}>确认公布结局</Button></>}
       </div></details>
       {status && <p role="status" className="text-sm text-brass">{status}</p>}
     </div>;
@@ -159,14 +168,17 @@ export function TableClueSharing({session,world,artifact,disabled}: Props & {art
     }}><Share2 size={14}/>分享</button></>}{status&&<span role="alert">{status}</span>}</div>;
 }
 
-export function StoryEventCard({session,world,event,disabled}:Props&{event:Extract<RoomEventV2,{type:"table.action"}>}) {
+export function StoryEventCard({session,world,event,disabled,onOpenSettlement}:Props&{event:Extract<RoomEventV2,{type:"table.action"}>;onOpenSettlement?():void}) {
   const a=event.payload.action;
   if (isInventoryAction(a)) return <InventoryEventCard world={world} event={event} action={a}/>;
   const artifact=a.kind==="story.clue.publish"||a.kind==="story.clue.give"?world.artifacts.get(a.artifactId):undefined;
   return <article className="rounded-xl border border-brass/30 bg-panel px-4 py-3"><p className="text-xs text-zinc-400">{event.sender.displayName}</p>
     <h3 className="my-1 inline-flex items-center gap-2 text-sm text-brass"><BookOpen size={15}/>{tableActionLabel(a)}{a.kind==="story.clue.give" && artifact ? " · "+artifact.title:""}</h3>
     {a.kind==="story.clue.publish" && <p className="whitespace-pre-wrap text-sm">{a.body}</p>}
-    {a.kind==="story.ending" && <p className="whitespace-pre-wrap text-sm">{a.text}</p>}
+    {a.kind==="story.ending" && <div className="grid justify-items-start gap-3">
+      <p className="whitespace-pre-wrap text-sm">{a.text}</p>
+      {onOpenSettlement && <Button disabled={disabled} onClick={onOpenSettlement}>🏅 进入结团清算</Button>}
+    </div>}
     {artifact && <TableClueSharing session={session} world={world} artifact={artifact} disabled={disabled}/>}
   </article>;
 }

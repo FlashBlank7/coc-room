@@ -39,7 +39,8 @@ def test_only_explicit_table_investigator_accepts_action_only_reply(
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         if investigator and direction == "我留在门外，试着观察呼吸。":
             result = generate_npc_reply(task, deepseek_client=client, codex_runner=runner)
-            assert result.model_dump(mode="json", by_alias=True)["reply"] == reply
+            # The sidecar serializes a nullable handoff field for investigators.
+            assert result.model_dump(mode="json", by_alias=True)["reply"] == {**reply, "sleep": None}
         else:
             with pytest.raises(InvalidStructureError):
                 generate_npc_reply(task, deepseek_client=client, codex_runner=runner)

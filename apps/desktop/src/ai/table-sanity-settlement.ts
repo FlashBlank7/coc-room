@@ -1,6 +1,7 @@
 import { isKeeperV2, resolveCheck, type ModulePackageV1, type RoomEventProposalV2, type RoomEventV2, type RoomWorldStateV2 } from "@coc-room/protocol";
 import { directlyAddresses, witnessedEvents } from "./table-handoff";
 import { requestedSanityDie, sanityLossEvidence } from "./table-sanity-dice";
+import { appendSettlementSanChange } from "./keeper-settlement";
 
 const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
 const san = /^(?:san|sanity|理智|心智)$/iu;
@@ -162,8 +163,14 @@ export function requestedSanitySettlement(authority: RoomWorldStateV2, module: M
   const before = card.derived.sanity, after = before - amount;
   const basisEventIds = [latest.eventId, grant.eventId, percentile.eventId, outcome.eventId,
     ...(lossDie ? [lossDie.eventId] : []), ...(majorOutcome ? [majorOutcome.eventId] : []), ruling.eventId];
+  const updated = appendSettlementSanChange(card, authority, {
+    opId: percentile.eventId, kind: "san_delta", beforeValue: before, delta: -amount, maxCap: 99,
+  });
   return { identity, basisEventIds: [...new Set(basisEventIds)], before, after, amount,
-    proposal: { type: "character.updated", audience: { kind: "room" }, payload: { character: { ...card,
-      derived: { ...card.derived, sanity: after }, updatedAt: new Date().toISOString(),
-      extensions: { ...card.extensions, cocRoomSanitySettlements: [...receipts, { identity, amount, before, after, basisEventIds: [...new Set(basisEventIds)] }] } } } } };
+    proposal: { type: "character.updated", audience: { kind: "room" }, payload: {
+      expectedCharacterRevision: authority.characterRevisions.get(card.id) ?? 0,
+      expectedSeatEpoch: authority.seatEpochs.get(seat.tableSeatId) ?? 0,
+      character: { ...updated, derived: { ...updated.derived, sanity: after }, updatedAt: new Date().toISOString(),
+        extensions: { ...updated.extensions, cocRoomSanitySettlements: [...receipts, { identity, amount, before, after, basisEventIds: [...new Set(basisEventIds)] }] } },
+    } } };
 }

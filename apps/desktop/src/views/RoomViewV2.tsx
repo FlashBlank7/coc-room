@@ -1,7 +1,7 @@
 import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { InvestigationPartiesV2 } from "../components/room/v2/InvestigationPartiesV2";
 import { TableActivityCard, TableActivityCanvas, TableActivityLauncher } from "../components/room/v2/TableActivities";
-import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset } from "../components/room/v2/TableCheckComposer";
+import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset, type WeaponAttackCheckPreset } from "../components/room/v2/TableCheckComposer";
 import { TableCheckCard, TableCheckPanel, TableCheckOverlay, TableCheckRequestCard, useRegisteredCheckEffectPlugin, type CheckEffectPlugin } from "../components/room/v2/TableCheckPanel";
 import { TableCheckFloatingDice } from "../components/room/v2/TableCheckFloatingDice";
 import { PublicEventReferenceV2 } from "../components/room/v2/PublicEventReferenceV2";
@@ -12,14 +12,17 @@ import { StoryEventCard, TableClueSharing, TableStoryTools } from "../components
 import { isActivityAction, isTableCheckAction, tableActionLabel } from "@coc-room/protocol";
 import { characteristicBandSuffix } from "../lib/characteristic-bands";
 import { useRoomReadingPosition } from "../lib/use-room-reading-position";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { ArrowDown, Check, Clapperboard, Copy, Dices, Download, FileText, FolderKanban, ImagePlus, Loader2, LogOut, Map, MoreHorizontal, Music, Play, Plus, RefreshCw, Send, Sparkles, Square, UserRound, UsersRound, Volume2, VolumeX, Wrench, X } from "lucide-react";
 import {
+  extractModuleV2Blueprint,
   isKeeperV2,
   exportEventsV2ToHtml,
   exportEventsV2ToMarkdown,
   isAudienceSubsetV2,
+  isRetiredCharacter,
   parseDiceExpression,
+  readChargenExtension,
   type AssetDescriptorV1,
   type AudienceV2,
   type BoardEdgeV1,
@@ -42,7 +45,7 @@ import {
 } from "@coc-room/protocol";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { getRepository, type RoomRecord } from "../data/repository";
+import { getRepository, listTeammateCommemorativeSnapshots, saveTeammateCommemorativeSnapshot, type RoomRecord, type TeammateCommemorativeSnapshot } from "../data/repository";
 import { encodeInvitationV2 } from "../lib/invitation";
 import { downloadTextInBrowser } from "../lib/browser-download";
 import { storedCocmodContents } from "../lib/cocmod-package";
@@ -106,15 +109,20 @@ import {
   type NpcStatsDraftV1,
 } from "../ai/tauri-npc-stats-draft-executor";
 
-import { HostCharacterRequests, type HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
+import { CharacterAiRequestsContext, HostCharacterRequests, type HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
+import { CarriedWeaponsList } from "../components/characters/weapons/CarriedWeaponsList";
+import { TitleBadgesBar } from "../components/characters/badges/TitleBadgesBar";
 import { DirectCheckComposer, type DirectCheckPreset } from "../components/room/v2/DirectCheckComposer";
 import { SharedTableSeatsReadOnlyV2, SharedTableSeatsV2, TableModulePicker, TableSeatingV2 } from "../components/room/v2/TableSeatingV2";
 import { RoomTaskDialog } from "../components/room/v2/RoomTaskDialog";
 import { MessageContextActions } from "../components/room/v2/MessageContextActions";
-import { tableCharacters } from "../lib/table-seating";
+import { archivePersonalSessionEntry, personalSessionSnapshot, sessionEntryCharacters, tableCharacters } from "../lib/table-seating";
 import { CharacterBriefingEditor } from "../components/characters/CharacterBriefingEditor";
 import { currentCharacterBriefing } from "../lib/character-creation-guidance";
 import { RoomConnectionDetails } from "../components/room/v2/RoomConnectionDetails";
+import { SessionSettlementModal } from "../components/room/v2/SessionSettlementModal";
+import { moduleEndingSanRewardFormula, sessionSettlementId } from "../ai/keeper-settlement";
+import { moduleSourceTierSchema } from "../lib/rules/official-modules";
 
 export interface RoomViewV2Props {
   requestCharacterDraft?: (prompt: string, playerName: string) => Promise<Coc7Character>;
@@ -155,6 +163,39 @@ type ExportState =
 type AudioOperation = "idle" | "selecting" | "waiting" | "starting" | "stopping";
 
 const AUDIO_FADE_MS = 1_000;
+const sessionSuccessLabel = { regular: "常规", hard: "困难", extreme: "极难", critical: "大成功" };
+
+function settlementSeatsForArchive(world: RoomWorldStateV2, events: readonly RoomEventV2[], sessionId: string) {
+  type PlaqueSeat = {
+    tableSeatId: string; name: string; gameRole: "investigator"; occupantKind: "human" | "ai"; character: Coc7Character;
+  };
+  const participants = new globalThis.Map<string, PlaqueSeat>();
+  const add = (character: Coc7Character, seatId: string) => {
+    const seat = world.tableSeats.get(seatId);
+    participants.set(character.id, {
+      tableSeatId: seatId, name: seat?.name ?? character.playerName, gameRole: "investigator",
+      occupantKind: seat?.occupantKind === "ai" ? "ai" : "human", character,
+    });
+  };
+  for (const event of events) {
+    if (event.type !== "table.seat.character.assigned" || !event.payload.character) continue;
+    const character = world.latestCharacters.get(event.payload.character.id);
+    if (character) add(character, event.payload.tableSeatId);
+  }
+  for (const seat of world.tableSeats.values()) {
+    if (seat.gameRole !== "investigator" || !seat.characterId || seat.occupantKind === "empty") continue;
+    const character = world.latestCharacters.get(seat.characterId);
+    if (character) add(character, seat.tableSeatId);
+  }
+  for (const character of world.latestCharacters.values()) {
+    if (participants.has(character.id)) continue;
+    const extension = readChargenExtension(character);
+    if ((!world.sharedTable && !world.tableSeats.size) || extension?.settlementHistory?.some(record => record.sessionId === sessionId)) {
+      add(character, character.ownerPeerId);
+    }
+  }
+  return [...participants.values()];
+}
 
 type HumanRecordCategory = "all" | "dialogue" | "checks" | "discoveries" | "status";
 
@@ -196,6 +237,7 @@ export function RoomViewV2({
   aiDraftStage,
 }: RoomViewV2Props) {
   const registeredCheckEffectPlugin = useRegisteredCheckEffectPlugin();
+  const characterAi = useContext(CharacterAiRequestsContext);
   const [directCheckPreset, setDirectCheckPreset] = useState<DirectCheckPreset>();
   const setActiveView = useAppStore((state) => state.setActiveView);
   // Keep the original storage key so existing players do not see old clues as
@@ -305,7 +347,13 @@ export function RoomViewV2({
   const [reason, setReason] = useState("");
   const [newSeatName, setNewSeatName] = useState("");
   const roomMenuRef = useRef<HTMLDetailsElement>(null);
-  const [roomDialog, setRoomDialog] = useState<"invite" | "module" | "rollSettings" | "ai" | "parties" | "currentCheck" | "directCheck" | "board">();
+  const [roomDialog, setRoomDialog] = useState<"invite" | "module" | "rollSettings" | "ai" | "parties" | "currentCheck" | "directCheck" | "board" | "settlement">();
+  const [settlementEndingId, setSettlementEndingId] = useState<string>();
+  const [librarySettlementRevision, setLibrarySettlementRevision] = useState<Promise<Map<string, number> | undefined>>();
+  const sessionEntryArchive = useRef<Promise<void>>(Promise.resolve());
+  const scheduledEntryArchives = useRef(new Set<string>());
+  const [commemorativeCopies, setCommemorativeCopies] = useState<readonly TeammateCommemorativeSnapshot[]>([]);
+  const closeSettlement = useCallback(() => setRoomDialog(undefined), []);
   const sharedRoom = world.sharedTable && !readOnly && Boolean(session);
   const storyToolsRef = useRef<HTMLDetailsElement>(null);
   function openRoomTask(task: NonNullable<typeof roomDialog>) {
@@ -366,6 +414,10 @@ export function RoomViewV2({
   npcStatsTargetIdRef.current = npcStatsTargetId;
   const [keeperModule, setKeeperModule] = useState<{ package: ModulePackageV1; inventoryItems: InventoryModuleItemV2[] }>();
   const activeModulePackage = keeperModule?.package;
+  const settlementModulePackage = activeModulePackage?.moduleId === world.activeModule?.moduleId
+    && activeModulePackage?.revision === world.activeModule?.revision ? activeModulePackage : undefined;
+  const settlementOrigin = moduleSourceTierSchema.safeParse(world.activeModule?.originTier
+    ?? settlementModulePackage?.extensions.originTier ?? settlementModulePackage?.extensions.sourceTier);
   const [focusCharacterRequest, setFocusCharacterRequest] = useState<{ characterId: string; nonce: number }>();
   const [activeModuleLoading, setActiveModuleLoading] = useState(false);
   const [activeModuleLoadError, setActiveModuleLoadError] = useState<string>();
@@ -446,6 +498,65 @@ export function RoomViewV2({
     () => views.filter((view): view is Extract<RoomEventViewV2, { view: "full" }> => view.view === "full"),
     [views],
   );
+  const settlementSessionId = world.sessionId ?? world.roomId ?? room.id;
+  const settlementId = sessionSettlementId(settlementSessionId);
+  const entryCharacters = useMemo(() => {
+    try { return sessionEntryCharacters(views, settlementSessionId); }
+    catch { return undefined; } // A partial sync must not invent a later card as the entry snapshot.
+  }, [views, settlementSessionId]);
+  useEffect(() => {
+    if (readOnly || !session || !entryCharacters) return;
+    const ownEntries = [...entryCharacters.values()].filter(character => character.ownerPeerId === session.localSeat.seatId)
+      .map(character => ({ character, key: JSON.stringify([room.id, settlementSessionId, character.ownerPeerId, character.id]) }))
+      .filter(({ key }) => !scheduledEntryArchives.current.has(key));
+    if (!ownEntries.length) return;
+    for (const { key } of ownEntries) scheduledEntryArchives.current.add(key);
+    const save = async () => {
+      const repository = await getRepository();
+      const records = new globalThis.Map((await repository.listPersonalCharactersV2()).map(record => [record.characterId, record]));
+      for (const { character } of ownEntries) {
+        const libraryCardId = readChargenExtension(character)?.sourceCardRef?.libraryCardId ?? character.id;
+        const record = records.get(libraryCardId);
+        if (record) records.set(record.characterId, await archivePersonalSessionEntry(repository, record, character, settlementSessionId));
+      }
+    };
+    sessionEntryArchive.current = sessionEntryArchive.current.catch(() => undefined).then(save);
+    void sessionEntryArchive.current.catch(cause => {
+      for (const { key } of ownEntries) scheduledEntryArchives.current.delete(key);
+      setConnectionError(`开团快照保存失败：${cause instanceof Error ? cause.message : String(cause)}`);
+    });
+  }, [entryCharacters, readOnly, room.id, session, settlementSessionId]);
+  const publicSessionEvents = useMemo(() => {
+    const start = visibleEvents.find(({ event }) => event.eventId === settlementSessionId)?.event.sequence ?? 0;
+    return visibleEvents.map(({ event }) => event).filter(event => event.sequence >= start && event.audience.kind === "room");
+  }, [visibleEvents, settlementSessionId]);
+  const publicEndings = publicSessionEvents.flatMap(event =>
+    event.type === "table.action" && event.payload.action.kind === "story.ending"
+      ? [{ id: event.eventId, action: event.payload.action }] : []);
+  const latestPublicEnding = publicEndings.at(-1);
+  const settlementEnding = publicEndings.find(ending => ending.id === settlementEndingId) ?? latestPublicEnding;
+  const canOpenSettlement = !commandsDisabled && (sessionCanKeep(session) || Boolean(latestPublicEnding && session?.gameRole !== "unassigned"));
+  const publicSettlementFacts = useMemo(() => publicSessionEvents.flatMap(event => {
+    const fact = world.tableStory.facts.get(event.eventId)?.trim();
+    return fact ? [fact.slice(0, 4_000)] : [];
+  }).slice(-100), [publicSessionEvents, world.tableStory.facts]);
+  const recordedSkillResults = useMemo(() => new globalThis.Map(
+    [...world.latestCharacters.values()].flatMap(character =>
+      Object.values(readChargenExtension(character)?.sessionSkillSuccesses ?? {}).filter(row => row.sessionId === settlementSessionId)
+        .map(row => [row.eventId, row] as const)),
+  ), [world.latestCharacters, settlementSessionId]);
+  useEffect(() => {
+    setRoomDialog(current => current === "settlement" ? undefined : current);
+  }, [room.id, settlementSessionId]);
+  const openSettlement = (endingId?: string) => {
+    if (!canOpenSettlement) return;
+    setSettlementEndingId(endingId);
+    setLibrarySettlementRevision(sessionEntryArchive.current.then(() => getRepository()).then(async repository =>
+      new globalThis.Map((await repository.listPersonalCharactersV2()).map(record => [record.characterId, record.revision])),
+    ).catch(() => undefined));
+    openRoomTask("settlement");
+    setMobileToolsOpen(false);
+  };
   const humanRecordEvents = useMemo(
     () => visibleEvents.map(({ event }) => event).filter(isHumanRecordEvent),
     [visibleEvents],
@@ -463,6 +574,15 @@ export function RoomViewV2({
     tab: activeRoomTab, selectTab: setActiveRoomTab, viewportRef: historyScroll,
     trackScroll, followLoadedMedia, goToLatest, jumpToEvent, highlightedEventId, readingHistory, unread,
   } = useRoomReadingPosition(caseFileSeenStorageKey, liveStoryEvents);
+  useEffect(() => {
+    setCommemorativeCopies([]);
+    if (activeRoomTab !== "record") return;
+    let cancelled = false;
+    void getRepository().then(repository => listTeammateCommemorativeSnapshots(repository, { roomId: room.id }))
+      .then(copies => { if (!cancelled) setCommemorativeCopies(copies); })
+      .catch(() => { if (!cancelled) setCommemorativeCopies([]); });
+    return () => { cancelled = true; };
+  }, [activeRoomTab, room.id]);
   const selectingEntryMessage = useMemo(() => [...liveStoryEvents].reverse().find(event => {
     if (event.type !== "table.action" || event.payload.action.kind !== "activity.entry.open") return false;
     return world.tableActivities.entries[event.payload.action.activityId]?.status === "selecting";
@@ -578,6 +698,19 @@ export function RoomViewV2({
   const ownRoomCharacters = session
     ? tableCharacters(world).filter(({ ownerPeerId }) => ownerPeerId === session.localSeat.seatId)
     : [];
+  const canUseWeapon = (character: Coc7Character) => !commandsDisabled && !isRetiredCharacter(character)
+    && (sessionCanKeep(session) || character.ownerPeerId === session?.localSeat.seatId);
+  const beginWeaponAttack = (attack: WeaponAttackCheckPreset) => {
+    setMobileToolsOpen(false);
+    if (sessionCanKeep(session)) {
+      setDirectCheckPreset(attack);
+      openRoomTask("directCheck");
+    } else {
+      setActiveRoomTab("scene");
+      setCheckPreset({ ...attack });
+      setAttachedCheck(true);
+    }
+  };
   const jumpToCheck = (checkId: string) => {
     const origin = liveStoryEvents.find(e => (e.type === "check.requested" && e.payload.requestId === checkId) || (e.type === "table.action" && e.payload.action.kind === "checkTable.create" && e.payload.action.id === checkId));
     if (!origin) return;
@@ -1530,16 +1663,62 @@ export function RoomViewV2({
     setNpcStatsGuidance("");
   });
 
+  const saveOwnSettlement = async (before: Coc7Character, after: Coc7Character) => {
+    if (!session || !librarySettlementRevision) throw new Error("请重新打开清算面板以读取角色库。");
+    const [repository, revisions] = await Promise.all([getRepository(), librarySettlementRevision]);
+    if (!revisions) throw new Error("打开清算时未能读取角色库，请重新打开清算面板。");
+    if (!repository.settlePersonalCharacterV2) throw new Error("当前角色库不支持条件清算保存。");
+    const latest = session.world ?? world;
+    const controlled = latest.latestCharacters.get(after.id);
+    const assignedSeat = [...latest.tableSeats.values()].find(seat => seat.characterId === after.id);
+    const lastAssignment = [...visibleEvents].reverse().find(({ event }) =>
+      event.type === "table.seat.character.assigned" && event.payload.character?.id === after.id)?.event;
+    const lastAssignedOwner = lastAssignment?.type === "table.seat.character.assigned" ? lastAssignment.payload.character?.ownerPeerId : undefined;
+    const selfControlled = assignedSeat
+      ? assignedSeat.occupantKind === "human" && assignedSeat.gameRole === "investigator"
+        && assignedSeat.occupantSeatId === session.localSeat.seatId
+      : lastAssignedOwner === session.localSeat.seatId || (!latest.sharedTable && !latest.tableSeats.size);
+    if (!controlled || controlled.ownerPeerId !== session.localSeat.seatId
+      || before.ownerPeerId !== session.localSeat.seatId || !selfControlled
+      || (latest.sessionId ?? latest.roomId) !== settlementSessionId) {
+      throw new Error("只有本局由你控制的调查员可以存回个人角色库。");
+    }
+    if (JSON.stringify(controlled) !== JSON.stringify(after)) throw new Error("房间卡面已更新，请同步后重试保存。");
+    const history = readChargenExtension(controlled)?.settlementHistory;
+    const record = history?.find(item => item.id === settlementId) ?? history?.find(item => item.sessionId === settlementSessionId);
+    if (!record) throw new Error("这张卡还没有本局清算记录。");
+    await sessionEntryArchive.current;
+    const source = readChargenExtension(controlled)?.sourceCardRef;
+    const libraryCardId = source?.libraryCardId ?? controlled.id;
+    const libraryRecord = (await repository.listPersonalCharactersV2()).find(item => item.characterId === libraryCardId);
+    const snapshot = libraryRecord && personalSessionSnapshot(libraryRecord, controlled, settlementSessionId);
+    const preSessionCard = snapshot?.character ?? entryCharacters?.get(controlled.id);
+    if (!preSessionCard) throw new Error("缺少本局入场卡面，不能以清算面板打开时的卡面替代。请完成房间历史同步后重试。");
+    const saved = await repository.settlePersonalCharacterV2({
+      characterId: libraryCardId,
+      expectedRevision: revisions.get(libraryCardId) ?? 0,
+      before: { ...preSessionCard, id: libraryCardId },
+      after: { ...controlled, id: libraryCardId },
+      settlementId: record.id,
+      preSessionCharacter: { ...preSessionCard, id: libraryCardId },
+      ...(snapshot ? { preSessionSnapshotId: snapshot.snapshotId } : {}),
+    });
+    revisions.set(saved.characterId, saved.revision);
+  };
+
   const archiveTranscript = async () => {
     if (archiveState === "working") return;
     setArchiveState("working");
     try {
       const seatId = session?.localSeat.seatId ?? room.localSeatId;
       if (!seatId) throw new Error("缺少本地席位");
+      const plaqueSeats = settlementSeatsForArchive(world, publicSessionEvents, settlementSessionId);
+      const hasSettlement = latestPublicEnding || plaqueSeats.some(({ character }) =>
+        readChargenExtension(character)?.settlementHistory?.some(record => record.sessionId === settlementSessionId));
       await archiveLocalRecord({ room, views, seat: {
         seatId, role: session?.localSeat.role ?? room.localRole,
         displayName: session?.localSeat.displayName ?? seats.find(seat => seat.seatId === seatId)?.displayName ?? (sessionCanKeep(session) ? "KP" : "本机席位"),
-      } });
+      }, ...(hasSettlement ? { settlementPlaque: [room.name, world.activeModule?.title ?? room.name, plaqueSeats] } : {}) });
       setArchiveState("saved");
     } catch { setArchiveState("error"); }
   };
@@ -1714,6 +1893,31 @@ export function RoomViewV2({
   return (
     <div style={{ "--room-tools-width": `${toolsWidth}px` } as CSSProperties} className="relative grid h-full min-h-0 grid-cols-1 grid-rows-1">
       <section aria-hidden={mobileToolsOpen ? true : undefined} className="flex min-h-0 flex-col lg:border-r lg:border-zinc-800">
+        {roomDialog === "settlement" && session && <SessionSettlementModal
+          key={settlementSessionId} session={session} world={world} sessionId={settlementSessionId} settlementId={settlementId}
+          roomTitle={room.name}
+          formerParticipantIds={settlementSeatsForArchive(world, publicSessionEvents, settlementSessionId).map(({ character }) => character.id)}
+          module={world.activeModule && {
+            ...world.activeModule,
+            sourceTier: settlementOrigin.success ? settlementOrigin.data : undefined,
+          }}
+          publicEnding={settlementEnding?.action.text ?? ""} publicFacts={publicSettlementFacts}
+          sanRewardFormula={sessionCanKeep(session) ? moduleEndingSanRewardFormula(settlementModulePackage, settlementEnding?.action.title) : undefined}
+          disabled={commandsDisabled} onClose={closeSettlement} executeTitleAssist={characterAi?.assist}
+          onArchiveOwn={saveOwnSettlement}
+          onCollectTeammate={async snapshot => {
+            const saved = await saveTeammateCommemorativeSnapshot(snapshot, await getRepository(),
+              { roomId: room.id, sessionId: settlementSessionId });
+            setCommemorativeCopies(current => [saved, ...current.filter(item => item.id !== saved.id)]);
+          }}
+          onCloneFresh={async character => {
+            const repository = await getRepository();
+            const now = new Date().toISOString();
+            await repository.savePersonalCharacterV2({ characterId: character.id, revision: 1,
+              character: { ...character, ownerPeerId: session.localSeat.seatId, playerName: session.localSeat.displayName },
+              privateNotes: "", createdAt: now, updatedAt: now });
+          }}
+        />}
         {roomDialog === "board" && board && <RoomTaskDialog title={board.name} wide onClose={() => setRoomDialog(undefined)}>{boardWorkspace}</RoomTaskDialog>}
         {sharedRoom && session?.isHost && roomDialog === "invite" && <RoomTaskDialog title="邀请朋友" onClose={() => setRoomDialog(undefined)}>{networkControls ?? invitationControls}</RoomTaskDialog>}
         {sharedRoom && session?.isHost && roomDialog === "module" && <RoomTaskDialog title="本桌模组" onClose={() => setRoomDialog(undefined)}><TableModulePicker session={session} world={world} disabled={commandsDisabled} onApplied={() => setRoomDialog(undefined)}/></RoomTaskDialog>}
@@ -1813,6 +2017,7 @@ export function RoomViewV2({
                 {(session?.isHost || sessionCanKeep(session)) && <button className={roomMenuItem} onClick={() => openRoomTask("parties")}><Map size={16}/>分头调查</button>}
                 <hr className="border-zinc-800"/>
               </>}
+              {canOpenSettlement && <button type="button" className={roomMenuItem} onClick={() => openSettlement()}>🏅 结团清算</button>}
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "md" ? "正在准备…" : "导出文字记录"}</button>
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("html")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "html" ? "正在准备…" : "导出网页记录"}</button>
               <button type="button" onClick={onLeave} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-950/40"><LogOut className="mr-2 h-4 w-4" />返回开始页</button>
@@ -1827,7 +2032,14 @@ export function RoomViewV2({
           }}/> :
         world.sharedTable ? <SharedTableSeatsReadOnlyV2 world={world} participants={seats} resolveAsset={resolveAsset} localSeatId={session?.localSeat.seatId}/> :
         <div aria-label="在桌调查员" className="flex shrink-0 justify-center gap-2 overflow-x-auto border-b border-zinc-800 px-3 py-2">
-          {[...world.tableSeats.values()].map(seat => <span key={seat.tableSeatId} className="flex shrink-0 items-center gap-2 rounded-lg border border-zinc-700 bg-panel px-3 py-1.5 text-sm text-ink"><UserRound className="h-4 w-4 text-brass"/>{(seat.characterId && world.latestCharacters.get(seat.characterId)?.name) || seats.find(s=>s.seatId===seat.occupantSeatId)?.displayName || seat.name}</span>)}
+          {[...world.tableSeats.values()].map(seat => {
+            const character = seat.characterId ? world.latestCharacters.get(seat.characterId) : undefined;
+            return <div key={seat.tableSeatId} className="flex shrink-0 items-center gap-2 rounded-lg border border-zinc-700 bg-panel px-3 py-1.5 text-sm text-ink">
+              <UserRound className="h-4 w-4 text-brass"/>
+              {character?.name ?? seats.find(s => s.seatId === seat.occupantSeatId)?.displayName ?? seat.name}
+              {character && <TitleBadgesBar character={character} equippedOnly editable={false}/>}
+            </div>;
+          })}
           {!world.tableSeats.size && playerSeats.map(seat=><span key={seat.seatId} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm">{seat.displayName}</span>)}
         </div>}
         <nav aria-label="现场视图" className="flex shrink-0 overflow-x-auto whitespace-nowrap border-b border-zinc-800 bg-zinc-950/40 px-1 sm:px-5">
@@ -2012,9 +2224,14 @@ export function RoomViewV2({
                   </div>}</>;
                 }
                 else if (action.kind === "checkTable.create") card = <TableCheckCard session={session} world={world} checkId={action.id} resolveAsset={resolveAsset} disabled={commandsDisabled} onError={setConnectionError}/>;
-                else if (!isTableCheckAction(action)) card = <StoryEventCard session={session} world={world} event={event} disabled={commandsDisabled}/>;
+                else if (!isTableCheckAction(action)) card = <StoryEventCard session={session} world={world} event={event} disabled={commandsDisabled}
+                  onOpenSettlement={canOpenSettlement && publicEndings.some(ending => ending.id === event.eventId) ? () => openSettlement(event.eventId) : undefined}/>;
               }
               if (session && event.type === "check.requested" && world.checkRequests.has(event.payload.requestId)) card = <TableCheckRequestCard compactApproval session={session} world={world} requestId={event.payload.requestId} disabled={commandsDisabled} onError={setConnectionError}/>;
+              const skillSuccess = event.type === "dice.result" ? recordedSkillResults.get(event.eventId) : undefined;
+              if (skillSuccess) card = <>{card}<p className="rounded-b-lg border border-t-0 border-brass/20 px-4 py-2 text-xs text-brass">
+                已记录「{skillSuccess.skillName}」本局最高成功 · {sessionSuccessLabel[skillSuccess.highestDegree]}
+              </p></>;
               return <div key={event.eventId} id={`table-event-${event.eventId}`} data-sequence={event.sequence}
                 className={`group/message relative rounded-xl transition-colors motion-reduce:transition-none ${highlightedEventId === event.eventId ? "bg-brass/15 ring-2 ring-brass" : ""}`}>{card}{sessionCanKeep(session) && !commandsDisabled && world.tableStory.facts.has(event.eventId) && !world.tableStory.endings.has(event.eventId) && <MessageContextActions onAdjudicate={() => openStoryConsequence(event.eventId)}/>}{session && event.type === "artifact.upserted" && <TableClueSharing session={session} world={world} artifact={event.payload.artifact} disabled={commandsDisabled}/>}</div>;
             })}</div>
@@ -2087,6 +2304,18 @@ export function RoomViewV2({
               {archiveState === "saved" && <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-emerald-200"><span>已归档到本机，可在大厅反复阅读和下载。</span><Button variant="ghost" onClick={() => setActiveView("lobby")}>去大厅查看归档</Button></div>}
               {archiveState === "error" && <p role="alert" className="text-sm text-red-200">归档没有完成，原记录仍在本机。请重试「归档到本机」，或先导出 HTML 备份。</p>}
             </div>
+            {commemorativeCopies.length > 0 && <section aria-label="收藏的队友纪念快照" className="mb-4 grid gap-2 rounded-xl border border-zinc-800 p-4">
+              <h3 className="text-sm font-medium text-brass">收藏的队友纪念快照</h3>
+              {commemorativeCopies.map(({ id, character, savedAt }) => <details key={id} className="rounded border border-zinc-800 p-2 text-sm">
+                <summary className="cursor-pointer">{character.name} · {savedAt.slice(0, 10)}</summary>
+                <p className="my-2 text-zinc-300">{character.occupation} · {isRetiredCharacter(character) ? "已退场" : "继续调查"}</p>
+                <TitleBadgesBar character={character} editable={false}/>
+                <p className="mt-2 text-xs text-zinc-400">HP {character.derived.hitPoints} · SAN {character.derived.sanity} · MP {character.derived.magicPoints}</p>
+                <ul className="mt-2 flex flex-wrap gap-2 text-xs text-zinc-300">
+                  {character.skills.map(skill => <li key={skill.id}>{skill.name} {skill.value}%</li>)}
+                </ul>
+              </details>)}
+            </section>}
             {humanRecordEvents.length > 0 && <div className="mb-4 grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950/45 p-3">
               <Input
                 aria-label="搜索团务记录"
@@ -2226,12 +2455,26 @@ export function RoomViewV2({
           <button ref={mobileToolsCloseRef} type="button" aria-label="关闭工具" onClick={() => setMobileToolsOpen(false)} className="grid h-11 w-11 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-ink"><X className="h-5 w-5" /></button>
         </div>
         {!readOnly && session && (sessionCanKeep(session) || ownRoomCharacters.length > 0) && <Button variant="secondary" className="mb-4 w-full" onClick={openPlayerCheckAction}>当前行动{roomActionCount > 0 ? `（${roomActionCount}）` : ""}</Button>}
+        {!readOnly && session && (sessionCanKeep(session) ? tableCharacters(world) : ownRoomCharacters).map(character => {
+          const extension = readChargenExtension(character);
+          const successes = Object.values(extension?.sessionSkillSuccesses ?? {}).filter(row => row.sessionId === settlementSessionId);
+          return <ToolDisclosure key={character.id} title={`${character.name} · 随身武器与战绩`} icon={UserRound}>
+            <TitleBadgesBar character={character} equippedOnly editable={false}/>
+            {successes.length > 0 && <ul aria-label={`${character.name}的本局最高成功`} className="my-2 flex flex-wrap gap-2 text-xs text-brass">
+              {successes.map(row => <li key={row.skillId} className="rounded border border-brass/30 px-2 py-1">
+                {row.skillName} · 本局成功 · {sessionSuccessLabel[row.highestDegree]}
+              </li>)}
+            </ul>}
+            <CarriedWeaponsList character={character} mode="table" session={session}
+              disabled={!canUseWeapon(character)} onAttack={beginWeaponAttack}/>
+          </ToolDisclosure>;
+        })}
         {sharedRoom && sessionCanKeep(session) && <>
           <ToolDisclosure title="入场与调查" icon={Clapperboard}><TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} disabled={commandsDisabled}/></ToolDisclosure>
         </>}
         {!readOnly && sessionCanKeep(session) && <>
           <Button variant="secondary" className="mb-4 w-full" onClick={() => { setDirectCheckPreset(undefined); setMobileToolsOpen(false); setRoomDialog("directCheck"); }}>KP 直接发起检定</Button>
-          <ToolDisclosure title="线索与剧情裁定" icon={FileText} detailsRef={storyToolsRef}><TableStoryTools presentation="embedded" session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={activeModulePackage} disabled={commandsDisabled}/></ToolDisclosure>
+          <ToolDisclosure title="线索与剧情裁定" icon={FileText} detailsRef={storyToolsRef}><TableStoryTools presentation="embedded" session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={activeModulePackage} disabled={commandsDisabled} onOpenSettlement={openSettlement}/></ToolDisclosure>
         </>}
         {mobileToolsOpen && !readOnly && session && !sessionCanKeep(session) && (primaryOwnReadyCheck && primaryOwnReadyRequest || playerClosureHandoff) && <PlayerCheckHandoffBanner
           readyAuthorization={primaryOwnReadyCheck}
@@ -3035,9 +3278,13 @@ function offlineMediaExportNote(
   return ` 离线媒体已嵌入 ${embedded} 个${omitted > 0 ? `，另有 ${omitted} 个在网页中标明未嵌入原因` : ""}。`;
 }
 
-async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
+export async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
   const { moduleId, revision } = modulePackage;
-  return Promise.all((modulePackage.items ?? []).map(async item => {
+  const v2 = extractModuleV2Blueprint(modulePackage);
+  const items = v2 ? v2.items.filter(item => item.portable).map(item => ({
+    id: item.id, name: item.publicName, description: item.publicAppearance,
+  })) : modulePackage.items ?? [];
+  return Promise.all(items.map(async item => {
     // Use an opaque source reference to find the same published item after reloads.
     const bytes = new TextEncoder().encode(JSON.stringify([moduleId, revision, item.id]));
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

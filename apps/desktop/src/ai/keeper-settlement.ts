@@ -1,4 +1,10 @@
-import type { Coc7Character, ModulePackageV1, RoomCommandV2, RoomEventProposalV2, RoomEventV2, RoomWorldStateV2 } from "@coc-room/protocol";
+import {
+  extractModuleV2Blueprint, readChargenExtension, writeChargenExtension,
+  type Coc7Character, type ModulePackageV1, type RoomCommandV2, type RoomEventProposalV2, type RoomEventV2,
+  type RoomWorldStateV2, type SettlementCausalOpV1, type SettlementRecordV1,
+} from "@coc-room/protocol";
+import { findCthulhuMythos } from "../lib/character-derivation";
+import { replaySettlementOps } from "../lib/rules/session-growth-settlement";
 
 export interface RewardRule { id: string; start: number; end: number; text: string; clause: string; outcomeContext: string; requiresOutcomeEvidence: boolean }
 export interface OutcomeEvidence { sourceQuote: string; factEventId: string; factQuote: string }
@@ -14,6 +20,79 @@ function opaqueId(value: string): string {
   let first = 2166136261; let second = 5381;
   for (const char of value) { first = Math.imul(first ^ char.charCodeAt(0), 16777619); second = Math.imul(second, 33) ^ char.charCodeAt(0); }
   return `${(first >>> 0).toString(16)}${(second >>> 0).toString(16)}`;
+}
+
+type SettlementWorld = Pick<RoomWorldStateV2, "roomId" | "sessionId">;
+
+export function sessionSettlementId(sessionId: string): string {
+  return `settlement-${opaqueId(sessionId)}`;
+}
+
+export function settlementSanityCap(character: Coc7Character): number {
+  return Math.max(0, Math.min(character.derived.maxSanity, 99 - findCthulhuMythos(character.skills)));
+}
+
+function settlementForSession(character: Coc7Character, world: SettlementWorld) {
+  const sessionId = world.sessionId ?? world.roomId;
+  if (!sessionId) return undefined;
+  const history = readChargenExtension(character)?.settlementHistory ?? [];
+  return history.find(record => record.id === sessionSettlementId(sessionId))
+    ?? [...history].reverse().find(record => record.sessionId === sessionId);
+}
+
+function keeperRewardOperationId(ruleId: string): string {
+  return `keeper-san-${opaqueId(ruleId)}`;
+}
+
+function activeSanRewards(record?: SettlementRecordV1) {
+  return record?.operations.filter(operation => operation.kind === "san_reward" && !operation.reverted) ?? [];
+}
+
+export function endOfSessionSanAlreadyAwarded(character: Coc7Character, world: SettlementWorld): boolean {
+  if (activeSanRewards(settlementForSession(character, world)).length > 0) return true;
+  // Older receipts belong to the room. Modern receipts also have a session in the causal history.
+  const linked = new Set(readChargenExtension(character)?.settlementHistory?.flatMap(record =>
+    activeSanRewards(record).map(operation => operation.opId)));
+  return keeperRewardReceipts(character).some(receipt => receipt.roomId === world.roomId
+    && !linked.has(keeperRewardOperationId(receipt.ruleId)));
+}
+
+export function moduleEndingSanRewardFormula(module: ModulePackageV1 | undefined, endingTitle: string | undefined): string | undefined {
+  if (!module || !endingTitle) return undefined;
+  const endings = extractModuleV2Blueprint(module)?.endings.filter(ending => ending.title.trim() === endingTitle.trim());
+  return endings?.length === 1 ? endings[0]?.sanRewardFormula?.trim() || undefined : undefined;
+}
+
+/** Keep SAN changes made by the AI/KP in the same ordered replay as skill mastery. */
+export function appendSettlementSanChange(
+  character: Coc7Character,
+  world: SettlementWorld,
+  operation: SettlementCausalOpV1,
+  createIfMissing = false,
+): Coc7Character {
+  const extension = readChargenExtension(character);
+  const sessionId = world.sessionId ?? world.roomId;
+  const existing = settlementForSession(character, world);
+  if (!extension || !sessionId || (!existing && !createIfMissing)) return character;
+  const record: SettlementRecordV1 = existing ?? {
+    id: sessionSettlementId(sessionId), sessionId, settledAt: new Date().toISOString(),
+    baseline: { sanity: character.derived.sanity, skills: Object.fromEntries(character.skills.map(skill => [skill.id, skill.value])) },
+    operations: [],
+  };
+  if (record.operations.some(item => item.opId === operation.opId)) return character;
+  const operations = [...record.operations];
+  const last = replaySettlementOps(record.baseline, operations);
+  if (last.sanity !== character.derived.sanity) {
+    operations.push({ opId: crypto.randomUUID(), kind: "san_set", setValue: character.derived.sanity, maxCap: 99 });
+  }
+  operations.push(operation);
+  const sanity = replaySettlementOps(record.baseline, operations).sanity;
+  return writeChargenExtension({ ...character, derived: { ...character.derived, sanity } }, previous => ({
+    ...previous,
+    settlementHistory: existing
+      ? previous.settlementHistory?.map(item => item.id === existing.id ? { ...record, operations } : item)
+      : [...(previous.settlementHistory ?? []), { ...record, operations }],
+  }));
 }
 
 /** Candidate source windows, never an eligibility verdict. Exact saved-source offsets.
@@ -106,14 +185,25 @@ export function rewardCardProposal(write: KeeperRewardWrite, world: RoomWorldSta
   const character = world.latestCharacters.get(write.characterId);
   if (!character) throw new Error("奖励角色已不在房间");
   if (keeperRewardReceipts(character).some(receipt => receipt.roomId === world.roomId && receipt.ruleId === write.ruleId)) throw new Error("该角色的这项奖励已经写卡，不能重复发放");
+  if (activeSanRewards(settlementForSession(character, world)).some(operation => !operation.opId.startsWith("keeper-san-"))) {
+    throw new Error("该角色的本局理智奖励已通过结团清算发放");
+  }
   const roll = events.find(event => event.type === "dice.result" && event.causedByCommandId === write.rollCommandId);
   if (!roll || roll.type !== "dice.result" || roll.payload.result.kind !== "standard" || roll.payload.result.expression.toLowerCase() !== write.expression.toLowerCase()) throw new Error("奖励必须等待本次房间真实骰子，不能采用模型给出的点数");
   const amount = roll.payload.result.total;
+  if (amount < 0) throw new Error("理智奖励必须为非负数");
   const before = character.derived.sanity;
-  const after = Math.min(character.derived.maxSanity, before + amount);
+  const maxCap = settlementSanityCap(character);
+  const updated = appendSettlementSanChange(character, world, {
+    opId: keeperRewardOperationId(write.ruleId), kind: "san_reward", beforeValue: before, delta: amount, maxCap,
+  }, true);
+  const after = Math.min(maxCap, before + amount);
   const receipt: RewardReceipt = { ruleId: write.ruleId, roomId: world.roomId!, characterId: character.id, rollEventId: roll.eventId, before, after, amount };
-  return { type: "character.updated", audience: { kind: "room" }, payload: { character: { ...character,
-    derived: { ...character.derived, sanity: after }, updatedAt: new Date().toISOString(),
-    extensions: { ...character.extensions, [ledgerKey]: [...keeperRewardReceipts(character), receipt] },
-  } } };
+  const seat = [...world.tableSeats.values()].find(item => item.characterId === character.id);
+  return { type: "character.updated", audience: { kind: "room" }, payload: {
+    expectedCharacterRevision: world.characterRevisions.get(character.id) ?? 0,
+    ...(seat ? { expectedSeatEpoch: world.seatEpochs.get(seat.tableSeatId) ?? 0 } : {}),
+    character: { ...updated, derived: { ...updated.derived, sanity: after }, updatedAt: new Date().toISOString(),
+      extensions: { ...updated.extensions, [ledgerKey]: [...keeperRewardReceipts(character), receipt] } },
+  } };
 }

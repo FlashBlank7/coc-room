@@ -1,15 +1,22 @@
 import {
   coc7CharacterSchema,
+  coc7CharacteristicsSchema,
   type Coc7Character,
   type SeatV2,
 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import type { RoomWireMessage } from "../network/RoomTransport";
+import { z } from "zod";
+import {
+  characterAssistActionSchema, extractRoomPublicScenarioContext, isScopedAiCompletionCurrent,
+  parseCharacterAssistResult, scopedAiCompletionRequestSchema,
+  type CharacterAssistAction, type ScopedAiCompletionRequest,
+} from "./scoped-character-completion";
 
 type AiJobRequest = Extract<RoomWireMessage, { kind: "ai.job.request" }>;
 type AiJobStatus = Extract<RoomWireMessage, { kind: "ai.job.status" }>;
 
-export interface CharacterDraftExecutionRequest {
+interface CharacterDraftExecutionFields {
   jobId: string;
   task: "character-draft";
   provider: "deepseek" | "codex";
@@ -17,6 +24,34 @@ export interface CharacterDraftExecutionRequest {
   prompt: string;
   playerName: string;
   ownerSeatId: string;
+  completionScope?: ScopedAiCompletionRequest["mask"];
+  lockedCharacteristics?: Coc7Character["characteristics"];
+  weaponIds?: string[];
+  gender?: string;
+  randomMode?: boolean;
+  eraHint?: ScopedAiCompletionRequest["eraHint"];
+  roomScenarioPublicContext?: ScopedAiCompletionRequest["roomScenarioPublicContext"];
+}
+type CharacterOperation = CharacterAssistAction | { action?: undefined; actionInput?: never };
+export type CharacterDraftExecutionRequest = CharacterDraftExecutionFields & CharacterOperation;
+export type LocalCharacterExecutionRequest = Omit<CharacterDraftExecutionFields, "provider" | "model"> & CharacterOperation;
+
+type DraftBinding = Pick<ScopedAiCompletionRequest, "draftId" | "baselineRevision" | "mask">;
+const bindingSchema = scopedAiCompletionRequestSchema.pick({ draftId: true, baselineRevision: true, mask: true });
+function draftBinding({ draftId, baselineRevision, mask }: DraftBinding): DraftBinding {
+  return { draftId, baselineRevision, mask };
+}
+function staleDraft() { return new Error("草稿、座位或模组已经变更，请重新生成候选。"); }
+const lockedInputsSchema = z.object({
+  lockedCharacteristics: coc7CharacteristicsSchema.optional(),
+  weaponIds: z.array(z.string().min(1).max(160)).max(500).optional(),
+  gender: z.string().max(160).optional(),
+}).strict();
+
+/** The editor supplies its live binding again at delivery, after any edits or navigation. */
+export interface ScopedRoomDraftOptions extends z.infer<typeof lockedInputsSchema> {
+  request: ScopedAiCompletionRequest;
+  currentBinding(): DraftBinding | undefined;
 }
 
 export interface RoomAiDraftExecutor {
@@ -39,21 +74,20 @@ export interface RoomAiJobCoordinatorOptions {
 }
 
 interface QueuedJob {
-  request: AiJobRequest;
+  jobId: string;
   requester: SeatV2;
+  execution: CharacterDraftExecutionRequest;
+  binding?: DraftBinding;
+  seatContext: string;
 }
 
 interface PendingClientRequest {
   request: AiJobRequest;
-  resolve(character: Coc7Character): void;
+  resolveResult(result: Record<string, unknown>): void;
   reject(error: Error): void;
   timer: ReturnType<typeof globalThis.setTimeout>;
   awaitingReview: boolean;
-}
-
-interface PendingApproval {
-  requester: SeatV2;
-  request: AiJobRequest;
+  seatContext: string;
 }
 
 const MAX_PROMPT_CODE_POINTS = 100_000;
@@ -62,10 +96,8 @@ const DEFAULT_TIMEOUT_MS = 600_000;
 /**
  * Host-controlled broker for room AI drafts. Remote peers can request the
  * fixed `character-draft` operation only; provider/model selection and the
- * actual executor always stay on the host. The KP approves the REQUEST — may
- * this player spend the host's AI — via approveRequest; once approved, the
- * generated character goes straight to the requesting player. What the player
- * does with it is their own business.
+ * actual executor stay on the host. Approval belongs to the connection host
+ * in every table role. Results are delivered privately to the requesting seat.
  */
 export class RoomAiJobCoordinator {
   private readonly session: RoomSessionV2;
@@ -82,7 +114,9 @@ export class RoomAiJobCoordinator {
   /** jobId → requesting seatId; also the idempotency ledger for replays. */
   private readonly seenJobIds = new Map<string, string>();
   private readonly pendingClients = new Map<string, PendingClientRequest>();
-  private readonly pendingApproval = new Map<string, PendingApproval>();
+  private readonly pendingApproval = new Map<string, QueuedJob>();
+  /** Only ordinary new-card requests are recoverable outside their original editor. */
+  private readonly recoverableDrafts = new Map<string, string>();
   private readonly terminalByJobId = new Map<string, AiJobStatus>();
   private readonly outbox = new Map<string, AiJobStatus[]>();
   private disposed = false;
@@ -99,9 +133,35 @@ export class RoomAiJobCoordinator {
     this.onClientStatus = options.onClientStatus;
   }
 
-  async requestCharacterDraft(prompt: string, playerName: string): Promise<Coc7Character> {
+  async requestCharacterDraft(prompt: string, playerName: string, scoped?: ScopedRoomDraftOptions): Promise<Coc7Character> {
+    const scope = scoped && scopedAiCompletionRequestSchema.parse(scoped.request);
+    const locked = scoped && lockedInputsSchema.parse({
+      lockedCharacteristics: scoped.lockedCharacteristics, weaponIds: scoped.weaponIds, gender: scoped.gender,
+    });
+    const binding = scope && draftBinding(scope);
+    if (binding && scoped) {
+      const current = scoped.currentBinding();
+      if (!current || !isScopedAiCompletionCurrent(binding, current)) throw staleDraft();
+    }
+    const input = { prompt: scope?.prompt ?? validatePrompt(prompt), ...(scope && { scope, locked }) };
+    return this.requestJob(input, playerName, result => {
+      if (binding && scoped) {
+        const current = scoped.currentBinding();
+        const echoed = bindingSchema.safeParse(result.binding);
+        if (!current || !echoed.success || !isScopedAiCompletionCurrent(binding, echoed.data)
+          || !isScopedAiCompletionCurrent(binding, current)) throw staleDraft();
+      }
+      return coc7CharacterSchema.parse(result.character);
+    });
+  }
+
+  async requestCharacterAssist(action: CharacterAssistAction, playerName: string): Promise<{ candidate: string } | { titles: string[] }> {
+    const assist = characterAssistActionSchema.parse(action);
+    return this.requestJob({ assist }, playerName, result => parseCharacterAssistResult(assist.action, result));
+  }
+
+  private requestJob<T>(input: Record<string, unknown>, playerName: string, readResult: (result: Record<string, unknown>) => T): Promise<T> {
     if (this.disposed) return Promise.reject(new Error("房间 AI 草稿代理已经关闭"));
-    const normalizedPrompt = validatePrompt(prompt);
     const normalizedPlayerName = validatePlayerName(playerName);
     const jobId = globalThis.crypto.randomUUID();
     const request: AiJobRequest = {
@@ -112,16 +172,21 @@ export class RoomAiJobCoordinator {
       // its own configured provider and model before invoking an executor.
       provider: this.provider,
       model: this.model,
-      input: { prompt: normalizedPrompt, playerName: normalizedPlayerName },
+      input: { ...input, playerName: normalizedPlayerName },
     };
 
-    const promise = new Promise<Coc7Character>((resolve, reject) => {
+    const seatContext = this.seatContext(this.session.localSeat.seatId);
+    const promise = new Promise<T>((resolve, reject) => {
       this.pendingClients.set(jobId, {
         request,
-        resolve,
+        resolveResult: result => {
+          if (this.seatContext(this.session.localSeat.seatId) !== seatContext) throw staleDraft();
+          resolve(readResult(result));
+        },
         reject,
         timer: this.armClientTimer(jobId),
         awaitingReview: false,
+        seatContext,
       });
     });
 
@@ -145,14 +210,21 @@ export class RoomAiJobCoordinator {
       return true;
     }
     if (message.kind === "ai.job.status") {
-      if (this.session.isHost) return true;
+      if (this.session.isHost || fromSeat.role !== "host") return true;
       this.acceptClientStatus(message);
       return true;
     }
     return false;
   }
 
-  /** KP grants the player's request to use the host AI; generation starts now. */
+  listPendingApprovals() {
+    return Array.from(this.pendingApproval.values(), ({ jobId, requester, execution }) => ({
+      jobId, requesterSeatId: requester.seatId, requesterName: requester.displayName,
+      playerName: execution.playerName, prompt: approvalSummary(execution),
+    }));
+  }
+
+  /** The host grants the player's request to spend local compute. */
   approveRequest(jobId: string): boolean {
     const held = this.pendingApproval.get(jobId);
     if (!held) return false;
@@ -161,13 +233,13 @@ export class RoomAiJobCoordinator {
       this.dispatchToRequester(held.requester, status(jobId, "failed", "房主 AI 队列已满，请稍后重新申请"));
       return true;
     }
-    this.queue.push({ request: held.request, requester: held.requester });
-    this.dispatchToRequester(held.requester, status(jobId, "queued", "KP 已同意，角色草稿进入生成队列"));
+    this.queue.push(held);
+    this.dispatchToRequester(held.requester, status(jobId, "queued", "房主已同意，角色草稿进入生成队列"));
     this.drain();
     return true;
   }
 
-  /** KP declines the player's request to use the host AI. */
+  /** The host declines the player's request to spend local compute. */
   rejectRequest(jobId: string, reason?: string): boolean {
     const held = this.pendingApproval.get(jobId);
     if (!held) return false;
@@ -176,7 +248,7 @@ export class RoomAiJobCoordinator {
     this.dispatchToRequester(held.requester, status(
       jobId,
       "cancelled",
-      detail ? `KP 拒绝了这次 AI 车卡申请：${detail}` : "KP 拒绝了这次 AI 车卡申请",
+      `${this.approverLabel()} 拒绝了这次 AI 车卡申请${detail ? `：${detail}` : ""}`,
     ));
     return true;
   }
@@ -218,13 +290,14 @@ export class RoomAiJobCoordinator {
         this.session.sendAiJobStatusToSeat(held.requester.seatId, status(
           jobId,
           "cancelled",
-          "KP 已离开房间，这次申请失效了；KP 回来后可以重新申请",
+          "房主已离开房间，这次申请已失效",
         ));
       } catch {
         // The session is going down with us; nothing more to do.
       }
     }
     this.pendingApproval.clear();
+    this.recoverableDrafts.clear();
     this.outbox.clear();
     for (const [jobId] of this.pendingClients) this.rejectPending(jobId, new Error("房间 AI 草稿代理已经关闭"));
   }
@@ -240,10 +313,27 @@ export class RoomAiJobCoordinator {
     }
     for (const [jobId, ownerSeatId] of [...this.seenJobIds]) {
       if (ownerSeatId === seatId) {
+        this.running.get(jobId)?.abort();
         this.seenJobIds.delete(jobId);
         this.terminalByJobId.delete(jobId);
       }
     }
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (this.queue[i]!.requester.seatId === seatId) this.queue.splice(i, 1);
+    }
+  }
+
+  private seatContext(seatId: string): string {
+    const world = this.session.world;
+    const seats = Array.from(world?.tableSeats.values() ?? [])
+      .filter(seat => seat.occupantSeatId === seatId)
+      .map(seat => [seat.tableSeatId, world.seatEpochs.get(seat.tableSeatId),
+        seat.characterId, seat.characterId && world.characterRevisions.get(seat.characterId)]);
+    return JSON.stringify([seatId, world?.roomId, world?.activeModule?.moduleId, world?.activeModule?.revision, seats]);
+  }
+
+  private approverLabel(): string {
+    return this.session.world?.sharedTable ? "房主" : "KP";
   }
 
   private acceptHostRequest(requester: SeatV2, request: AiJobRequest): void {
@@ -255,7 +345,7 @@ export class RoomAiJobCoordinator {
       // the original requester only; never leak results to another seat.
       if (ownerSeatId !== requester.seatId) return;
       if (this.pendingApproval.has(request.jobId)) {
-        this.sendToSeatOrPark(requester.seatId, approvalNotice(request.jobId));
+        this.sendToSeatOrPark(requester.seatId, approvalNotice(request.jobId, this.approverLabel()));
         return;
       }
       const terminal = this.terminalByJobId.get(request.jobId);
@@ -272,37 +362,45 @@ export class RoomAiJobCoordinator {
       if (request.task !== "character-draft") {
         throw new Error("玩家只能请求角色卡草稿；NPC 与模组任务由 KP 工作台发起");
       }
-      // Deliberately accept only these two scalar fields from the untrusted
-      // JSON record. No path, command, tool, URL, schema, or environment field
-      // can reach the provider executor.
-      const prompt = validatePrompt(request.input.prompt);
+      const scope = request.input.scope === undefined ? undefined : scopedAiCompletionRequestSchema.parse(request.input.scope);
+      const assist = request.input.assist === undefined ? undefined : characterAssistActionSchema.parse(request.input.assist);
+      if (scope && assist) throw new Error("车卡与单项候选必须分别请求");
+      const locked = scope ? lockedInputsSchema.parse(request.input.locked ?? {}) : undefined;
+      if (scope && !scope.mask.characteristics && !locked?.lockedCharacteristics) throw new Error("请附上已锁定的九项属性");
+      const prompt = assist ? "" : scope?.prompt ?? validatePrompt(request.input.prompt);
       const playerName = validatePlayerName(request.input.playerName ?? requester.displayName);
-      if (this.queue.length + this.running.size >= this.maxQueued + this.maxConcurrent) {
+      if (this.pendingApproval.size + this.queue.length + this.running.size >= this.maxQueued + this.maxConcurrent) {
         throw new Error("房主 AI 队列已满，请稍后重试");
       }
-      const sanitized: AiJobRequest = {
-        kind: "ai.job.request",
-        jobId: request.jobId,
-        task: "character-draft",
-        provider: this.provider,
-        model: this.model,
-        input: { prompt, playerName },
+      const world = this.session.world;
+      const context = !assist && extractRoomPublicScenarioContext({
+        activeModule: world?.activeModule, publishedBriefing: world?.characterBriefing,
+      });
+      const job: QueuedJob = {
+        jobId: request.jobId, requester, binding: scope && draftBinding(scope), seatContext: this.seatContext(requester.seatId),
+        execution: {
+          jobId: request.jobId, task: "character-draft", provider: this.provider, model: this.model,
+          prompt, playerName, ownerSeatId: requester.seatId,
+          ...(scope && { completionScope: scope.mask, randomMode: !scope.prompt.trim() || scope.randomMode === true,
+            eraHint: scope.eraHint, ...locked }),
+          ...(context && { roomScenarioPublicContext: context }), ...assist,
+        },
       };
       if (requester.seatId === this.session.localSeat.seatId) {
         // The host approving their own AI usage is meaningless; run directly.
-        this.queue.push({ request: sanitized, requester });
+        this.queue.push(job);
         this.deliver(requester, status(request.jobId, "queued", "角色草稿已进入房主队列"));
         this.drain();
         return;
       }
-      this.pendingApproval.set(request.jobId, { request: sanitized, requester });
+      this.pendingApproval.set(request.jobId, job);
       this.onHostStatus?.(requester, status(
         request.jobId,
         "queued",
         `${playerName} 申请用房主的 AI 生成角色草稿`,
-        { approvalRequest: true, prompt, playerName },
+        { approvalRequest: true, prompt: approvalSummary(job.execution), playerName },
       ));
-      this.sendToSeatOrPark(requester.seatId, approvalNotice(request.jobId));
+      this.sendToSeatOrPark(requester.seatId, approvalNotice(request.jobId, this.approverLabel()));
     } catch (error) {
       this.deliver(requester, status(request.jobId, "failed", toError(error).message));
     }
@@ -312,40 +410,36 @@ export class RoomAiJobCoordinator {
     while (!this.disposed && this.running.size < this.maxConcurrent && this.queue.length > 0) {
       const job = this.queue.shift()!;
       const controller = new AbortController();
-      this.running.set(job.request.jobId, controller);
+      this.running.set(job.jobId, controller);
       void this.run(job, controller).finally(() => {
-        this.running.delete(job.request.jobId);
+        if (this.running.get(job.jobId) === controller) this.running.delete(job.jobId);
         this.drain();
       });
     }
   }
 
   private async run(job: QueuedJob, controller: AbortController): Promise<void> {
-    const { request, requester } = job;
+    const { jobId, requester, execution } = job;
     if (!this.executor) {
-      this.deliver(requester, status(request.jobId, "failed", "房主未配置可用的 AI 草稿执行器"));
+      this.deliver(requester, status(jobId, "failed", "房主未配置可用的 AI 草稿执行器"));
       return;
     }
-    this.deliver(requester, status(request.jobId, "running", "房主正在生成角色草稿"));
+    this.deliver(requester, status(jobId, "running", "房主正在生成候选"));
     const timeout = globalThis.setTimeout(() => controller.abort(new Error("角色草稿执行超时")), this.timeoutMs);
     try {
-      const raw = await this.executor.executeCharacterDraft({
-        jobId: request.jobId,
-        task: "character-draft",
-        provider: this.provider,
-        model: this.model,
-        prompt: String(request.input.prompt),
-        playerName: String(request.input.playerName),
-        ownerSeatId: requester.seatId,
-      }, controller.signal);
+      if (job.seatContext !== this.seatContext(requester.seatId)) throw staleDraft();
+      const raw = await this.executor.executeCharacterDraft(execution, controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason ?? new Error("角色草稿执行超时");
-      const character = validateCharacterDraft(raw, requester, String(request.input.playerName));
-      // The request itself was already approved; the result belongs to the
-      // player without any further gate.
-      this.deliver(requester, status(request.jobId, "completed", "角色草稿已生成", { character }));
+      if (job.seatContext !== this.seatContext(requester.seatId)) throw staleDraft();
+      const result = execution.action ? parseCharacterAssistResult(execution.action, raw) : {
+        character: validateCharacterDraft(raw, requester, execution.playerName),
+        ...(job.binding && { binding: job.binding }),
+      };
+      this.deliver(requester, status(jobId, "completed", "候选已生成", result));
     } catch (error) {
+      if (this.disposed || this.seenJobIds.get(jobId) !== requester.seatId || this.running.get(jobId) !== controller) return;
       const message = controller.signal.aborted ? "角色草稿执行超时" : toError(error).message;
-      this.deliver(requester, status(request.jobId, "failed", message));
+      this.deliver(requester, status(jobId, "failed", message));
     } finally {
       globalThis.clearTimeout(timeout);
     }
@@ -378,17 +472,17 @@ export class RoomAiJobCoordinator {
       // A terminal that arrives after the local timer fired (slow KP review,
       // reconnect) must still reach the UI instead of vanishing: an approved
       // character is recoverable through onClientStatus.
-      if (message.status === "completed" || message.status === "failed" || message.status === "cancelled") {
-        this.onClientStatus?.(message);
-      }
+      const context = this.recoverableDrafts.get(message.jobId);
+      if (context === undefined || !isTerminalStatus(message.status)) return;
+      this.recoverableDrafts.delete(message.jobId);
+      if (context === this.seatContext(this.session.localSeat.seatId)) this.onClientStatus?.(message);
       return;
     }
     if (message.status === "completed") {
       try {
-        const character = coc7CharacterSchema.parse(asRecord(message.result).character);
+        pending.resolveResult(asRecord(message.result));
         globalThis.clearTimeout(pending.timer);
         this.pendingClients.delete(message.jobId);
-        pending.resolve(character);
       } catch (error) {
         this.rejectPending(message.jobId, new Error(`房主返回了无效角色草稿：${toError(error).message}`));
       }
@@ -408,8 +502,11 @@ export class RoomAiJobCoordinator {
       const pending = this.pendingClients.get(jobId);
       if (!pending) return;
       this.pendingClients.delete(jobId);
+      if (!pending.request.input.scope && !pending.request.input.assist) {
+        this.recoverableDrafts.set(jobId, pending.seatContext);
+      }
       pending.reject(new Error(pending.awaitingReview
-        ? "KP 尚未同意这次 AI 车卡申请；可以稍后重新申请，或当面和 KP 说一声"
+        ? (this.session.world?.sharedTable ? "房主尚未同意这次 AI 车卡申请，可以稍后重新申请" : "KP 尚未同意这次 AI 车卡申请；可以稍后重新申请，或当面和 KP 说一声")
         : "角色草稿请求超时"));
     }, this.timeoutMs + 5_000);
   }
@@ -437,6 +534,12 @@ function validateCharacterDraft(raw: unknown, requester: SeatV2, playerName: str
     updatedAt: new Date().toISOString(),
     extensions: asOptionalRecord(candidate.extensions),
   });
+}
+
+function approvalSummary(execution: CharacterDraftExecutionRequest): string {
+  if (execution.action === "session-titles") return "为本局生成三个结团称号";
+  if (execution.action === "backstory-field") return "为调查员生成单栏背景";
+  return execution.prompt;
 }
 
 function validatePrompt(value: unknown): string {
@@ -470,8 +573,8 @@ function status(
   };
 }
 
-function approvalNotice(jobId: string): AiJobStatus {
-  return status(jobId, "queued", "已发送申请，等待 KP 同意用房主的 AI 生成", { pendingApproval: true });
+function approvalNotice(jobId: string, approver: string): AiJobStatus {
+  return status(jobId, "queued", `已发送申请，等待 ${approver} 同意用房主的 AI 生成`, { pendingApproval: true });
 }
 
 function isReviewNotice(message: AiJobStatus): boolean {

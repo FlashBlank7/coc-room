@@ -1,7 +1,8 @@
-import type { ActivityLocation, ModulePackageV1 } from "@coc-room/protocol";
+import { extractModuleV2Blueprint, type ActivityLocation, type ModulePackageV1 } from "@coc-room/protocol";
 
 export const MAX_LOCATION_CONNECTIONS = 16;
 const spatialRelationKinds = new Set(["adjacent", "connected", "passage", "hidden_passage", "stairs", "contains", "located_at", "leads_to"]);
+const spatialEdgeKinds = new Set(["adjacent", "locked_door", "stairs", "vertical", "outdoor_route"]);
 
 /** Public source identity must not expose a parser ID that may itself contain hidden prose. */
 export async function moduleLocationReferenceId(module: Pick<ModulePackageV1, "moduleId" | "revision">, id: string): Promise<string> {
@@ -22,13 +23,24 @@ export function suggestConnectedCanvasLocationIds(
   sourceIdsMap: ReadonlyMap<string, string>,
   dropPoint: ActivityLocation["position"],
 ): string[] {
-  // Relation kinds are free-form strings. Only known spatial kinds can suggest a map edge.
-  const moduleLocationIds = new Set(modulePackage.locations.map(({ id }) => id));
+  const v2 = extractModuleV2Blueprint(modulePackage);
   const relatedIds = new Set<string>();
-  for (const { fromEntityId, toEntityId, kind } of modulePackage.relations) {
-    if (!spatialRelationKinds.has(kind.trim().toLowerCase())) continue;
-    const otherId = fromEntityId === sourceLocationId ? toEntityId : toEntityId === sourceLocationId ? fromEntityId : undefined;
-    if (otherId && otherId !== sourceLocationId && moduleLocationIds.has(otherId)) relatedIds.add(otherId);
+  if (v2) {
+    // Canvas connections have no direction. Discovery remains an explicit KP action.
+    for (const edge of v2.locationEdges) {
+      if (edge.hiddenUntilDiscovered || !spatialEdgeKinds.has(edge.kind)) continue;
+      if (edge.fromLocationId === sourceLocationId) relatedIds.add(edge.toLocationId);
+      if (edge.toLocationId === sourceLocationId) relatedIds.add(edge.fromLocationId);
+    }
+    relatedIds.delete(sourceLocationId);
+  } else {
+    // V1 relation kinds are free-form and may also refer to other entity types.
+    const moduleLocationIds = new Set(modulePackage.locations.map(({ id }) => id));
+    for (const { fromEntityId, toEntityId, kind } of modulePackage.relations) {
+      if (!spatialRelationKinds.has(kind.trim().toLowerCase())) continue;
+      const otherId = fromEntityId === sourceLocationId ? toEntityId : toEntityId === sourceLocationId ? fromEntityId : undefined;
+      if (otherId && otherId !== sourceLocationId && moduleLocationIds.has(otherId)) relatedIds.add(otherId);
+    }
   }
 
   const nearest = new Map<string, { locationId: string; distance: number }>();

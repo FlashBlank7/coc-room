@@ -1,7 +1,10 @@
 import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowLeft, Download, Loader2, LockKeyhole, Plus, Save, Sparkles, Trash2, Upload, UserRound } from "lucide-react";
-import { coc7CharacterSchema, type Coc7Character, type RoomWorldStateV2 } from "@coc-room/protocol";
+import {
+  coc7CharacterSchema, createPublicChargenPreviewDto, extractModuleV2Blueprint, isRetiredCharacter,
+  readChargenExtension, sessionSkillSuccessKey, writeChargenExtension, type Coc7Character, type RoomEventProposalV2, type RoomWorldStateV2, type TableSeatV2,
+} from "@coc-room/protocol";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
 import { getRepository, type PersonalCharacterV2 } from "../data/repository";
@@ -17,9 +20,17 @@ import { Panel } from "../components/ui/Panel";
 import { CharacterCreationGuidance } from "../components/characters/CharacterCreationGuidance";
 import { CharacterSkillAllocationFields, CharacterSkillBudgetEditor } from "../components/characters/CharacterSkillAllocation";
 import { allocateExistingSkillValues, applyOccupationProfile, enableSkillAllocation, occupationProfiles, recalculateAllocatedSkills, updateLinkedSkillBases } from "../lib/character-skill-allocation";
-import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing } from "../lib/character-creation-guidance";
-import { resolveCardPortrait } from "../lib/seat-media";
-import { cardForTable, prepareGeneratedCharacter } from "../lib/table-seating";
+import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing, evaluateCharacterReadiness } from "../lib/character-creation-guidance";
+import { archivePersonalSessionEntry, assertTableSeatUnchanged, characterAssignmentConditions, libraryCardForTable, prepareGeneratedCharacter } from "../lib/table-seating";
+import { captureChargenBaseline, cloneAsFreshInvestigator } from "../lib/rules/chargen-rules-engine";
+import { convertModuleV2PregenToCharacter } from "../lib/rules/template-characters";
+import { resolveModuleSourceTier } from "../lib/rules/official-modules";
+import { finalizeCharacterWeapons } from "../components/characters/weapons/CarriedWeaponsList";
+import { extractRoomPublicScenarioContext } from "../ai/scoped-character-completion";
+import { GuidedCharacterWizard, type WizardPreviewState } from "../components/characters/wizard/GuidedCharacterWizard";
+import { ApplicableRulesBanner } from "../components/characters/wizard/ApplicableRulesBanner";
+import { recordManualCharacteristicChanges } from "../components/characters/wizard/ClassicDiceRollerPanel";
+import { TitleBadgesBar } from "../components/characters/badges/TitleBadgesBar";
 import { createCoccharPackage, parseCoccharPackage } from "../lib/cocchar-package";
 import { downloadBytesInBrowser } from "../lib/browser-download";
 import {
@@ -94,10 +105,33 @@ interface RecoverableCharacterDraftV1 {
   savedAt: string;
   /** Null means the draft did not start from a room character; undefined is a legacy V1 envelope. */
   baseRoomUpdatedAt?: string | null | "unknown";
+  baseRoomRevision?: number;
+  baseSeatEpoch?: number;
+}
+
+type RoomEditConditions = { expectedCharacterRevision: number; expectedSeatEpoch?: number };
+type SeatAssignment = Extract<RoomEventProposalV2, { type: "table.seat.character.assigned" }>;
+type PendingPlacement = { scope: string; sessionId: string; revisionKey: string; privateNotes: string; commandId: ReturnType<typeof crypto.randomUUID>; proposal: SeatAssignment };
+type PlacementBaseline = { seat: TableSeatV2; conditions: ReturnType<typeof characterAssignmentConditions> };
+const skillSuccessLabels = { regular: "常规", hard: "困难", extreme: "极难", critical: "大成功" };
+
+function liveEditConditions(world: RoomWorldStateV2 | undefined, characterId: string | undefined): RoomEditConditions | undefined {
+  if (!world || !characterId || !world.latestCharacters.has(characterId)) return undefined;
+  const seat = [...world.tableSeats.values()].find(item => item.characterId === characterId);
+  return {
+    expectedCharacterRevision: world.characterRevisions.get(characterId) ?? 0,
+    ...(seat ? { expectedSeatEpoch: world.seatEpochs.get(seat.tableSeatId) ?? 0 } : {}),
+  };
+}
+
+function libraryCardId(character: Coc7Character, world?: RoomWorldStateV2): string {
+  // The legacy editor saves the room copy locally. Settlement follows its source reference.
+  if (world && !world.sharedTable) return character.id;
+  return readChargenExtension(character)?.sourceCardRef?.libraryCardId ?? character.id;
 }
 
 export type { HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
-import { HostCharacterRequests, type HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
+import { CharacterAiRequestsContext, HostCharacterRequests, type HostCharacterDraftRequest } from "../components/characters/HostCharacterRequests";
 
 export function CharactersView({
   session,
@@ -125,12 +159,18 @@ export function CharactersView({
   const characterTableTarget = useAppStore((state) => state.characterTableTarget);
   const targetTableId = characterTableTarget?.roomId === currentRoom?.id ? characterTableTarget?.tableSeatId : undefined;
   const targetTableSeat = targetTableId ? worldV2?.tableSeats?.get(targetTableId) : undefined;
+  // Older rooms keep their full-sheet live calculations. Shared tables use explicit chargen adjustments.
+  const legacyRoomEditor = Boolean(currentRoom && !targetTableId && !worldV2?.sharedTable);
+  const characterAi = useContext(CharacterAiRequestsContext);
   const participants = useAppStore((state) => state.participants);
   const paths = useAppStore((state) => state.paths);
   const sessionV2 = session instanceof RoomSessionV2 ? session : undefined;
   const sessionV1 = session && !(session instanceof RoomSessionV2) ? session : undefined;
   const canKeep = sessionV2 ? sessionCanKeep(sessionV2) : Boolean(sessionV1?.isHost);
-  const canManageTarget = Boolean(targetTableSeat && sessionV2 && (targetTableSeat.occupantSeatId === sessionV2.localSeat.seatId || ((sessionV2.isHost || canKeep) && (!worldV2?.sharedTable || targetTableSeat.occupantKind !== "human"))));
+  const canManageTarget = Boolean(targetTableSeat && sessionV2
+    && (!worldV2?.sharedTable || targetTableSeat.gameRole === "investigator")
+    && (targetTableSeat.occupantSeatId === sessionV2.localSeat.seatId
+      || ((sessionV2.isHost || canKeep) && (!worldV2?.sharedTable || targetTableSeat.occupantKind !== "human"))));
   const personalDraftOwnerRef = useRef(globalThis.crypto.randomUUID());
   const isV2 = (currentRoom?.protocolVersion ?? 1) === 2;
   const localOwnerId = isV2
@@ -200,6 +240,19 @@ export function CharactersView({
   const [roomEditBaseUpdatedAt, setRoomEditBaseUpdatedAt] = useState<string | null | "unknown">(
     ownRoomCharacter?.updatedAt ?? null,
   );
+  const [roomEditBaseConditions, setRoomEditBaseConditions] = useState(() => liveEditConditions(worldV2, ownRoomCharacter?.id));
+  const [creationEntry, setCreationEntry] = useState<"wizard" | "direct">(() => targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
+  const [previewStep, setPreviewStep] = useState<WizardPreviewState>();
+  const [finishedCard, setFinishedCard] = useState<Coc7Character>();
+  const [modulePregenSource, setModulePregenSource] = useState<{
+    blueprint: NonNullable<ReturnType<typeof extractModuleV2Blueprint>>;
+    originTier?: NonNullable<RoomWorldStateV2["activeModule"]>["originTier"];
+  }>();
+  const placementRef = useRef<PendingPlacement>();
+  const reconciledPlacement = useRef<PlacementBaseline>();
+  const targetAtEntry = useRef<PlacementBaseline | undefined>(targetTableSeat && worldV2 ? {
+    seat: targetTableSeat, conditions: characterAssignmentConditions(worldV2, targetTableSeat),
+  } : undefined);
   const [recoverableDraft, setRecoverableDraft] = useState<RecoverableCharacterDraftV1 | undefined>(() => (
     readRecoverableCharacterDraft(draftStorageScope)
   ));
@@ -214,7 +267,9 @@ export function CharactersView({
   const dirty = cleanSnapshot === undefined || cleanSnapshot !== characterDraftSnapshot(draft, privateNotes);
   const dirtyRef = useRef(dirty);
   const draftNameRef = useRef(draft.name);
-  const selectedPersonalRecord = personalCharacters.find((record) => record.characterId === draft.id);
+  const personalRecordId = roomCharacters.some(character => character.id === draft.id) && draft.ownerPeerId === localOwnerId
+    ? libraryCardId(draft, worldV2) : draft.id;
+  const selectedPersonalRecord = personalCharacters.find((record) => record.characterId === personalRecordId);
   const portraitAuthorization = useMemo(() => (
     isV2 && currentRoom && canKeep && localOwnerId
       ? { roomId: currentRoom.id, seatId: localOwnerId }
@@ -258,20 +313,20 @@ export function CharactersView({
       }, portraitAuthorization);
       if (!isLocallyOwnedDraft) throw new Error("只能为自己的角色保存人设图");
       const repository = await getRepository();
-      const existing = personalCharacters.find((record) => record.characterId === draft.id);
+      const existing = selectedPersonalRecord;
       const revision = (existing?.revision ?? 0) + 1;
       await addManagedAssetReference({
         assetId: generated.asset.assetId,
         ownerType: "character",
-        ownerId: draft.id,
+        ownerId: personalRecordId,
         ownerRevision: revision,
         slot: "avatar",
       });
       const now = new Date().toISOString();
       await repository.savePersonalCharacterV2({
-        characterId: draft.id,
+        characterId: personalRecordId,
         revision,
-        character: existing?.character ?? draft,
+        character: existing?.character ?? { ...draft, id: personalRecordId },
         privateNotes: existing?.privateNotes ?? privateNotes,
         avatarAssetId: generated.asset.assetId,
         createdAt: existing?.createdAt ?? now,
@@ -303,6 +358,9 @@ export function CharactersView({
     || draft.ownerPeerId === localOwnerId
     || Boolean(selectedPersonalRecord);
   const roomSnapshot = selectedRoomCharacter ? roomCharacterSnapshot(selectedRoomCharacter) : undefined;
+  const currentRoomEditConditions = liveEditConditions(worldV2, selectedRoomCharacter?.id);
+  const liveSeatEdit = Boolean(targetTableSeat?.characterId || (draft.id
+    && [...(worldV2?.tableSeats.values() ?? [])].some(seat => seat.characterId === draft.id)));
   const roomNeedsSync = Boolean(
     currentRoom
       && (roomCharacterSnapshot(draft) !== (pendingRoomSnapshot ?? roomSnapshot) || (targetTableSeat && targetTableSeat.characterId !== draft.id)),
@@ -314,11 +372,14 @@ export function CharactersView({
         roomEditBaseUpdatedAt === "unknown"
         || !selectedRoomCharacter
         || selectedRoomCharacter.updatedAt !== roomEditBaseUpdatedAt
+        || (currentRoomEditConditions !== undefined
+          && (roomEditBaseConditions?.expectedCharacterRevision !== currentRoomEditConditions.expectedCharacterRevision
+            || roomEditBaseConditions.expectedSeatEpoch !== currentRoomEditConditions.expectedSeatEpoch))
       ),
   );
   const personalNeedsSave = isLocallyOwnedDraft && (
     !selectedPersonalRecord
-      || characterDraftSnapshot(selectedPersonalRecord.character, selectedPersonalRecord.privateNotes)
+      || characterDraftSnapshot({ ...selectedPersonalRecord.character, id: draft.id }, selectedPersonalRecord.privateNotes)
         !== characterDraftSnapshot(draft, privateNotes)
   );
   const identityReady = draft.name.trim().length > 0
@@ -333,6 +394,26 @@ export function CharactersView({
   ));
   const characterBriefing = currentCharacterBriefing(worldV2);
   const characterAudit = auditCharacterCreation(draft, characterBriefing);
+  const activeModule = targetTableId ? worldV2?.activeModule : undefined;
+  const publicScenarioContext = useMemo(() => extractRoomPublicScenarioContext({
+    activeModule, publishedBriefing: targetTableId ? characterBriefing : undefined,
+    connected: Boolean(sessionV2?.isAuthenticated),
+  }), [activeModule, characterBriefing, sessionV2?.isAuthenticated, targetTableId]);
+  const startedEmpty = targetAtEntry.current ? !targetAtEntry.current.seat.characterId : !targetTableSeat?.characterId;
+  const showWizard = creationEntry === "wizard" && !recoverableDraft && draftContextScope === draftStorageScope
+    && (!targetTableId || startedEmpty)
+    && (!targetTableId || canManageTarget || Boolean(targetAtEntry.current));
+  const broadcastTableSeatId = !recoverableDraft && !finishedCard && draftContextScope === draftStorageScope
+    && targetTableSeat?.occupantSeatId === sessionV2?.localSeat.seatId
+    && targetTableSeat?.occupantKind === "human" && (!targetTableSeat.characterId || targetTableSeat.characterId === draft.id)
+    && (!worldV2?.sharedTable || targetTableSeat.gameRole === "investigator")
+    ? targetTableSeat.tableSeatId : undefined;
+  const nextPreview = useRef<{ step: WizardPreviewState; character: Coc7Character }>();
+  nextPreview.current = broadcastTableSeatId ? {
+    character: draft,
+    step: showWizard ? previewStep ?? { mode: "guided", stepIndex: 0, stepLabel: "选择车卡方式" }
+      : { mode: "manual", stepIndex: 0, stepLabel: "编辑卡面" },
+  } : undefined;
   const characterReady = identityReady && attributesReady && skillsReady && characterAudit.issues.length === 0;
   const backgroundStarted = Object.values(draft.background).some((value) => value.trim().length > 0);
   const hasActiveStatus = Object.values(draft.status).some(Boolean);
@@ -373,7 +454,59 @@ export function CharactersView({
   const hasEditPermission = targetTableId
     ? canManageTarget
     : !currentRoom || isLocallyOwnedDraft || Boolean(session && !roomPaused && canKeep);
-  const canEdit = hasEditPermission && !recoverableDraft && savingTarget === undefined;
+  const canEdit = hasEditPermission && !recoverableDraft && savingTarget === undefined && !finishedCard;
+
+  useEffect(() => {
+    setModulePregenSource(undefined);
+    if (!sessionV2 || !activeModule || activeModule.pregenDirectory || !showWizard) return;
+    let active = true;
+    void getRepository().then(repository => repository.getModule(activeModule.moduleId, activeModule.revision))
+      .then(record => {
+        if (!active || !record) return;
+        const blueprint = extractModuleV2Blueprint(record.package);
+        const originTier = record.package.extensions.originTier;
+        if (blueprint) setModulePregenSource({ blueprint, originTier: originTier === "official" || originTier === "module" || originTier === "custom" ? originTier : undefined });
+      }).catch(() => { /* The built-in templates remain available without a local module package. */ });
+    return () => { active = false; };
+  }, [activeModule?.moduleId, activeModule?.revision, activeModule?.pregenDirectory, sessionV2, showWizard]);
+
+  useEffect(() => {
+    if (!broadcastTableSeatId || !sessionV2) return;
+    const draftId = crypto.randomUUID();
+    let sequence = 0;
+    let lastSnapshot = "";
+    let lastSentAt = 0;
+    let sent = false;
+    const send = () => {
+      const snapshot = nextPreview.current;
+      if (!snapshot) return;
+      const { character, step } = snapshot;
+      const extension = readChargenExtension(character);
+      const preview = createPublicChargenPreviewDto({
+        ...step, draftId, seq: 0, seatId: sessionV2.localSeat.seatId,
+        ...(character.name === "新调查员" ? {} : { name: character.name }),
+        occupation: character.occupation, ...(character.age >= 15 && character.age <= 120 && Number.isInteger(character.age) ? { age: character.age } : {}),
+        characteristics: character.characteristics,
+        weapons: extension?.weapons,
+        recentRoll: extension?.characteristicRolls?.at(-1),
+        publicBackstory: character.background.personalDescription,
+      });
+      const encoded = JSON.stringify(preview);
+      const now = Date.now();
+      if (encoded === lastSnapshot && now - lastSentAt < 10_000) return;
+      if (!sessionV2.sendChargenPreview(broadcastTableSeatId, { ...preview, seq: sequence + 1 })) return;
+      lastSnapshot = encoded;
+      lastSentAt = now;
+      sequence++;
+      sent = true;
+    };
+    send();
+    const timer = window.setInterval(send, 250);
+    return () => {
+      window.clearInterval(timer);
+      if (sent) sessionV2.clearChargenPreview(broadcastTableSeatId);
+    };
+  }, [broadcastTableSeatId, sessionV2, draft.id]);
 
   const refreshPersonalLibrary = async () => {
     const repository = await getRepository();
@@ -387,7 +520,7 @@ export function CharactersView({
     setPersonalLibraryReadError(undefined);
     try {
       const records = await refreshPersonalLibrary();
-      const record = records.find((item) => item.characterId === draft.id);
+      const record = records.find((item) => item.characterId === personalRecordId);
       if (!record || privateNotesInitializedRef.current || liveDraftRef.current.id !== draft.id || recoverableDraft) return;
       setPrivateNotes(record.privateNotes);
       setCleanSnapshot((current) => current === characterDraftSnapshot(draft, "")
@@ -411,8 +544,9 @@ export function CharactersView({
     setCleanSnapshot(characterDraftSnapshot(recent.character, recent.privateNotes));
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(roomCharacters.find((character) => character.id === recent.characterId)?.updatedAt ?? null);
+    setRoomEditBaseConditions(liveEditConditions(worldV2, recent.characterId));
     setError(undefined);
-  }, [currentRoom, dirty, personalCharacters, personalLibraryReady, roomCharacters, selectedPersonalRecord, selectedRoomCharacter, canKeep, targetTableId]);
+  }, [currentRoom, dirty, personalCharacters, personalLibraryReady, roomCharacters, selectedPersonalRecord, selectedRoomCharacter, canKeep, targetTableId, worldV2]);
 
   useEffect(() => {
     draftStorageKeyRef.current = draftStorageKey;
@@ -432,8 +566,9 @@ export function CharactersView({
       draft,
       privateNotes,
       roomEditBaseUpdatedAt,
+      roomEditBaseConditions,
     );
-  }, [dirty, draft, draftContextScope, draftStorageScope, hasEditPermission, privateNotes, recoverableDraft, roomEditBaseUpdatedAt, savingTarget]);
+  }, [dirty, draft, draftContextScope, draftStorageScope, hasEditPermission, privateNotes, recoverableDraft, roomEditBaseUpdatedAt, roomEditBaseConditions, savingTarget]);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -443,7 +578,7 @@ export function CharactersView({
   useEffect(() => {
     const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (previous.activeView === "characters" && state.activeView !== "characters" && saveInFlightRef.current) {
-        useAppStore.getState().setActiveView("characters");
+        useAppStore.setState({ activeView: "characters", characterTableTarget: previous.characterTableTarget });
         return;
       }
       if (
@@ -452,7 +587,7 @@ export function CharactersView({
         && dirtyRef.current
         && !window.confirm(`“${draftNameRef.current}”还有未保存的修改。确定离开并放弃这些修改吗？`)
       ) {
-        useAppStore.getState().setActiveView("characters");
+        useAppStore.setState({ activeView: "characters", characterTableTarget: previous.characterTableTarget });
       } else if (previous.activeView === "characters" && state.activeView !== "characters" && dirtyRef.current) {
         clearRecoverableCharacterDraftByKey(draftStorageKeyRef.current);
       }
@@ -473,20 +608,28 @@ export function CharactersView({
     if (draftContextScope === draftStorageScope) return;
     const preservedPreviousDraft = dirty;
     const next = own ?? createCharacter(effectiveLocalOwnerId, displayName);
-    const nextPrivateNotes = personalCharacters.find((record) => record.characterId === next.id)?.privateNotes ?? "";
+    const nextPrivateNotes = personalCharacters.find((record) => record.characterId === (next.ownerPeerId === localOwnerId ? libraryCardId(next, worldV2) : next.id))?.privateNotes ?? "";
     setDraft(next);
     setDraftContextScope(draftStorageScope);
     setPrivateNotes(nextPrivateNotes);
     setCleanSnapshot(characterDraftSnapshot(next, nextPrivateNotes));
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(roomCharacters.some((character) => character.id === next.id) ? next.updatedAt : null);
+    setRoomEditBaseConditions(liveEditConditions(worldV2, next.id));
+    targetAtEntry.current = targetTableSeat && worldV2
+      ? { seat: targetTableSeat, conditions: characterAssignmentConditions(worldV2, targetTableSeat) } : undefined;
+    placementRef.current = undefined;
+    reconciledPlacement.current = undefined;
+    setFinishedCard(undefined);
+    setPreviewStep(undefined);
+    setCreationEntry(targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
     setError(preservedPreviousDraft
       ? "调查环境或席位已经切换；上一处的未保存草稿仍留在它自己的恢复点，不会带入这里。"
       : undefined);
-  }, [currentRoom, dirty, displayName, draftContextScope, draftStorageScope, effectiveLocalOwnerId, own, personalCharacters, roomCharacters]);
+  }, [currentRoom, dirty, displayName, draftContextScope, draftStorageScope, effectiveLocalOwnerId, own, personalCharacters, roomCharacters, targetTableId, targetTableSeat, worldV2]);
 
   useEffect(() => {
-    if (dirty) return;
+    if (dirty || recoverableDraft || finishedCard || showWizard || draftContextScope !== draftStorageScope) return;
     if (pendingRoomSnapshot && pendingRoomSnapshot === roomSnapshot) {
       setPendingRoomSnapshot(undefined);
     }
@@ -496,25 +639,43 @@ export function CharactersView({
     // A deliberately saved personal copy may be ahead of the room copy. Keep it
     // selected so the user can decide whether to publish it instead of silently
     // replacing it with an older authoritative room event.
-    if (personalRecordMatchesDraft) return;
+    if (personalRecordMatchesDraft && !liveSeatEdit) return;
     const synchronized = characters.find((character) => character.id === draft.id);
-    if (synchronized && synchronized.updatedAt !== draft.updatedAt) {
-      const nextPrivateNotes = personalCharacters.find((record) => record.characterId === synchronized.id)?.privateNotes ?? "";
+    const authoritative = targetTableId ? ownRoomCharacter : synchronized;
+    const authoritativeConditions = liveEditConditions(worldV2, authoritative?.id);
+    const baselineChanged = authoritativeConditions !== undefined
+      && (authoritativeConditions.expectedCharacterRevision !== roomEditBaseConditions?.expectedCharacterRevision
+        || authoritativeConditions.expectedSeatEpoch !== roomEditBaseConditions.expectedSeatEpoch);
+    if (authoritative && (!pendingRoomSnapshot || pendingRoomSnapshot === roomSnapshot)
+      && (authoritative.id !== draft.id || authoritative.updatedAt !== draft.updatedAt || baselineChanged
+        || (liveSeatEdit && roomCharacterSnapshot(authoritative) !== roomCharacterSnapshot(draft)))) {
+      const synchronized = authoritative;
+      const nextPrivateNotes = personalCharacters.find((record) => record.characterId === (synchronized.ownerPeerId === localOwnerId ? libraryCardId(synchronized, worldV2) : synchronized.id))?.privateNotes ?? "";
       setDraft(synchronized);
       setPrivateNotes(nextPrivateNotes);
       setCleanSnapshot(characterDraftSnapshot(synchronized, nextPrivateNotes));
       setRoomEditBaseUpdatedAt(roomCharacters.some((roomCharacter) => roomCharacter.id === synchronized.id) ? synchronized.updatedAt : null);
+      setRoomEditBaseConditions(authoritativeConditions);
+      if (targetTableId) setCreationEntry("direct");
       return;
     }
     if (!synchronized && own && draft.ownerPeerId === localOwnerId && draft.id !== own.id) {
-      const nextPrivateNotes = personalCharacters.find((record) => record.characterId === own.id)?.privateNotes ?? "";
+      const nextPrivateNotes = personalCharacters.find((record) => record.characterId === libraryCardId(own, worldV2))?.privateNotes ?? "";
       setDraft(own);
       setPrivateNotes(nextPrivateNotes);
       setCleanSnapshot(characterDraftSnapshot(own, nextPrivateNotes));
       setPendingRoomSnapshot(undefined);
       setRoomEditBaseUpdatedAt(roomCharacters.some((roomCharacter) => roomCharacter.id === own.id) ? own.updatedAt : null);
+      setRoomEditBaseConditions(liveEditConditions(worldV2, own.id));
     }
-  }, [characters, dirty, draft, localOwnerId, own, pendingRoomSnapshot, personalCharacters, privateNotes, roomCharacters, roomSnapshot, selectedPersonalRecord]);
+  }, [characters, dirty, draft, draftContextScope, draftStorageScope, finishedCard, liveSeatEdit, localOwnerId, own, ownRoomCharacter,
+    pendingRoomSnapshot, personalCharacters, privateNotes, recoverableDraft, roomCharacters, roomEditBaseConditions, roomSnapshot, selectedPersonalRecord, showWizard, targetTableId, worldV2]);
+
+  useEffect(() => {
+    if (targetTableSeat && worldV2 && !targetAtEntry.current) {
+      targetAtEntry.current = { seat: targetTableSeat, conditions: characterAssignmentConditions(worldV2, targetTableSeat) };
+    }
+  }, [targetTableSeat, worldV2]);
 
   const confirmDiscardChanges = (action: string) => (
     !saveInFlightRef.current
@@ -532,6 +693,7 @@ export function CharactersView({
       draft,
       privateNotes,
       roomEditBaseUpdatedAt,
+      roomEditBaseConditions,
     );
   };
 
@@ -542,41 +704,31 @@ export function CharactersView({
     setPrivateNotes(recoverableDraft.privateNotes);
     setCleanSnapshot(undefined);
     setPendingRoomSnapshot(undefined);
-    setRoomEditBaseUpdatedAt(
-      recoverableDraft.version === 2
-        ? recoverableDraft.baseRoomUpdatedAt ?? null
-        : currentRoom ? "unknown" : null,
-    );
+    setRoomEditBaseUpdatedAt(recoverableDraft.version === 2 ? recoverableDraft.baseRoomUpdatedAt ?? null : currentRoom ? "unknown" : null);
+    setRoomEditBaseConditions(recoverableDraft.baseRoomRevision === undefined ? undefined : {
+      expectedCharacterRevision: recoverableDraft.baseRoomRevision, expectedSeatEpoch: recoverableDraft.baseSeatEpoch,
+    });
     setRecoverableDraft(undefined);
     setError(undefined);
   };
 
   const loadCleanDraft = (character: Coc7Character) => {
-    const notes = personalCharacters.find((record) => record.characterId === character.id)?.privateNotes ?? "";
+    const notes = personalCharacters.find((record) => record.characterId === (character.ownerPeerId === localOwnerId ? libraryCardId(character, worldV2) : character.id))?.privateNotes ?? "";
     setDraft(character);
     setPrivateNotes(notes);
     setCleanSnapshot(characterDraftSnapshot(character, notes));
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(roomCharacters.some((roomCharacter) => roomCharacter.id === character.id) ? character.updatedAt : null);
+    setRoomEditBaseConditions(liveEditConditions(worldV2, character.id));
+    setFinishedCard(undefined);
+    setCreationEntry("direct");
     setError(undefined);
   };
 
-  const editDraft = (
-    updater: (current: Coc7Character) => Coc7Character,
-    recalculateDerived = false,
-  ) => {
-    setDraft((current) => {
+  const editDraft = (updater: (current: Coc7Character) => Coc7Character, recalculateLegacyStats = false) => {
+    setDraft(current => {
       const next = updater(current);
-      if (!recalculateDerived) return next;
-      return {
-        ...next,
-        derived: deriveCoc7Stats({
-          characteristics: next.characteristics,
-          age: next.age,
-          skills: next.skills,
-          current: next.derived,
-        }),
-      };
+      return legacyRoomEditor && recalculateLegacyStats ? { ...next, derived: deriveCoc7Stats({ ...next, current: next.derived }) } : next;
     });
     setError(undefined);
   };
@@ -584,13 +736,15 @@ export function CharactersView({
   const selectCharacter = (character: Coc7Character) => {
     if (character.id === draft.id || !confirmDiscardChanges(`打开“${character.name}”`)) return;
     clearCurrentRecovery();
-    loadCleanDraft(character);
+    loadCleanDraft(roomCharacters.find(item => item.id === character.id) ?? character);
   };
 
   const updateCharacteristic = (key: CharacteristicKey, value: number) => {
-    editDraft((current) => {
-      const updated = { ...current, characteristics: { ...current.characteristics, [key]: value } };
-      return editingCreation ? updateLinkedSkillBases(updated) : updated;
+    editDraft(current => {
+      const next = readChargenExtension(current)
+        ? recordManualCharacteristicChanges(current, { [key]: value }, { effectiveValues: Boolean(selectedRoomCharacter) })
+        : { ...current, characteristics: { ...current.characteristics, [key]: value } };
+      return legacyRoomEditor && editingCreation ? updateLinkedSkillBases(next) : next;
     }, true);
   };
 
@@ -662,33 +816,166 @@ export function CharactersView({
   };
 
   const prepareCharacterForSave = (bindToCurrentSeat = false) => coc7CharacterSchema.parse({
-    ...draft,
+    ...(!selectedRoomCharacter && !selectedPersonalRecord && readChargenExtension(draft) ? finalizeCharacterWeapons(draft) : draft),
     ...(bindToCurrentSeat && selectedPersonalRecord && localOwnerId ? { ownerPeerId: localOwnerId } : {}),
-    derived: deriveCoc7Stats({
-      characteristics: draft.characteristics,
-      age: draft.age,
-      skills: draft.skills,
-      current: draft.derived,
-    }),
     updatedAt: new Date().toISOString(),
   });
 
   const persistPersonalCharacter = async (character: Coc7Character, notes: string) => {
     const repository = await getRepository();
-    const existing = personalCharacters.find((record) => record.characterId === character.id);
-    const avatarAssetId = existing?.avatarAssetId ?? selectedPersonalRecord?.avatarAssetId
-      ?? (targetTableSeat?.characterId === character.id ? targetTableSeat?.portrait?.assetId : undefined);
+    const characterId = character.id === draft.id ? personalRecordId : character.id;
+    const existing = personalCharacters.find((record) => record.characterId === characterId);
+    const avatarAssetId = existing?.avatarAssetId ?? (targetTableSeat?.characterId === character.id ? targetTableSeat?.portrait?.assetId : undefined);
     const now = new Date().toISOString();
-    await repository.savePersonalCharacterV2({
-      characterId: character.id,
+    const record = {
+      characterId,
       revision: (existing?.revision ?? 0) + 1,
-      character,
+      character: { ...character, id: characterId },
       privateNotes: notes,
       ...(avatarAssetId ? { avatarAssetId } : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
-    await refreshPersonalLibrary();
+    };
+    await repository.savePersonalCharacterV2(record);
+    setPersonalCharacters(records => [record, ...records.filter(item => item.characterId !== record.characterId)]);
+  };
+
+  const completeChargen = async (candidate: Coc7Character) => {
+    if (saveInFlightRef.current) throw new Error("正在保存，请稍候。");
+    if (!personalLibraryReady) throw new Error("个人角色库尚未就绪，请稍后重试。");
+    const readiness = evaluateCharacterReadiness(candidate, targetTableId ? characterBriefing : undefined);
+    if (!readiness.ready) throw new Error(readiness.errors[0]);
+    checkpointCurrentDraft();
+    saveInFlightRef.current = true;
+    setSavingTarget("personal");
+    try {
+      const prepared = finalizeCharacterWeapons(candidate);
+      const character = captureChargenBaseline(coc7CharacterSchema.parse({
+        ...prepared, ownerPeerId: effectiveLocalOwnerId, updatedAt: new Date().toISOString(),
+      }), { replace: true });
+      await persistPersonalCharacter(character, privateNotes);
+      clearCurrentRecovery();
+      setDraft(character);
+      setCleanSnapshot(characterDraftSnapshot(character, privateNotes));
+      setFinishedCard(character);
+      setPreviewStep(undefined);
+      dirtyRef.current = false;
+      setError(undefined);
+      return character;
+    } finally {
+      saveInFlightRef.current = false;
+      setSavingTarget(undefined);
+    }
+  };
+
+  const placeCompletedCharacter = async (candidate: Coc7Character) => {
+    if (saveInFlightRef.current) throw new Error("正在等待席位确认，请稍候。");
+    if (!sessionV2 || !worldV2 || !targetTableId) throw new Error("房间连接不可用。角色已保存在个人库。");
+    if (finishedCard?.id !== candidate.id) throw new Error("请先完成车卡并保存到个人角色库。");
+    if (isRetiredCharacter(candidate)) throw new Error("退场角色须以模板新建后才能入座。");
+    const finishedRecord = personalCharacters.find(record => record.characterId === finishedCard.id);
+    if (!finishedRecord) throw new Error("个人角色库中尚未找到这张成品卡。");
+    let libraryRecord = finishedRecord;
+    const revisionKey = JSON.stringify(finishedCard);
+    saveInFlightRef.current = true;
+    setSavingTarget("room");
+    try {
+      const project = () => sessionV2.projectForSeat(sessionV2.localSeat.seatId);
+      const findAssignment = (request: PendingPlacement, projection = project()) => projection.views.flatMap(view =>
+        view.view === "full" && view.event.type === "table.seat.character.assigned" && view.event.causedByCommandId === request.commandId
+          ? [view.event] : []).at(-1);
+      const submitPlacement = async (request: PendingPlacement) => {
+        if (!findAssignment(request)) {
+          try { await sessionV2.submitConfirmed(request.proposal, request.commandId); }
+          catch (cause) {
+            const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+            const localValidationError = cause instanceof Error && (cause.name === "ZodError" || cause.message === "单个 V2 事件视图及同步封包超过 4 MiB 上限");
+            if (code === "CONFLICT" || code === "FORBIDDEN" || code === "INVALID" || code === "INTERNAL" || localValidationError) placementRef.current = undefined;
+            throw cause;
+          }
+        }
+      };
+      const archiveEntry = async (character: Coc7Character, request: PendingPlacement) => {
+        const repository = await getRepository();
+        const saved = await archivePersonalSessionEntry(repository, { ...libraryRecord, privateNotes: request.privateNotes }, character, request.sessionId);
+        libraryRecord = saved;
+        setPersonalCharacters(records => records.map(record => record.characterId === saved.characterId ? saved : record));
+      };
+      let placement = placementRef.current?.scope === draftStorageScope ? placementRef.current : undefined;
+      if (placement && placement.revisionKey !== revisionKey) {
+        // Resolve the previous command against its original payload before preparing a new revision.
+        try { await submitPlacement(placement); }
+        catch (cause) { if (placementRef.current) throw cause; }
+        if (placementRef.current) {
+          let projection = project();
+          let event = findAssignment(placement, projection);
+          for (let attempt = 0; !event && attempt < 30; attempt++) {
+            await new Promise(resolve => window.setTimeout(resolve, 100));
+            projection = project();
+            event = findAssignment(placement, projection);
+          }
+          if (!event) throw new Error("上一版入座已经确认，正在等待卡面同步。请稍后重试新版入座。");
+          const previous = event.payload.character;
+          const originalSeat = targetAtEntry.current?.seat;
+          if (!previous || !originalSeat || projection.world.characterRevisions.get(previous.id) !== event.sequence) {
+            throw new Error("上一版入座后已在房间发生变化。请读取最新卡面，个人角色库已保存新版。");
+          }
+          const seat = assertTableSeatUnchanged({ ...originalSeat, characterId: previous.id }, projection.world);
+          await archiveEntry(previous, placement);
+          reconciledPlacement.current = { seat, conditions: characterAssignmentConditions(projection.world, seat) };
+        }
+        placementRef.current = undefined;
+        placement = undefined;
+      }
+      if (!placement) {
+        const baseline = reconciledPlacement.current ?? targetAtEntry.current;
+        if (!canManageTarget || !baseline) throw new Error("席位已变动。角色已保存在个人库。");
+        const liveWorld = sessionV2.isAuthenticated ? project().world : worldV2;
+        const seat = assertTableSeatUnchanged(baseline.seat, liveWorld, baseline.conditions);
+        const sourceCardRef = seat.characterId && readChargenExtension(liveWorld.latestCharacters.get(seat.characterId) ?? finishedCard)?.sourceCardRef;
+        const character = reconciledPlacement.current && seat.characterId
+          ? coc7CharacterSchema.parse(writeChargenExtension({ ...finishedCard, id: seat.characterId, ownerPeerId: seat.occupantSeatId ?? seat.keeperSeatId }, extension => ({ ...extension, sourceCardRef: sourceCardRef || undefined })))
+          : libraryCardForTable(libraryRecord, seat, liveWorld);
+        placement = { scope: draftStorageScope, sessionId: liveWorld.sessionId ?? liveWorld.roomId ?? sessionV2.room.id, revisionKey,
+          privateNotes: libraryRecord.privateNotes, commandId: crypto.randomUUID(), proposal: {
+          type: "table.seat.character.assigned", audience: { kind: "room" },
+          payload: { tableSeatId: targetTableId, character, ...characterAssignmentConditions(liveWorld, seat, character.id) },
+        } };
+        placementRef.current = placement;
+      }
+      await submitPlacement(placement);
+      if (placement.proposal.payload.character) await archiveEntry(placement.proposal.payload.character, placement);
+      placementRef.current = undefined;
+      saveInFlightRef.current = false;
+      setSavingTarget(undefined);
+      useAppStore.getState().setActiveView("room");
+    } finally {
+      saveInFlightRef.current = false;
+      setSavingTarget(undefined);
+    }
+  };
+
+  const rollOnTable = async (key: CharacteristicKey) => {
+    if (!sessionV2 || !targetTableId || !targetAtEntry.current) throw new Error("房间尚未确认当前席位。");
+    const { seat, conditions } = targetAtEntry.current;
+    assertTableSeatUnchanged(seat, sessionV2.world, conditions);
+    const commandId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID();
+    await sessionV2.rollDiceConfirmed({
+      expression: ["siz", "int", "edu"].includes(key) ? "2d6+6" : "3d6",
+      reason: `车卡 · ${characteristicLabels[key]}`, bonusDice: 0, penaltyDice: 0,
+    }, { kind: "room" }, commandId);
+    // The ACK may arrive before the corresponding event through a different channel.
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const { views, world } = sessionV2.projectForSeat(sessionV2.localSeat.seatId);
+      assertTableSeatUnchanged(seat, world, conditions);
+      for (const view of views) {
+        if (view.view !== "full" || view.event.type !== "dice.result" || view.event.causedByCommandId !== commandId) continue;
+        if (view.event.payload.result.kind === "standard") return { dice: view.event.payload.result.rolls, eventId: view.event.eventId };
+        throw new Error("房间返回了意外的骰型。");
+      }
+      await new Promise(resolve => window.setTimeout(resolve, 100));
+    }
+    throw new Error("房间尚未收到这次投骰结果。请先查看房间骰子记录。");
   };
 
   const saveToPersonalLibrary = async () => {
@@ -731,25 +1018,23 @@ export function CharactersView({
       if (roomPaused) throw new Error("房主当前离线，房间已暂停");
       if (!canManageTarget && !canKeep && !isLocallyOwnedDraft) throw new Error("玩家只能把自己的角色带入房间");
       if (roomVersionConflict) throw new Error("房间里的角色卡已经更新，不能用旧编辑稿直接覆盖。请先备份草稿，再改用房间最新版。");
+      if (!selectedRoomCharacter && isRetiredCharacter(draft)) throw new Error("退场角色须以模板新建后才能入座。");
       if (!selectedRoomCharacter && !characterReady) throw new Error(characterAudit.issues[0] ?? "请先填写姓名、职业、属性和至少一项常用技能");
-      const prepared = prepareCharacterForSave(true);
-      const character = targetTableSeat && worldV2 ? cardForTable(prepared, targetTableSeat, worldV2) : prepared;
-      if (sessionV2 && targetTableSeat) {
-        const portrait = worldV2?.sharedTable ? await resolveCardPortrait(selectedPersonalRecord?.avatarAssetId) : undefined;
-        await sessionV2.submitConfirmed({
-          type: "table.seat.character.assigned", audience: { kind: "room" },
-          payload: { tableSeatId: targetTableSeat.tableSeatId, character, ...(portrait ? { portrait } : {}) },
-        });
-      } else if (sessionV2) {
+      if (targetTableSeat && targetTableSeat.characterId !== draft.id) throw new Error("请先完成车卡，再单独确认放入座位。");
+      if (liveSeatEdit && !selectedRoomCharacter) throw new Error("请先读取席位的最新角色卡。");
+      const character = prepareCharacterForSave(!selectedRoomCharacter);
+      if (sessionV2) {
         await sessionV2.submitConfirmed({
           type: "character.updated",
           audience: { kind: "room" },
-          payload: { character },
+          payload: { character, ...roomEditBaseConditions },
         });
       } else if (sessionV1) {
         await sessionV1.submitConfirmed("character.update", { character });
       }
-      if (isLocallyOwnedDraft) await persistPersonalCharacter(character, privateNotes);
+      if (isLocallyOwnedDraft && (!sessionV2 || character.ownerPeerId === localOwnerId || Boolean(selectedPersonalRecord))) {
+        await persistPersonalCharacter(character, privateNotes);
+      }
       if (characterDraftSnapshot(liveDraftRef.current, livePrivateNotesRef.current) !== submittedSnapshot) {
         setPendingRoomSnapshot(roomCharacterSnapshot(character));
         setError("房间已经接受较早的版本，但保存期间出现了新修改；新修改仍保留在表单和恢复草稿中，请再次保存。");
@@ -775,7 +1060,7 @@ export function CharactersView({
     }
   };
 
-  const createPersonalCharacter = () => {
+  const createPersonalCharacter = (entry: "wizard" | "direct" = "direct") => {
     if (!confirmDiscardChanges("新建角色")) return;
     clearCurrentRecovery();
     autoSelectedForRoomRef.current = currentRoom?.id;
@@ -785,7 +1070,34 @@ export function CharactersView({
     setCleanSnapshot(undefined);
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(null);
+    setRoomEditBaseConditions(undefined);
+    setCreationEntry(entry);
+    setFinishedCard(undefined);
+    setPreviewStep(undefined);
+    placementRef.current = undefined;
+    reconciledPlacement.current = undefined;
     setError(undefined);
+  };
+
+  const cloneCharacter = (source: Coc7Character) => {
+    if (!confirmDiscardChanges(`以“${source.name}”为模板新建`)) return;
+    try {
+      const character = cloneAsFreshInvestigator(source);
+      clearCurrentRecovery();
+      autoSelectedForRoomRef.current = currentRoom?.id;
+      setDraft({ ...character, ownerPeerId: effectiveLocalOwnerId, playerName: displayName });
+      setPrivateNotes("");
+      setCleanSnapshot(undefined);
+      setPendingRoomSnapshot(undefined);
+      setRoomEditBaseUpdatedAt(null);
+      setRoomEditBaseConditions(undefined);
+      setFinishedCard(undefined);
+      setPreviewStep(undefined);
+      setCreationEntry("direct");
+      setError(undefined);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
   };
 
   const generateCharacterDraft = async () => {
@@ -802,6 +1114,7 @@ export function CharactersView({
       setCleanSnapshot(undefined);
       setPendingRoomSnapshot(undefined);
       setRoomEditBaseUpdatedAt(null);
+      setRoomEditBaseConditions(undefined);
       setAiDraftNotice("这仍是未保存草稿。你可以只存进个人角色库；确认无误后，再选择是否带入当前房间。");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -848,6 +1161,8 @@ export function CharactersView({
     setCleanSnapshot(characterDraftSnapshot(character, imported.privateNotes));
     setPendingRoomSnapshot(undefined);
     setRoomEditBaseUpdatedAt(null);
+    setRoomEditBaseConditions(undefined);
+    setFinishedCard(undefined);
     setError(undefined);
   };
 
@@ -878,7 +1193,7 @@ export function CharactersView({
 
   const exportCocchar = async () => {
     try {
-      const avatarAssetId = personalCharacters.find((record) => record.characterId === draft.id)?.avatarAssetId;
+      const avatarAssetId = selectedPersonalRecord?.avatarAssetId;
       const avatar = avatarAssetId && hasManagedAssetStore()
         ? await readCoccharAvatar(avatarAssetId)
         : undefined;
@@ -896,14 +1211,14 @@ export function CharactersView({
     }
   };
 
-  const personalCharacterChoices = personalCharacters.map(({ character }) => character);
+  const personalCharacterChoices = targetTableId ? [] : personalCharacters.map(({ character }) => character);
   const personalCharacterIds = new Set(personalCharacters.map(({ characterId }) => characterId));
-  const roomOnlyCharacterChoices = roomCharacters.filter(({ id }) => !personalCharacterIds.has(id));
+  const roomOnlyCharacterChoices = targetTableId ? [] : roomCharacters.filter(({ id }) => !personalCharacterIds.has(id));
   const renderCharacterChoice = (character: Coc7Character) => {
     const inPersonalLibrary = personalCharacterIds.has(character.id);
     const inCurrentRoom = roomCharacters.some((roomCharacter) => roomCharacter.id === character.id);
-    return <button
-      key={character.id}
+    return <article key={character.id} className="grid gap-1">
+    <button
       type="button"
       disabled={Boolean(recoverableDraft) || Boolean(savingTarget)}
       onClick={() => selectCharacter(character)}
@@ -914,9 +1229,94 @@ export function CharactersView({
       <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
         {inPersonalLibrary && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-400">我的本机角色</span>}
         {inCurrentRoom && <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-300">本房间</span>}
+        {isRetiredCharacter(character) && <span className="rounded border border-zinc-500 px-1.5 py-0.5 text-zinc-200">已退场 RetiredPC</span>}
       </div>
-    </button>;
+    </button>
+    <TitleBadgesBar character={character} equippedOnly />
+    {inPersonalLibrary && !targetTableId && <Button type="button" variant="ghost" disabled={Boolean(recoverableDraft) || Boolean(savingTarget)}
+      className="h-auto justify-start px-2 py-1 text-xs" onClick={() => cloneCharacter(character)}>以此卡为模板新建角色</Button>}
+    </article>;
   };
+
+  const activePregenModule = modulePregenSource?.blueprint.moduleId === activeModule?.moduleId
+    && modulePregenSource?.blueprint.revision === activeModule?.revision ? modulePregenSource : undefined;
+  const publicPregens = activeModule?.pregenDirectory;
+  const pregens = publicPregens ?? activePregenModule?.blueprint.pregenCharacters;
+  const pregenOrigin = activeModule && resolveModuleSourceTier(activeModule.title, activeModule.originTier ?? activePregenModule?.originTier);
+  const canClaimPublishedPregen = Boolean(sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId);
+  const claimTemplate = async (id: string) => {
+    const template = pregens?.find(item => item.id === id);
+    if (!activeModule || !template) throw new Error("该模组版本的预设卡已不可用。");
+    if (publicPregens && sessionV2) {
+      await sessionV2.claimModulePregen({ moduleId: activeModule.moduleId, moduleRevision: activeModule.revision, pregenId: id });
+      const selected = sessionV2.world.activeModule;
+      if (!selected || selected.moduleId !== activeModule.moduleId || selected.revision !== activeModule.revision) throw new Error("本桌模组已更换，请从新的目录选择预设卡。");
+    }
+    const blueprint = { anchors: [], ...template };
+    const { character, secretHook } = convertModuleV2PregenToCharacter(blueprint, {
+      moduleId: activeModule.moduleId, revision: activeModule.revision, title: activeModule.title, sourceTier: pregenOrigin,
+      items: publicPregens ? undefined : activePregenModule?.blueprint.items, ownerPeerId: effectiveLocalOwnerId, playerName: displayName,
+    });
+    return { character, privateNotes: secretHook };
+  };
+  const directChargen = Boolean(targetTableId && targetAtEntry.current && !targetAtEntry.current.seat.characterId);
+  const skillSuccesses = selectedRoomCharacter && readChargenExtension(selectedRoomCharacter)?.sessionSkillSuccesses;
+  const roomSessionId = worldV2?.sessionId ?? worldV2?.roomId;
+  const directReadiness = evaluateCharacterReadiness(draft, characterBriefing);
+  const completeDirectChargen = () => void completeChargen(draft).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
+  const placeDirectChargen = () => {
+    if (finishedCard) void placeCompletedCharacter(finishedCard).catch(cause => setError(cause instanceof Error ? cause.message : String(cause)));
+  };
+
+  if (showWizard) return <main className="h-full overflow-y-auto p-4 md:p-7">
+    <div className="mx-auto grid max-w-5xl gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-serif text-3xl">{targetTableId ? "现场车卡" : "新建调查员"}</h1>
+        <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
+          if (!confirmDiscardChanges("退出车卡")) return;
+          clearCurrentRecovery();
+          if (targetTableId) {
+            dirtyRef.current = false;
+            useAppStore.getState().setActiveView("room");
+          } else {
+            loadCleanDraft(own ?? createCharacter(effectiveLocalOwnerId, displayName));
+          }
+        }}>{targetTableId ? "回到现场" : "返回角色库"}</Button>
+      </header>
+      <GuidedCharacterWizard
+        key={draftStorageScope}
+        character={draft}
+        onChange={character => {
+          if (finishedCard) setFinishedCard(undefined);
+          setDraft(character);
+          setError(undefined);
+        }}
+        onComplete={completeChargen}
+        onAssign={targetTableId ? placeCompletedCharacter : undefined}
+        onDirectEdit={() => setCreationEntry("direct")}
+        briefing={targetTableId ? characterBriefing : undefined}
+        inRoom={Boolean(targetTableId)}
+        partyOccupations={targetTableId ? [...(worldV2?.tableSeats.values() ?? [])].flatMap(seat => {
+          const occupation = seat.tableSeatId !== targetTableId && seat.characterId
+            ? worldV2?.latestCharacters.get(seat.characterId)?.occupation : undefined;
+          return occupation ? [occupation] : [];
+        }) : undefined}
+        publicTemplates={activeModule && pregens?.map(template => ({
+          id: template.id, name: template.name, occupation: template.occupation, publicBackstory: template.publicBackstory,
+          sourceTitle: activeModule.title, originTier: pregenOrigin,
+          unavailableReason: publicPregens && !canClaimPublishedPregen ? "请从自己的调查员席位认领。" : undefined,
+        }))}
+        onClaimTemplate={pregens && (!publicPregens || canClaimPublishedPregen) ? claimTemplate : undefined}
+        onTemplatePrivateNotes={setPrivateNotes}
+        roomRollCharacteristic={targetTableId && sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId ? rollOnTable : undefined}
+        onPreviewChange={(step, status) => setPreviewStep(status === "finished" ? undefined : step)}
+        aiCompletionProps={{ publicScenarioContext, requestCompletion: characterAi?.complete }}
+      />
+      {!personalLibraryReady && (personalLibraryReadError
+        ? <p role="alert">读取个人角色库失败。<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重试读取角色库</Button></p>
+        : <p role="status" className="text-sm text-zinc-400">正在读取个人角色库…</p>)}
+    </div>
+  </main>;
 
   return (
     <div className="h-full overflow-y-auto p-4 md:p-7">
@@ -926,7 +1326,8 @@ export function CharactersView({
             <div>
               <p className="text-xs uppercase tracking-[.3em] text-brass">调查员档案</p>
               <h1 className="mt-2 font-serif text-3xl">{targetTableSeat ? `${targetTableSeat.name} · 调查员` : "我的调查员"}</h1>
-              {targetTableSeat && <p className="mt-2 text-sm text-zinc-400">完成后可保存到这个座位，同时保留在你的角色库。只保存到角色库时，座位上的卡不会改变。</p>}
+              {targetTableSeat && <p className="mt-2 text-sm text-zinc-400">{targetTableSeat.characterId
+                ? "正在编辑房间里的实时角色卡。" : "完成车卡后存入个人角色库，再选择是否放入这个座位。"}</p>}
               {targetTableId && !hasEditPermission && <p role="alert" className="mt-2 text-sm text-amber-300">这个座位已不属于你，请回到现场选择座位。未保存的编辑稿仍保留在本机。</p>}
               <p className="mt-1 text-sm text-zinc-400">
                 先填姓名、属性和常用技能，再按本团规则与 KP 核对；背景与装备可以边玩边补。
@@ -934,6 +1335,8 @@ export function CharactersView({
             </div>
             <div className="flex flex-wrap gap-2">
               {currentRoom && <Button disabled={Boolean(savingTarget)} variant="ghost" onClick={() => useAppStore.getState().setActiveView("room")}><ArrowLeft className="mr-2 h-4 w-4" />回到现场</Button>}
+              {canEdit && !selectedRoomCharacter && !selectedPersonalRecord && (!targetTableId || directChargen)
+                && <Button variant="secondary" onClick={() => setCreationEntry("wizard")}>切换车卡方式</Button>}
               <input ref={browserImportRef} type="file" accept=".cocchar,application/zip" className="hidden" onChange={(event) => void importBrowserCocchar(event)} />
               <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} variant="secondary" onClick={() => void importCocchar()}><Upload className="mr-2 h-4 w-4" />从文件导入</Button>
               <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} variant="secondary" onClick={() => void exportCocchar()}><Download className="mr-2 h-4 w-4" />备份到文件</Button>
@@ -960,18 +1363,23 @@ export function CharactersView({
                 <h3 className="text-[11px] font-semibold uppercase tracking-[.16em] text-zinc-500">我的角色库 · {personalCharacterChoices.length}</h3>
                 {personalCharacterChoices.length > 0 ? personalCharacterChoices.map(renderCharacterChoice) : <p className="rounded border border-dashed border-zinc-800 p-3 text-xs leading-5 text-zinc-600">还没有保存到这台电脑的角色。</p>}
               </section>
-              {currentRoom && <section aria-label="本房间调查员" className="mt-2 grid gap-2 border-t border-zinc-800 pt-3">
+              {currentRoom && !targetTableId && <section aria-label="本房间调查员" className="mt-2 grid gap-2 border-t border-zinc-800 pt-3">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[.16em] text-zinc-500">本房间调查员 · {roomCharacters.length}</h3>
                 {roomOnlyCharacterChoices.length > 0 ? roomOnlyCharacterChoices.map(renderCharacterChoice) : <p className="rounded border border-dashed border-zinc-800 p-3 text-xs leading-5 text-zinc-600">其他调查员还没有带入角色。</p>}
               </section>}
-              <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} aria-label="新建我的角色" variant="secondary" onClick={createPersonalCharacter}>
-                <UserRound className="mr-2 h-4 w-4" />新建个人角色
-              </Button>
+              {!targetTableId && <>
+                <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} onClick={() => createPersonalCharacter("wizard")}>
+                  <UserRound className="mr-2 h-4 w-4" />新建调查员
+                </Button>
+                <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} aria-label="新建我的角色" variant="secondary" onClick={() => createPersonalCharacter()}>
+                  直接新建完整卡面
+                </Button>
+              </>}
             </div>
           </Panel>
 
           <Panel className="grid gap-8">
-            {!recoverableDraft && <section aria-label="角色创建进度" className="rounded-xl border border-amber-900/50 bg-amber-950/15 p-4">
+            {!recoverableDraft && !directChargen && <section aria-label="角色创建进度" className="rounded-xl border border-amber-900/50 bg-amber-950/15 p-4">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">现在该做什么</p>
@@ -998,7 +1406,7 @@ export function CharactersView({
               <p className="mt-3 text-xs leading-5 text-zinc-500">这里检查的是跑团所需的基本字段，不会假定所有团都采用同一种属性生成或技能点规则。</p>
             </section>}
 
-            {!canEdit && !recoverableDraft && (
+            {!canEdit && !recoverableDraft && !finishedCard && (
               <div className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm text-zinc-400">
                 <LockKeyhole className="h-4 w-4 shrink-0" />
                 {roomPaused
@@ -1030,7 +1438,7 @@ export function CharactersView({
               </div>
             )}
 
-            {isV2 && currentRoom && sessionV2 && requestCharacterDraft && draft.ownerPeerId === localOwnerId && (
+            {isV2 && currentRoom && sessionV2 && requestCharacterDraft && draft.ownerPeerId === localOwnerId && !targetTableId && (
               <details className="rounded-xl border border-zinc-800 bg-zinc-950/35 px-4 py-3">
                 <summary className="cursor-pointer font-medium text-zinc-200">想快速起步？用一句话生成草稿（可选）</summary>
                 <p className="mt-2 text-sm leading-6 text-zinc-400">描述年代、职业、性格和擅长的事。生成结果只会填入当前表单，确认前不会进入房间。</p>
@@ -1059,10 +1467,17 @@ export function CharactersView({
               </details>
             )}
 
-            {isV2 && canKeep && <HostCharacterRequests requests={hostCharacterRequests} onApprove={onApproveHostCharacterRequest} onReject={onRejectHostCharacterRequest} />}
+            {isV2 && canKeep && hostCharacterRequests.length > 0 && <>
+              <p className="text-xs text-zinc-400">结果直接交给玩家审阅，玩家确认后才会应用到草稿。</p>
+              <HostCharacterRequests requests={hostCharacterRequests} onApprove={onApproveHostCharacterRequest} onReject={onRejectHostCharacterRequest} />
+            </>}
 
             {!editingCreation ? <details className="rounded border border-zinc-800 p-3"><summary className="cursor-pointer text-xs text-zinc-400">查看车卡时的点数参考</summary><p className="my-2 text-xs text-zinc-400">当前值可能包含成长或剧情变化。以下按当前属性核算，不限制本次修改。</p><CharacterCreationGuidance character={draft} briefing={characterBriefing} /></details> : <CharacterCreationGuidance character={draft} briefing={characterBriefing} />}
             <Section id="character-identity" title="1. 我是谁">
+              <TitleBadgesBar character={draft} editable={canEdit} onEquipTitle={titleId => editDraft(current =>
+                writeChargenExtension(current, extension => ({ ...extension,
+                  titles: extension.titles?.map(title => ({ ...title, equipped: title.id === titleId })),
+                })))} />
               {(avatarUrl || portraitAuthorization) && <div className="mb-4 flex flex-wrap items-start gap-4 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
                 {avatarUrl
                   ? <img src={avatarUrl} alt={`${draft.name || "调查员"}的人设图`} className="h-36 w-28 rounded object-cover" />
@@ -1125,7 +1540,7 @@ export function CharactersView({
               </div>
             </Section>
 
-            <Section id="character-attributes" title="2. 九项属性" description="初始值暂填为 50，请按本团采用的车卡方式调整；生命、魔法、移动力等会自动计算。">
+            <Section id="character-attributes" title="2. 九项属性" description={legacyRoomEditor ? "生命、魔法、移动力等会自动计算。" : "按本团采用的车卡方式填写。确认后可应用联动技能值和派生属性。"}>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
                 {(Object.entries(characteristicLabels) as Array<[CharacteristicKey, string]>).map(([key, label]) => (
                   <Field key={key} label={label} hint={describeCharacteristic(key, draft.characteristics[key])}>
@@ -1141,6 +1556,11 @@ export function CharactersView({
                 ))}
               </div>
             </Section>
+
+            {!legacyRoomEditor && !recoverableDraft && Number.isInteger(draft.age) && draft.age >= 15 && draft.age <= 120
+              && readChargenExtension(draft) && (dirty || directChargen || readChargenExtension(draft)?.characteristicMethod) && <ApplicableRulesBanner
+                character={draft} resourceMode={!selectedRoomCharacter && !selectedPersonalRecord && !finishedCard ? "initialize" : "preserve"}
+                disabled={!canEdit || Boolean(finishedCard)} onChange={character => editDraft(() => character)} />}
 
             <Section title="游戏中的数值" description="游戏中通常只需修改当前生命、魔法与理智；其他数值由属性自动计算。">
               <div className="grid gap-4 sm:grid-cols-3">
@@ -1164,11 +1584,14 @@ export function CharactersView({
               </div>
             </Section>
 
-            <Section id="character-skills" title="3. 常用技能" description="先添加跑团中最常用的技能即可；克苏鲁神话技能会自动降低最大理智。">
+            <Section id="character-skills" title="3. 常用技能" description={legacyRoomEditor ? "克苏鲁神话技能会自动降低最大理智。" : "克苏鲁神话技能变化后，可应用规则调整以更新最大理智。"}>
               {selectedRoomCharacter && <div className="mb-4 grid gap-2 rounded border border-zinc-700 p-3 text-sm"><label>技能编辑方式<select aria-label="技能编辑方式" className="ml-2 rounded bg-zinc-900 p-2" disabled={!canEdit} value={editingCreation ? "creation" : "current"} onChange={(event) => setSkillEditMode(event.target.value as "creation" | "current")}><option value="creation">车卡分配 · 调整职业点与兴趣点</option><option value="current">跑团当前值 · 记录成长与剧情变化</option></select></label><p className="text-xs text-zinc-400">切换不会改变现有数值。调整车卡投入会重算对应技能；有成长记录时，请保留当前值或核对后再调整。</p></div>}
               {editingCreation && <CharacterSkillBudgetEditor character={draft} briefing={characterBriefing} disabled={!canEdit} onChange={(character) => editDraft(() => character, true)} />}
               <div className="grid gap-3">
-                {draft.skills.map((skill) => (
+                {draft.skills.map((skill) => {
+                  const success = skillSuccesses && roomSessionId && (skillSuccesses[sessionSkillSuccessKey(roomSessionId, skill.id)]
+                    ?? Object.values(skillSuccesses).find(record => record.sessionId === roomSessionId && record.skillId === skill.id));
+                  return (
                   <div key={skill.id} className="grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/50 p-3 md:grid-cols-2 xl:grid-cols-[minmax(9rem,1.5fr)_minmax(8rem,1fr)_7rem_7rem_auto_auto] xl:items-end">
                     <Field label="技能名">
                       <Input disabled={!canEdit} maxLength={120} value={skill.name} onChange={(event) => updateSkill(skill.id, (current) => ({ ...current, name: event.target.value }))} />
@@ -1201,9 +1624,10 @@ export function CharactersView({
                     <Button disabled={!canEdit} type="button" variant="ghost" className="px-3 text-red-300" aria-label={`删除技能 ${skill.name}`} onClick={() => removeSkill(skill.id)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
+                    {success && <span className="text-xs font-medium text-brass">本局最高：{skillSuccessLabels[success.highestDegree]}</span>}
                     {editingCreation && <CharacterSkillAllocationFields character={draft} skillId={skill.id} disabled={!canEdit} onChange={(character) => editDraft(() => character, true)} />}
                   </div>
-                ))}
+                ); })}
                 {draft.skills.length === 0 && (
                   <EmptyState>
                     <p>还没有技能。可以一键加入常见调查技能，再按职业和人物特点修改；也可以只添加自己需要的技能。</p>
@@ -1295,7 +1719,11 @@ export function CharactersView({
 
             <div id="character-save-actions" className="sticky bottom-0 grid scroll-mt-6 gap-2 border-t border-zinc-800 bg-panel/95 py-4 backdrop-blur">
               <div className="flex flex-wrap items-center gap-3">
-                {isLocallyOwnedDraft && (
+                {directChargen && !finishedCard && <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget) || !personalLibraryReady || !directReadiness.ready}
+                  onClick={completeDirectChargen}>完成车卡</Button>}
+                {directChargen && finishedCard && <><span role="status" className="text-sm text-emerald-200">已存入个人角色库</span>
+                  <Button disabled={Boolean(savingTarget)} onClick={placeDirectChargen}>放入当前座位</Button></>}
+                {!directChargen && isLocallyOwnedDraft && (
                   <Button
                     variant={currentRoom ? "secondary" : "primary"}
                     onClick={() => void saveToPersonalLibrary()}
@@ -1304,10 +1732,10 @@ export function CharactersView({
                     {savingTarget === "personal" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{savingTarget === "personal" ? "正在保存到角色库…" : "保存到我的角色库"}
                   </Button>
                 )}
-                {currentRoom && (
+                {!directChargen && currentRoom && (
                   <Button
                     onClick={() => void saveToCurrentRoom()}
-                    disabled={!canEdit || !session || roomPaused || roomVersionConflict || needsTablePlacement || !roomNeedsSync || !personalLibraryReady || (!selectedRoomCharacter && !characterReady)}
+                    disabled={!canEdit || !session || roomPaused || roomVersionConflict || needsTablePlacement || !roomNeedsSync || !personalLibraryReady || (!selectedRoomCharacter && (!characterReady || isRetiredCharacter(draft)))}
                   >
                     {savingTarget === "room" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
                     {savingTarget === "room" ? "正在等待房间确认…" : targetTableSeat ? "保存到座位并回到现场" : selectedRoomCharacter
@@ -1321,7 +1749,8 @@ export function CharactersView({
               {!personalLibraryReady && (personalLibraryReadError
                 ? <div role="alert" className="text-sm text-amber-200">本机角色库读取失败，当前修改仍保留：{personalLibraryReadError}<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重试读取角色库</Button></div>
                 : <p role="status" className="text-sm text-zinc-400">正在读取本机角色库；读取完成后即可保存。</p>)}
-              {currentRoom && isLocallyOwnedDraft && (
+              {directChargen && !finishedCard && directReadiness.errors.length > 0 && <p className="text-xs text-zinc-400">{directReadiness.errors.join(" ")}</p>}
+              {!directChargen && currentRoom && isLocallyOwnedDraft && (
                 <p className="text-xs text-zinc-500">
                   “保存到我的角色库”只存本机；“{selectedRoomCharacter ? "更新房间角色卡" : "带入房间"}”会让团友看到角色卡，但私密笔记始终只留给你。
                 </p>
@@ -1564,9 +1993,12 @@ function readRecoverableCharacterDraft(scope: string): RecoverableCharacterDraft
     const record = candidate as Record<string, unknown>;
     const keys = Object.keys(record).sort();
     const version = record.version;
-    const expectedKeys = version === 2
-      ? ["baseRoomUpdatedAt", "character", "privateNotes", "savedAt", "scope", "version"]
-      : ["character", "privateNotes", "savedAt", "scope", "version"];
+    const expectedKeys = ["character", "privateNotes", "savedAt", "scope", "version"];
+    if (version === 2) {
+      expectedKeys.push("baseRoomUpdatedAt");
+      if (Object.hasOwn(record, "baseRoomRevision")) expectedKeys.push("baseRoomRevision");
+      if (Object.hasOwn(record, "baseSeatEpoch")) expectedKeys.push("baseSeatEpoch");
+    }
     if (keys.join("\u0000") !== expectedKeys.sort().join("\u0000")) {
       throw new Error("unexpected draft fields");
     }
@@ -1583,6 +2015,11 @@ function readRecoverableCharacterDraft(scope: string): RecoverableCharacterDraft
       && record.baseRoomUpdatedAt !== "unknown"
       && (typeof record.baseRoomUpdatedAt !== "string" || !Number.isFinite(Date.parse(record.baseRoomUpdatedAt)))
     ) throw new Error("invalid room baseline");
+    for (const key of ["baseRoomRevision", "baseSeatEpoch"] as const) {
+      if (Object.hasOwn(record, key) && (typeof record[key] !== "number" || !Number.isSafeInteger(record[key]) || record[key] < 0)) {
+        throw new Error("invalid room revision");
+      }
+    }
     return {
       version,
       scope,
@@ -1590,6 +2027,8 @@ function readRecoverableCharacterDraft(scope: string): RecoverableCharacterDraft
       privateNotes: record.privateNotes,
       savedAt: record.savedAt,
       ...(version === 2 ? { baseRoomUpdatedAt: record.baseRoomUpdatedAt as string | null | "unknown" } : {}),
+      ...(typeof record.baseRoomRevision === "number" ? { baseRoomRevision: record.baseRoomRevision } : {}),
+      ...(typeof record.baseSeatEpoch === "number" ? { baseSeatEpoch: record.baseSeatEpoch } : {}),
     };
   } catch {
     try { storage.removeItem(key); } catch { /* Session storage can be disabled by the browser. */ }
@@ -1602,6 +2041,7 @@ function writeRecoverableCharacterDraft(
   character: Coc7Character,
   privateNotes: string,
   baseRoomUpdatedAt: string | null | "unknown",
+  roomConditions?: RoomEditConditions,
 ): void {
   const storage = safeSessionStorage();
   if (!storage || privateNotes.length > MAX_PRIVATE_NOTES_CHARS) return;
@@ -1614,6 +2054,7 @@ function writeRecoverableCharacterDraft(
       privateNotes,
       savedAt: new Date().toISOString(),
       baseRoomUpdatedAt,
+      ...(roomConditions ? { baseRoomRevision: roomConditions.expectedCharacterRevision, baseSeatEpoch: roomConditions.expectedSeatEpoch } : {}),
     };
     const raw = JSON.stringify(payload);
     if (raw.length > MAX_CHARACTER_DRAFT_STORAGE_CHARS) {

@@ -1,4 +1,5 @@
-import type { CharacterBriefingV1, Coc7Character, Coc7CreationPlan, Coc7Skill } from "@coc-room/protocol";
+import { readChargenExtension, writeChargenExtension, type CharacterBriefingV1, type Coc7Character, type Coc7CreationPlan, type Coc7Skill } from "@coc-room/protocol";
+import { findOccupationProfile, occupationCatalog, occupationEntrySchema, occupationFormulaSchema, occupationSkills, OCCUPATION_PACK_ID, type OccupationEntry, type OccupationFormula, type OccupationSkillSpec as CatalogSkillSpec } from "./rules/occupation-catalog";
 
 export const occupationFormulas: Array<[Coc7CreationPlan["occupationFormula"], string]> = [
   ["edu4", "教育 × 4"], ["edu2-str2", "教育 × 2 ＋ 力量 × 2"], ["edu2-dex2", "教育 × 2 ＋ 敏捷 × 2"],
@@ -9,7 +10,7 @@ export const occupationFormulas: Array<[Coc7CreationPlan["occupationFormula"], s
 // remain explicit; selecting a profile never spends points or erases skills.
 // Sources: Chaosium investigator wiki (skill choices) and licensed Roll20
 // Free Basic Rules, Step Four (occupation formula and credit range).
-export const occupationProfiles = [
+const legacyOccupationProfiles = [
   { name: "作家", formula: "edu4" as const, creditMin: 9, creditMax: 30, skills: [["艺术/手艺（文学）", 5], ["历史", 5], ["图书馆使用", 20], ["外语", 1], ["母语", "edu"], ["心理学", 10], ["信用评级", 0]] as const, choices: "另选自然学或神秘学，并选一项符合人物经历的技能；为母语、外语填写具体语言。" },
   { name: "记者", formula: "edu4" as const, creditMin: 9, creditMax: 30, skills: [["艺术/手艺（摄影）", 5], ["历史", 5], ["图书馆使用", 20], ["母语", "edu"], ["心理学", 10], ["信用评级", 0]] as const, choices: "另选一项交涉技能（魅惑、话术、恐吓或说服），再选两项符合人物经历的技能；为母语填写具体语言。" },
   { name: "教授", formula: "edu4" as const, creditMin: 20, creditMax: 70, skills: [["图书馆使用", 20], ["外语", 1], ["母语", "edu"], ["心理学", 10], ["信用评级", 0]] as const, choices: "另选四项符合学科或人物经历的技能；为母语、外语填写具体语言。" },
@@ -17,11 +18,56 @@ export const occupationProfiles = [
   { name: "医生", formula: "edu4" as const, creditMin: 30, creditMax: 80, skills: [["急救", 30], ["外语", 1, "拉丁语"], ["医学", 1], ["心理学", 10], ["科学", 1, "生物学"], ["科学", 1, "药学"], ["信用评级", 0]] as const, choices: "另选两项学术、时代或个人专长。时代改编或不同信用范围可改用自定义职业配置。" },
 ] as const;
 
+/** Legacy tuple fields remain available to existing editors and draft providers. */
+export const occupationProfiles = [
+  ...legacyOccupationProfiles,
+  ...occupationCatalog.filter(profile => !legacyOccupationProfiles.some(legacy => legacy.name === profile.name)).map(profile => ({
+    ...profile, formula: "custom" as const, creditMin: profile.creditRatingRange[0], creditMax: profile.creditRatingRange[1],
+    skills: profile.skillSlots.flatMap(slot => slot.kind === "fixed" ? [[slot.skill.name, slot.skill.base === "half-dex" ? 0 : slot.skill.base, slot.skill.specialization] as const] : []),
+    choices: profile.skillSlots.flatMap(slot => slot.kind === "choice" ? [slot.label] : []).join(" "),
+  })),
+];
+
 type OccupationSkillSpec = readonly [string, number | "edu", string?];
 function occupationSkillMatches(skill: Coc7Skill, [name, _base, specialization]: OccupationSkillSpec): boolean {
   const normalized = (text: string) => text.replace(/其他语言/gu, "外语").replace(/\s/gu, "").toLocaleLowerCase();
   const combined = skill.specialization ? `${skill.name}（${skill.specialization}）` : skill.name;
   return specialization ? normalized(combined) === normalized(`${name}（${specialization}）`) : normalized(skill.name) === normalized(name) || normalized(combined) === normalized(name);
+}
+
+function catalogSkillMatches(skill: Coc7Skill, spec: CatalogSkillSpec): boolean {
+  return occupationSkillMatches(skill, [spec.name, spec.base === "half-dex" ? 0 : spec.base, spec.specialization]);
+}
+
+function selectedOccupation(character: Coc7Character): OccupationEntry | undefined {
+  const ref = readChargenExtension(character)?.occupationRef;
+  if (ref?.packId === OCCUPATION_PACK_ID) {
+    const profile = findOccupationProfile(ref.profileId);
+    // The legacy editor clears this enum to opt into house-rule skill selections.
+    // A retained reference is provenance, not authorization to reactivate its constraints.
+    if (profile && legacyOccupationProfiles.some(legacy => legacy.name === profile.name) && !character.creation?.occupationProfile) return undefined;
+    return profile;
+  }
+  return character.creation?.occupationProfile ? findOccupationProfile(character.creation.occupationProfile) : undefined;
+}
+
+export function calculateOccupationBudget(character: Pick<Coc7Character, "characteristics">, formula: OccupationFormula): number {
+  occupationFormulaSchema.parse(formula);
+  if (formula === "EDU*4") return character.characteristics.edu * 4;
+  const attribute = formula.split("+")[1]!.split("*")[0]!.toLowerCase() as "str" | "dex" | "app" | "pow" | "int";
+  return character.characteristics.edu * 2 + character.characteristics[attribute] * 2;
+}
+
+function referencedFormula(character: Coc7Character): OccupationFormula | undefined {
+  const ref = readChargenExtension(character)?.occupationRef;
+  if (!ref) return undefined;
+  const profile = ref.packId === OCCUPATION_PACK_ID ? findOccupationProfile(ref.profileId) : undefined;
+  const formula = occupationFormulaSchema.safeParse(ref.formulaInputs?.[0]);
+  if (!formula.success || (profile && !profile.allowedFormulas.includes(formula.data))) return undefined;
+  // An explicit budget edit is a house rule and must not be overwritten on an attribute change.
+  const originalBudget = ref.formulaInputs?.find(input => input.startsWith("budget:"));
+  if (originalBudget && character.creation?.occupationBudget !== Number(originalBudget.slice(7))) return undefined;
+  return formula.data;
 }
 
 export function enableSkillAllocation(character: Coc7Character): Coc7Character {
@@ -31,28 +77,28 @@ export function enableSkillAllocation(character: Coc7Character): Coc7Character {
 
 export function skillPointBudgets(character: Coc7Character, briefing?: CharacterBriefingV1) {
   const plan = character.creation;
-  const attribute = plan?.occupationFormula.split("-")[1]?.slice(0, -1) as "str" | "dex" | "app" | "pow" | undefined;
-  const calculated = plan?.occupationFormula === "edu4" ? character.characteristics.edu * 4
-    : attribute ? character.characteristics.edu * 2 + character.characteristics[attribute] * 2 : undefined;
+  const formula = plan?.occupationFormula === "custom" ? referencedFormula(character) : plan?.occupationFormula === "edu4" ? "EDU*4" : plan?.occupationFormula ? `EDU*2+${plan.occupationFormula.split("-")[1]!.slice(0, -1).toUpperCase()}*2` as OccupationFormula : undefined;
+  const calculated = formula ? calculateOccupationBudget(character, formula) : undefined;
+  const limits = briefing?.enforceLimits === false ? undefined : briefing;
   return {
-    occupation: briefing?.occupationBudget ?? (plan?.occupationFormula === "custom" ? plan.occupationBudget : calculated),
-    interest: briefing?.interestBudget ?? plan?.interestBudget ?? character.characteristics.int * 2,
+    occupation: limits?.occupationBudget ?? calculated ?? plan?.occupationBudget,
+    interest: limits?.interestBudget ?? plan?.interestBudget ?? character.characteristics.int * 2,
   };
 }
 
-export function auditSkillAllocation(character: Coc7Character, briefing?: CharacterBriefingV1) {
+export function auditSkillAllocation(character: Coc7Character, briefing?: CharacterBriefingV1, profileOverride?: OccupationEntry) {
   const plan = character.creation;
   const budgets = skillPointBudgets(character, briefing);
   const issues: string[] = [];
   let occupationSpent = 0;
   let interestSpent = 0;
   if (!plan) {
-    if (briefing?.skillPointMode) issues.push("本团按职业点与兴趣点分别核算，请先启用分配并确认职业公式与职业技能。");
+    if (briefing?.enforceLimits !== false && briefing?.skillPointMode) issues.push("本团按职业点与兴趣点分别核算，请先启用分配并确认职业公式与职业技能。");
     return { ...budgets, occupationSpent, interestSpent, issues };
   }
   if (budgets.occupation === undefined) issues.push("还没有职业点预算，请选择本职业公式或填写自定义预算。");
   if ((plan.creditMin ?? 0) > (plan.creditMax ?? 99)) issues.push("职业信用下限不能高于上限，请核对房规。");
-  const profile = occupationProfiles.find((item) => item.name === plan.occupationProfile);
+  const profile = legacyOccupationProfiles.find((item) => item.name === plan.occupationProfile);
   if (profile) {
     const selected = character.skills.filter((skill) => plan.occupationSkillIds.includes(skill.id));
     const missing = profile.skills.filter((requirement) => !selected.some((skill) => occupationSkillMatches(skill, requirement)));
@@ -61,6 +107,25 @@ export function auditSkillAllocation(character: Coc7Character, briefing?: Charac
     if (selected.length !== 9) issues.push(`此职业需选定八项职业技能和信用评级；当前共选 ${selected.length} 项，${selected.length < 9 ? `还需 ${9 - selected.length} 项` : `多选 ${selected.length - 9} 项`}。`);
     if (profile.name === "记者" && !selected.some((skill) => ["魅惑", "话术", "恐吓", "说服"].includes(skill.name))) issues.push("记者还需选一项交涉技能：魅惑、话术、恐吓或说服。");
     if (profile.name === "作家" && !selected.some((skill) => ["自然学", "神秘学"].includes(skill.name))) issues.push("作家还需选择自然学或神秘学作为职业技能。");
+  }
+  const catalogProfile = profileOverride ?? selectedOccupation(character);
+  if (catalogProfile && !profile) {
+    const selected = character.skills.filter(skill => plan.occupationSkillIds.includes(skill.id));
+    const used = new Set<string>();
+    for (const slot of catalogProfile.skillSlots.filter(slot => slot.kind === "fixed")) {
+      if (slot.kind !== "fixed") continue;
+      const skill = selected.find(skill => !used.has(skill.id) && catalogSkillMatches(skill, slot.skill));
+      if (skill) used.add(skill.id);
+      else issues.push(`尚未选择职业要求的技能：${slot.skill.name}${slot.skill.specialization ? `（${slot.skill.specialization}）` : ""}。`);
+    }
+    for (const slot of catalogProfile.skillSlots.filter(slot => slot.kind === "choice" && !slot.allowAny)) {
+      if (slot.kind !== "choice") continue;
+      const matches = selected.filter(skill => !used.has(skill.id) && slot.options.some(spec => catalogSkillMatches(skill, spec))).slice(0, slot.count);
+      matches.forEach(skill => used.add(skill.id));
+      if (matches.length < slot.count) issues.push(`${catalogProfile.name}尚未满足职业可选项：${slot.label}`);
+    }
+    if (selected.length !== 9) issues.push(`此职业需选定八项职业技能和信用评级；当前共选 ${selected.length} 项。`);
+    if (plan.creditMin !== catalogProfile.creditRatingRange[0] || plan.creditMax !== catalogProfile.creditRatingRange[1]) issues.push(`${catalogProfile.name}配置的信用范围与职业参考不符；请核对房规。`);
   }
   const known = new Set(character.skills.map((skill) => skill.id));
   if (Object.keys(plan.allocations).some((id) => !known.has(id)) || plan.occupationSkillIds.some((id) => !known.has(id))) issues.push("分配记录引用了已删除的技能，请重新整理投入。");
@@ -80,6 +145,12 @@ export function auditSkillAllocation(character: Coc7Character, briefing?: Charac
   if (budgets.occupation !== undefined && occupationSpent > budgets.occupation) issues.push(`职业点超出 ${occupationSpent - budgets.occupation} 点，请减少职业投入。`);
   if (interestSpent > budgets.interest) issues.push(`兴趣点超出 ${interestSpent - budgets.interest} 点，请减少兴趣投入。`);
   const credit = character.skills.find((skill) => /^(信用评级|信用|credit rating)$/iu.test(skill.name));
+  if (credit) {
+    const creditPoints = plan.allocations[credit.id] ?? { occupation: 0, interest: 0 };
+    if (creditPoints.interest > 0) issues.push("信用评级投入了兴趣点，请优先从职业点支付并核对职业信用范围。");
+    const required = Math.max(0, (plan.creditMin ?? 0) - credit.baseValue);
+    if (credit.value >= (plan.creditMin ?? 0) && creditPoints.occupation < required) issues.push(`信用评级下限所需的 ${required} 点尚未从职业点支付。`);
+  }
   if (plan.creditMin !== undefined && (credit?.value ?? 0) < plan.creditMin) issues.push(`信用评级尚需 ${plan.creditMin - (credit?.value ?? 0)} 点才能达到职业下限 ${plan.creditMin}。`);
   if (plan.creditMax !== undefined && (credit?.value ?? 0) > plan.creditMax) issues.push(`信用评级超出职业上限 ${plan.creditMax}，请核对职业或房规。`);
   return { ...budgets, occupationSpent, interestSpent, issues };
@@ -99,30 +170,51 @@ export function updateLinkedSkillBases(character: Coc7Character): Coc7Character 
   return { ...character, skills: character.skills.map((skill) => {
     if (!skill.baseSource) return skill;
     const baseValue = skill.baseSource === "edu" ? character.characteristics.edu : Math.floor(character.characteristics.dex / 2);
+    if (baseValue === skill.baseValue) return skill;
     const points = character.creation?.allocations[skill.id];
     const bought = character.creation ? (points?.occupation ?? 0) + (points?.interest ?? 0) : Math.max(0, skill.value - skill.baseValue);
     return { ...skill, baseValue, value: Math.min(100, baseValue + bought) };
   }) };
 }
 
-export function applyOccupationProfile(character: Coc7Character, profileName: string): Coc7Character {
-  const profile = occupationProfiles.find((item) => item.name === profileName);
+export function applyOccupationProfile(character: Coc7Character, profileName: string | OccupationEntry, formula?: OccupationFormula): Coc7Character {
+  const profile = typeof profileName === "string" ? findOccupationProfile(profileName) : occupationEntrySchema.parse(profileName);
   if (!profile) return character;
+  const selectedFormula = formula ?? profile.allowedFormulas[0]!;
+  if (!profile.allowedFormulas.includes(selectedFormula)) throw new Error("该公式不属于所选职业的可用公式，请按房规自定义预算。");
   const enabled = enableSkillAllocation(character);
   const skills = [...enabled.skills];
   const ids: string[] = [];
-  for (const requirement of profile.skills) {
-    const [name, base, specialization] = requirement as OccupationSkillSpec;
-    let skill = skills.find((item) => occupationSkillMatches(item, requirement));
-    if (!skill) {
-      const baseValue = base === "edu" ? character.characteristics.edu : base;
-      skill = { id: `skill-${crypto.randomUUID()}`, name, ...(specialization ? { specialization } : {}), baseValue, value: baseValue, checked: false, ...(base === "edu" ? { baseSource: "edu" as const } : {}) };
-      skills.push(skill);
-    }
+  for (const slot of profile.skillSlots) {
+    if (slot.kind !== "fixed") continue;
+    const skill = ensureCatalogSkill(skills, slot.skill, character);
     ids.push(skill.id);
   }
   if (skills.length > 200) throw new Error("加入职业技能会超过 200 项，请先整理技能。");
-  return { ...enabled, occupation: profile.name, skills, creation: { ...enabled.creation!, occupationProfile: profile.name, occupationFormula: profile.formula, occupationBudget: undefined, creditMin: profile.creditMin, creditMax: profile.creditMax, occupationSkillIds: ids } };
+  const legacy = profile.packId === OCCUPATION_PACK_ID ? legacyOccupationProfiles.find(item => item.name === profile.name && findOccupationProfile(item.name)?.id === profile.id) : undefined;
+  const budget = calculateOccupationBudget(character, selectedFormula);
+  const nextCharacter: Coc7Character = { ...enabled, occupation: profile.name, skills, creation: {
+    ...enabled.creation!, occupationProfile: legacy?.name, occupationFormula: legacy ? legacy.formula : "custom",
+    occupationBudget: legacy ? undefined : budget, creditMin: profile.creditRatingRange[0], creditMax: profile.creditRatingRange[1], occupationSkillIds: ids,
+  } };
+  if (!legacy) delete nextCharacter.creation!.occupationProfile;
+  return writeChargenExtension(nextCharacter, extension => ({ ...extension, occupationRef: { packId: profile.packId, profileId: profile.id, revision: profile.revision, era: profile.era, source: profile.source, formulaInputs: [selectedFormula, `budget:${budget}`] } }));
+}
+
+function ensureCatalogSkill(skills: Coc7Skill[], spec: CatalogSkillSpec, character: Coc7Character): Coc7Skill {
+  const found = skills.find(item => catalogSkillMatches(item, spec));
+  if (found) return found;
+  if (skills.length >= 200) throw new Error("加入职业技能会超过 200 项，请先整理技能。");
+  const stem = `skill-${spec.key}`.slice(0, 128);
+  let id = stem;
+  for (let suffix = 2; skills.some(skill => skill.id === id); suffix++) {
+    const ending = `-${suffix}`;
+    id = `${stem.slice(0, 128 - ending.length)}${ending}`;
+  }
+  const baseValue = spec.base === "edu" ? character.characteristics.edu : spec.base === "half-dex" ? Math.floor(character.characteristics.dex / 2) : spec.base;
+  const created: Coc7Skill = { id, name: spec.name, ...(spec.specialization ? { specialization: spec.specialization } : {}), baseValue, value: baseValue, checked: false, ...(typeof spec.base === "string" ? { baseSource: spec.base } : {}) };
+  skills.push(created);
+  return created;
 }
 
 /** Preserve all final values. The keeper/player reviews the allocation, especially selectable occupation skills. */
@@ -138,4 +230,180 @@ export function allocateExistingSkillValues(character: Coc7Character, briefing?:
     allocations[skill.id] = { occupation, interest: spent - occupation };
   }
   return { ...character, creation: { ...character.creation, allocations } };
+}
+
+export interface RecommendedSkillAllocationOptions {
+  briefing?: CharacterBriefingV1;
+  occupationId?: string;
+  /** Resolved entries from imported/merged catalogs do not need to be globally registered. */
+  profile?: OccupationEntry;
+  formula?: OccupationFormula;
+  /** Existing purchases and final values are manual unless replacement is explicitly requested. */
+  preserveManual?: boolean;
+  manualSkillIds?: readonly string[];
+  includeWeaponSkills?: boolean;
+  weaponSkillIds?: readonly string[];
+  /** A preferred first-pass value; any remaining points may then strengthen these skills up to the cap. */
+  target?: number;
+  /** Choice slot ids map to existing skill ids or catalog skill keys. */
+  skillChoices?: Readonly<Record<string, readonly string[]>>;
+}
+
+export interface RecommendedSkillAllocationResult {
+  character: Coc7Character;
+  conflicts: string[];
+  issues: string[];
+  occupationRemaining: number;
+  interestRemaining: number;
+}
+
+/** Shared by one-click and AI callers. No randomness, I/O, mutation, or silent repair of manual values. */
+export function allocateRecommendedSkills(character: Coc7Character, options: RecommendedSkillAllocationOptions = {}): RecommendedSkillAllocationResult {
+  const preserve = options.preserveManual !== false;
+  const manual = new Set(options.manualSkillIds ?? []);
+  if (preserve) for (const skill of character.skills) {
+    const bought = character.creation?.allocations[skill.id];
+    if (skill.value !== skill.baseValue || (bought?.occupation ?? 0) + (bought?.interest ?? 0) > 0) manual.add(skill.id);
+  }
+  let working = structuredClone(character);
+  const profile = options.profile ? occupationEntrySchema.parse(options.profile) : options.occupationId ? findOccupationProfile(options.occupationId) : selectedOccupation(working) ?? (!working.creation ? findOccupationProfile(working.occupation) : undefined);
+  const conflicts: string[] = [];
+  if (options.occupationId && !profile) conflicts.push(`未找到职业配置：${options.occupationId}。`);
+  if (options.formula && (!profile || !profile.allowedFormulas.includes(occupationFormulaSchema.parse(options.formula)))) throw new Error("该公式不属于所选职业的可用公式，请按房规自定义预算。");
+  if (profile && (options.profile || options.occupationId || !working.creation)) working = applyOccupationProfile(working, profile, options.formula);
+  working = enableSkillAllocation(working);
+  const plan = working.creation!;
+  const skills = working.skills;
+  const selected = new Set(plan.occupationSkillIds);
+  const specs = Object.values(occupationSkills);
+  const recommended = options.briefing?.recommendedSkills ?? [];
+  const isMythos = (skill: Coc7Skill) => /克苏鲁神话|cthulhu\s*mythos/iu.test(skill.name);
+  const isCredit = (skill: Coc7Skill) => /^(信用评级|信用|credit rating)$/iu.test(skill.name);
+  const permitted = (skill: Coc7Skill) => !isMythos(skill) || options.briefing?.allowMythos === true;
+  const requestedSpec = (value: string) => specs.find(spec => spec.key === value || spec.name === value || (spec.specialization && `${spec.name}（${spec.specialization}）` === value));
+  const ensure = (spec: CatalogSkillSpec) => ensureCatalogSkill(skills, spec, working);
+  // Restricted choices are resolved before free choices so a single skill cannot satisfy two slots.
+  if (profile) {
+    const used = new Set<string>();
+    for (const slot of profile.skillSlots) if (slot.kind === "fixed") {
+      const skill = ensure(slot.skill); used.add(skill.id); selected.add(skill.id);
+    }
+    const slots = profile.skillSlots.filter(slot => slot.kind === "choice").sort((a, b) => Number(a.kind === "choice" && a.allowAny) - Number(b.kind === "choice" && b.allowAny));
+    for (const slot of slots) {
+      if (slot.kind !== "choice") continue;
+      const candidates: Coc7Skill[] = [];
+      const add = (skill: Coc7Skill | undefined) => {
+        if (skill && !used.has(skill.id) && !candidates.some(item => item.id === skill.id) && permitted(skill) && !isCredit(skill)
+          && (slot.allowAny || slot.options.some(spec => catalogSkillMatches(skill, spec)))) candidates.push(skill);
+      };
+      for (const key of options.skillChoices?.[slot.id] ?? []) {
+        const existing = skills.find(skill => skill.id === key);
+        const spec = requestedSpec(key) ?? slot.options.find(spec => spec.key === key);
+        add(existing ?? (spec && ensure(spec)));
+      }
+      // A player's already selected skills take precedence over defaults.
+      skills.filter(skill => selected.has(skill.id)).forEach(add);
+      if (slot.allowAny) {
+        for (const name of recommended) { const spec = requestedSpec(name); add(skills.find(skill => skill.name === name) ?? (spec && ensure(spec))); }
+        skills.forEach(add);
+        for (const spec of [occupationSkills.spot, occupationSkills.listen, occupationSkills.firstAid, occupationSkills.persuade, occupationSkills.history, occupationSkills.natural]) {
+          if (candidates.length >= slot.count) break;
+          add(ensure(spec));
+        }
+      } else for (const spec of slot.options) {
+        if (candidates.length >= slot.count) break;
+        add(ensure(spec));
+      }
+      for (const skill of candidates.slice(0, slot.count)) { used.add(skill.id); selected.add(skill.id); }
+      if (candidates.length < slot.count) conflicts.push(`职业可选项未能补齐：${slot.label}`);
+    }
+    // Remove obsolete automatic selections, retain manual selections for an explicit conflict report.
+    plan.occupationSkillIds = [...new Set([...used, ...plan.occupationSkillIds.filter(id => manual.has(id))])];
+  }
+  const refFormula = options.formula ?? referencedFormula(working);
+  if (plan.occupationFormula === "custom" && refFormula && profile) {
+    const budget = calculateOccupationBudget(working, refFormula);
+    plan.occupationBudget = budget;
+    working = writeChargenExtension(working, extension => ({ ...extension, occupationRef: {
+      packId: profile.packId, profileId: profile.id, revision: profile.revision, era: profile.era, source: profile.source, formulaInputs: [refFormula, `budget:${budget}`],
+    } }));
+  }
+  // writeChargenExtension copies the outer character; skill and plan edits below remain local.
+  const activePlan = working.creation!;
+  if (!preserve) activePlan.allocations = Object.fromEntries(Object.entries(activePlan.allocations).filter(([id]) => manual.has(id)));
+  for (const skill of skills) {
+    const allocation = activePlan.allocations[skill.id];
+    const keep = preserve || manual.has(skill.id);
+    if (!keep) skill.value = skill.baseValue;
+    else if (allocation && skill.value !== skill.baseValue + allocation.occupation + allocation.interest) conflicts.push(`${skill.name}的手动数值与分配记录不符，已保留，需确认后再分配。`);
+    if (!allocation || !keep) activePlan.allocations[skill.id] = { occupation: 0, interest: keep ? Math.max(0, skill.value - skill.baseValue) : 0 };
+  }
+  const rules = options.briefing?.enforceLimits === false ? undefined : options.briefing;
+  const budgets = skillPointBudgets(working, options.briefing);
+  let occupationRemaining = Math.max(0, (budgets.occupation ?? 0) - Object.values(activePlan.allocations).reduce((sum, points) => sum + points.occupation, 0));
+  let interestRemaining = Math.max(0, budgets.interest - Object.values(activePlan.allocations).reduce((sum, points) => sum + points.interest, 0));
+  const alreadySpent = Object.values(activePlan.allocations).reduce((sum, points) => sum + points.occupation + points.interest, 0);
+  let totalRemaining = Math.max(0, (rules?.skillBudget ?? 20_000) - alreadySpent);
+  const cap = rules?.skillMax ?? 100;
+  const credit = skills.find(isCredit);
+  if (credit && activePlan.creditMin !== undefined && !activePlan.occupationSkillIds.includes(credit.id)) activePlan.occupationSkillIds.push(credit.id);
+  const maximum = (skill: Coc7Skill) => isCredit(skill) ? Math.min(cap, activePlan.creditMax ?? 99) : cap;
+  const canAdd = (skill: Coc7Skill) => !manual.has(skill.id) && permitted(skill) && skill.value < maximum(skill);
+  const buy = (skill: Coc7Skill, pool: "occupation" | "interest", wanted: number) => {
+    if (!canAdd(skill)) return;
+    const remaining = pool === "occupation" ? occupationRemaining : interestRemaining;
+    const amount = Math.max(0, Math.min(wanted, maximum(skill) - skill.value, remaining, totalRemaining));
+    activePlan.allocations[skill.id]![pool] += amount;
+    skill.value += amount;
+    totalRemaining -= amount;
+    if (pool === "occupation") occupationRemaining -= amount; else interestRemaining -= amount;
+  };
+  // Credit uses occupation points before any other purchase and is never silently charged to interest.
+  if (credit) buy(credit, "occupation", Math.max(0, (activePlan.creditMin ?? 0) - credit.value));
+  if ((credit?.value ?? 0) < (activePlan.creditMin ?? 0)) conflicts.push("职业点、技能上限或手动信用值使信用评级未达到职业下限；已保留手动投入。");
+  const occupationTargets = skills.filter(skill => activePlan.occupationSkillIds.includes(skill.id) && !isCredit(skill) && permitted(skill));
+  const weaponIds = new Set(options.weaponSkillIds ?? []);
+  if (options.includeWeaponSkills) {
+    const weapons = readChargenExtension(working)?.weapons;
+    if (weapons) {
+      const boundWeapons = weapons.map(weapon => {
+        // External packs may explicitly use a characteristic check, which has no purchasable skill.
+        if (["str", "con", "siz", "dex", "app", "int", "pow", "edu", "luck"].includes(weapon.snapshot.skillKey)) return weapon;
+        const linked = skills.find(skill => skill.id === weapon.snapshot.skillId);
+        if (linked) { weaponIds.add(linked.id); return weapon; }
+        const spec = requestedSpec(weapon.snapshot.skillKey);
+        if (!spec) { conflicts.push(`未找到武器「${weapon.snapshot.name}」使用的技能 ${weapon.snapshot.skillKey}；请手动绑定技能。`); return weapon; }
+        const skill = ensure(spec); weaponIds.add(skill.id);
+        return { ...weapon, snapshot: { ...weapon.snapshot, skillId: skill.id } };
+      });
+      working = writeChargenExtension(working, extension => ({ ...extension, weapons: boundWeapons }));
+    }
+  }
+  // New weapon/recommended skills need a zero allocation before the same shared loop can buy them.
+  for (const name of recommended) { const spec = requestedSpec(name); if (spec) ensure(spec); }
+  for (const skill of skills) activePlan.allocations[skill.id] ??= { occupation: 0, interest: 0 };
+  const interestTargets = skills.filter(skill => !isCredit(skill) && permitted(skill) && (weaponIds.has(skill.id) || recommended.includes(skill.name)));
+  const otherInterestTargets = skills.filter(skill => !isCredit(skill) && permitted(skill) && !interestTargets.some(target => target.id === skill.id));
+  const preferred = Math.max(0, Math.min(100, Math.trunc(options.target ?? 65)));
+  const distribute = (targets: Coc7Skill[], pool: "occupation" | "interest", limit: number) => {
+    // One point per pass gives stable, balanced results without relying on random order.
+    let progressed = true;
+    while (progressed && totalRemaining > 0 && (pool === "occupation" ? occupationRemaining : interestRemaining) > 0) {
+      progressed = false;
+      for (const skill of targets) if (canAdd(skill) && skill.value < limit) {
+        const before = skill.value; buy(skill, pool, 1); progressed ||= skill.value > before;
+      }
+    }
+  };
+  distribute(occupationTargets, "occupation", preferred);
+  distribute(occupationTargets, "occupation", cap);
+  distribute(interestTargets, "interest", preferred);
+  distribute(otherInterestTargets, "interest", preferred);
+  distribute([...interestTargets, ...otherInterestTargets], "interest", cap);
+  if (occupationRemaining || interestRemaining) conflicts.push(`还有职业点 ${occupationRemaining}、兴趣点 ${interestRemaining} 未分配；当前技能上限、可选技能或手动保留项没有足够空间。`);
+  const audit = auditSkillAllocation(working, options.briefing, profile);
+  const issues = [...audit.issues];
+  if (rules?.skillBudget !== undefined && alreadySpent > rules.skillBudget) issues.push(`技能购点超出 ${alreadySpent - rules.skillBudget} 点，已保留手动投入。`);
+  for (const skill of skills) if (skill.value > maximum(skill)) issues.push(`${skill.name}超出技能或职业上限 ${maximum(skill)}，已保留手动数值。`);
+  return { character: working, conflicts: [...new Set([...conflicts, ...issues])], issues: [...new Set(issues)], occupationRemaining, interestRemaining };
 }

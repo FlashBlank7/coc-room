@@ -1,0 +1,843 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  anchorRefV2Schema,
+  anyModulePackageSchema,
+  asModulePackageV1View,
+  checkBlueprintV2Schema,
+  clueBlueprintV2Schema,
+  diagnosticsQuarantineV2Schema,
+  endingBlueprintV2Schema,
+  evaluateModuleConditionTriState,
+  extractModuleV2Blueprint,
+  isModulePackageV2,
+  itemBlueprintV2Schema,
+  locationBlueprintV2Schema,
+  locationEdgeBlueprintV2Schema,
+  moduleConditionExprV2Schema,
+  modulePackageSchema,
+  modulePackageV2Schema,
+  moduleSourceDocV2Schema,
+  npcBlueprintV2Schema,
+  passageBlockV2Schema,
+  pregenCharacterBlueprintV2Schema,
+  sentinelRuleV2Schema,
+  validateModulePackageV2TextSpans,
+  validateUtf16SpanInText,
+  type ModuleConditionExprV2,
+  type ModulePackageV1,
+  type ModulePackageV2,
+} from "../src";
+
+const quote = "原文🔑锚定的秘密";
+const sourceText = `旧宅入口${quote}`.padEnd(500, "。");
+const anchor = () => ({
+  passageId: "P0001", sourceId: "source-pdf", utf16Start: 4, utf16End: 4 + quote.length, exactQuote: quote,
+});
+const sourceRefs = () => [{ sourceId: "source-pdf", start: 4, end: 4 + quote.length, excerpt: quote }];
+
+/** A fresh rich fixture for schema, graph, projection, and subsequent M0 regressions. */
+export function moduleV2Fixture(): ModulePackageV2 {
+  return {
+    schemaVersion: 2,
+    moduleId: "module-v2",
+    revision: 3,
+    metadata: {
+      title: "旧宅的暗室",
+      authors: ["测试作者"],
+      language: "zh-CN",
+      summary: "含有子空间、随身道具与多路径线索的模组。",
+      createdAt: "2026-11-30T00:00:00.000Z",
+      updatedAt: "2026-11-30T01:00:00.000Z",
+    },
+    overview: "调查旧宅与失踪者。",
+    sourceDocuments: [{
+      id: "source-pdf", name: "旧宅.pdf", mediaType: "application/pdf",
+      fileSha256: "a".repeat(64), normalizedTextSha256: "b".repeat(64), utf16Length: sourceText.length,
+    }],
+    passages: [{
+      passageId: "P0001", sourceId: "source-pdf", utf16Start: 0, utf16End: 250,
+      pageNumber: 1, headingPath: ["第一章", "旧宅"], kind: "prose",
+      extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: ["leaving"],
+    }, {
+      passageId: "P0002", sourceId: "source-pdf", utf16Start: 250, utf16End: 500,
+      pageNumber: 2, headingPath: ["附录", "奖励"], kind: "table",
+      extractionOrigin: "table_structured", layoutWarnings: ["table_header_uncertain"],
+      sentinelTags: ["ending", "san_reward"],
+    }],
+    chapters: [{ id: "chapter-1", title: "调查", order: 0, sceneIds: ["scene-1"], notes: "" }],
+    scenes: [{
+      id: "scene-1", name: "进入旧宅", description: "KP 场景说明", playerDescription: "雨中的旧宅。",
+      synopsis: "调查入口", locationIds: ["location-hall", "location-secret"], itemIds: ["item-key"],
+      npcIds: ["npc-caretaker"], clueIds: ["clue-door"], handoutIds: ["handout-letter"],
+      suggestedCheckIds: ["check-wall"], keeperNotes: "幕后场景秘密", sourceRefs: sourceRefs(),
+    }],
+    locations: [{
+      id: "location-hall", trueName: "祭祀入口", safePublicName: "门厅", aliases: ["入口"],
+      publicFirstImpression: "墙边摆着一只旧柜子。", keeperOverview: "幕后地点秘密",
+      conditionalVariants: [{ id: "variant-open", condition: { kind: "flag", key: "door_open", equals: true },
+        publicText: "柜后露出一道窄门。", keeperNote: "仅在门打开后使用", unlockedClueIds: ["clue-door"] }],
+      anchors: [anchor()],
+    }, {
+      id: "location-secret", trueName: "献祭暗室", safePublicName: "小房间", aliases: [],
+      parentLocationId: "location-hall", keeperOverview: "幕后暗室秘密", conditionalVariants: [], anchors: [anchor()],
+    }],
+    locationEdges: [{
+      id: "edge-door", fromLocationId: "location-hall", toLocationId: "location-secret", kind: "hidden_passage",
+      bidirectional: true, hiddenUntilDiscovered: true, locked: true, discoveryCheckId: "check-wall",
+      unlockItemId: "item-key", publicLabel: "窄门", keeperNote: "幕后通路秘密", anchors: [anchor()],
+    }],
+    items: [{
+      id: "item-key", trueName: "献祭钥匙", publicName: "铜钥匙", publicAppearance: "一把有铜锈的钥匙。",
+      keeperTruth: "幕后道具秘密", portable: true,
+      initialHolder: { kind: "npc", npcId: "npc-caretaker" }, anchors: [anchor()],
+    }],
+    npcs: [{
+      id: "npc-caretaker", trueName: "教团首领", safePublicAlias: "看门人", aliases: ["老人"],
+      publicAppearance: "穿着雨衣的老人。", role: "引路人", coreTruthConstraint: "幕后人物秘密",
+      roleplayHooks: ["说话前总是抚平衣角。"],
+      dialogueTopics: [{ topic: "墙壁", triggerKeywords: ["空鼓", "暗门"], disclosure: "requires_check",
+        checkId: "check-wall", responseSummary: "他避开了你的目光。", revealedClueIds: ["clue-door"] }],
+      statBlock: { characteristics: { POW: 60 }, skills: { 侦查: 50 }, hitPoints: 10, sanity: 40, magicPoints: 12 },
+      mergeEvidencePassageIds: ["P0001", "P0002"], anchors: [anchor()],
+    }],
+    pregenCharacters: [{
+      id: "pregen-reporter", name: "记者", occupation: "记者", characteristics: { INT: 70 }, skills: { 侦查: 60 },
+      initialItemIds: ["item-key"], publicBackstory: "受邀调查旧宅。", secretHook: "席位私密身世", anchors: [anchor()],
+    }],
+    checks: [{
+      id: "check-wall", carrier: { kind: "item", entityId: "item-key" },
+      involvedEntities: [{ role: "tool_item", entityId: "item-key" }, { role: "target_location", entityId: "location-hall" },
+        { role: "target_npc", entityId: "npc-caretaker" }, { role: "target_edge", entityId: "edge-door" }],
+      primarySkill: "侦查", alternativeSkills: ["聆听"], difficulty: "hard", triggerAction: "敲击墙壁听空鼓",
+      triggerKeywords: ["敲墙", "空鼓", "护墙板"],
+      precondition: { kind: "all", items: [{ kind: "holds_item", itemId: "item-key" },
+        { kind: "at_location", locationId: "location-hall" }] },
+      onSuccess: { narrative: "你发现了一道窄门。", unlockedClueIds: ["clue-door"], unlockedEdgeIds: ["edge-door"],
+        flagUpdates: { door_found: true, attempts: 1, route: "wall" } },
+      onFailure: { narrative: "响声引来了看门人。", failForwardHint: "他似乎知道这面墙的来历。", consequence: "时间推进" },
+      pushable: true, pushConsequence: "损坏墙板", anchors: [anchor()],
+    }],
+    clues: [{
+      id: "clue-door", title: "墙后的门", keeperTruth: "幕后线索秘密", publicDraft: "墙后还有一处空间。",
+      draftOrigin: "safe_paraphrase", isCore: true,
+      discoveryPaths: [{ id: "path-check", method: "check", carrierEntityId: "location-hall", checkId: "check-wall",
+        minSuccessLevel: "hard", description: "敲墙听音" },
+      { id: "path-ask", method: "ask_npc", carrierEntityId: "npc-caretaker", description: "向看门人询问" },
+      { id: "path-item", method: "inspect_item", carrierEntityId: "item-key", description: "观察钥匙的磨损",
+        condition: { kind: "day_range", minDay: 1, maxDay: 3 } }], anchors: [anchor()],
+    }],
+    handouts: [{ id: "handout-letter", name: "信", title: "一封旧信", description: "信件", content: "天黑前离开。", sourceRefs: sourceRefs() }],
+    sentinelRules: [{
+      id: "sentinel-leave", category: "leaving", title: "离场", summary: "离开后仍可回来。",
+      triggerCondition: { kind: "not", item: { kind: "at_location", locationId: "location-hall" } }, anchors: [anchor()],
+    }],
+    endings: [{
+      id: "ending-safe", title: "平安离开", condition: { kind: "has_clue", clueId: "clue-door" },
+      publicOutcomeDraft: "你们带着证据离开了。", keeperEpilogueNotes: "幕后结局秘密", sanRewardFormula: "1d6", anchors: [anchor()],
+    }],
+    keeperNotes: [{ id: "note-pacing", title: "节奏", content: "保留询问路线。", relatedEntityIds: ["scene-1", "edge-door"], sourceRefs: sourceRefs() }],
+    diagnostics: {
+      quarantinedItems: [{ rawKind: "check", rawId: "broken-check", stage: "stage-3", reason: "未解析的门", passageIds: ["P0001"] }],
+      ambiguousAliases: [{ alias: "老人", candidateEntityIds: ["npc-caretaker"], scope: "旧宅", passageIds: ["P0001"] }],
+      warnings: ["扫描页需人工核对"],
+    },
+    keeperGuide: { schemaVersion: 1, truth: "幕后真相", hook: "调查邀请", clueTrail: [], timeline: [], endings: [], pacing: "保持节奏" },
+    extensions: { "test.namespace": { preserved: true } },
+  };
+}
+
+function expectInvalid(mutate: (pkg: ModulePackageV2) => void): void {
+  const pkg = moduleV2Fixture();
+  mutate(pkg);
+  expect(modulePackageV2Schema.safeParse(pkg).success).toBe(false);
+}
+
+describe("UTF-16 exact source spans", () => {
+  it.each([
+    ["中文正文", 0, 4, "中文正文"],
+    ["A😀B", 1, 3, "😀"],
+    ["A😀B", 0, 4, "A😀B"],
+    ["e\u0301", 0, 2, "e\u0301"],
+    ["e\u0301", 0, 2, "é"],
+  ])("accepts whole UTF-16 slices: %s [%i, %i)", (text, start, end, quote) => {
+    expect(validateUtf16SpanInText(text, start, end, quote).ok).toBe(true);
+    expect(validateUtf16SpanInText(text, start, end).ok).toBe(true);
+  });
+
+  it.each([
+    ["A😀B", 2, 3], ["A😀B", 1, 2], ["A😀B", 0, 2], ["A😀B", 2, 4],
+    ["ab", -1, 1], ["ab", 0, 3], ["ab", 1, 1], ["ab", 2, 1], ["", 0, 0],
+    ["ab", 0.5, 1], ["ab", 0, 1.5], ["ab", NaN, 1], ["ab", 0, Infinity],
+  ])("rejects invalid or surrogate-splitting span: %s [%s, %s)", (text, start, end) => {
+    const result = validateUtf16SpanInText(text, start, end);
+    expect(result.ok).toBe(false);
+    expect(result.reason).toEqual(expect.any(String));
+    expect(result.reason!.length).toBeGreaterThan(0);
+  });
+
+  it("rejects quote mismatches even when bounds are valid", () => {
+    expect(validateUtf16SpanInText("A😀B", 1, 3, "B").ok).toBe(false);
+    expect(validateUtf16SpanInText("正文", 0, 2, "").ok).toBe(false);
+  });
+
+  it("uses the scene reference's own document to validate an unquoted emoji boundary", () => {
+    const pkg = moduleV2Fixture();
+    const text = "A😀BC";
+    pkg.sourceDocuments.push({ ...pkg.sourceDocuments[0]!, id: "s", utf16Length: text.length });
+    pkg.passages.push({ ...pkg.passages[0]!, passageId: "emoji", sourceId: "s", utf16End: text.length });
+    const scene = pkg.scenes[0]!;
+    scene.anchors = [anchor()];
+    scene.sourceRefs = [{ sourceId: "s", start: 2, end: 3 }];
+    const texts = { "source-pdf": sourceText, s: text };
+    const invalid = validateModulePackageV2TextSpans(modulePackageV2Schema.parse(pkg), texts);
+    expect(invalid.ok).toBe(false);
+    expect(invalid.errors).toHaveLength(1);
+    expect(invalid.errors[0]).toMatch(/surrogate pair/i);
+    scene.sourceRefs[0]!.excerpt = text.slice(2, 3);
+    expect(modulePackageV2Schema.safeParse(pkg).error?.issues).toContainEqual(
+      expect.objectContaining({ path: ["scenes", 0, "sourceRefs", 0, "excerpt"] }),
+    );
+    scene.sourceRefs = [{ sourceId: "s", start: 3, end: 4 }];
+    expect(text.slice(3, 4)).toBe("B");
+    const parsed = modulePackageV2Schema.parse(pkg);
+    expect(validateModulePackageV2TextSpans(parsed, texts)).toEqual({ ok: true, errors: [] });
+    expect(validateModulePackageV2TextSpans(parsed, { "source-pdf": sourceText }).ok).toBe(false);
+    expect(validateModulePackageV2TextSpans(parsed, sourceText).ok).toBe(false);
+  });
+
+  it("checks passage boundaries, every entity's quotes, and both kinds of scene reference", () => {
+    const pkg = moduleV2Fixture();
+    pkg.scenes[0]!.anchors = [anchor()];
+    expect(validateModulePackageV2TextSpans(pkg, sourceText)).toEqual({ ok: true, errors: [] });
+    for (const collection of ["scenes", "locations", "locationEdges", "items", "npcs", "pregenCharacters",
+      "checks", "clues", "sentinelRules", "endings"] as const) {
+      const entry = pkg[collection][0]!.anchors![0]!;
+      entry.exactQuote = "wrong";
+      expect(validateModulePackageV2TextSpans(pkg, sourceText).ok, collection).toBe(false);
+      entry.exactQuote = quote;
+    }
+    for (const collection of ["scenes", "handouts", "keeperNotes"] as const) {
+      pkg[collection][0]!.sourceRefs[0]!.excerpt = "wrong";
+      expect(validateModulePackageV2TextSpans(pkg, sourceText).ok, collection).toBe(false);
+      pkg[collection][0]!.sourceRefs[0]!.excerpt = quote;
+    }
+    pkg.passages.push({ ...pkg.passages[0]!, passageId: "split", utf16End: sourceText.indexOf("🔑") + 1 });
+    expect(validateModulePackageV2TextSpans(modulePackageV2Schema.parse(pkg), sourceText).ok).toBe(false);
+  });
+});
+
+describe("Kleene three-valued module conditions", () => {
+  const facts = {
+    clueIds: new Set(["clue-door"]), heldItemIds: new Set(["item-key"]), locationIds: new Set(["location-hall"]),
+    day: 2, flags: { yes: true, no: false, count: 2, route: "wall" },
+  };
+  const truth: Record<"true" | "false" | "unknown", ModuleConditionExprV2> = {
+    true: { kind: "flag", key: "yes", equals: true }, false: { kind: "flag", key: "no", equals: true },
+    unknown: { kind: "quarantined_ref", rawRef: "broken_secret_door", reason: "unresolved" },
+  };
+  const states = ["true", "false", "unknown"] as const;
+
+  for (const a of states) for (const b of states) {
+    it(`evaluates K3 all(${a}, ${b}) and any(${a}, ${b})`, () => {
+      const expectedAll = a === "false" || b === "false" ? "false" : a === "true" && b === "true" ? "true" : "unknown";
+      const expectedAny = a === "true" || b === "true" ? "true" : a === "false" && b === "false" ? "false" : "unknown";
+      expect(evaluateModuleConditionTriState({ kind: "all", items: [truth[a], truth[b]] }, facts)).toBe(expectedAll);
+      expect(evaluateModuleConditionTriState({ kind: "any", items: [truth[a], truth[b]] }, facts)).toBe(expectedAny);
+    });
+  }
+
+  it.each(states)("evaluates K3 not(%s)", (state) => {
+    expect(evaluateModuleConditionTriState({ kind: "not", item: truth[state] }, facts))
+      .toBe(state === "true" ? "false" : state === "false" ? "true" : "unknown");
+  });
+
+  it("never promotes a quarantined required dependency to true", () => {
+    const expr: ModuleConditionExprV2 = { kind: "all", items: [{ kind: "holds_item", itemId: "item-key" }, truth.unknown] };
+    expect(evaluateModuleConditionTriState(expr, facts)).toBe("unknown");
+    expect(evaluateModuleConditionTriState({ kind: "not", item: expr }, facts)).toBe("unknown");
+  });
+
+  it("checks facts and inclusive, one-sided day ranges without mutating input", () => {
+    const leaves: ModuleConditionExprV2[] = [
+      { kind: "has_clue", clueId: "clue-door" }, { kind: "holds_item", itemId: "item-key" },
+      { kind: "at_location", locationId: "location-hall" }, { kind: "day_range", minDay: 2, maxDay: 2 },
+      { kind: "day_range", minDay: 2 }, { kind: "day_range", maxDay: 2 },
+      { kind: "flag", key: "count", equals: 2 }, { kind: "flag", key: "route", equals: "wall" },
+    ];
+    const before = structuredClone(facts);
+    for (const expr of leaves) expect(evaluateModuleConditionTriState(expr, facts)).toBe("true");
+    for (const expr of [
+      { kind: "has_clue", clueId: "missing" }, { kind: "holds_item", itemId: "missing" },
+      { kind: "at_location", locationId: "missing" }, { kind: "day_range", minDay: 3 },
+      { kind: "day_range", maxDay: 1 }, { kind: "flag", key: "count", equals: "2" },
+    ] satisfies ModuleConditionExprV2[]) expect(evaluateModuleConditionTriState(expr, facts)).toBe("false");
+    expect(facts).toEqual(before);
+  });
+
+  it.each([
+    { kind: "has_clue", clueId: "clue-door" }, { kind: "holds_item", itemId: "item-key" },
+    { kind: "at_location", locationId: "location-hall" },
+  ] satisfies ModuleConditionExprV2[])("treats unresolved $kind IDs as unknown even if present in facts", (expr) => {
+    expect(evaluateModuleConditionTriState(expr, { ...facts, validEntityIds: new Set() })).toBe("unknown");
+    expect(evaluateModuleConditionTriState(expr, { ...facts, validEntityIds: new Set(["clue-door", "item-key", "location-hall"]) })).toBe("true");
+  });
+});
+
+describe("strict V2 component schemas and limits", () => {
+  it("accepts PDF, DOCX, Markdown, and plain-text sources with exact SHA-256 hashes", () => {
+    for (const mediaType of ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/markdown", "text/plain"]) {
+      expect(moduleSourceDocV2Schema.safeParse({ ...moduleV2Fixture().sourceDocuments[0], mediaType }).success).toBe(true);
+    }
+    for (const field of ["fileSha256", "normalizedTextSha256"]) {
+      for (const value of ["a".repeat(63), "a".repeat(65), "g".repeat(64)]) {
+        expect(moduleSourceDocV2Schema.safeParse({ ...moduleV2Fixture().sourceDocuments[0], [field]: value }).success).toBe(false);
+      }
+    }
+  });
+
+  it("defaults only extraction origin and requires ordered nonempty spans", () => {
+    const { extractionOrigin: _origin, ...passage } = moduleV2Fixture().passages[0]!;
+    expect(passageBlockV2Schema.parse(passage).extractionOrigin).toBe("digital_text");
+    for (const span of [{ utf16Start: 4, utf16End: 4 }, { utf16Start: 4, utf16End: 3 }, { utf16Start: -1, utf16End: 3 }]) {
+      expect(passageBlockV2Schema.safeParse({ ...passage, ...span }).success).toBe(false);
+      expect(anchorRefV2Schema.safeParse({ ...anchor(), ...span }).success).toBe(false);
+    }
+  });
+
+  const components = [
+    ["source", moduleSourceDocV2Schema, () => moduleV2Fixture().sourceDocuments[0]],
+    ["passage", passageBlockV2Schema, () => moduleV2Fixture().passages[0]],
+    ["anchor", anchorRefV2Schema, anchor],
+    ["location", locationBlueprintV2Schema, () => moduleV2Fixture().locations[0]],
+    ["edge", locationEdgeBlueprintV2Schema, () => moduleV2Fixture().locationEdges[0]],
+    ["item", itemBlueprintV2Schema, () => moduleV2Fixture().items[0]],
+    ["npc", npcBlueprintV2Schema, () => moduleV2Fixture().npcs[0]],
+    ["pregen", pregenCharacterBlueprintV2Schema, () => moduleV2Fixture().pregenCharacters[0]],
+    ["check", checkBlueprintV2Schema, () => moduleV2Fixture().checks[0]],
+    ["clue", clueBlueprintV2Schema, () => moduleV2Fixture().clues[0]],
+    ["sentinel", sentinelRuleV2Schema, () => moduleV2Fixture().sentinelRules[0]],
+    ["ending", endingBlueprintV2Schema, () => moduleV2Fixture().endings[0]],
+    ["diagnostics", diagnosticsQuarantineV2Schema, () => moduleV2Fixture().diagnostics],
+    ["condition", moduleConditionExprV2Schema, () => ({ kind: "flag", key: "door", equals: true })],
+  ] as const;
+  for (const [name, schema, fixture] of components) {
+    it(`rejects unknown fields on ${name}`, () => {
+      expect(schema.safeParse(fixture()).success).toBe(true);
+      expect(schema.safeParse({ ...fixture(), unexpected: true }).success).toBe(false);
+    });
+  }
+
+  it.each([
+    { kind: "all", items: [] }, { kind: "any", items: [] },
+    { kind: "all", items: Array.from({ length: 17 }, () => ({ kind: "flag", key: "x", equals: true })) },
+    { kind: "day_range", minDay: 3, maxDay: 2 }, { kind: "day_range", minDay: 1.5 },
+    { kind: "flag", key: "x", equals: null }, { kind: "flag", key: "x", equals: {} },
+    { kind: "not", item: { kind: "has_clue", clueId: "clue-1", unexpected: true } },
+    { kind: "all", items: [{ kind: "not", item: { kind: "unknown" } }] },
+  ])("rejects malformed recursive condition %j", (expr) => {
+    expect(moduleConditionExprV2Schema.safeParse(expr).success).toBe(false);
+  });
+
+  it("accepts all condition leaves and a nested expression at the array limit", () => {
+    const leaves: ModuleConditionExprV2[] = [
+      { kind: "has_clue", clueId: "clue-door" }, { kind: "holds_item", itemId: "item-key" },
+      { kind: "at_location", locationId: "location-hall" }, { kind: "day_range", minDay: 1, maxDay: 3 },
+      { kind: "flag", key: "x", equals: false }, { kind: "quarantined_ref", rawRef: "broken", reason: "unresolved" },
+    ];
+    for (const leaf of leaves) expect(moduleConditionExprV2Schema.safeParse(leaf).success).toBe(true);
+    expect(moduleConditionExprV2Schema.safeParse({ kind: "all", items: Array.from({ length: 16 }, () => ({ kind: "not", item: leaves[0] })) }).success).toBe(true);
+  });
+
+  const limits: Array<[string, (pkg: ModulePackageV2) => void]> = [
+    ["source name", (p) => { p.sourceDocuments[0]!.name = "x".repeat(241); }],
+    ["source length", (p) => { p.sourceDocuments[0]!.utf16Length = -1; }],
+    ["heading depth", (p) => { p.passages[0]!.headingPath = Array(17).fill("heading"); }],
+    ["heading length", (p) => { p.passages[0]!.headingPath = ["x".repeat(241)]; }],
+    ["layout warnings", (p) => { p.passages[0]!.layoutWarnings = Array(9).fill("low_text_scan"); }],
+    ["sentinel tags", (p) => { p.passages[0]!.sentinelTags = Array(6).fill("ending"); }],
+    ["quote length", (p) => { p.locations[0]!.anchors[0]!.exactQuote = "x".repeat(2001); }],
+    ["blueprint anchors", (p) => { p.locations[0]!.anchors = Array.from({ length: 101 }, anchor); }],
+    ["scene anchors", (p) => { p.scenes[0]!.anchors = Array.from({ length: 101 }, anchor); }],
+    ["edge anchors", (p) => { p.locationEdges[0]!.anchors = Array.from({ length: 51 }, anchor); }],
+    ["pregen anchors", (p) => { p.pregenCharacters[0]!.anchors = Array.from({ length: 51 }, anchor); }],
+    ["sentinel anchors", (p) => { p.sentinelRules[0]!.anchors = Array.from({ length: 33 }, anchor); }],
+    ["location aliases", (p) => { p.locations[0]!.aliases = Array(51).fill("alias"); }],
+    ["location variants", (p) => { p.locations[0]!.conditionalVariants = Array(33).fill(p.locations[0]!.conditionalVariants[0]); }],
+    ["public appearance", (p) => { p.items[0]!.publicAppearance = "x".repeat(8001); }],
+    ["core truth", (p) => { p.npcs[0]!.coreTruthConstraint = "x".repeat(20001); }],
+    ["roleplay hook", (p) => { p.npcs[0]!.roleplayHooks = ["x".repeat(1001)]; }],
+    ["roleplay hooks", (p) => { p.npcs[0]!.roleplayHooks = Array(51).fill("hook"); }],
+    ["dialogue topics", (p) => { p.npcs[0]!.dialogueTopics = Array(61).fill(p.npcs[0]!.dialogueTopics[0]); }],
+    ["merge evidence", (p) => { p.npcs[0]!.mergeEvidencePassageIds = Array(51).fill("P0001"); }],
+    ["pregen items", (p) => { p.pregenCharacters[0]!.initialItemIds = Array(33).fill("item-key"); }],
+    ["pregen backstory", (p) => { p.pregenCharacters[0]!.publicBackstory = "x".repeat(16001); }],
+    ["involved entities", (p) => { p.checks[0]!.involvedEntities = Array(13).fill({ role: "tool_item", entityId: "item-key" }); }],
+    ["alternative skills", (p) => { p.checks[0]!.alternativeSkills = Array(13).fill("侦查"); }],
+    ["trigger keywords", (p) => { p.checks[0]!.triggerKeywords = Array(33).fill("空鼓"); }],
+    ["trigger keyword length", (p) => { p.checks[0]!.triggerKeywords = ["x".repeat(81)]; }],
+    ["empty trigger action", (p) => { p.checks[0]!.triggerAction = ""; }],
+    ["empty primary skill", (p) => { p.checks[0]!.primarySkill = ""; }],
+    ["empty discovery paths", (p) => { p.clues[0]!.discoveryPaths = []; }],
+    ["discovery paths", (p) => { p.clues[0]!.discoveryPaths = Array(17).fill(p.clues[0]!.discoveryPaths[0]); }],
+    ["sentinel summary", (p) => { p.sentinelRules[0]!.summary = "x".repeat(501); }],
+    ["ending draft", (p) => { p.endings[0]!.publicOutcomeDraft = "x".repeat(20001); }],
+    ["ending reward formula", (p) => { p.endings[0]!.sanRewardFormula = "x".repeat(241); }],
+    ["diagnostics quarantine", (p) => { p.diagnostics.quarantinedItems = Array(1001).fill(p.diagnostics.quarantinedItems[0]); }],
+    ["diagnostics aliases", (p) => { p.diagnostics.ambiguousAliases = Array(501).fill(p.diagnostics.ambiguousAliases[0]); }],
+    ["diagnostics warnings", (p) => { p.diagnostics.warnings = Array(1001).fill("warning"); }],
+  ];
+  it.each(limits)("enforces the %s limit", (_label, mutate) => expectInvalid(mutate));
+
+  it("requires anchors where the frozen contract requires provenance", () => {
+    for (const collection of ["locations", "items", "npcs", "checks", "clues", "sentinelRules", "endings"] as const) {
+      expectInvalid((p) => { p[collection][0]!.anchors = []; });
+    }
+    const pkg = moduleV2Fixture();
+    pkg.locationEdges[0]!.anchors = [];
+    pkg.pregenCharacters[0]!.anchors = [];
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+  });
+});
+
+describe("V2 package graph and provenance integrity", () => {
+  it("accepts a rich, anchored PDF package with multi-path discovery and quarantine", () => {
+    const pkg = modulePackageV2Schema.parse(moduleV2Fixture());
+    expect(pkg.sourceDocuments[0]!.mediaType).toBe("application/pdf");
+    expect(pkg.clues[0]!.discoveryPaths).toHaveLength(3);
+    expect(pkg.npcs[0]!.statBlock?.magicPoints).toBe(12);
+    expect(pkg.extensions).toEqual({ "test.namespace": { preserved: true } });
+    expect(anyModulePackageSchema.parse(pkg).schemaVersion).toBe(2);
+    expect(isModulePackageV2(pkg)).toBe(true);
+  });
+
+  const badRefs: Array<[string, (pkg: ModulePackageV2) => void]> = [
+    ["clue carrier type", (p) => { p.checks[0]!.carrier = { kind: "clue", entityId: "edge-door" }; }],
+    ["edge carrier type", (p) => { p.checks[0]!.carrier = { kind: "edge", entityId: "clue-door" }; }],
+    ["passage source", (p) => { p.passages[0]!.sourceId = "missing"; }],
+    ["chapter scene", (p) => { p.chapters[0]!.sceneIds = ["npc-caretaker"]; }],
+    ["scene location", (p) => { p.scenes[0]!.locationIds = ["item-key"]; }],
+    ["scene item", (p) => { p.scenes[0]!.itemIds = ["npc-caretaker"]; }],
+    ["scene npc", (p) => { p.scenes[0]!.npcIds = ["location-hall"]; }],
+    ["scene clue", (p) => { p.scenes[0]!.clueIds = ["item-key"]; }],
+    ["scene handout", (p) => { p.scenes[0]!.handoutIds = ["clue-door"]; }],
+    ["scene check", (p) => { p.scenes[0]!.suggestedCheckIds = ["clue-door"]; }],
+    ["parent location", (p) => { p.locations[1]!.parentLocationId = "npc-caretaker"; }],
+    ["variant clue", (p) => { p.locations[0]!.conditionalVariants[0]!.unlockedClueIds = ["item-key"]; }],
+    ["edge from", (p) => { p.locationEdges[0]!.fromLocationId = "npc-caretaker"; }],
+    ["edge to", (p) => { p.locationEdges[0]!.toLocationId = "item-key"; }],
+    ["edge discovery check", (p) => { p.locationEdges[0]!.discoveryCheckId = "clue-door"; }],
+    ["edge unlock item", (p) => { p.locationEdges[0]!.unlockItemId = "npc-caretaker"; }],
+    ["item npc holder", (p) => { p.items[0]!.initialHolder = { kind: "npc", npcId: "location-hall" }; }],
+    ["item location holder", (p) => { p.items[0]!.initialHolder = { kind: "location", locationId: "npc-caretaker" }; }],
+    ["item scene holder", (p) => { p.items[0]!.initialHolder = { kind: "scene", sceneId: "location-hall" }; }],
+    ["npc dialogue check", (p) => { p.npcs[0]!.dialogueTopics[0]!.checkId = "clue-door"; }],
+    ["npc dialogue clue", (p) => { p.npcs[0]!.dialogueTopics[0]!.revealedClueIds = ["item-key"]; }],
+    ["npc merge evidence", (p) => { p.npcs[0]!.mergeEvidencePassageIds = ["missing"]; }],
+    ["pregen item", (p) => { p.pregenCharacters[0]!.initialItemIds = ["npc-caretaker"]; }],
+    ["carrier type", (p) => { p.checks[0]!.carrier = { kind: "location", entityId: "item-key" }; }],
+    ["carrier missing", (p) => { p.checks[0]!.carrier.entityId = "missing"; }],
+    ["tool item", (p) => { p.checks[0]!.involvedEntities[0]!.entityId = "npc-caretaker"; }],
+    ["target location", (p) => { p.checks[0]!.involvedEntities[1]!.entityId = "item-key"; }],
+    ["target npc", (p) => { p.checks[0]!.involvedEntities[2]!.entityId = "location-hall"; }],
+    ["target edge", (p) => { p.checks[0]!.involvedEntities[3]!.entityId = "location-hall"; }],
+    ["unlocked clue", (p) => { p.checks[0]!.onSuccess.unlockedClueIds = ["edge-door"]; }],
+    ["unlocked edge", (p) => { p.checks[0]!.onSuccess.unlockedEdgeIds = ["clue-door"]; }],
+    ["path check", (p) => { p.clues[0]!.discoveryPaths[0]!.checkId = "item-key"; }],
+    ["path carrier", (p) => { p.clues[0]!.discoveryPaths[0]!.carrierEntityId = "missing"; }],
+    ["ask npc carrier type", (p) => { p.clues[0]!.discoveryPaths[1]!.carrierEntityId = "item-key"; }],
+    ["inspect item carrier type", (p) => { p.clues[0]!.discoveryPaths[2]!.carrierEntityId = "npc-caretaker"; }],
+    ["condition clue type", (p) => { p.endings[0]!.condition = { kind: "has_clue", clueId: "item-key" }; }],
+    ["condition item type", (p) => { p.checks[0]!.precondition = { kind: "holds_item", itemId: "npc-caretaker" }; }],
+    ["condition location type", (p) => { p.sentinelRules[0]!.triggerCondition = { kind: "at_location", locationId: "item-key" }; }],
+    ["nested condition", (p) => { p.locations[0]!.conditionalVariants[0]!.condition = { kind: "not", item: { kind: "any", items: [{ kind: "has_clue", clueId: "missing" }] } }; }],
+    ["path condition", (p) => { p.clues[0]!.discoveryPaths[0]!.condition = { kind: "holds_item", itemId: "missing" }; }],
+    ["note entity", (p) => { p.keeperNotes[0]!.relatedEntityIds = ["missing"]; }],
+    ["legacy source", (p) => { p.handouts[0]!.sourceRefs[0]!.sourceId = "missing"; }],
+  ];
+  it.each(badRefs)("rejects dangling or wrong-kind %s references", (_label, mutate) => expectInvalid(mutate));
+
+  it("accepts each valid item holder and each typed check carrier", () => {
+    for (const holder of [{ kind: "location", locationId: "location-hall" }, { kind: "npc", npcId: "npc-caretaker" },
+      { kind: "scene", sceneId: "scene-1" }, { kind: "unplaced" }] as const) {
+      const pkg = moduleV2Fixture(); pkg.items[0]!.initialHolder = holder;
+      expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+    }
+    for (const carrier of [{ kind: "location", entityId: "location-hall" }, { kind: "item", entityId: "item-key" },
+      { kind: "npc", entityId: "npc-caretaker" }, { kind: "scene", entityId: "scene-1" },
+      { kind: "clue", entityId: "clue-door" }, { kind: "edge", entityId: "edge-door" }] as const) {
+      const pkg = moduleV2Fixture(); pkg.checks[0]!.carrier = carrier;
+      expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+    }
+  });
+
+  it("keeps unresolved dependencies only as explicit quarantine conditions", () => {
+    const pkg = moduleV2Fixture();
+    pkg.endings[0]!.condition = { kind: "all", items: [{ kind: "holds_item", itemId: "item-key" },
+      { kind: "quarantined_ref", rawRef: "broken_secret_door", reason: "unresolved dependency" }] };
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+  });
+
+  it.each(["narrative", "keeper_box", "handout_text"] as const)("accepts %s passages", (kind) => {
+    const pkg = moduleV2Fixture();
+    pkg.passages[0]!.kind = kind;
+    expect(modulePackageV2Schema.parse(pkg).passages[0]!.kind).toBe(kind);
+  });
+
+  it.each(["verbatim_source", "safe_paraphrase", "source_verbatim", "llm_synthesized"] as const)(
+    "preserves the public draft for %s clues", (draftOrigin) => {
+      const pkg = moduleV2Fixture();
+      const clue = pkg.clues[0]!;
+      clue.draftOrigin = draftOrigin;
+      expect(asModulePackageV1View(modulePackageV2Schema.parse(pkg)).clues[0]).toMatchObject({
+        name: clue.title, revealText: clue.publicDraft,
+      });
+    },
+  );
+
+  it("reports a manual clue's filled public draft and duplicated public title at their fields", () => {
+    const pkg = moduleV2Fixture();
+    const clue = pkg.clues[0]!;
+    clue.draftOrigin = "keeper_manual_needed";
+    clue.publicTitle = ` ${clue.keeperTruth} `;
+    const issues = modulePackageV2Schema.safeParse(pkg).error?.issues;
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: ["clues", 0, "publicDraft"], message: "keeper_manual_needed clues must have empty publicDraft" }),
+      expect.objectContaining({ path: ["clues", 0, "publicTitle"], message: "publicTitle must not duplicate keeperTruth" }),
+    ]));
+  });
+
+  it.each([
+    [0, "check", "checkId"], [1, "ask_npc", "carrierEntityId"], [2, "inspect_item", "carrierEntityId"],
+  ] as const)("requires the target for discovery path %i (%s)", (index, method, field) => {
+    const pkg = moduleV2Fixture();
+    delete pkg.clues[0]!.discoveryPaths[index]![field];
+    expect(modulePackageV2Schema.safeParse(pkg).error?.issues).toContainEqual(expect.objectContaining({
+      path: ["clues", 0, "discoveryPaths", index, field], message: `method "${method}" requires ${field}`,
+    }));
+  });
+
+  it.each([" ", "Nothing happens", " 无事发生。 ", "N/A!", "没有变化！"])("rejects hollow failure %j", (narrative) => {
+    const pkg = moduleV2Fixture();
+    pkg.checks[0]!.onFailure = { narrative, failForwardHint: " " };
+    expect(modulePackageV2Schema.safeParse(pkg).error?.issues).toContainEqual(expect.objectContaining({
+      path: ["checks", 0, "onFailure", "narrative"],
+      message: "onFailure must provide an actionable narrative, failForwardHint, or consequence",
+    }));
+  });
+
+  it.each(["failForwardHint", "consequence"] as const)("accepts a failure with actionable %s", (field) => {
+    const pkg = moduleV2Fixture();
+    pkg.checks[0]!.onFailure = { narrative: "Nothing happens.", [field]: "脚步声从门后传来。" };
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+  });
+
+  it.each([
+    { narrative: "Nothing happens", consequence: "None" },
+    { narrative: "无。", failForwardHint: " n/A! " },
+    { narrative: " ", consequence: "No effect", failForwardHint: "没有变化！" },
+  ])("rejects a failure made only of placeholders: %j", (onFailure) => {
+    const check = moduleV2Fixture().checks[0]!;
+    expect(checkBlueprintV2Schema.safeParse({ ...check, onFailure }).error?.issues ?? []).toContainEqual(
+      expect.objectContaining({ path: ["onFailure", "narrative"] }),
+    );
+  });
+
+  it.each(["narrative", "failForwardHint", "consequence"] as const)("accepts %s as the sole actionable failure field", (field) => {
+    const onFailure = { narrative: " ", failForwardHint: "None", consequence: "无", [field]: "看门人听到了响声。" };
+    expect(checkBlueprintV2Schema.safeParse({ ...moduleV2Fixture().checks[0], onFailure }).success).toBe(true);
+  });
+
+  it.each(["scenes", "handouts", "keeperNotes"] as const)("checks half-open source spans on %s", (collection) => {
+    const pkg = moduleV2Fixture();
+    pkg.passages[0]!.utf16End = 100;
+    const otherSource = { ...pkg.sourceDocuments[0]!, id: "other" };
+    pkg.sourceDocuments.push(otherSource);
+    const entity = pkg[collection][0]!;
+    const ref = { sourceId: otherSource.id, start: 100, end: 250 };
+    entity.sourceRefs = [ref];
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true); // No passages for this document.
+    pkg.passages.push({ ...pkg.passages[0]!, passageId: "other-gap", sourceId: otherSource.id, utf16Start: 100, utf16End: 250 });
+    ref.sourceId = "source-pdf";
+    for (const [start, end] of [[100, 250], [99, 250], [100, 251], [99, 251], [10, 10], [11, 10], [499, 501]] as const) {
+      Object.assign(ref, { start, end });
+      expect(modulePackageV2Schema.safeParse(pkg).success, `[${start}, ${end})`).toBe(false);
+    }
+    for (const [start, end] of [[0, 100], [99, 100], [250, 251], [499, 500]] as const) {
+      Object.assign(ref, { start, end });
+      expect(modulePackageV2Schema.safeParse(pkg).success, `[${start}, ${end})`).toBe(true);
+    }
+  });
+
+  it.each(["\ude00", "x\ud83dy"])("rejects unpaired surrogates in excerpts and exact quotes (%j)", (unpaired) => {
+    for (const collection of ["scenes", "handouts", "keeperNotes"] as const) {
+      expectInvalid(pkg => {
+        pkg.scenes[0]!.anchors = [anchor()];
+        pkg[collection][0]!.sourceRefs[0]!.excerpt = unpaired;
+      });
+    }
+    expectInvalid(pkg => { pkg.scenes[0]!.anchors = [{ ...anchor(), exactQuote: unpaired }]; });
+  });
+
+  it("retains passage IDs in V2 and projects scene anchors when V1 references are empty", () => {
+    const pkg = moduleV2Fixture();
+    const scene = pkg.scenes[0]!;
+    const distinctRef = { sourceId: "source-pdf", start: 0, end: 4, excerpt: sourceText.slice(0, 4) };
+    scene.anchors = [anchor()];
+    for (const refs of [[], [distinctRef]]) {
+      scene.sourceRefs = refs;
+      const parsed = modulePackageV2Schema.parse(pkg);
+      const view = asModulePackageV1View(parsed);
+      expect(view.scenes[0]).not.toHaveProperty("anchors");
+      expect(view.scenes[0]!.sourceRefs).toEqual(refs.length ? refs : sourceRefs());
+      expect(parsed.scenes[0]!.anchors).toEqual([anchor()]);
+      expect(parsed.scenes[0]!.sourceRefs).toEqual(refs);
+    }
+  });
+
+  it("requires anchor source and span to match its passage and source document", () => {
+    const mutations: Array<(pkg: ModulePackageV2) => void> = [
+      (p) => { p.locations[0]!.anchors[0]!.passageId = "missing"; },
+      (p) => { p.locations[0]!.anchors[0]!.sourceId = "missing"; },
+      (p) => { p.locations[0]!.anchors[0]!.utf16End = 251; },
+      (p) => { p.passages[0]!.utf16Start = 5; },
+      (p) => { p.passages[1]!.utf16End = 501; },
+    ];
+    for (const mutate of mutations) expectInvalid(mutate);
+    const pkg = moduleV2Fixture();
+    pkg.sourceDocuments.push({ ...pkg.sourceDocuments[0]!, id: "source-other" });
+    pkg.locations[0]!.anchors[0]!.sourceId = "source-other";
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(false);
+    const boundary = moduleV2Fixture();
+    boundary.locations[0]!.anchors = [{ passageId: "P0001", sourceId: "source-pdf", utf16Start: 0, utf16End: 250 }];
+    expect(modulePackageV2Schema.safeParse(boundary).success).toBe(true);
+  });
+
+  it("checks provenance on every blueprint collection", () => {
+    for (const collection of ["scenes", "locations", "locationEdges", "items", "npcs", "pregenCharacters", "checks", "clues", "sentinelRules", "endings"] as const) {
+      expectInvalid((p) => { p[collection][0]!.anchors = [{ ...anchor(), passageId: "missing" }]; });
+    }
+  });
+
+  it("rejects duplicate document and passage identities", () => {
+    expectInvalid((p) => { p.sourceDocuments.push({ ...p.sourceDocuments[0]! }); });
+    expectInvalid((p) => { p.passages.push({ ...p.passages[0]! }); });
+  });
+
+  const collections = ["chapters", "scenes", "locations", "locationEdges", "items", "npcs", "pregenCharacters", "checks", "clues", "handouts", "sentinelRules", "endings", "keeperNotes"] as const;
+  it.each(collections)("rejects cross-collection identity reuse in %s", (collection) => {
+    expectInvalid((p) => {
+      // Keep every original target in place so dangling references cannot mask
+      // a missing global-uniqueness check.
+      const entities: Array<{ id: string }> = p[collection];
+      entities.push({ ...p[collection][0]!, id: collection === "endings" ? "sentinel-leave" : "ending-safe" });
+    });
+  });
+
+  it("rejects repeated identities within a collection even when unreferenced", () => {
+    expectInvalid((p) => { p.endings.push({ ...p.endings[0]! }); });
+    expectInvalid((p) => { p.pregenCharacters.push({ ...p.pregenCharacters[0]! }); });
+  });
+
+  it("is strict at the package and nested structured-object boundaries", () => {
+    const pkg = moduleV2Fixture();
+    expect(modulePackageV2Schema.safeParse({ ...pkg, unexpected: true }).success).toBe(false);
+    const nested = [
+      [locationBlueprintV2Schema, { ...pkg.locations[0], conditionalVariants: [{ ...pkg.locations[0]!.conditionalVariants[0], unexpected: true }] }],
+      [itemBlueprintV2Schema, { ...pkg.items[0], initialHolder: { kind: "unplaced", npcId: "npc-caretaker" } }],
+      [npcBlueprintV2Schema, { ...pkg.npcs[0], dialogueTopics: [{ ...pkg.npcs[0]!.dialogueTopics[0], unexpected: true }] }],
+      [npcBlueprintV2Schema, { ...pkg.npcs[0], statBlock: { ...pkg.npcs[0]!.statBlock, unexpected: true } }],
+      [checkBlueprintV2Schema, { ...pkg.checks[0], carrier: { ...pkg.checks[0]!.carrier, unexpected: true } }],
+      [checkBlueprintV2Schema, { ...pkg.checks[0], involvedEntities: [{ ...pkg.checks[0]!.involvedEntities[0], unexpected: true }] }],
+      [checkBlueprintV2Schema, { ...pkg.checks[0], onSuccess: { ...pkg.checks[0]!.onSuccess, unexpected: true } }],
+      [checkBlueprintV2Schema, { ...pkg.checks[0], onFailure: { ...pkg.checks[0]!.onFailure, unexpected: true } }],
+      [clueBlueprintV2Schema, { ...pkg.clues[0], discoveryPaths: [{ ...pkg.clues[0]!.discoveryPaths[0], unexpected: true }] }],
+      [diagnosticsQuarantineV2Schema, { ...pkg.diagnostics, quarantinedItems: [{ ...pkg.diagnostics.quarantinedItems[0], unexpected: true }] }],
+      [diagnosticsQuarantineV2Schema, { ...pkg.diagnostics, ambiguousAliases: [{ ...pkg.diagnostics.ambiguousAliases[0], unexpected: true }] }],
+    ] as const;
+    for (const [schema, value] of nested) expect(schema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe("version dispatch and loss-safe V1 views", () => {
+  it("projects the rich PDF fixture to a valid, deterministic legacy package", () => {
+    const pkg = modulePackageV2Schema.parse(moduleV2Fixture());
+    const before = structuredClone(pkg);
+    const view = asModulePackageV1View(pkg);
+    expect(modulePackageSchema.safeParse(view).success).toBe(true);
+    expect(anyModulePackageSchema.parse(view).schemaVersion).toBe(1);
+    expect(isModulePackageV2(view)).toBe(false);
+    expect(view.schemaVersion).toBe(1);
+    expect(view.moduleId).toBe(pkg.moduleId);
+    expect(view.revision).toBe(pkg.revision);
+    expect(view.locations).toHaveLength(2);
+    expect(view.items).toHaveLength(1);
+    expect(view.npcs).toHaveLength(1);
+    expect(view.suggestedChecks).toHaveLength(1);
+    expect(view.clues).toHaveLength(1);
+    expect(view.sourceDocuments).toHaveLength(1);
+    const ref = view.suggestedChecks[0]!.sourceRefs[0]!;
+    expect(ref).toEqual(sourceRefs()[0]);
+    expect(validateUtf16SpanInText(sourceText, ref.start, ref.end, ref.excerpt)).toEqual({ ok: true });
+    expect(asModulePackageV1View(pkg)).toEqual(view);
+    expect(pkg).toEqual(before);
+    expect(JSON.parse(JSON.stringify(view))).toEqual(view);
+    expect(JSON.stringify(view)).not.toContain("席位私密身世");
+    expect(view.extensions["test.namespace"]).toEqual({ preserved: true });
+  });
+
+  it("uses only explicit safe drafts for legacy player-facing fields", () => {
+    const pkg = moduleV2Fixture();
+    const view = asModulePackageV1View(pkg);
+    expect(view.locations[0]!.name).toBe(pkg.locations[0]!.safePublicName);
+    expect(view.npcs[0]!.name).toBe(pkg.npcs[0]!.safePublicAlias);
+    expect(view.items![0]!.name).toBe(pkg.items[0]!.publicName);
+    expect(view.items![0]!.description).toBe(pkg.items[0]!.publicAppearance);
+    expect(view.locations[0]!.playerDescription).toBe(pkg.locations[0]!.publicFirstImpression);
+    expect(view.locations[1]!.playerDescription).toBeUndefined();
+    expect(view.npcs[0]!.playerDescription).toBe(pkg.npcs[0]!.publicAppearance);
+    expect(view.clues[0]!.revealText).toBe(pkg.clues[0]!.publicDraft);
+    const noDraft = moduleV2Fixture();
+    delete noDraft.npcs[0]!.publicAppearance;
+    noDraft.clues[0]!.publicDraft = "";
+    expect(asModulePackageV1View(noDraft).npcs[0]!.playerDescription).toBeUndefined();
+    expect(asModulePackageV1View(noDraft).clues[0]!.revealText).toBe("");
+  });
+
+  it("masks manual clue titles and uses a supplied public title when publishing", () => {
+    const pkg = moduleV2Fixture();
+    const clue = pkg.clues[0]!;
+    clue.title = clue.keeperTruth;
+    clue.publicDraft = " ";
+    clue.draftOrigin = "keeper_manual_needed";
+    pkg.clues.push({ ...clue, id: "clue-second", publicTitle: " 旧账本 " });
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(view.clues.map(({ name, revealText }) => [name, revealText])).toEqual([
+      ["待整理线索（1）", ""], ["旧账本", ""],
+    ]);
+  });
+
+  it.each(["verbatim_source", "safe_paraphrase"] as const)("protects the player-facing %s title when it repeats the truth", (draftOrigin) => {
+    const pkg = moduleV2Fixture();
+    const clue = pkg.clues[0]!;
+    clue.draftOrigin = draftOrigin;
+    clue.title = ` ${clue.keeperTruth} `;
+    expect(modulePackageV2Schema.safeParse(pkg).error?.issues ?? []).toContainEqual(expect.objectContaining({
+      path: ["clues", 0, "title"], message: "title must not duplicate keeperTruth when publicTitle is omitted",
+    }));
+    for (const publicTitle of [undefined, "   "]) {
+      clue.publicTitle = publicTitle;
+      expect(asModulePackageV1View(pkg).clues[0]).toMatchObject({ name: "待整理线索（1）", revealText: clue.publicDraft });
+    }
+    clue.publicTitle = " 一道划痕 ";
+    expect(asModulePackageV1View(modulePackageV2Schema.parse(pkg)).clues[0]!.name).toBe("一道划痕");
+  });
+
+  it("retains quarantined references and reasons for KP ruling in the serialized check purpose", () => {
+    const pkg = moduleV2Fixture();
+    const check = pkg.checks[0]!;
+    expect(asModulePackageV1View(pkg).suggestedChecks[0]!.purpose).toBe(check.triggerAction);
+    check.precondition = { kind: "all", items: [
+      { kind: "quarantined_ref", rawRef: "lost-key", reason: "missing item" },
+      { kind: "any", items: [{ kind: "not", item: { kind: "quarantined_ref", rawRef: "side-door", reason: "ambiguous door" } }] },
+    ] };
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    const { purpose } = modulePackageSchema.parse(JSON.parse(JSON.stringify(view))).suggestedChecks[0]!;
+    for (const text of [check.triggerAction, "KP", "裁定", "未知", "lost-key(missing item)", "side-door(ambiguous door)"]) {
+      expect(purpose).toContain(text);
+    }
+  });
+
+  it("projects isolated hidden, locked and check-carrier edges into keeper notes", () => {
+    const pkg = moduleV2Fixture();
+    const route = {
+      fromLocationId: "location-hall", toLocationId: "location-secret", kind: "adjacent",
+      hiddenUntilDiscovered: false, locked: false, bidirectional: false,
+    } as const;
+    for (const edge of [
+      { id: "hidden-only", hiddenUntilDiscovered: true }, { id: "locked-only", locked: true, keeperNote: "" },
+      { id: "check-carrier" }, { id: "ordinary-route" },
+    ]) pkg.locationEdges.push({ ...route, ...edge, anchors: [anchor()] });
+    pkg.checks[0]!.carrier = { kind: "edge", entityId: "check-carrier" };
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    const notes = new Map(view.keeperNotes.map(note => [note.id, note]));
+    const summary = "[adjacent] location-hall -> location-secret";
+    expect(notes.get("hidden-only")).toMatchObject({ content: summary + " (hidden)", sourceRefs: sourceRefs() });
+    expect(notes.get("locked-only")?.content).toBe(summary + " (locked)");
+    expect(notes.get("check-carrier")?.content).toBe(summary);
+    expect(notes.get("edge-door")?.content).toBe(pkg.locationEdges[0]!.keeperNote);
+    expect(notes.has("ordinary-route")).toBe(false);
+    expect(view.relations).toContainEqual(expect.objectContaining({
+      fromEntityId: "check-wall", toEntityId: "check-carrier", kind: "examines",
+    }));
+  });
+
+  it("preserves typed topology and check/clue links without dangling legacy endpoints", () => {
+    const view = asModulePackageV1View(moduleV2Fixture());
+    const ids = new Set([
+      ...view.chapters, ...view.scenes, ...view.locations, ...(view.items ?? []), ...view.npcs,
+      ...view.clues, ...view.handouts, ...view.suggestedChecks, ...view.keeperNotes,
+    ].map((entity) => entity.id));
+    for (const relation of view.relations) {
+      expect(ids.has(relation.fromEntityId)).toBe(true);
+      expect(ids.has(relation.toEntityId)).toBe(true);
+    }
+    expect(new Set(view.relations.map((relation) => relation.id)).size).toBe(view.relations.length);
+    expect(view.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromEntityId: "location-hall", toEntityId: "location-secret", kind: "hidden_passage" }),
+      expect.objectContaining({ fromEntityId: "check-wall", toEntityId: "clue-door", kind: "reveals" }),
+    ]));
+    expect(view.relations.some((r) => r.kind === "examines" &&
+      [r.fromEntityId, r.toEntityId].includes("check-wall") && [r.fromEntityId, r.toEntityId].includes("item-key"))).toBe(true);
+    expect(view.relations.some((r) => r.kind === "located_at" &&
+      [r.fromEntityId, r.toEntityId].includes("item-key") && [r.fromEntityId, r.toEntityId].includes("npc-caretaker"))).toBe(true);
+    expect(view.relations.some((r) => r.kind === "reveals" &&
+      [r.fromEntityId, r.toEntityId].includes("clue-door") && [r.fromEntityId, r.toEntityId].includes("location-hall"))).toBe(true);
+  });
+
+  it.each(["adjacent", "locked_door", "hidden_passage", "stairs", "vertical", "outdoor_route", "conditional", "one_way"] as const)("preserves %s topology kinds", (kind) => {
+    const pkg = moduleV2Fixture(); pkg.locationEdges[0]!.kind = kind;
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(modulePackageSchema.safeParse(view).success).toBe(true);
+    expect(view.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromEntityId: "location-hall", toEntityId: "location-secret", kind }),
+    ]));
+  });
+
+  it("keeps separate routes between the same locations", () => {
+    const pkg = moduleV2Fixture();
+    pkg.locationEdges.push({ ...pkg.locationEdges[0]!, id: "second-door", publicLabel: "侧门", bidirectional: false });
+    const routes = asModulePackageV1View(pkg).relations.filter(r =>
+      r.kind === "hidden_passage" && r.fromEntityId === "location-hall" && r.toEntityId === "location-secret");
+    expect(routes.map(r => r.description)).toEqual(["窄门", "侧门"]);
+  });
+
+  it("projects fully legal V2 text lengths and unsupported edge references into valid V1", () => {
+    const pkg = moduleV2Fixture();
+    pkg.npcs[0]!.roleplayHooks = ["x".repeat(1000)];
+    pkg.npcs[0]!.statBlock!.skills = { 侦查: 50.5 };
+    pkg.checks[0]!.onSuccess.narrative = "x".repeat(100000);
+    pkg.keeperNotes[0]!.relatedEntityIds = ["edge-door", "pregen-reporter", "sentinel-leave", "ending-safe"];
+    expect(modulePackageV2Schema.safeParse(pkg).success).toBe(true);
+    expect(modulePackageSchema.safeParse(asModulePackageV1View(pkg)).success).toBe(true);
+  });
+
+  it("retains V2 blueprint identity outside serialized legacy data", () => {
+    const pkg = moduleV2Fixture();
+    const view = asModulePackageV1View(pkg);
+    expect(extractModuleV2Blueprint(view)).toBe(pkg);
+    expect(extractModuleV2Blueprint(asModulePackageV1View(moduleV2Fixture()))).not.toBe(pkg);
+    expect(extractModuleV2Blueprint(JSON.parse(JSON.stringify(view)) as ModulePackageV1)).toBeUndefined();
+    expect(modulePackageSchema.parse(view).schemaVersion).toBe(1);
+  });
+
+  it("preserves V1 object identity and rejects unsupported wire versions", () => {
+    const legacy: ModulePackageV1 = modulePackageSchema.parse(asModulePackageV1View(moduleV2Fixture()));
+    expect(asModulePackageV1View(legacy)).toBe(legacy);
+    expect(extractModuleV2Blueprint(legacy)).toBeUndefined();
+    expect(anyModulePackageSchema.safeParse(legacy).success).toBe(true);
+    expect(anyModulePackageSchema.safeParse({ ...moduleV2Fixture(), schemaVersion: 3 }).success).toBe(false);
+    expect(modulePackageSchema.safeParse(moduleV2Fixture()).success).toBe(false);
+    expect(modulePackageV2Schema.safeParse(legacy).success).toBe(false);
+  });
+});

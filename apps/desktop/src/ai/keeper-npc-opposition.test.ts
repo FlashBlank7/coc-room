@@ -115,9 +115,19 @@ it("compares both real success degrees: ties favor a counterattacked attacker, o
 it("checks the room's mixed damage expression and each real component independently of any encounter", async () => {
   const f = await fixture();
   const sample = (expression: string) => f.host.rollAsAiSeat(f.keeper, {expression, reason:"独立骰式能力检查", bonusDice:0,penaltyDice:0});
-  await expect(sample("1D6+1D4")).rejects.toThrow(/Invalid dice expression/u);
-  await sample("1D6"); await sample("1D4");
+  await expect(sample("1D6+")).rejects.toThrow(/Invalid dice expression/u);
+  await sample("1D6+1D4");
+  await sample("1D6");
+  await sample("1D4");
   const rolls = (await f.events()).flatMap(e => e.type === "dice.result" && e.payload.result.kind === "standard" ? [e.payload.result] : []);
-  expect(rolls.map(r => r.expression)).toEqual(["1d6", "1d4"]);
-  for (const r of rolls) { expect(r.total).toBeGreaterThanOrEqual(1); expect(r.total).toBeLessThanOrEqual(r.sides); }
+  expect(rolls.map(r => r.expression)).toEqual(["1d6+1d4", "1d6", "1d4"]);
+  const [mixed, ...single] = rolls;
+  expect(mixed!.terms?.map(term => [term.count, term.sides])).toEqual([[1, 6], [1, 4]]);
+  for (const term of mixed!.terms!) {
+    expect(term.rolls).toHaveLength(1);
+    expect(term.rolls[0]).toBeGreaterThanOrEqual(1);
+    expect(term.rolls[0]).toBeLessThanOrEqual(term.sides);
+  }
+  expect(mixed!.total).toBe(mixed!.terms!.reduce((sum, term) => sum + term.rolls[0]!, 0));
+  for (const r of single) { expect(r.total).toBeGreaterThanOrEqual(1); expect(r.total).toBeLessThanOrEqual(r.sides); }
 });

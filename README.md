@@ -1,194 +1,173 @@
-# CoC Room
+# CoC Room（密斯卡托尼克终端） `v0.9.0`
 
-一个面向《克苏鲁的呼唤》7 版跑团的本地优先、房主中心式 P2P 桌面应用。项目以“能开团、记录可信、模组可整理”为目标：房主排序房间事件，参与者优先通过 WebRTC DataChannel 直连，失败时退回 Cloudflare Worker WebSocket 中继；各客户端只在本机保存自己收到的记录。
+一个面向 **《克苏鲁的呼唤》第 7 版（Call of Cthulhu 7e）** 的本地优先、房主权威联机跑团与备团工具。
 
-> 当前状态：早期开发版。协议、数据库和模组 Schema 仍可能在 `0.x` 期间调整。仓库没有已经部署好的公共 Worker；开发或使用前请启动本地 Worker，或自行部署一份。
+无需注册中心化账号：房主在本地排序权威事件并保管完整模组，参与者优先通过 **WebRTC DataChannel 点对点直连**，受限网络自动回退至轻量的无状态 **Cloudflare Worker 信令/中继**；每位参与者只在本机（浏览器 IndexedDB 或桌面端 SQLite）保存自己有权看到的跑团记录。无 AI、无配图也可独立完成完整备团、车卡与跑团。
 
-## 已实现的核心能力
+---
 
-- 2–8 人 V2 房间，无账号；每位玩家使用独立 `seatId + seatSecret` 邀请并通过房主 HMAC 挑战认证
-- 房主权威连续事件序列、完整/脱敏视图、幂等落库、最多 500 条或 4 MiB 的逐页 ACK 补发
-- 文字聊天、CoC 7 版角色卡、普通骰式、`d100` 奖惩骰与成功等级
-- 玩家先描述行动、KP 再裁定是否检定；失败后可提出一次强推，KP 必须先声明二次失败代价
-- 本机 SQLite 记录、离线记录查看，导出 Markdown 或无脚本离线 HTML；网页记录会嵌入本席位可见且在安全大小内的本机图片/音频，缺失或过大的媒体明确标注原因；无权席位只落不含类型、正文和资源哈希的连续占位头
-- 模组资料库与 `ModulePackageV1`，可按场景、地点、NPC、线索、手记、检定和关系浏览，并用结构化表单修正常用字段；解析结果先审阅再保存/启用
-- V2 独立实体、Artifact、NPC 互动和通用 `scene` / `map` / `evidence` 画板；自由摆放、关系线与合作式多边形迷雾
-- SHA-256 内容寻址资源库；图片规范化、音频资源、本地同步播放，以及 24 KiB 分块的 P2P/WSS 续传与复核
-- 个人角色库与安全 ZIP `.cocchar`；新模组使用带 manifest、画板和资源的安全 ZIP `.cocmod`
-- Python/LangGraph sidecar 默认委托本机已登录的 Codex CLI 做 Schema 约束抽取；DeepSeek API 作为显式可选提供者
-- 粘贴文本及 `.txt`、`.md`、`.docx`、数字/扫描/混合 PDF 输入；ZIP 中的多份文档会自动合并解析；扫描页视觉转写走 Codex `--image`
-- 独立 Codex App Server 图片执行器；地点、NPC、角色、封面和无文字地图均先生成本机草稿，人工确认后才绑定发布
-- NPC 自动互动读取当前 NPC 卡、KP 挂载资料和本面板最近消息；支持 KP 审核后发布或直接自动发布，可随时停止
-- Cloudflare Durable Objects 信令与临时中继，可自行部署
+## 核心特性（v0.9.0）
 
-## 架构概览
+### 1. 调查员车卡、预设武器与结团清算闭环
+- **两大车卡场景**
+  - **场外备卡带入**：在个人角色库安静建卡、导入/导出安全 `.cocchar` 角色包，进房一键「带卡入座」。
+  - **房间现场车卡 & 实时围观**：入座点击「现场车卡」，座位实时亮起 `🎲 正在车卡`，KP 与队友点击座位即可打开**实时围观浮窗**看属性投骰、选职业和挑武器（私密笔记与秘密钩子自动隔离不外泄），选职业时还会提示队友已选阵容方便互补。
+- **四种建卡节奏（共用草稿，第 8 步「完成车卡」与「入桌」独立解耦）**
+  - **🧭 新手 8 步引导流水线**：每步带白话说明、`必填 / 推荐 / 可选` 标记、「跳过此步」与「帮我选推荐」，重点引导填写**心爱之物、思想信念、重要之人**。
+  - **🎖️ 经典模组模板卡 & 鎏金称号徽章**：支持认领本桌模组发布的预设角色，或选用内置经典调查员模板；角色可佩戴多枚称号徽章，悬停浮现 `来源：《模组名》`，**官方经典模组来源专属鎏金标黄**。
+  - **🎲 原汁原味经典投骰**：逐项投 `3D6×5` / `(2D6+6)×5` 与独立幸运骰，区分「场外本机 / 本桌现场见证 / 手动修改」；支持 KP 房规限制总开关、允许重投次数与属性交换。
+  - **✨ 结合剧本背景的圈选补全式 AI 车卡**：在房间内自动读取本桌模组的公开车卡导言与年代（严守边界绝不触碰 KP 私密真相）；支持自由锁定已有字段（例如锁住刚投好的九项属性，输入“帮我根据这个属性点车一个 16 岁女性”补全其余部分），配合通用「检测到新卡有可应用的规则调整」确认条。
+- **36+ 预设武器库 & 桌上实战**
+  - 内置覆盖 **1920s + 现代** 的 36 件常用近战与枪械（标年代与出处），支持拖拽或点按加入随身武器栏、自定义武器及导入 `.cocrules` 扩展包；自动关联技能成功率并实时代入 `DB / 半DB`。
+  - 上桌后一键发起**武器攻击**（自动扣 1 发弹药、空膛提示装弹、骰点 `≥ 故障值` 高亮卡壳）与**复合伤害掷骰**（支持 `1D8+1D4` 等多组骰进收件箱）。
+- **跑团最高战绩记录 & 可无损回退的结团清算**
+  - 跑团中常规技能检定成功时，自动记录单技能**本局最高成功等级**（大成功 > 极难 > 困难 > 常规，不强锁成长勾）；断线刷新重连严格保留实时掉血（HP）、扣 SAN/MP 与消耗弹药。
+  - 公布结局后开启四步**结团清算**：SAN 奖励与永久创伤结算、玩家与 KP 沟通勾选技能执行官方 `1D100` 逆向成长检定与 `+1D10`（跨 90% 提示 `+2D6 SAN`，**单项与整批成长均支持因果操作链无损回退 Undo**）、房间背包战利品归档入卡、以及手写/AI 总结结团称号授勋。阵亡或永久疯狂角色归档为 `RetiredPC` 子类（禁原身上新桌，完整保留「以此卡为模板新建角色」能力）。
 
-```text
-                           Cloudflare Worker / Durable Object
-                         （建房、在线状态、信令、临时中继）
-                                      │
-                        ┌─────────────┴─────────────┐
-                        │ WebSocket                 │ WebSocket
-                        │                           │
-                 房主 Tauri 客户端 ═ WebRTC ═ 玩家 Tauri 客户端
-                        │    DataChannel            │
-                        │                           │
-                 SQLite + Credential Manager       SQLite
-                        │
-                 Python JSONL sidecar ─┬─ 本机 Codex CLI ── OpenAI
-                                       └─ DeepSeek API（手动回退）
-```
+### 2. KP 备团与 `ModulePackageV2`（`.cocmod v2`）
+- **双模式模组整理**：「跑团辅助」提取人物、地点、场景、线索、检定与携带物；「主持参考」在此基础上补充真相脉络、开场与逆序调查引导，KP 始终保留最终裁定权。
+- **四阶段结构化解析与隔离诊断**：支持粘贴文本及 `.txt` / `.md` / `.docx` / PDF / ZIP 输入，保留精确 UTF-16 原文锚点与跨页表格，异常条目进入隔离区并在界面透明提示，支持 `.cocmod` 跨浏览器/桌面迁移备份。
+- **嵌入式混合 Graph-RAG 检索**：结合当前场景、人物与调查员随身背包物品召回关联原文与检定参考。
 
-房主与每位玩家形成星形连接，不建立玩家间全连接。Worker 的 Durable Object 不创建应用数据表或 KV 记录；房间 ID、角色和令牌关系由凭据无状态验证，在线成员状态只存在于可休眠的 WebSocket attachment 中。聊天、事件、信令正文和中继正文均不持久化。更完整的数据流和边界见 [架构说明](docs/architecture.md)。
+### 3. 沉浸式共享房间与单人/多人 AI 席位
+- **灵活席位分工**：大厅一键「创建房间」或粘贴邀请串「加入房间」；支持多位 KP 同桌、房主担任调查员视角、共享席位头像与封面。
+- **画布、背包与检定舞台**：地点自动连线画布、协作迷雾、模组便携物品随身背包与拖拽递交、口头行动后裁定检定与声明代价的强推骰、未读骰子收件箱与聊天事件引用。
+- **按需 AI KP / AI 调查员**：空位可安排 AI KP（读取本桌已选模组修订）或 AI 调查员（严格按该席位可见公开信息行动），一个人也能随时开桌试团。
+- **按席位离线记录归档**：随时导出当前席位视角的无脚本离线 HTML 或 Markdown 跑团记录（含本桌公开结团铭牌与可选脱敏队友纪念快照）。
 
-## 环境要求
+---
 
-- Windows 10/11 x64
-- 日常网页开发只需要 Node.js 22 与 pnpm 9.15.4（建议通过 Corepack 使用）
-- 验证桌面原生功能时再安装 Rust stable、`x86_64-pc-windows-msvc`、Visual Studio 2022 Build Tools、Windows SDK 与 WebView2 Runtime
-- 构建模组解析 sidecar 时再安装 Python 3.12 与 [uv](https://docs.astral.sh/uv/)
-- 真实 Codex 解析还需要已安装并登录的 Codex CLI（`codex login`）
+## 快速开始（克隆即玩）
 
-## 快速开始
+### 方式一：纯网页模式（最快，仅需 Node.js，无需 Rust 或 Python）
 
-日常修 Bug 走网页热更新，不走安装包循环：React、TypeScript、CSS、共享协议和房间逻辑都用 `pnpm dev`；需要检查 SQLite、系统文件框等原生边界时，首次运行 `pnpm dev:tauri:first`，以后保持 `pnpm dev:tauri` 不关，前端修改同样会在 Tauri 窗口内热更新。只有 Rust/Tauri 配置、桌面内嵌 Python sidecar 或正式 NSIS 发布需要原生重编译或重启。详见[开发与发布指南](docs/development.md#2-本地开发)。
+**环境要求**：Node.js `>= 22`（推荐 `22.x` 或 `24.x`）与 `pnpm 9.15.4`（可通过 Corepack 启用）。
 
-安装 JavaScript 依赖：
-
-```powershell
+```bash
 corepack enable
 corepack prepare pnpm@9.15.4 --activate
+
+# 1. 安装依赖
 pnpm install --frozen-lockfile
-pnpm --filter @coc-room/protocol build
-pnpm --filter @coc-room/desktop build
-```
 
-仓库提供 `.node-version`；如果本机有多个 Node，请先确认 `node --version` 为 22.x。双端开发启动器会拒绝旧 Node，并直接说明应切换版本。
-
-默认开发入口会同时启动本地信令/中继、共享协议监视和 Vite 网页，并自动打开 `http://127.0.0.1:1420`：
-
-```powershell
+# 2. 启动本地信令中继 + 协议构建监听 + 网页端（默认打开 http://127.0.0.1:1420）
 pnpm dev
 ```
 
-页面和协议源码修改会热更新，不会编译 Rust、Python sidecar 或 NSIS。如果 `8787` 端口已有中继在运行，只启动网页与协议监视：
+想在一台电脑上同时体验 **KP + 调查员** 双端实时联机（独立端口与独立浏览器存储）：
 
-```powershell
-pnpm dev:web:ui
+```bash
+pnpm dev:web:duo
 ```
 
-`pnpm dev:desktop` 保留为 `dev:web:ui` 的兼容别名。网页右下角会标明运行模式；房间、模组、角色与设置保存在浏览器 IndexedDB，可从设置或开发入口清空。真实 Codex/DeepSeek 模组解析、AI 车卡、NPC 属性草稿、受限上下文 NPC 回复，以及 TXT/Markdown/DOCX/PDF/安全 ZIP 输入都可通过 Vite 同源本地安全桥运行，无需重编译 Tauri；长解析可从界面安全停止，迟到结果不会写入草稿。先在 `services/module-parser` 执行 `uv sync --locked --extra dev --python 3.12`。Codex 复用本机 CLI 登录，DeepSeek Key 使用隐藏终端输入写入 Windows Credential Manager：
+> 纯网页模式下，创建房间、联机直连/中继、手动与引导车卡、预设武器、经典模板卡、导入现成 `.cocmod` / `.cocchar` 包、跑团画布检定与结团清算均可直接使用，无需配置任何 AI Key。
 
-KP/玩家双端联调可运行 `pnpm dev:web:duo`：它同时启动本地中继、协议监视、KP 1420 和玩家 1421，两端使用独立 Origin/IndexedDB，Ctrl+C 会统一清理全部子进程。本地 AI 安全桥默认只在 KP 进程启用；玩家页没有桥令牌或桥路由，房间内角色草稿会通过房间消息交给 KP。URL 中的联调角色参数只显示标签，不用于授权。`pnpm smoke:web-duo` 可在随机端口做无浏览器、无 AI 的启停检查。
+---
 
-```powershell
-pnpm ai:key:set
-pnpm ai:key:status
+### 方式二：启用本地模组解析与 AI 辅助（可选，Python 3.12）
+
+如果你希望从原始 PDF / DOCX / Markdown 解析新模组，或在本地使用 AI 车卡、AI KP / NPC 辅助：
+
+1. 安装 **Python 3.12** 与 [uv](https://docs.astral.sh/uv/)，初始化解析服务虚拟环境：
+   ```bash
+   cd services/module-parser
+   uv sync --locked --extra dev --python 3.12
+   cd ../..
+   ```
+2. 选择模型提供者（二选一）：
+   - **OpenAI Codex CLI**：本机安装并执行 `codex login` 登录即可直接复用；
+   - **DeepSeek API**：在应用内设置（浏览器端）或通过命令行写入凭据（Windows 桌面端可执行 `pnpm ai:key:set`）。
+
+---
+
+### 方式三：邀请外网朋友联机（自部署 Cloudflare Worker）
+
+仓库不内置公共中心服务器。与异地朋友跨网联机时，可免费部署一份自己的无状态 Cloudflare Worker 信令/中继节点：
+
+```bash
+pnpm --filter @coc-room/relay run deploy
 ```
 
-本地桥不接受来自网页的 Key、本机路径、命令、Shell、工具或自定义提供者地址。长任务有宽松的兜底超时（总 12 小时、15 分钟无心跳）；网页刷新、取消或断开会终止 Python/Codex 整个进程树。上传文件只在校验后的系统临时目录中存活到任务结束或取消清理完成。SQLite、原生系统文件对话框和桌面托管资源库仍需在阶段验收时启动 Tauri：
+拿到 Wrangler 输出的 `https://<your-worker>.workers.dev` 源地址后：
+1. **房主**在应用「设置 → 公网信令/中继节点」填入该 HTTPS 源地址并保存；
+2. 房主点击「创建房间 → 生成专属邀请」，生成的邀请串已自动包含房间 WSS 地址，**受邀玩家直接粘贴邀请串即可加入**，无需额外配置。
+
+详细的部署与环境变量说明见 [开发与部署指南](docs/development.md)。
+
+---
+
+### 方式四：构建 Windows 原生桌面版（可选，Tauri v2）
+
+需要 SQLite 原生存储与独立桌面安装包时，请准备 Windows 10/11 x64、Rust 工具链（见 `rust-toolchain.toml`）、Visual Studio C++ Build Tools、WebView2 Runtime 及 Python 3.12 + `uv`：
 
 ```powershell
-pnpm dev:tauri:first # 首次准备 sidecar 并启动
-```
+# 首次构建 Python sidecar 并启动 Tauri 开发窗口
+pnpm dev:tauri:first
 
-完成首次准备后，日常桌面壳验收直接运行 `pnpm dev:tauri`，不会重复构建 sidecar。进程保持运行时，React、TypeScript 与 CSS 修改也会热更新，不会重打安装包；只有 Rust、Tauri 配置或 Python sidecar 本体变化需要重新运行 `pnpm prepare:windows` 或等待对应的原生重编译/重启。
-
-网页壳层冒烟测试不需要 Rust 或 Python：
-
-```powershell
-pnpm smoke:web
-```
-
-准备好 Python 解析环境后，`pnpm smoke:web-bridge` 会在临时端口验证 Vite、HMR、安全桥会话边界和离线 mock 解析，且不会启动或编译 Tauri。
-
-本地默认中继源为 `http://127.0.0.1:8787`。部署 Worker 后，将 `VITE_RELAY_URL` 设为 Wrangler 输出的 HTTPS **源地址**（不是房间 WebSocket 完整 URL），再启动或构建客户端：
-
-```powershell
-$env:VITE_RELAY_URL = "https://your-worker.your-subdomain.workers.dev"
+# 日常启动 Tauri 开发窗口（前端支持热更新）
 pnpm dev:tauri
+
+# 构建正式 Windows x64 NSIS 安装包
+pnpm build:windows
 ```
 
-应用内“设置”保存的中继地址会成为后续运行时配置。完整开发、测试、Worker 自部署、sidecar 和 NSIS 打包命令见 [开发指南](docs/development.md)。
+---
 
-当前项目没有公共 Worker。公网使用时，先按开发指南部署自己的 Worker，并用仓库自带的 relay smoke 验收 HTTPS 源地址；房主随后在“设置 → 公网信令/中继节点”中填入该源地址并保存。创建房间后，完整的 WSS 房间地址会写进邀请串，玩家直接粘贴邀请串即可加入，不需要另外配置该 Worker。
+## 项目目录结构
 
-导入 `.cocmod.json` 后，模组会自动滚动到右侧“检查整理结果”，并以“阅读备团资料”模式打开；概览会直接列出人物和地点名称，点击名称可进入完整资料卡。“检查并修正”用于修正元数据、章节、场景、地点、NPC、线索、手记、检定和主持人笔记，“高级数据 → 编辑底层 JSON”保留完整底层编辑能力。Codex/DeepSeek 会为地点与 NPC 尝试生成保守、无剧透的玩家可见初见稿；无法安全判断时留空，且所有稿件都必须由 KP 审核。已经保存在资料库中的模组可点击左侧卡片的“打开”；浏览器预览持久化到 IndexedDB，Tauri 桌面版持久化到 SQLite。
+```text
+coc-room/
+├── apps/
+│   ├── desktop/          # React + TypeScript + Vite 前端与 Tauri v2 桌面壳
+│   ├── relay/            # Cloudflare Worker & Durable Object 无状态信令与临时中继
+│   └── china-gateway/    # 可选的自定义域名反向代理示例（通过环境变量配置上游）
+├── packages/
+│   └── protocol/         # CoC 7e 共享协议、Zod Schema、复合骰子、权威状态机与离线导出
+├── services/
+│   └── module-parser/    # Python 3.12 模组四阶段解析、OCR/转写与 AI 辅助 sidecar
+├── scripts/              # 双端联调、冒烟验证与桌面打包辅助脚本
+└── docs/                 # 架构设计、开发部署与使用模型文档
+```
 
-新的 `.cocmod` ZIP 可以保留预设画板与资源描述符，但导入模组不等于把它们发布进当前房间：模组库会持续显示这项提醒，KP 仍需在现场明确检查、绑定和公开。网页端导出会先把 JSON 与资源字节复制到当前 JavaScript realm，避免嵌入式 WebView/测试环境把字节数组误编码成 ZIP 目录；导出的 `.cocmod` 与 `.cocchar` 都必须通过再导入回归测试。
+更多设计细节可参阅：
+- [系统架构说明](docs/architecture.md)
+- [V2 房间与协议架构](docs/v2-architecture.md)
+- [产品使用模型与公开边界](docs/human-use-model.md)
+- [模组双模式整理流水线](docs/module-generation-pipeline.md)
+- [开发、测试与部署指南](docs/development.md)
 
-## 换浏览器或迁移到桌面
+---
 
-在 KP 备团的「我的备团资料」展开模组的「历史版本、导出与删除」，找到要带走的版本，点 **迁移备份**。在目标端把下载的 `.cocmod` 拖到「我的备团资料」，也可以点「导入已整理的模组包」选择文件。打开现成包、恢复备团草稿和阅读资料都在本机完成，无需 AI 账号。
+## 常用开发与验证命令
 
-| 想带走什么 | 操作与范围 |
-| --- | --- |
-| 模组、原文、画布与附件 | 「迁移备份」保存选中版本的结构化资料、库里实际保存的原文文本、包中关联的画布和附件。备份可能含 KP 秘密。原始 PDF、其它版本和未保存草稿需要分别保留。 |
-| 多个历史版本 | 可以逐版备份，按任意顺序恢复。同一版本内容相同可重复恢复；同一 ID 和版本的内容冲突时，保留目标库原件并提示。 |
-| 向旧版 CoC Room 导出模组 | 历史版本行的下载图标继续生成原有格式。含原文的迁移备份使用新版格式，需用支持「迁移备份」的版本恢复。旧包及旧版 JSON 仍可导入。 |
-| 带走房间记录 | 从房间导出当前席位的 HTML 或 Markdown，换设备后可直接阅读。记录中会保留本席位看到的正文，交给别人时也会一并交付。继续主持或认领原席位还需要本机房间状态和席位凭据；日志、角色包和模组备份均不携带这些凭据。 |
-
-已保存的模组、人物和地点可在断开模型服务时查阅。AI 解析新原文或生成图片时再使用相应服务。
-
-## V2 沉浸式房间
-
-### 入座、分工与 AI
-
-在「开始」选择「创建房间」或「加入房间」。创建者与受邀的朋友各自入座，点击现场顶部自己的席位，选择「我来当 KP」或「我来当调查员」。在同一个弹窗内展开「席位外观」可以上传头像和封面。带立绘的角色卡放上桌后，其他玩家也可以在顶部席位看到它。多个人可以同时当 KP。创建者维持房间连接，选择调查员时使用调查员视角。朋友凭原席位重连后可以继续原来的分工。
-
-自己试团也用同一个房间。选择调查员，从房间菜单进入「本桌模组」选用已有模组，给自己的席位放上角色卡，点顶栏的「添加座位」，再点新空位安排 AI KP。也可以自己当 KP，给空位安排 AI 调查员并放上角色卡。AI 使用设置中的模型。Codex 使用本机登录，DeepSeek 使用已保存的服务凭据。重开时从「最近」继续调查。
-
-中继暂时无法连接时可以先在本机开桌。在同一房间点「启用联机，邀请朋友」接通中继后即可生成邀请。远端朋友需要能访问该中继。
-
-已有的 V2 多人房间可以由创建者在现场点「启用席位分工」。成员随后选择自己的身份。旧版单人存档仍可从「最近」继续。
-
-在「KP 备团 → 我的备团资料」点地点或人物，可查看相关物品、检定和线索，继续点击即可反查。「关联查询 → 组合筛选」可同时限定地点与人物；「仅列直接关联」排除仅在同一幕出现的结果。
-
-在共享画布，KP 可以把同一地点拖入多次。选中其中一个，确认「进入调查」后，所有席位显示当前场景，聊天留下调查公告。浮动骰子右上角显示未查看的事件数。KP 可以把公开事件拖进发言框并附上文字，玩家点击引用即可阅读相应角色卡、检定或其他事件详情。[桌面交互设计](docs/design/table-play-design.zh.md)
-
-模组实体与房间实体、Artifact、画板位置彼此独立。KP 从本机模组的精确修订发布玩家可见快照后，可以把同一个 NPC 放到多个画板、把已公开线索连接成线索板，或让 NPC 完全不出现在地点上。公开画板不能引用定向秘密内容，协议 reducer 会拒绝这类泄漏，而不是只靠界面隐藏。
-
-背景图和音频事件只保存内容描述符；实际字节进入应用数据目录中的内容寻址资源库。玩家只有先收到带该描述符的完整授权事件，房主才会响应资源请求。慢速下载不阻塞事件游标，哈希失败则拒绝入库；已发布音频会自动预取，KP 只在当前在线受众席位确认资源就绪后创建播放事件。
-
-V1 房间仍可从本机打开和导出，但只读且不会原地升级。V2 的席位、定向事件、画板、资源和 NPC 会话不会写进 V1 记录。协议详见 [V2 架构与路线图](docs/v2-architecture.md)，后续地图分期见 [进阶地图路线图](docs/advanced-map-roadmap.md)。
-
-## 隐私与安全边界
-
-- WebRTC DataChannel 使用 DTLS 加密；WSS 能保护客户端到 Worker 的传输。
-- 首版**没有应用层端到端加密**。连接退回 WebSocket 中继时，Cloudflare 和 Worker 运营者理论上能够读取转发中的正文，请勿通过不受信任的公共节点传输敏感内容。
-- Worker 不建立聊天历史或模组正文存储，也不持久化房间元数据或令牌摘要。随机房主令牌通过带域分隔的 SHA-256 派生玩家加入令牌和房间 ID，使 Durable Object 能在不查询服务端房间记录的情况下验证房间、角色和预留的房主 peer ID；未认证 socket 的 15 秒截止 alarm 与在线 WebSocket attachment 不构成可恢复的房间历史。
-- 聊天、角色变化、骰子和已揭示内容保存在每个参与者自己的 SQLite 中。完整模组只应保存在房主本地。
-- V2 角色卡默认全房间可见；私人笔记只存在个人角色库和 `.cocchar`，不会进入房间事件。已经发出的内容无法撤回，扩大受众会发送新的授权视图。
-- V2 地点、NPC、线索、画板和 NPC 会话都带受众；无权席位只收到脱敏占位。迷雾是协作 UI 遮罩，不是密码学保密。
-- Codex 路径只启动本机已登录的 `codex exec`，不会读取、复制或转发 Codex 登录令牌，也不会开放通用 Codex/HTTP 代理。网页开发时使用的同源本地安全桥仅提供固定任务路由。模组正文仍会经 Codex 发送到 OpenAI；这不是离线推理。
-- 模组文本与 NPC 文本任务使用固定 Schema、临时工作目录并关闭工具。PDF 视觉页由已授权原文件重新渲染、复核后通过 `codex exec --image` 进入独立严格转写步骤，临时图随后销毁。NPC 请求边界没有房间快照、数据库、文件路径、网络工具或通用 Codex 指令字段；Codex 图片使用另一条 App Server 执行器，返回路径必须位于执行器拥有的目录并经图片验证与资源入库。
-- DeepSeek API Key 仅在用户明确选择 DeepSeek 时由 Tauri 从 Windows Credential Manager 读取，并通过 sidecar 的 stdin JSONL 传递；不要把 Key 写入仓库、`.env`、命令行参数、日志或 GitHub Actions 文件。
-- 发送给 Codex 或 DeepSeek 的模组原文会离开本机，并受对应服务条款与数据政策约束。离线模拟解析不会联网。
-- 模组导入会拒绝 ZIP 路径穿越、符号链接、加密包、异常压缩比，以及带宏、ActiveX、嵌入对象或 DTD 的 DOCX；含多份文档的 ZIP 会按文件名顺序合并解析。这不是完整的恶意文件沙箱。
-
-## 常用检查
-
-```powershell
+```bash
+# 构建共享协议并执行全仓库类型检查与单元测试
 pnpm --filter @coc-room/protocol build
 pnpm check
 pnpm test
+
+# 生产构建检查（协议 + 前端 + Relay dry-run）
 pnpm build
 
-Push-Location services/module-parser
-uv sync --locked --extra dev --python 3.12
-uv run pytest
-Pop-Location
+# 无头快速冒烟验证
+pnpm smoke:web
+pnpm smoke:web-duo
+
+# 运行 Python 解析与 AI 契约测试（需先完成 services/module-parser 的 uv sync）
+cd services/module-parser && uv run pytest
 ```
 
-真实 DeepSeek 冒烟测试不会在普通 CI 或 PR 中运行；只能手工触发 GitHub Actions 的 `DeepSeek live smoke test`，并由仓库 Secret `DEEPSEEK_API_KEY` 提供凭据。
+---
 
-## 项目布局
+## 隐私与安全说明
 
-- `apps/desktop`：React/Vite/Tauri 桌面端
-- `apps/relay`：Cloudflare Worker 与 Durable Object
-- `packages/protocol`：共享协议、Schema、骰子、同步与导出
-- `services/module-parser`：Python 3.12 模组解析 sidecar
+- **本地优先存储**：完整模组仅保存在 KP 本机；每位参与者仅在本地存储自己席位可见的事件与记录。角色卡的「私密笔记」仅保存在本机角色库与 `.cocchar` 中，不进入公开房间事件，也不会出现在现场车卡围观流中。
+- **无状态信令中继**：Cloudflare Worker / Durable Object 不建立聊天、角色或模组数据库，仅通过哈希派生的无状态令牌校验连接并转发信令或临时中继帧。
+- **传输边界**：WebRTC DataChannel 采用 DTLS 加密，客户端至 Worker 采用 WSS 加密；当前 `0.9.x` 尚未启用应用层端到端加密（E2EE），回退至中继转发时请使用自己部署或信任的 Worker 节点。
+- **按需 AI 调用**：浏览已保存模组、离线开团、手动/引导车卡与导出记录均在纯本地完成（零 AI 请求）；仅在主动发起模组解析、AI 车卡、AI 主持/NPC 回复或图片生成时，相关上下文才会发送至你所选的模型服务（本机登录的 Codex CLI 或你配置的 DeepSeek API）。
+
+---
 
 ## 许可证
 
-[MIT](LICENSE)
+代码采用 [MIT License](LICENSE) 开源。项目内置的 CoC 7e 基础机制实现仅作跑团辅助工具用途，《克苏鲁的呼唤》（Call of Cthulhu）相关商标与规则体系归 Chaosium Inc. 所有，请支持正版规则书与官方模组。
