@@ -172,7 +172,8 @@ export function updateLinkedSkillBases(character: Coc7Character): Coc7Character 
     const baseValue = skill.baseSource === "edu" ? character.characteristics.edu : Math.floor(character.characteristics.dex / 2);
     if (baseValue === skill.baseValue) return skill;
     const points = character.creation?.allocations[skill.id];
-    const bought = character.creation ? (points?.occupation ?? 0) + (points?.interest ?? 0) : Math.max(0, skill.value - skill.baseValue);
+    // Imported sheets can have a creation plan without a purchase record for this skill.
+    const bought = points ? points.occupation + points.interest : Math.max(0, skill.value - skill.baseValue);
     return { ...skill, baseValue, value: Math.min(100, baseValue + bought) };
   }) };
 }
@@ -238,7 +239,7 @@ export interface RecommendedSkillAllocationOptions {
   /** Resolved entries from imported/merged catalogs do not need to be globally registered. */
   profile?: OccupationEntry;
   formula?: OccupationFormula;
-  /** Existing purchases and final values are manual unless replacement is explicitly requested. */
+  /** Preserve existing purchases and manual final values while linked bases follow attributes. */
   preserveManual?: boolean;
   manualSkillIds?: readonly string[];
   includeWeaponSkills?: boolean;
@@ -330,6 +331,17 @@ export function allocateRecommendedSkills(character: Coc7Character, options: Rec
   }
   // writeChargenExtension copies the outer character; skill and plan edits below remain local.
   const activePlan = working.creation!;
+  for (const skill of skills) {
+    if (!skill.baseSource && !options.manualSkillIds?.includes(skill.id)) {
+      if (/^(母语|own language|language\s*\(own\))$/iu.test(skill.name)) skill.baseSource = "edu";
+      else if (/^(闪避|dodge)$/iu.test(skill.name)) skill.baseSource = "half-dex";
+    }
+    // Record the original investment before the new total can reach the sheet's cap.
+    if (skill.baseSource && (preserve || manual.has(skill.id))) {
+      activePlan.allocations[skill.id] ??= { occupation: 0, interest: Math.max(0, skill.value - skill.baseValue) };
+    }
+  }
+  skills.splice(0, skills.length, ...updateLinkedSkillBases({ ...working, skills }).skills);
   if (!preserve) activePlan.allocations = Object.fromEntries(Object.entries(activePlan.allocations).filter(([id]) => manual.has(id)));
   for (const skill of skills) {
     const allocation = activePlan.allocations[skill.id];

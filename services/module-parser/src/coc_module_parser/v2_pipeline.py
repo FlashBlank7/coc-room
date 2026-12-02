@@ -4,14 +4,18 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Any, Protocol
 
+from .client import CodexCliExtractor, DeepSeekResponsesExtractor
 from .inputs import LoadedSource
 from .passages import (
     CodePointUtf16Index, PassageBlockV2, format_passage, slice_source_to_passages,
@@ -30,6 +34,8 @@ LIMITS = {"scenes": 2000, "locations": 2000, "items": 5000, "npcs": 5000,
           "checks": 5000, "clues": 5000}
 PREFIX = {"locationEdges": "edge", "sentinelRules": "rule", "endings": "end",
           "checks": "check", "clues": "clue"}
+_LIVE_WINDOW_UTF16 = 16_000
+_MAX_EXTRACTION_WORKERS = 3
 Row = dict[str, Any]
 
 
@@ -56,31 +62,78 @@ class V2StageProvider(Protocol):
     def extract_mechanics(self, window: V2Window, catalog: list[Row]) -> Row: ...
 
 
-def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index):
-    blocks = []
-    lines = []
-    size = 0
+def _section_paths(passages: list[PassageBlockV2]):
     path: tuple[str, ...] = ()
-
-    def window():
-        ids = tuple(block["passageId"] for block, _ in blocks)
-        return V2Window(ids[0], "\n".join(lines), ids, tuple(blocks), path)
-
     for passage in passages:
         # Table continuation labels enrich the prompt, but only source
         # headings define structural sections and generated scene names.
-        line = format_passage(passage, index.text, index)
-        line_size = utf16_length(line) + 1
-        if blocks and (passage["kind"] == "heading" or size + line_size > 12000):
-            yield window()
-            blocks, lines, size = [], [], 0
         if passage["kind"] == "heading":
             path = tuple(passage["headingPath"])
+        yield passage, path
+
+
+def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index,
+             *, batch_sections: bool = False):
+    blocks: list[tuple[PassageBlockV2, str]] = []
+    lines: list[str] = []
+    size = 0
+    window_path: tuple[str, ...] = ()
+    previous_context = None
+    budget = _LIVE_WINDOW_UTF16 if batch_sections else 12_000
+
+    def window():
+        ids = tuple(block["passageId"] for block, _ in blocks)
+        return V2Window(ids[0], "\n".join(lines), ids, tuple(blocks), window_path)
+
+    for passage, path in _section_paths(passages):
+        context = (passage.get("pageNumber"), passage["headingPath"])
+        # Repeat the full page and heading only when context changes. Every
+        # passage still carries its own citation handle and exact source body.
+        compact = batch_sections and context == previous_context
+        line = format_passage(passage, index.text, index, include_context=not compact)
+        line_size = utf16_length(line) + 1
+        starts_section = passage["kind"] == "heading" and not batch_sections
+        if blocks and (starts_section or size + line_size > budget):
+            yield window()
+            blocks, lines, size = [], [], 0
+            if compact:
+                line = format_passage(passage, index.text, index)
+                line_size = utf16_length(line) + 1
+        if not blocks:
+            window_path = path
+        previous_context = context
         blocks.append((passage, index.passage_text(passage)))
         lines.append(line)
         size += line_size
     if blocks:
         yield window()
+
+
+def _extract_windows(windows, extract, *, workers: int, stage: str | None = None):
+    total = len(windows)
+    output_lock = Lock()
+
+    def run(task):
+        number, window = task
+        if stage is None:
+            return extract(window)
+        label = f"parse-v2: {stage} chunk {number}/{total} ({window.scope})"
+        started = monotonic()
+        with output_lock:
+            print(f"{label} started ({len(window.passage_ids)} passages, "
+                  f"{utf16_length(window.prompt)} UTF-16 units)", file=sys.stderr, flush=True)
+        result = extract(window)
+        with output_lock:
+            print(f"{label} completed in {monotonic() - started:.1f}s", file=sys.stderr, flush=True)
+        return result
+
+    tasks = enumerate(windows, 1)
+    if workers == 1 or total < 2:
+        yield from map(run, tasks)
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, total, _MAX_EXTRACTION_WORKERS)) as pool:
+            # Calls may finish out of order; only the caller merges their envelopes.
+            yield from pool.map(run, tasks)
 
 
 # Offline extraction deliberately uses explicit source labels. Public copy stays
@@ -511,13 +564,16 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     provider = provider if provider is not None else DeterministicV2RuleExtractor()
+    # Live adapters can extract many sections at once. Keep section-scoped
+    # windows for the rule extractor and providers using that window contract.
+    live = isinstance(getattr(provider, "transport", None), (CodexCliExtractor, DeepSeekResponsesExtractor))
     pdf = source_path if loaded_source.is_pdf else None
     doc, blocks, index = slice_source_to_passages(
         loaded_source, _id("src", loaded_source.sha256), pdf_path=pdf)
     passages = {block["passageId"]: block for block in blocks}
-    windows = list(_windows(blocks, index))
+    windows = list(_windows(blocks, index, batch_sections=live))
     scopes = {pid: w.scope for w in windows for pid in w.passage_ids}
-    heading_paths = {pid: w.heading_path for w in windows for pid in w.passage_ids}
+    heading_paths = {p["passageId"]: path[:2] for p, path in _section_paths(blocks)}
     diagnostics = {"warnings": list(loaded_source.warnings), "quarantinedItems": [],
                    "ambiguousAliases": []}
     for page in loaded_source.pdf_pages:
@@ -525,8 +581,9 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
             diagnostics["warnings"].append(f"PDF page {page.page_number} has limited digital text.")
     batches = []
     handles: set[tuple[str, str, str]] = set()
-    for window in windows:
-        raw = provider.extract_ontology(window)
+    ontology = _extract_windows(windows, provider.extract_ontology, workers=workers if live else 1,
+                                stage="ontology" if live else None)
+    for window, raw in zip(windows, ontology, strict=True):
         batch: Row = defaultdict(list)
         for collection, row in _envelope(raw, WORLD, window, diagnostics, "stage1", handles):
             if "quote" in row:
@@ -542,17 +599,12 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
         diagnostics[key].extend(world.get(key, []))
     entries = [_Entry(k, row["scope"], row, row["id"], True)
                for k in WORLD for row in world[k]]
+
     def extract(window):
         return provider.extract_mechanics(window, _catalog(world, window, scopes))
 
-    def mechanics():
-        if workers == 1 or len(windows) < 2:
-            yield from map(extract, windows)
-        else:
-            with ThreadPoolExecutor(max_workers=min(workers, len(windows))) as pool:
-                yield from pool.map(extract, windows)
-
-    for window, envelope in zip(windows, mechanics(), strict=True):
+    mechanics = _extract_windows(windows, extract, workers=workers, stage="mechanics" if live else None)
+    for window, envelope in zip(windows, mechanics, strict=True):
         for collection, raw in _envelope(envelope, MECHANICS, window, diagnostics, "stage2"):
             raw_id = raw.get("id")
             if not isinstance(raw_id, str) or not raw_id.strip():
@@ -577,7 +629,7 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     # Chapter membership follows source section order, even when PDF geometry
     # makes the ordered evidence offsets non-monotonic.
     scene_groups: dict[tuple[str, ...], list[str]] = defaultdict(list)
-    scene_paths = {scene["id"]: heading_paths[scene["passageIds"][0]][:2] for scene in world["scenes"]}
+    scene_paths = {scene["id"]: heading_paths[scene["passageIds"][0]] for scene in world["scenes"]}
     for scene in entities["scenes"]:
         scene_id = scene["id"]
         scene_groups[scene_paths[scene_id]].append(scene_id)

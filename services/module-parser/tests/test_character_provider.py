@@ -15,6 +15,7 @@ from coc_module_parser.character_provider import (
     OCCUPATION_PROFILE_IDS,
     CharacterDraftProviderOutputV1,
     CHARACTER_DRAFT_INSTRUCTIONS,
+    CodexCharacterDraftProvider,
     DeepSeekCharacterDraftProvider,
     GenerateCharacterDraftTaskV1,
     character_draft_output_schema,
@@ -116,6 +117,33 @@ def _completed(text: str) -> dict[str, object]:
 
 def _events(stream: io.StringIO) -> list[dict[str, object]]:
     return [json.loads(line) for line in stream.getvalue().splitlines()]
+
+
+@pytest.mark.parametrize("timeout_seconds, expected_timeout", [
+    (None, 1_500.0), (45.5, 45.5), (900.0, 900.0), (2_400.0, 2_400.0),
+])
+def test_codex_character_batch_preserves_runner_timeout(
+    monkeypatch: pytest.MonkeyPatch, timeout_seconds: float | None, expected_timeout: float,
+) -> None:
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def runner(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        calls.append((command, options))
+        if command[1] == "exec":
+            result_path = Path(command[command.index("--output-last-message") + 1])
+            result_path.write_text(json.dumps(_draft_payload()), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0)
+
+    options = {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
+    provider = CodexCharacterDraftProvider(runner=runner, **options)
+    monkeypatch.setattr(provider, "_resolve_executable", lambda: "codex")
+    result = provider.generate_character('{"prompt":"Create an antiquarian.","playerName":"Alice"}')
+
+    assert result.name == "Evelyn Ward"
+    assert calls[0][0] == ["codex", "login", "status"]
+    assert calls[0][1]["timeout"] == min(expected_timeout, 60.0)
+    assert calls[1][0][1] == "exec"
+    assert calls[1][1]["timeout"] == expected_timeout
 
 
 def test_deepseek_character_input_is_narrow_and_result_matches_character_wire_shape() -> None:

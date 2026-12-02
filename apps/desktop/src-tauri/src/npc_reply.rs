@@ -911,16 +911,45 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
         return Err("主持输入模式无效".to_string());
     }
     if let Some(value) = object.get("retrieval") {
-        let retrieval = value.as_object().ok_or_else(|| "主持场景检索资料无效".to_string())?;
-        let lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
-        if retrieval.len() != 4 + lists.len()
-            || retrieval.get("version").and_then(Value::as_u64) != Some(1)
+        let retrieval = value
+            .as_object()
+            .ok_or_else(|| "主持场景检索资料无效".to_string())?;
+        let lists = [
+            "selectedSceneIds",
+            "catalog",
+            "evidence",
+            "warnings",
+            "record",
+        ];
+        if retrieval.keys().any(|key| {
+            ![
+                "version",
+                "mode",
+                "visibility",
+                "omittedRecentEvents",
+                "selectedSceneIds",
+                "catalog",
+                "evidence",
+                "warnings",
+                "record",
+                "hybridContext",
+            ]
+            .contains(&key.as_str())
+        }) || retrieval.get("version").and_then(Value::as_u64) != Some(1)
             || retrieval.get("mode").and_then(Value::as_str) != Some("scene-retrieval")
             || retrieval.get("visibility").and_then(Value::as_str) != Some("keeper-only")
-            || retrieval.get("omittedRecentEvents").and_then(Value::as_u64).is_none()
-            || lists.iter().any(|key| !retrieval.get(*key).is_some_and(Value::is_array))
+            || !retrieval
+                .get("omittedRecentEvents")
+                .and_then(Value::as_u64)
+                .is_some_and(|count| count <= 9_007_199_254_740_991)
+            || lists
+                .iter()
+                .any(|key| !retrieval.get(*key).is_some_and(Value::is_array))
         {
             return Err("主持场景检索资料无效".to_string());
+        }
+        if let Some(hybrid) = retrieval.get("hybridContext") {
+            validate_keeper_hybrid_context(hybrid)?;
         }
     }
     if let Some(role) = object.get("tableRole") {
@@ -954,6 +983,68 @@ fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), Strin
         validate_text(correction.get("reason").and_then(Value::as_str).ok_or_else(|| "回合修正原因无效".to_string())?, 1, 2000, "回合修正原因")?;
         if correction.get("previousOutput").is_some_and(|value| !value.is_object()) {
             return Err("上次回合输出无效".to_string());
+        }
+    }
+    Ok(())
+}
+
+// The V2 selector serializes only its local lookup marker and bounded query.
+// Preserve it verbatim for every provider turn without accepting a blueprint,
+// provider controls or arbitrary extra fields through this metadata surface.
+fn validate_keeper_hybrid_context(value: &Value) -> Result<(), String> {
+    let invalid = || "主持混合检索资料无效".to_string();
+    let hybrid = value.as_object().ok_or_else(invalid)?;
+    if hybrid.len() != 3
+        || hybrid.get("version").and_then(Value::as_u64) != Some(1)
+        || !hybrid
+            .get("blueprintKey")
+            .and_then(Value::as_str)
+            .is_some_and(|key| {
+                key.len() == 32
+                    && key
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    {
+        return Err(invalid());
+    }
+    let query = hybrid
+        .get("query")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let references = ["activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"];
+    if query.keys().any(|key| {
+        !["queryText", "activeSceneId"].contains(&key.as_str())
+            && !references.contains(&key.as_str())
+    }) {
+        return Err(invalid());
+    }
+    validate_text(
+        query
+            .get("queryText")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?,
+        0,
+        120_000,
+        "主持检索查询",
+    )?;
+    if let Some(scene) = query.get("activeSceneId") {
+        validate_text(scene.as_str().ok_or_else(invalid)?, 1, 500, "主持检索场景")?;
+    }
+    for field in references {
+        if let Some(refs) = query.get(field) {
+            let refs = refs.as_array().ok_or_else(invalid)?;
+            if refs.len() > 1_000 {
+                return Err(invalid());
+            }
+            for reference in refs {
+                validate_text(
+                    reference.as_str().ok_or_else(invalid)?,
+                    1,
+                    500,
+                    "主持检索引用",
+                )?;
+            }
         }
     }
     Ok(())
@@ -1551,6 +1642,140 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeper_v2_turns_forward_hybrid_and_weapon_state_without_loss() {
+        // Mirrors the serialized V2 builder, including subsequent/correction
+        // turns. The native boundary must not reject or rebuild story fields.
+        for mode in [None, Some("compact"), Some("economy")] {
+            for turn in 0..3 {
+                let mut context = serde_json::json!({
+                    "module": {}, "world": {"lastSequence": turn,
+                        "investigators": [{"id":"investigator-one", "name":"林", "occupation":"记者",
+                            "skills":[{"id":"skill-fighting-brawl", "name":"斗殴", "value":65}],
+                            "allowedChecks":[{"skill":"斗殴", "target":65}],
+                            "carriedWeapons": [{"instanceId":"weapon-unarmed", "name":"徒手格斗", "skillKey":"fighting-brawl",
+                                "skillId":"skill-fighting-brawl", "skillTarget":65, "damage":"1d3", "ammo":null, "capacity":null, "malfunction":null}]}],
+                        "weaponDamageReceipts": []},
+                    "recentPublicEvents": [], "trigger": {"id":"turn", "kind":"continue"},
+                    "retrieval": {"version":1, "mode":"scene-retrieval", "visibility":"keeper-only", "omittedRecentEvents":0,
+                        "selectedSceneIds":[], "catalog":[], "evidence":[], "warnings":[], "record":[],
+                        "hybridContext": {"version":1, "blueprintKey":"0123456789abcdef0123456789abcdef",
+                            "query":{"queryText":format!("第{turn}回合，门外的脚步声"), "activeSceneId":"scene-one",
+                                "activeLocationRefs":["location-one"], "coLocatedNpcIds":["npc-one"], "heldItemRefs":["crowbar"]}}}
+                });
+                if let Some(mode) = mode {
+                    context["keeperInputMode"] = serde_json::json!(mode);
+                }
+                if turn == 2 {
+                    context["correction"] =
+                        serde_json::json!({"reason":"使用当前武器绑定", "previousOutput":{}});
+                }
+                let request: KeeperTurnRequest = serde_json::from_value(serde_json::json!({
+                    "id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()
+                })).unwrap();
+                assert!(validate_keeper_turn_request(&request).is_ok());
+                let forwarded = serde_json::to_value(SidecarKeeperTurnRequest {
+                    id: &request.id,
+                    action: "generate_keeper_turn",
+                    provider: &request.provider,
+                    model: &request.model,
+                    context: &request.context,
+                    api_key: None,
+                })
+                .unwrap();
+                assert_eq!(forwarded["context"], request.context);
+                assert_eq!(
+                    serde_json::from_str::<Value>(forwarded["context"].as_str().unwrap()).unwrap(),
+                    context
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hybrid_retrieval_rejects_unknown_fields_and_invalid_values() {
+        let valid = serde_json::json!({"version":1,"blueprintKey":"0123456789abcdef0123456789abcdef","query":{"queryText":""}});
+        assert!(validate_keeper_hybrid_context(&valid).is_ok());
+        for (field, value) in [
+            ("version", serde_json::json!(true)),
+            ("version", serde_json::json!(1.0)),
+            (
+                "blueprintKey",
+                serde_json::json!("ABCDEF0123456789abcdef0123456789ab"),
+            ),
+            ("blueprintKey", Value::Null),
+            ("query", Value::Null),
+            ("tools", serde_json::json!([])),
+        ] {
+            let mut candidate = valid.clone();
+            candidate[field] = value;
+            assert!(
+                validate_keeper_hybrid_context(&candidate).is_err(),
+                "{field}"
+            );
+        }
+        for (field, value) in [
+            ("queryText", Value::Null),
+            ("queryText", serde_json::json!("x".repeat(120_001))),
+            ("activeSceneId", Value::Null),
+            ("activeSceneId", serde_json::json!("")),
+            ("activeLocationRefs", serde_json::json!([""])),
+            ("coLocatedNpcIds", serde_json::json!("npc-one")),
+            ("heldItemRefs", serde_json::json!(vec!["item"; 1_001])),
+            ("blueprint", serde_json::json!({})),
+            ("api_key", serde_json::json!("forbidden")),
+        ] {
+            let mut candidate = valid.clone();
+            candidate["query"][field] = value;
+            assert!(
+                validate_keeper_hybrid_context(&candidate).is_err(),
+                "{field}"
+            );
+        }
+        let mut missing = valid;
+        missing["query"]
+            .as_object_mut()
+            .unwrap()
+            .remove("queryText");
+        assert!(validate_keeper_hybrid_context(&missing).is_err());
+    }
+
+    #[test]
+    fn investigator_npc_pins_forward_persona_weapons_and_corrections_verbatim() {
+        let mut request = request();
+        request.npc_card.id = "table-investigator".to_string();
+        let context = serde_json::json!({"actor": {"name":"林", "personality":{"traits":"急躁、嘴硬", "personalMotive":"寻找弟弟"},
+            "carriedWeapons":[{"instanceId":"crowbar", "skillId":"fighting-brawl", "damage":"1d8+1d4"}]},
+            "replyCorrection":{"reason":"只描述本席尝试"}});
+        request.pins.push(NpcReplyPin {
+            id: "known-table".to_string(),
+            title: "本席人物、携带物与实际可见现场".to_string(),
+            content: context.to_string(),
+        });
+        request.npc_card.role = "角".repeat(1_000);
+        assert!(validate_request(&request).is_ok());
+        let forwarded = serde_json::to_value(SidecarNpcReplyRequest {
+            id: &request.id,
+            action: "generate_npc_reply",
+            provider: &request.provider,
+            model: &request.model,
+            npc_card: &request.npc_card,
+            pins: &request.pins,
+            messages: &request.messages,
+            api_key: None,
+            codex_executable: None,
+        })
+        .unwrap();
+        assert_eq!(forwarded["pins"][0]["content"], context.to_string());
+        request.npc_card.role.push('角');
+        assert!(validate_request(&request).is_err());
+        let mut unknown = forwarded;
+        unknown.as_object_mut().unwrap().remove("api_key");
+        unknown.as_object_mut().unwrap().remove("codex_executable");
+        unknown["npc_card"]["provider_options"] = serde_json::json!({});
+        assert!(serde_json::from_value::<NpcReplyRequest>(unknown).is_err());
+    }
+
+    #[test]
     fn keeper_turn_accepts_supported_input_modes_inside_context() {
         let context = serde_json::json!({"module":{},"world":{},"recentPublicEvents":[],"trigger":{"kind":"start"}});
         let request_json = serde_json::json!({"id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()});
@@ -1598,7 +1823,18 @@ mod tests {
             "selectedSceneIds":[],"catalog":[],"evidence":[],"warnings":[],"record":[]});
         multiplayer.context = scene.to_string();
         assert!(validate_keeper_turn_request(&multiplayer).is_ok());
-        for (field, invalid) in [("visibility", serde_json::json!("room")), ("tools", serde_json::json!([])), ("evidence", Value::Null)] {
+        for (field, invalid) in [
+            ("visibility", serde_json::json!("room")),
+            ("tools", serde_json::json!([])),
+            ("evidence", Value::Null),
+            ("version", serde_json::json!(true)),
+            ("version", serde_json::json!(1.0)),
+            ("omittedRecentEvents", serde_json::json!(-1)),
+            ("omittedRecentEvents", serde_json::json!(true)),
+            ("omittedRecentEvents", serde_json::json!(0.5)),
+            ("omittedRecentEvents", serde_json::json!(9_007_199_254_740_992u64)),
+            ("hybridContext", Value::Null),
+        ] {
             let mut test = scene.clone();
             test["retrieval"][field] = invalid;
             multiplayer.context = test.to_string();

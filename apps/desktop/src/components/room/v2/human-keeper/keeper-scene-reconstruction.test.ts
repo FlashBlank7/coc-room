@@ -43,6 +43,7 @@ describe("human scene evidence helpers", () => {
     const commit = (proposal: RoomEventProposalV2) => log.commitCommand(createRoomCommandV2(log.roomId, miniHostSeat, proposal, crypto.randomUUID()), miniHostSeat);
     const room = { kind: "room" } as const;
     const investigatorSeat = (id: string): SeatV2 => ({ seatId: "ai:" + id, role: "player", gameRole: "investigator", displayName: id, extensions: {} });
+    const investigatorCharacter = (actor: SeatV2) => ({ ...miniInvestigator, id: "character-" + actor.seatId, ownerPeerId: actor.seatId });
     const recipient = investigatorSeat("reporter"), teammate = investigatorSeat("doctor");
     const directed = { kind: "seats" as const, seatIds: [recipient.seatId] };
     commit({ type: "table.opened", audience: room, payload: {} });
@@ -51,6 +52,7 @@ describe("human scene evidence helpers", () => {
     for (const tableSeatId of ["reporter", "doctor"]) {
       commit({ type: "table.seat.updated", audience: room, payload: { tableSeatId, name: tableSeatId } });
       commit({ type: "table.seat.ai.assigned", audience: room, payload: { tableSeatId, gameRole: "investigator", displayName: tableSeatId } });
+      commit({ type: "table.seat.character.assigned", audience: room, payload: { tableSeatId, character: investigatorCharacter(investigatorSeat(tableSeatId)) } });
     }
     const marked = createSceneJudgmentArtifact({ version: 1, moduleId: miniModule.moduleId, revision: miniModule.revision, sourceId: miniModule.scenes[0]!.id, subject: "A_SUBJECT_SENTINEL", status: "uncertain", basisEventIds: [] }, "A_BODY_SENTINEL");
     const ordinary = { ...marked, artifactId: "ordinary", title: "ordinary", description: "", body: "ORDINARY_PRIVATE_SENTINEL", audience: directed, extensions: {} };
@@ -63,7 +65,7 @@ describe("human scene evidence helpers", () => {
     const project = (actor: SeatV2) => {
       const views = log.viewsAfter(actor, 0);
       return buildTableInvestigatorContext(deriveRoomWorldStateFromViewsV2(views), views.flatMap(v => v.view === "full" ? [v.event] : []),
-        actor, { ...miniInvestigator, ownerPeerId: actor.seatId });
+        actor, investigatorCharacter(actor));
     };
     const own = project(recipient), other = JSON.stringify(project(teammate));
     for (const request of [keeper, JSON.stringify(own), other]) {

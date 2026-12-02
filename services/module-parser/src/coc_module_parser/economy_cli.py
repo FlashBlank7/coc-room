@@ -2,7 +2,22 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+
+
+def _without_effort_override(command: list[str]) -> list[str]:
+    """Keep the caller's other Codex options when selecting economy effort."""
+    args = iter(command)
+    result = []
+    for arg in args:
+        if arg in ("-c", "--config"):
+            setting = next(args)
+            if setting.partition("=")[0].strip() != "model_reasoning_effort":
+                result.extend((arg, setting))
+        elif not re.match(r"(?:--config=|-c=?)\s*model_reasoning_effort\s*=", arg):
+            result.append(arg)
+    return result
 
 
 def game_cli_command(command: list[str], workdir: Path) -> list[str]:
@@ -19,4 +34,4 @@ def game_cli_command(command: list[str], workdir: Path) -> list[str]:
                     "multi_agent_v2_dynamic_tools", "incremental_tools", "incremental_tools_legacy",
                     "guardian_conversation_history_tools"):
         options.extend(["--disable", feature])
-    return [*command[:-1], *options, command[-1]]
+    return [*_without_effort_override(command[:-1]), *options, command[-1]]

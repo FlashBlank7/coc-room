@@ -1,4 +1,5 @@
 import json
+import subprocess
 from copy import deepcopy
 from subprocess import CompletedProcess
 
@@ -153,6 +154,19 @@ def test_deepseek_receipt_and_short_protocol(tmp_path, monkeypatch):
     assert "private-test" not in receipt_text and "温室" not in receipt_text
 
 
+def test_game_cli_replaces_inherited_effort_options(tmp_path):
+    from coc_module_parser.economy_cli import game_cli_command
+
+    base = ["codex", "exec", "-c", 'model_reasoning_effort="low"',
+            "--config", 'model_reasoning_effort="medium"', '--config=model_reasoning_effort="high"',
+            '-cmodel_reasoning_effort="high"', "--config", 'web_search="disabled"', "-"]
+    command = game_cli_command(base, tmp_path)
+    assert [arg for arg in command if "model_reasoning_effort" in arg] == ['model_reasoning_effort="low"']
+    assert command[command.index('model_reasoning_effort="low"') - 1] == "--config"
+    assert command[:4] == ["codex", "exec", "--config", 'web_search="disabled"']
+    assert command[-1] == "-"
+
+
 def test_codex_uses_official_cli_short_schema_and_low_reasoning(tmp_path, monkeypatch):
     monkeypatch.setenv("COC_ROOM_KEEPER_METRICS_DIR", str(tmp_path))
     from coc_module_parser.keeper_economy import EconomyCodexProvider
@@ -171,3 +185,96 @@ def test_codex_uses_official_cli_short_schema_and_low_reasoning(tmp_path, monkey
     assert result.operations[0].text == "三盏灯亮着。"
     receipt = json.loads((tmp_path / "keeper-calls.jsonl").read_text())
     assert receipt["input_tokens"] == 120
+
+
+@pytest.mark.parametrize(("requested_timeout", "expected_timeout"), [(None, 180), (1, 5), (45, 45), (600, 180)])
+@pytest.mark.parametrize("times_out", [False, True], ids=["success", "exec-timeout"])
+def test_public_economy_keeper_bounds_exec_and_sets_one_low_effort(
+    monkeypatch, requested_timeout, expected_timeout, times_out,
+):
+    from coc_module_parser.keeper_economy import EconomyCodexProvider
+    from coc_module_parser.keeper_turn_provider import generate_keeper_turn
+
+    monkeypatch.delenv("COC_ROOM_EXPERIMENTAL_KEEPER_VERSION", raising=False)
+    monkeypatch.setattr(EconomyCodexProvider, "_resolve_executable", lambda self: "codex")
+    calls = []
+
+    def runner(command, **options):
+        calls.append(command)
+        assert command[:2] == ["codex", "exec"]
+        assert options["timeout"] == expected_timeout
+        effort = [value for value in command if value.startswith("model_reasoning_effort=")]
+        assert effort == ['model_reasoning_effort="low"']
+        assert command[command.index(effort[0]) - 1] == "--config"
+        if times_out:
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        from pathlib import Path
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            '{"speech":[{"at":"气闸","text":"三盏灯亮着。"}],"actions":[]}', encoding="utf-8",
+        )
+        return CompletedProcess(command, 0)
+
+    value = {**context(), "keeperInputMode": "economy"}
+    updates = {"timeoutSeconds": requested_timeout} if requested_timeout is not None else {}
+    task = GenerateKeeperTurnTask(context=json.dumps(value), **updates)
+    if times_out:
+        with pytest.raises(ProviderResponseError) as caught:
+            generate_keeper_turn(task, codex_runner=runner)
+        assert caught.value.code == "CODEX_TIMEOUT"
+        assert caught.value.retryable is True
+    else:
+        assert generate_keeper_turn(task, codex_runner=runner).operations[0].text == "三盏灯亮着。"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("requested_timeout", "expected_timeout"), [(45, 45), (600, 180)])
+def test_economy_keeper_honors_smaller_caller_timeout_and_caps_larger_one(monkeypatch, requested_timeout, expected_timeout):
+    from coc_module_parser.keeper_economy import EconomyCodexProvider
+
+    monkeypatch.setattr(EconomyCodexProvider, "_resolve_executable", lambda self: "codex")
+    calls = []
+
+    def runner(command, **options):
+        calls.append(command)
+        assert options["timeout"] == expected_timeout
+        effort = [value for value in command if value.startswith("model_reasoning_effort=")]
+        assert effort == ['model_reasoning_effort="low"']
+        assert command[command.index(effort[0]) - 1] == "--config"
+        from pathlib import Path
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            '{"speech":[{"at":"气闸","text":"三盏灯亮着。"}],"actions":[]}', encoding="utf-8",
+        )
+        return CompletedProcess(command, 0)
+
+    provider = EconomyCodexProvider(timeout_seconds=requested_timeout, runner=runner)
+    assert provider.generate_economy(build_economy_request(context())).operations[0].text == "三盏灯亮着。"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("requested_timeout", "expected_timeout"), [(45, 45), (600, 180)])
+def test_public_experimental_economy_keeper_bounds_exec_and_keeps_timeout_retryable(
+    monkeypatch, requested_timeout, expected_timeout,
+):
+    from coc_module_parser.keeper_economy_v2 import EconomyCodexProviderV2
+    from coc_module_parser.keeper_turn_provider import generate_keeper_turn
+
+    monkeypatch.setenv("COC_ROOM_EXPERIMENTAL_KEEPER_VERSION", "2")
+    monkeypatch.setattr(EconomyCodexProviderV2, "_resolve_executable", lambda self: "codex")
+    calls = []
+
+    def runner(command, **options):
+        calls.append(command)
+        assert command[:2] == ["codex", "exec"]
+        assert options["timeout"] == expected_timeout
+        effort = [value for value in command if value.startswith("model_reasoning_effort=")]
+        assert effort == ['model_reasoning_effort="low"']
+        assert command[command.index(effort[0]) - 1] == "--config"
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    value = {**context(), "keeperInputMode": "economy"}
+    task = GenerateKeeperTurnTask(context=json.dumps(value), timeout_seconds=requested_timeout)
+    with pytest.raises(ProviderResponseError) as caught:
+        generate_keeper_turn(task, codex_runner=runner)
+    assert caught.value.code == "CODEX_TIMEOUT"
+    assert caught.value.retryable is True
+    assert len(calls) == 1
