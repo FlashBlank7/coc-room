@@ -25,6 +25,32 @@ import httpx
 from subprocess import CompletedProcess
 
 
+@pytest.mark.parametrize("timeout_seconds, expected_timeout", [
+    (None, 1_500.0), (45.5, 45.5), (900.0, 900.0), (2_400.0, 2_400.0),
+])
+def test_codex_keeper_guide_batch_preserves_runner_timeout(
+    monkeypatch: pytest.MonkeyPatch, timeout_seconds: float | None, expected_timeout: float,
+) -> None:
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def runner(command: list[str], **options: object) -> CompletedProcess[str]:
+        calls.append((command, options))
+        if command[1] == "exec":
+            result_path = Path(command[command.index("--output-last-message") + 1])
+            result_path.write_text('{"scenes":[]}', encoding="utf-8")
+        return CompletedProcess(command, 0)
+
+    options = {} if timeout_seconds is None else {"timeout_seconds": timeout_seconds}
+    provider = CodexKeeperGuideProvider(runner=runner, **options)
+    monkeypatch.setattr(provider, "_resolve_executable", lambda: "codex")
+    assert isinstance(provider.generate_guide('{"workflowStage":"plan"}'), KeeperPlan)
+
+    assert calls[0][0] == ["codex", "login", "status"]
+    assert calls[0][1]["timeout"] == min(expected_timeout, 60.0)
+    assert calls[1][0][1] == "exec"
+    assert calls[1][1]["timeout"] == expected_timeout
+
+
 def test_browser_and_native_use_the_same_guide_contract():
     root = Path(__file__).resolve().parents[3]
     contract = json.loads((root / "apps/desktop/src/ai/keeper-guide-contract.json").read_text(encoding="utf-8"))

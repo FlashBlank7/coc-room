@@ -773,12 +773,13 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
   if (data.retrieval !== undefined) {
     const retrieval = requireRecord(data.retrieval);
     const lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
-    assertExactKeys(retrieval, ["version", "mode", "visibility", "omittedRecentEvents", ...lists]);
+    assertExactKeys(retrieval, ["version", "mode", "visibility", "omittedRecentEvents", "hybridContext", ...lists]);
     if (retrieval.version !== 1 || retrieval.mode !== "scene-retrieval" || retrieval.visibility !== "keeper-only"
       || lists.some(key => !Array.isArray(retrieval[key])) || typeof retrieval.omittedRecentEvents !== "number"
       || !Number.isSafeInteger(retrieval.omittedRecentEvents) || retrieval.omittedRecentEvents < 0) {
       throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持场景检索资料无效");
     }
+    if (retrieval.hybridContext !== undefined) validateKeeperHybridContext(retrieval.hybridContext);
   }
   if (data.tableRole !== undefined) {
     const role = requireRecord(data.tableRole);
@@ -792,7 +793,7 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
     if (role.mode !== "multiplayer") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "AI 席位模式无效");
   }
   if (data.originalSourceText !== undefined) requireBoundedText(data.originalSourceText, 0, 120_000, "模组原文");
-  if (data.sourceCoverage !== undefined && !["structured-only", "full-original", "original-excerpt"].includes(String(data.sourceCoverage))) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "原文覆盖范围无效");
+  if (data.sourceCoverage !== undefined && (typeof data.sourceCoverage !== "string" || !["structured-only", "full-original", "original-excerpt"].includes(data.sourceCoverage))) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "原文覆盖范围无效");
   if (data.correction !== undefined) {
     const correction = requireRecord(data.correction);
     assertExactKeys(correction, ["reason", "previousOutput"]);
@@ -800,6 +801,28 @@ export function validateKeeperTurnRequest(raw: unknown): { id: string; provider:
     if (correction.previousOutput !== undefined) requireRecord(correction.previousOutput);
   }
   return { id: validateFixedAiRequestId(value.id), provider: validateProvider(value.provider), model: validateModel(value.model), context };
+}
+
+/** Match the sidecar's desktop-only V2 lookup metadata, never a full blueprint. */
+function validateKeeperHybridContext(raw: unknown): void {
+  const value = requireRecord(raw);
+  assertExactKeys(value, ["version", "blueprintKey", "query"]);
+  if (value.version !== 1 || typeof value.blueprintKey !== "string" || !/^[0-9a-f]{32}$/u.test(value.blueprintKey)) {
+    throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持混合检索资料无效");
+  }
+  const query = requireRecord(value.query);
+  const references = ["activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"];
+  assertExactKeys(query, ["queryText", "activeSceneId", ...references]);
+  requireBoundedText(query.queryText, 0, 120_000, "主持检索文本");
+  if (query.activeSceneId !== undefined) requireBoundedText(query.activeSceneId, 1, 500, "主持检索场景");
+  for (const key of references) {
+    if (query[key] === undefined) continue;
+    const refs = query[key];
+    if (!Array.isArray(refs) || refs.length > 1_000) {
+      throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持检索引用无效");
+    }
+    for (const ref of refs) requireBoundedText(ref, 1, 500, "主持检索引用");
+  }
 }
 
 export function validateNpcReplyRequest(raw: unknown): {
@@ -1405,7 +1428,7 @@ function requireSafeSourceName(raw: unknown): string {
 function assertExactKeys(value: Record<string, unknown>, allowed: string[]): void {
   const allowedSet = new Set(allowed);
   const unexpected = Object.keys(value).find((key) => !allowedSet.has(key));
-  if (unexpected) throw new BridgeHttpError(400, "UNEXPECTED_FIELD", `本地 AI 桥不接受字段 ${unexpected}`);
+  if (unexpected !== undefined) throw new BridgeHttpError(400, "UNEXPECTED_FIELD", `本地 AI 桥不接受字段 ${unexpected}`);
 }
 
 function requireRecord(value: unknown): Record<string, unknown> {

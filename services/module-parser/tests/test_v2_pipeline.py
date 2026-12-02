@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from copy import deepcopy
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import httpx
 import pytest
@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from pypdf import PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
-from coc_module_parser import cli
+from coc_module_parser import cli, v2_pipeline
 from coc_module_parser.client import (
     CodexCliExtractor, DeepSeekResponsesExtractor, InvalidStructureError,
 )
@@ -23,7 +23,7 @@ from coc_module_parser.inputs import LoadedSource, load_source_text, pdf_to_mark
 from coc_module_parser.passages import (
     format_passage, slice_source_to_passages,
 )
-from coc_module_parser.v2_models import CONDITION_ADAPTER, merge_world_ontology
+from coc_module_parser.v2_models import CONDITION_ADAPTER, merge_world_ontology, utf16_length
 from coc_module_parser.v2_pipeline import compile_module_v2
 
 
@@ -859,6 +859,74 @@ def test_live_provider_adapters_mocked_end_to_end(source, transport_name):
     assert any("expected an object" in q["reason"] for q in package["diagnostics"]["quarantinedItems"])
     assert [r["stage"] for r in requests] == ["ontology", "mechanics"]
     assert set(requests[1]["catalog"][0]) == {"id", "kind", "name", "aliases"}
+
+
+def test_codex_cli_batches_both_passes_with_bounded_parallelism(tmp_path, capsys, monkeypatch):
+    text = "# Scenario\n\n" + "\n\n".join(
+        f"## Area {number}\n\n" + "😀 Evidence. " * 180 for number in range(24)
+    )
+    source, output = tmp_path / "scenario.md", tmp_path / "package.json"
+    source.write_text(text, encoding="utf-8")
+    _, passages, index = slice_source_to_passages(load_source_text(text), "source")
+    windows = list(v2_pipeline._windows(passages, index, batch_sections=True))
+    assert 4 <= len(windows) <= 5
+    assert all(utf16_length(window.prompt) <= 16_000 for window in windows)
+    assert [pid for window in windows for pid in window.passage_ids] == [p["passageId"] for p in passages]
+    assert "## Area 0" in windows[0].prompt and "## Area 1" in windows[0].prompt
+    for window in windows:
+        assert window.prompt.startswith(f"[{window.scope} | P.- | ")
+        for passage, body in window.blocks:
+            assert body == index.passage_text(passage)
+            if passage["kind"] == "prose" and passage["passageId"] != window.scope:
+                assert f"[{passage['passageId']}] {body}" in window.prompt
+    ordinals = {window.scope: number for number, window in enumerate(windows)}
+    second_area = next(p["passageId"] for p in passages if index.passage_text(p) == "## Area 1")
+    stages = ("ontology", "mechanics")
+    barriers = {stage: Barrier(3) for stage in stages}
+    second_finished = {stage: Event() for stage in stages}
+    completed = {stage: [] for stage in stages}
+    worker_limits = []
+    real_executor = v2_pipeline.ThreadPoolExecutor
+
+    def executor(*, max_workers):
+        worker_limits.append(max_workers)
+        return real_executor(max_workers=max_workers)
+
+    class FakeCodex(CodexCliExtractor):
+        def _run_json_task(self, **kwargs):
+            request = json.loads(kwargs["prompt"])
+            stage = request["stage"]
+            number = ordinals[request["scope"]]
+            if number < 3:
+                barriers[stage].wait(timeout=5)
+            if number == 0:
+                assert second_finished[stage].wait(timeout=5)
+            pid = request["passageIds"][0]
+            if stage == "ontology":
+                rows = {"scenes": [{"rawId": "scene", "name": "Second area",
+                                   "passageIds": [second_area]}]} if number == 0 else {}
+            else:
+                assert len(completed["ontology"]) == len(windows)
+                clue = clue_row(pid)
+                clue["title"] = f"Lead {number}"
+                rows = {"clues": [clue]}
+            completed[stage].append(number)
+            if number == 1:
+                second_finished[stage].set()
+            return json.dumps({"payload_json": json.dumps(rows)})
+
+    monkeypatch.setattr(cli, "CodexCliExtractor", FakeCodex)
+    monkeypatch.setattr(v2_pipeline, "ThreadPoolExecutor", executor)
+    assert cli.main(["parse-v2", str(source), "--provider", "codex", "--output", str(output)]) == 0
+    assert worker_limits == [3, 3]
+    package = json.loads(output.read_text(encoding="utf-8"))
+    assert [clue["title"] for clue in package["clues"]] == [f"Lead {i}" for i in range(len(windows))]
+    assert [chapter["title"] for chapter in package["chapters"]] == ["Area 1"]
+    stdout, stderr = capsys.readouterr()
+    assert not stdout
+    for stage in stages:
+        assert completed[stage].index(1) < completed[stage].index(0)
+        assert stderr.count(f"parse-v2: {stage} chunk ") == 2 * len(windows)
 
 
 @pytest.mark.parametrize("raw", ["[]", '{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}'])

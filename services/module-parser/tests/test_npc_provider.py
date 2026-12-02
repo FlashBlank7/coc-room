@@ -7,13 +7,14 @@ from pathlib import Path
 
 import httpx
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from coc_module_parser import cli as cli_module
 from coc_module_parser.cli import run_stream
 from coc_module_parser.client import (
     EmptyResponseError,
     InvalidStructureError,
+    ProviderResponseError,
     TruncatedResponseError,
 )
 from coc_module_parser.npc_context import (
@@ -66,6 +67,47 @@ def _completed(text: str) -> dict[str, object]:
             }
         ],
     }
+
+
+@pytest.mark.parametrize(("requested_timeout", "expected_timeout"), [(None, 180), (1, 5), (45, 45), (600, 180)])
+@pytest.mark.parametrize("times_out", [False, True], ids=["success", "exec-timeout"])
+def test_public_codex_npc_reply_bounds_exec_and_sets_one_medium_effort(
+    requested_timeout, expected_timeout, times_out,
+):
+    calls = []
+
+    def runner(command, **options):
+        if command[1:] == ["login", "status"]:
+            return subprocess.CompletedProcess(command, 0)
+        calls.append(command)
+        assert command[:2] == ["codex-test-double", "exec"]
+        assert options["timeout"] == expected_timeout
+        effort = [value for value in command if value.startswith("model_reasoning_effort=")]
+        assert effort == ['model_reasoning_effort="medium"']
+        assert command[command.index(effort[0]) - 1] == "--config"
+        if times_out:
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            json.dumps({"spokenText": "The gallery is closed."}), encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(command, 0)
+
+    updates = {"timeoutSeconds": requested_timeout} if requested_timeout is not None else {}
+    task = _task(provider="codex", apiKey=None, codexExecutable="codex-test-double", **updates)
+    if times_out:
+        with pytest.raises(ProviderResponseError) as caught:
+            generate_npc_reply(task, codex_runner=runner)
+        assert caught.value.code == "CODEX_TIMEOUT"
+        assert caught.value.retryable is True
+    else:
+        assert generate_npc_reply(task, codex_runner=runner).reply.spoken_text == "The gallery is closed."
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("value", [False, True, float("nan"), float("inf"), float("-inf")])
+def test_codex_turn_rejects_invalid_timeout_before_clamping(value: float | bool) -> None:
+    with pytest.raises(ValidationError, match="timeoutSeconds"):
+        _task(provider="codex", apiKey=None, timeoutSeconds=value)
 
 
 def _events(stream: io.StringIO) -> list[dict[str, object]]:

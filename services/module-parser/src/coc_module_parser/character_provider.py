@@ -28,7 +28,7 @@ from .models import ENTITY_ID_PATTERN, StrictModel
 from .npc_provider import (
     DEFAULT_DEEPSEEK_NPC_MODEL,
     MAX_NPC_REPLY_RESULT_BYTES,
-    CodexNpcReplyProvider,
+    CodexBatchAuthoringProvider,
     CodexRunner,
 )
 
@@ -728,7 +728,7 @@ class DeepSeekCharacterDraftProvider:
         return _parse_character_draft_output("".join(outputs), "DeepSeek", output_model)
 
 
-class CodexCharacterDraftProvider(CodexNpcReplyProvider):
+class CodexCharacterDraftProvider(CodexBatchAuthoringProvider):
     def _command(
         self,
         executable: str,

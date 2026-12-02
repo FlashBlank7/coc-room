@@ -27,6 +27,8 @@
 
 ## 当前证据
 
+- **2026-12-01 至 02 · `v0.9.1`。** 官方《鬼屋》（*The Haunting*）V2 抽取在 `v2_pipeline.py` 采用 16,000 UTF-16 代码单元预算跨标题分批、3 个并发 worker，执行 10 批，得到 29 个场景、52 个地点、29 名 NPC、40 条线索、44 件物品和 37 项检定，`spanValidation: "passed"`。真实 AI 跑完 81 轮，留下 324 条房间事件和 12 次 d100 检定。修复前 `gpt-6.2-astra` 调用在第 82 轮失控，耗时 1,025 秒、输出 50,997 token，实跑停在该轮，未触发 `ending` 或枪械射击。结团清算由另一次 16 轮确定性冒烟覆盖。`v0.9.1` 将 `codex exec` Sidecar 的常规跑团回合推理强度限制为 `medium`/`low`、单次子进程超时上限设为 180 秒（Codex 车卡、NPC 数值、主持指南生成及 DeepSeek HTTP 路径仍保留 1,500 秒默认上限）。`RoomViewV2` 增加无真人调查员时的非阻塞提示，Web/Tauri 同步放行 `retrieval.hybridContext`，青少年技能动态基础值随 `EDU`/`DEX` 重算，`weaponDamage` 要求已确认目标，并对移动和私密笔记加入有界词法检查。双隔离 Edge 真人与 AI 混合桌冒烟使用真实 WebSocket Relay 和 `codex exec`（`gpt-6.2-sol`），19/19 项断言通过（含 `0 pageErrors` 检查），留存 7 张截图。路径 A 的 AI 队友回复耗时 12.16 秒，暂停后 `newBridgeCalls=0`。路径 B 的 V2 开场耗时 22.39 秒，移动至 `Corbitt House` 并返回门锁与四道新插销的现场叙述耗时 25.76 秒，侦查（Spot Hidden）检定流程耗时 17.75 秒，玩家在 UI 实掷 d100 得到 `58/65`。该次仅覆盖单机 localhost，未复跑跨机 WAN、实时 WebRTC P2P 媒体和 Tauri 原生安装包打包。[本地混合桌回执](../../qa/mixed-human-ai-smoke-20261202/smoke-result.json)。
+
 - [B：自动场景证据与滚动现场上下文](../../qa/keeper-scene-retrieval-20261128/README.md) 记录真实《死去的房客》历史状态下的原文切片、全局离场/复苏/生还奖励保留和 42.72%–51.57% 请求字节减少。仅离线重建与针对测试；新版长局质量、token 与耗时另验。
 
 - [AI KP 怎么把裁定接回现场](../../qa/keeper-skills-20261128/README.md) 记录官方规则来源、七种配置的同题盲评、两回合续局和一次通过房间实际侦查骰的主持过程。

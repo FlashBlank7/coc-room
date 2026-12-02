@@ -21,6 +21,7 @@ import httpx
 from .client import EmptyResponseError, InvalidStructureError, ProviderResponseError, TruncatedResponseError, _codex_environment
 from .keeper_turn_provider import (CodexKeeperTurnProvider, GenerateKeeperTurnTask,
                                    KeeperTurnOutput, _KeeperMeasurement, parse_keeper_turn_output)
+from .npc_provider import bounded_turn_timeout
 from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
 
 
@@ -363,7 +364,7 @@ class EconomyCodexProvider(CodexKeeperTurnProvider):
             from .economy_cli import game_cli_command
             command = game_cli_command(command, workdir)
             options = dict(input=request.prompt, cwd=workdir, env=_codex_environment(), stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=self.timeout_seconds, check=False)
+                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=bounded_turn_timeout(self.timeout_seconds), check=False)
             if os.name == "nt":
                 options["creationflags"] = subprocess.CREATE_NO_WINDOW
             try:
@@ -438,7 +439,7 @@ def generate_economy_keeper_turn(task: GenerateKeeperTurnTask, *, client: httpx.
                                       request_utf8_bytes=len(request.prompt.encode("utf-8")), requested_reasoning_effort="low" if task.provider == "codex" else "none")
         if task.provider == "deepseek":
             return _responses(request, task, client or deepseek_client, measurement)
-        provider = EconomyCodexProvider(model=task.model or "gpt-6.2-sol", runner=codex_runner)
+        provider = EconomyCodexProvider(model=task.model or "gpt-6.2-sol", timeout_seconds=task.timeout_seconds, runner=codex_runner)
         provider._measurement = measurement
         return provider.generate_economy(request)
     except BaseException as exc:

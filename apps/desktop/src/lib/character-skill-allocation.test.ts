@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { coc7CharacterSchema, type Coc7Character } from "@coc-room/protocol";
 import { miniInvestigator } from "../test/scenarios/mini-investigation";
-import { allocateExistingSkillValues, applyOccupationProfile, auditSkillAllocation, enableSkillAllocation, recalculateAllocatedSkills, skillPointBudgets, updateLinkedSkillBases } from "./character-skill-allocation";
+import { allocateExistingSkillValues, allocateRecommendedSkills, applyOccupationProfile, auditSkillAllocation, enableSkillAllocation, recalculateAllocatedSkills, skillPointBudgets, updateLinkedSkillBases } from "./character-skill-allocation";
+import { applyAgeRulesFromBase } from "./rules/chargen-rules-engine";
 
 function character(): Coc7Character {
   const enabled = enableSkillAllocation(structuredClone(miniInvestigator));
@@ -85,6 +86,85 @@ it("updates linked language and dodge bases while preserving investments and exp
   expect(investigator.skills.find((skill) => skill.id === language.id)).toMatchObject({ baseValue: 70, value: 75 });
   expect(investigator.skills.find((skill) => skill.id === "skill-dodge")).toMatchObject({ baseValue: 20, value: 30 });
   expect(investigator.skills[0]!).toMatchObject({ baseValue: 25, value: 60 });
+});
+
+it("syncs a teen's post-age EDU and DEX bases before recommended allocation", () => {
+  const initial = { ...character(), age: 16 };
+  initial.characteristics = { ...initial.characteristics, edu: 65, dex: 57 };
+  initial.skills = [
+    { id: "language", name: "母语", specialization: "英语", baseValue: 65, value: 65, checked: false },
+    { id: "dodge", name: "闪避", baseValue: 30, value: 30, checked: false },
+  ];
+  initial.creation = { occupationFormula: "custom", occupationBudget: 10, interestBudget: 10,
+    occupationSkillIds: ["language"], allocations: {} };
+  const aged = applyAgeRulesFromBase(initial, { rng: () => 1 });
+  expect(aged.characteristics.edu).toBe(60);
+  const { character: updated, issues } = allocateRecommendedSkills(aged, { preserveManual: false });
+  expect(updated.skills).toEqual([
+    expect.objectContaining({ id: "language", baseSource: "edu", baseValue: 60, value: 70 }),
+    expect.objectContaining({ id: "dodge", baseSource: "half-dex", baseValue: 28, value: 38 }),
+  ]);
+  expect(updated.creation?.allocations).toEqual({ language: { occupation: 10, interest: 0 }, dodge: { occupation: 0, interest: 10 } });
+  expect(issues).toEqual([]);
+  expect(aged.skills.map(skill => skill.baseValue)).toEqual([65, 30]);
+});
+
+it.each([["母语", "闪避"], ["Language (Own)", "Dodge"]])("syncs %s and %s bases with the default preservation setting after age and attribute changes", (languageName, dodgeName) => {
+  const initial = { ...character(), age: 16 };
+  initial.characteristics = { ...initial.characteristics, edu: 65, dex: 57 };
+  initial.skills = [
+    { id: "language", name: languageName, specialization: "英语", baseValue: 65, value: 65, checked: false },
+    { id: "dodge", name: dodgeName, baseValue: 30, value: 30, checked: false },
+  ];
+  initial.creation = { occupationFormula: "custom", occupationBudget: 0, interestBudget: 0,
+    occupationSkillIds: ["language"], allocations: {} };
+  const aged = applyAgeRulesFromBase(initial, { rng: () => 1 });
+  const before = structuredClone(aged);
+  const result = allocateRecommendedSkills(aged);
+  expect(result.character.skills).toEqual([
+    expect.objectContaining({ id: "language", baseSource: "edu", baseValue: 60, value: 60 }),
+    expect.objectContaining({ id: "dodge", baseSource: "half-dex", baseValue: 28, value: 28 }),
+  ]);
+  expect(result.character.creation?.allocations).toEqual({ language: { occupation: 0, interest: 0 }, dodge: { occupation: 0, interest: 0 } });
+  expect(result.conflicts).toEqual([]);
+  expect(coc7CharacterSchema.safeParse(result.character).success).toBe(true);
+  expect(aged).toEqual(before);
+});
+
+it.each([
+  { recorded: true, linked: false },
+  { recorded: false, linked: false },
+  { recorded: false, linked: true },
+])("preserves purchased Dodge through age adjustment (recorded: $recorded, linked: $linked)", ({ recorded, linked }) => {
+  const initial = { ...character(), age: 16 };
+  initial.characteristics = { ...initial.characteristics, edu: 65, dex: 57 };
+  initial.skills = [{ id: "dodge", name: "闪避", baseValue: 30, value: 50, checked: false,
+    ...(linked ? { baseSource: "half-dex" as const } : {}) }];
+  initial.creation = { occupationFormula: "custom", occupationBudget: 0, interestBudget: 20,
+    occupationSkillIds: [], allocations: recorded ? { dodge: { occupation: 0, interest: 20 } } : {} };
+  const aged = applyAgeRulesFromBase(initial, { rng: () => 1 });
+  expect(aged.characteristics.edu).toBe(60);
+  const before = structuredClone(aged);
+  const result = allocateRecommendedSkills(aged);
+  expect(result.character.skills[0]).toMatchObject({ baseSource: "half-dex", baseValue: 28, value: 48 });
+  expect(result.character.creation?.allocations).toEqual({ dodge: { occupation: 0, interest: 20 } });
+  expect(result.conflicts).toEqual([]);
+  expect(coc7CharacterSchema.safeParse(result.character).success).toBe(true);
+  expect(aged).toEqual(before);
+});
+
+it.each([true, false])("keeps explicitly manual house-rule bases and investments (preserveManual: %s)", (preserveManual) => {
+  const initial = character();
+  initial.skills = [
+    { id: "language", name: "母语", specialization: "英语", baseValue: 25, value: 35, checked: false },
+    { id: "dodge", name: "闪避", baseValue: 15, value: 35, checked: false },
+  ];
+  initial.creation = { occupationFormula: "custom", occupationBudget: 10, interestBudget: 20,
+    occupationSkillIds: ["language"], allocations: { language: { occupation: 10, interest: 0 }, dodge: { occupation: 0, interest: 20 } } };
+  const result = allocateRecommendedSkills(initial, { preserveManual, manualSkillIds: ["language", "dodge"] });
+  expect(result.character.skills).toEqual(initial.skills);
+  expect(result.character.creation?.allocations).toEqual(initial.creation.allocations);
+  expect(result.conflicts).toEqual([]);
 });
 
 it("checks language and linked bases for AI and custom occupations as well as built-in profiles", () => {

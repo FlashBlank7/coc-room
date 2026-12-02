@@ -1,7 +1,12 @@
 import {
   DEFAULT_TABLE_LOCATION,
+  entityIdSchema,
+  extractModuleV2Blueprint,
   isKeeperV2,
   parseDiceExpression,
+  readChargenExtension,
+  resolveWeaponDamageExpression,
+  validateCharacterCheckBinding,
   isHumanKeeperWorkbenchArtifactV2,
   reduceRoomWorldStateV2,
   type Coc7Character,
@@ -11,11 +16,15 @@ import {
   type RoomEventV2,
   type RoomWorldStateV2,
 } from "@coc-room/protocol";
+import { z } from "zod";
 import type { LocalRepository } from "../data/repository";
+import { calculateBuild } from "../lib/character-derivation";
 import { newModuleClueArtifactId } from "../lib/module-clue-id";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import {
   soloKeeperTurnOutputSchema,
+  type AllAiKeeperBeat,
+  type KeeperArrival,
   type SoloKeeperTrigger,
   type SoloKeeperOperation,
   type SoloKeeperTurnOutput,
@@ -23,11 +32,13 @@ import {
 } from "./solo-keeper-contract";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 import { buildKeeperSceneContext } from "./keeper-scene-context";
+import { queryHybridModuleGraphRag } from "./module-retrieval/hybrid-graph-rag";
 import { selectNpcRollAuthorizations } from "./keeper-npc-opposition";
+import { tableLocation, witnessedEvents } from "./table-handoff";
 import { keeperRewardRules, keeperRewardReceipts, keeperManualRewardNotices, manualRewardNoticeProposal, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
-interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2; roll?: KeeperDicePayload; rewardWrite?: KeeperRewardWrite }
+interface PlannedAction { commandId: ReturnType<Crypto["randomUUID"]>; proposal: RoomEventProposalV2; roll?: KeeperDicePayload; rewardWrite?: KeeperRewardWrite; weaponDamageWrite?: KeeperWeaponDamageWrite }
 interface TurnRecord {
   trigger: SoloKeeperTrigger;
   requestId: string;
@@ -36,6 +47,7 @@ interface TurnRecord {
   actions?: PlannedAction[];
   error?: string;
   correction?: string;
+  pendingArrivals?: KeeperArrival[];
 }
 interface Journal { version: 1; moduleId: string; revision: number; paused: boolean; finished?: boolean; watermark: number; turns: TurnRecord[] }
 export interface SoloKeeperSnapshot {
@@ -108,10 +120,14 @@ export class SoloKeeperEngine {
         }
         this.journal = value;
       } else {
+        const world = this.currentWorld();
+        const finished = world.tableStory.endings.size > 0 && keeperSessionEnded(world,
+          await this.options.repository.listAuthorityEventsV2(this.options.host.room.id));
         this.journal = {
           version: 1, moduleId: this.options.module.moduleId, revision: this.options.module.revision,
-          paused: false, watermark: this.options.host.world.lastSequence,
-          turns: [{ trigger: { id: "start", kind: "start" }, requestId: crypto.randomUUID(), phase: "pending" }],
+          paused: false, finished, watermark: this.options.host.world.lastSequence,
+          turns: finished ? [] : [{ trigger: { id: "start", kind: this.options.host.world.activeSceneEntityId ? "continue" : "start" },
+            requestId: crypto.randomUUID(), phase: "pending" }],
         };
       }
       this.error = this.journal.turns.find(turn => turn.phase === "error")?.error;
@@ -208,26 +224,37 @@ export class SoloKeeperEngine {
         const world = this.currentWorld();
         turn.baseline = world.lastSequence;
         const events = await this.options.repository.listAuthorityEventsV2(this.options.host.room.id);
-        const request = buildSoloKeeperTurnRequest(this.options, turn.requestId, turn.trigger, world, events);
+        const request = buildSoloKeeperTurnRequest(this.options, turn.requestId, turn.trigger, world, events, turn.pendingArrivals);
         if (turn.correction) request.context.correction = { reason: turn.correction };
         // Persist the trigger and request identity before starting provider work.
         await this.serialize(() => this.save());
         // One focused repair gives the model the actual rejected field/reference,
         // not a generic request to try again. No room action commits before success.
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (let attempt = 0; attempt < (turn.pendingArrivals ? 1 : 2); attempt++) {
           let output: SoloKeeperTurnOutput | undefined;
-          const raw = await this.runTurn(request, abort.signal);
+          let providerReturned = false;
           try {
+            const raw = await this.runTurn(request, abort.signal);
+            providerReturned = true;
             output = soloKeeperTurnOutputSchema.parse(raw);
             if (abort.signal.aborted || this.disposed || this.journal!.paused) return;
             if (this.options.host.world.lastSequence !== turn.baseline) throw new Error("调查状态已经变化；请继续以当前现场重新裁定");
-            validateSoloKeeperOpening(output, this.options.module, turn.trigger);
-            turn.actions = await planSoloKeeperActions(output, this.options.module, this.currentWorld(), this.options.host.localSeat, { sourceText: this.options.sourceText, events });
+            validateSoloKeeperResponse(output, this.options.module, turn.trigger, request.context.world);
+            const actions = await planSoloKeeperActions(output, this.options.module, world, this.options.host.localSeat, { sourceText: this.options.sourceText, events });
+            if (turn.pendingArrivals) validateKeeperArrivals(actions, world, turn.pendingArrivals);
+            else validateKeeperViewpointProgress(actions);
+            turn.actions = actions;
             break;
           } catch (cause) {
             if (abort.signal.aborted || this.disposed || this.journal!.paused) return;
-            if (attempt > 0 || this.options.host.world.lastSequence !== turn.baseline) throw cause;
-            const reason = (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000);
+            if (turn.pendingArrivals || attempt > 0 || this.options.host.world.lastSequence !== turn.baseline) throw cause;
+            // The default provider masks its upstream errors. Injected providers
+            // can explicitly identify transient failures without exposing details.
+            const retryable = typeof cause === "object" && cause !== null && "retryable" in cause
+              ? cause.retryable === true : this.options.runTurn === undefined;
+            if (!providerReturned && (!retryable || cause instanceof Error && cause.name === "AbortError")) throw cause;
+            const reason = providerReturned ? (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000)
+              : "上次调用未返回可用的结构化回合。请按当前现场重新生成完整回合，只使用已授权操作，未使用的可选字段填 null 或省略。";
             turn.correction = reason;
             turn.requestId = crypto.randomUUID();
             request.requestId = turn.requestId;
@@ -250,7 +277,8 @@ export class SoloKeeperEngine {
         }
         if (action.roll) await this.options.host.rollDiceConfirmed(action.roll, { kind: "room" }, action.commandId);
         else {
-          const proposal = action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.currentWorld(), events) : action.proposal;
+          const proposal = action.weaponDamageWrite ? weaponDamageCardProposal(action.weaponDamageWrite, this.currentWorld(), events, this.options.module)
+            : action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.currentWorld(), events) : action.proposal;
           validateProposal(this.currentWorld(), proposal, this.options.host.localSeat, action.commandId);
           await this.options.host.submitConfirmed(proposal, action.commandId);
         }
@@ -258,6 +286,12 @@ export class SoloKeeperEngine {
         await this.serialize(() => this.save());
       }
       turn.phase = "done";
+      const pendingArrivals = !turn.pendingArrivals && keeperPendingArrivals(turn.actions, this.currentWorld());
+      if (pendingArrivals) {
+        this.journal!.turns.splice(this.journal!.turns.indexOf(turn) + 1, 0, {
+          trigger: { ...turn.trigger, kind: "continue" }, requestId: crypto.randomUUID(), phase: "pending", pendingArrivals,
+        });
+      }
       if (turn.actions.some(action => action.proposal.type === "table.action" && action.proposal.payload.action.kind === "story.ending")) {
         this.journal!.finished = true;
         for (const queued of this.journal!.turns) if (queued !== turn && queued.phase === "pending") queued.phase = "cancelled";
@@ -286,9 +320,12 @@ export function buildSoloKeeperTurnRequest(
   trigger: SoloKeeperTrigger,
   world: RoomWorldStateV2,
   events: readonly RoomEventV2[],
+  pendingArrivals?: KeeperArrival[],
 ): SoloKeeperTurnRequest {
   assertSoloKeeperModuleIdentity(options.module, world);
-  const selected = buildKeeperSceneContext(options.module, options.sourceText, world, events, trigger);
+  const selected = keeperSceneContext(options.module, options.sourceText, world, events, trigger);
+  const openingSceneCandidates = trigger.kind === "start" && !world.activeSceneEntityId
+    ? openingCandidates(selected.module, options.module) : undefined;
   return {
     requestId, provider: options.provider, model: options.model,
     context: {
@@ -298,23 +335,33 @@ export function buildSoloKeeperTurnRequest(
       sourceCoverage: selected.retrieval.evidence.length ? "original-excerpt" : "structured-only",
       retrieval: selected.retrieval,
       world: {
+        ...(pendingArrivals?.length ? { pendingArrivals } : {}),
         ...(world.tableStory.hearingAuthorizations.size ? { hearingAuthorizations: [...world.tableStory.hearingAuthorizations.values()].map(({ eventId, quote, speakerSeatId, tableSeatIds }) => ({ eventId, quote, speakerSeatId, tableSeatIds })) } : {}),
         viewpoint: { location: world.tableStory.viewpoint.location,
           locationsBySeat: Object.fromEntries(world.tableStory.viewpoint.locationsBySeat) },
         settlement: { rules: keeperRewardRules(options.module, options.sourceText), receipts: [...world.latestCharacters.values()].flatMap(keeperRewardReceipts).filter(receipt => receipt.roomId === world.roomId), ...(keeperManualRewardNotices(world).length ? { manualNotices: keeperManualRewardNotices(world) } : {}) },
         lastSequence: world.lastSequence,
+        weaponDamageReceipts: keeperWeaponDamageReceipts(world, events, options.module),
         ...(world.activeModule ? { activeModule: world.activeModule } : {}),
         ...(world.activeSceneEntityId ? { activeSceneEntityId: world.activeSceneEntityId } : {}),
+        ...(openingSceneCandidates?.length ? { openingSceneCandidates } : {}),
         entities: [...world.entities.values()].map(entity => ({
           entityId: entity.entityId, revision: entity.revision, kind: entity.kind, name: entity.name,
           description: entity.description, audience: entity.audience, artifactIds: entity.artifactIds,
           data: { sourceRef: entity.data.sourceRef, soloModuleSceneId: entity.data.soloModuleSceneId, soloModuleNpcId: entity.data.soloModuleNpcId },
         })),
-        artifacts: [...world.artifacts.values()].filter(artifact => !isHumanKeeperWorkbenchArtifactV2(artifact)).map(artifact => ({
-          artifactId: artifact.artifactId, revision: artifact.revision, kind: artifact.kind, title: artifact.title,
-          description: artifact.description, body: artifact.body, audience: artifact.audience,
-          archived: artifact.archived, locked: artifact.locked,
-        })),
+        artifacts: [...world.artifacts.values()].filter(artifact => !isHumanKeeperWorkbenchArtifactV2(artifact)).map(artifact => {
+          const ref = artifact.extensions.sourceRef as { moduleId?: string; revision?: number; kind?: string; id?: string } | undefined;
+          return {
+            artifactId: artifact.artifactId, revision: artifact.revision, kind: artifact.kind, title: artifact.title,
+            description: artifact.description, body: artifact.body, audience: artifact.audience,
+            archived: artifact.archived, locked: artifact.locked,
+            ...(artifact.kind === "clue" && artifact.audience.kind === "room" && ref?.kind === "clue"
+              && ref.moduleId === options.module.moduleId && ref.revision === options.module.revision
+              && typeof ref.id === "string" && options.module.clues.some(clue => clue.id === ref.id) ? { sourceClueId: ref.id } : {}),
+          };
+        }),
+        ...(Object.keys(world.tableInventory.items).length ? { inventoryItems: Object.values(world.tableInventory.items) } : {}),
         // Portable characters may contain a previous campaign's hooks, places,
         // private notes and full scene history in arbitrary prose. Mechanics and
         // identity travel with the sheet; backstory enters this scene via chat.
@@ -324,6 +371,7 @@ export function buildSoloKeeperTurnRequest(
           derived: { ...character.derived }, status: { ...character.status },
           skills: character.skills.map(skill => ({ id: skill.id, name: skill.name, value: skill.value })),
           allowedChecks: soloKeeperAllowedChecks(character),
+          carriedWeapons: carriedWeapons(character),
         })), tableSeats: [...world.tableSeats.values()],
         checkRequests: [...world.checkRequests.values()], checkAuthorizations: [...world.checkAuthorizations.values()],
         checkClosures: [...world.checkClosures.values()], checkOutcomes: [...world.checkOutcomes.values()],
@@ -336,17 +384,306 @@ export function buildSoloKeeperTurnRequest(
   };
 }
 
+// The published Haunting package has English V2 anchors. These table terms
+// supply search synonyms only when the corresponding scene exists in the blueprint.
+const keeperLocationTerms: readonly (readonly [RegExp, readonly string[]])[] = [
+  [/科比特(?:老)?宅(?:的)?(?:隔壁|附近)|(?:去|问|访)邻居/u, ["Asking Around the Neighborhood"]],
+  [/市政档案(?:处|馆)?|地契登记/u, ["Hall of Records"]],
+  [/波士顿环球报|环球报(?:社)?/u, ["The Boston Globe"]],
+  [/科比特(?:老)?宅(?:的)?(?:正门|外观|门外|门口)|^科比特(?:老)?宅$/u, ["Approaching Corbitt House"]],
+  [/一楼|底楼|首层/u, ["Exploring the Ground Floor"]],
+  [/二楼|楼上/u, ["Exploring the Upper Floor"]],
+  [/地下室|地窖/u, ["Descending to the Basement", "The Floating Knife", "Entering Room 4"]],
+];
+
+function usesHauntingLocationTerms(module: ModulePackageV1, blueprint: NonNullable<ReturnType<typeof extractModuleV2Blueprint>>): boolean {
+  const identity = [
+    module.moduleId.replace(/[-_./]+/gu, " "), module.metadata.title,
+    blueprint.moduleId.replace(/[-_./]+/gu, " "), blueprint.metadata.title,
+  ];
+  const named = [...blueprint.scenes.map(scene => scene.name),
+    ...blueprint.locations.flatMap(location => [location.trueName, location.safePublicName, ...location.aliases]),
+    ...blueprint.npcs.flatMap(npc => [npc.trueName, npc.safePublicAlias, ...npc.aliases])];
+  const landmarks = [/\bcorbitt\s+house\b|科比特(?:老)?宅/iu, /\bwalter\s+corbitt\b|沃尔特[·・\s]*科比特/iu,
+    /\bmacario\b|马卡里奥/iu, /\bboston\s+globe\b|波士顿环球报/iu, /\bchapel\s+of\s+contemplation\b/iu];
+  return identity.some(value => /^(?:the\s+haunting(?:\s*[:：·—\-（(].*(?:corbitt|科比特|quickstart|quick-start).*)?|鬼屋|corbitt\s+house|科比特)$/iu.test(value.normalize("NFKC").trim()))
+    && landmarks.filter(pattern => named.some(name => pattern.test(name.normalize("NFKC")))).length >= 2;
+}
+
+function keeperSceneContext(
+  module: ModulePackageV1, sourceText: string | undefined, world: RoomWorldStateV2,
+  events: readonly RoomEventV2[], trigger: SoloKeeperTrigger,
+) {
+  const selected = buildKeeperSceneContext(module, sourceText, world, events, trigger);
+  const hybrid = selected.retrieval.hybridContext;
+  const blueprint = hybrid && extractModuleV2Blueprint(module);
+  if (!hybrid || !blueprint || trigger.kind === "start") return selected;
+  const places = [...new Set(investigatorLocations(world).values())].filter(place => place !== DEFAULT_TABLE_LOCATION);
+  const sessionStart = events.find(event => event.eventId === world.sessionId && event.type === "module.switched")?.sequence ?? 0;
+  const declarations = new Map<string, string>();
+  const investigators = new Map([...world.tableSeats.values()].flatMap(seat => seat.gameRole === "investigator" && seat.occupantSeatId
+    ? [[seat.occupantSeatId, seat.aiAssignmentId] as const] : []));
+  for (const event of events) {
+    if (event.sequence > sessionStart && event.sequence <= world.lastSequence
+      && event.type === "chat.message" && event.audience.kind === "room" && !event.heardBy?.length
+      && !event.payload.persona && (investigators.has(event.sender.seatId)
+        ? investigators.get(event.sender.seatId) === event.sender.extensions.tableAiAssignmentId
+        : !world.sharedTable && event.sender.role === "player")) declarations.set(event.sender.seatId, event.payload.message);
+  }
+  const fold = (value: string) => value.normalize("NFKC").trim().toLowerCase();
+  const locationTerms = usesHauntingLocationTerms(module, blueprint) ? keeperLocationTerms : [];
+  const targets = new Set([...blueprint.scenes.map(scene => scene.name),
+    ...blueprint.locations.flatMap(location => [location.trueName, location.safePublicName, ...location.aliases])]);
+  const translated = (text: string) => new Set(locationTerms.flatMap(([pattern, names]) => pattern.test(text) ? names.filter(name => targets.has(name)) : []));
+  const recentTerms = translated([...declarations.values()].join("\n"));
+  const candidates = places.map(place => {
+    const names = translated(place);
+    const scenes = blueprint.scenes.filter(scene => fold(scene.name) === fold(place) || names.has(scene.name));
+    const locations = blueprint.locations.filter(location => [location.id, location.safePublicName, location.trueName, ...location.aliases]
+      .some(name => fold(name) === fold(place) || names.has(name)));
+    return { place, scenes, locationIds: locations.length === 1 ? [locations[0]!.id] : [] };
+  });
+  const latestFocus = events.filter(event => event.sequence > sessionStart && event.type === "scene.focused").at(-1);
+  const latestMove = events.filter(event => event.sequence > sessionStart && event.type === "table.action"
+    && event.payload.action.kind === "story.viewpoint" && event.payload.action.tableSeatIds.length).at(-1);
+  const destinations = candidates.flatMap(candidate => candidate.scenes);
+  const preferred = candidates.find(candidate => candidate.place === world.tableStory.viewpoint.location)?.scenes[0] ?? destinations[0];
+  const focusChanged = latestMove && (!latestFocus || latestMove.sequence > latestFocus.sequence) && candidates.some(
+    candidate => candidate.scenes.length || candidate.locationIds.length);
+  const terms = [...places, ...declarations.values(), ...destinations.map(scene => scene.name),
+    ...recentTerms];
+  if (!terms.length) return selected;
+  const { query } = hybrid;
+  const activeLocationRefs = [...new Set([...(focusChanged ? [] : query.activeLocationRefs ?? []),
+    ...candidates.flatMap(candidate => [...candidate.locationIds, ...candidate.scenes.flatMap(scene => scene.locationIds)])])];
+  const activeSceneId = focusChanged ? preferred?.id : query.activeSceneId;
+  const focusedQuery = { ...query, activeSceneId, activeLocationRefs,
+    queryText: [...new Set([...terms, query.queryText])].join("\n").slice(0, 120_000) };
+  const rag = queryHybridModuleGraphRag({ ...focusedQuery, blueprint, sourceTextsById: sourceText ?? "", maxEvidenceChars: 16_000 });
+  const selectedSceneIds = new Set(rag.selectedSceneIds);
+  const locations = new Set(rag.selectedLocationIds);
+  return {
+    ...selected,
+    // A fresh slice keeps local evidence expansion on this same updated query.
+    module: { ...selected.module,
+      scenes: [...selected.module.scenes.filter(scene => selectedSceneIds.has(scene.id)),
+        ...module.scenes.filter(scene => selectedSceneIds.has(scene.id) && !selected.module.scenes.some(old => old.id === scene.id))],
+      locations: [...selected.module.locations.filter(location => locations.has(location.id)),
+        ...module.locations.filter(location => locations.has(location.id) && !selected.module.locations.some(old => old.id === location.id))] },
+    retrieval: { ...selected.retrieval, selectedSceneIds: rag.selectedSceneIds,
+      hybridContext: { ...hybrid, query: focusedQuery }, warnings: rag.warnings,
+      evidence: rag.evidence.map(({ reason, rrfScore: _score, ...chunk }) =>
+        ({ ...chunk, reason: reason === "global-sentinel" ? "global-condition" as const
+          : reason === "graph-neighborhood" || reason === "backpack-carrier" ? "source-reference" as const : "scene-and-query" as const })) },
+  };
+}
+
+/** Module switches start a new room session while retaining prior story facts. */
+export function keeperSessionEnded(world: RoomWorldStateV2, events: readonly RoomEventV2[]): boolean {
+  const sessionStart = events.find(event => event.type === "module.switched" && event.eventId === world.sessionId)?.sequence ?? 0;
+  return events.some(event => event.sequence > sessionStart && event.type === "table.action" && event.payload.action.kind === "story.ending");
+}
+
 type HostSeat = RoomSessionV2["localSeat"];
 function assertSoloKeeperModuleIdentity(module: ModulePackageV1, world: RoomWorldStateV2): void {
   if (world.activeModule && (world.activeModule.moduleId !== module.moduleId || world.activeModule.revision !== module.revision)) {
     throw new Error("当前房间模组已变化，主持上下文必须使用该房间的准确模组版本");
   }
 }
-export function validateSoloKeeperOpening(output: SoloKeeperTurnOutput, module: ModulePackageV1, trigger: SoloKeeperTrigger): void {
-  if (trigger.kind !== "start" || module.scenes.length === 0 && module.locations.length === 0) return;
-  const sourceIds = new Set([...module.scenes, ...module.locations].map(source => source.id));
-  if (!output.operations.some(operation => operation.kind === "showScene" && sourceIds.has(operation.sceneId))) {
-    throw new Error(`开场必须使用当前模组已有的场景或地点，通过 showScene 引用其真实 ID；候选：${[...sourceIds].slice(0, 12).join("、")}`);
+function openingCandidates(selected: ModulePackageV1, module: ModulePackageV1) {
+  const preferred = [...selected.scenes, ...selected.locations];
+  return (preferred.length ? preferred : [...module.scenes, ...module.locations])
+    .slice(0, 12).map(({ id, name }) => ({ id, name }));
+}
+
+function moduleSceneReference(module: ModulePackageV1, reference: string) {
+  const sources = [...module.scenes, ...module.locations];
+  const exactId = sources.find(source => source.id === reference);
+  if (exactId) return exactId;
+  const matches = sources.filter(source => source.name === reference);
+  if (matches.length > 1) throw new Error(`showScene.sceneId 对应多个模组场景或地点。请用准确 ID：${matches.map(source => `[${source.id}] ${source.name}`).join("、")}`);
+  return matches[0];
+}
+
+export function validateSoloKeeperOpening(output: SoloKeeperTurnOutput, module: ModulePackageV1, trigger: SoloKeeperTrigger,
+  requestWorld?: Pick<SoloKeeperTurnRequest["context"]["world"], "activeSceneEntityId" | "openingSceneCandidates">): void {
+  if (trigger.kind !== "start" || requestWorld?.activeSceneEntityId || module.scenes.length === 0 && module.locations.length === 0) return;
+  if (!output.operations.some(operation => operation.kind === "showScene" && moduleSceneReference(module, operation.sceneId))) {
+    const candidates = requestWorld?.openingSceneCandidates ?? openingCandidates(module, module);
+    throw new Error(`开场必须提交 showScene，通过 sceneId 引用当前模组场景或地点的真实 ID；viewpoint 只切镜头。请从开场候选选择：${candidates.map(({ id, name }) => `[${id}] ${name}`).join("、")}`);
+  }
+}
+
+/** A camera cut alone is not a Keeper response. Actual moves are preflighted below. */
+export function validateSoloKeeperResponse(output: SoloKeeperTurnOutput, module: ModulePackageV1, trigger: SoloKeeperTrigger,
+  requestWorld: SoloKeeperTurnRequest["context"]["world"]): void {
+  validateSoloKeeperOpening(output, module, trigger, requestWorld);
+  const beat = requestWorld.allAiBeat;
+  const active = beat ? beat.kind !== "opening" : trigger.kind !== "start";
+  if (active && !output.narration.trim() && output.operations.every(op => op.kind === "viewpoint" && !op.tableSeatIds.length)) {
+    throw new Error("本拍没有可提交的新回应。请回答本拍调查员各自的问题、裁定行动或解释真实骰点。分处不同地点时用当地的 observe 或 npc 回答；切镜头无法完成本拍。");
+  }
+}
+
+export function isKeeperAcknowledgementOnly(text: string): boolean {
+  return /^(?:(?:本拍|本轮|上述|这些|各项|所有|[一二两三四五六七八九十0-9]+项)?(?:行动|提问|问题)(?:均|都)?(?:已经|已)(?:分别|逐一|全部)?(?:裁定|处理|回答|结算)(?:完毕)?|(?:all|(?:the )?(?:\d+|two|three|four)) (?:actions|questions) (?:have been|were|are) (?:adjudicated|handled|answered))[。.!！]?$/iu.test(text.trim());
+}
+
+/** The planner omits unchanged seats. A packet containing only these
+ * viewpoint commits still owes the investigators a local response. */
+export function keeperMoveOnlyArrivals(actions: readonly Pick<PlannedAction, "proposal" | "roll">[]): KeeperArrival[] | undefined {
+  const byLocation = new Map<string, string[]>();
+  for (const { proposal, roll } of actions) {
+    if (roll || proposal.type !== "table.action" || proposal.payload.action.kind !== "story.viewpoint") return;
+    const { location, tableSeatIds } = proposal.payload.action;
+    if (tableSeatIds.length) byLocation.set(location, [...byLocation.get(location) ?? [], ...tableSeatIds]);
+  }
+  if (byLocation.size) return [...byLocation].map(([location, tableSeatIds]) => ({ location, tableSeatIds }));
+}
+
+/** Legacy moves can share a packet with local answers or unrelated mechanics.
+ * Only the moved seats still missing their own arrival response need a follow-up. */
+type KeeperArrivalAction = Pick<PlannedAction, "proposal" | "roll" | "rewardWrite" | "weaponDamageWrite">;
+
+export function keeperPendingArrivals(
+  actions: readonly KeeperArrivalAction[], world: RoomWorldStateV2,
+): KeeperArrival[] | undefined {
+  const pending = new Map<string, string>();
+  const split = new Set(investigatorLocations(world).values()).size > 1;
+  for (const action of actions) {
+    const { proposal, roll } = action;
+    if (!roll && proposal.type === "table.action" && proposal.payload.action.kind === "story.viewpoint") {
+      for (const id of proposal.payload.action.tableSeatIds) pending.set(id, proposal.payload.action.location);
+    } else {
+      // Content can only cover moves already encountered in execution order.
+      for (const [id, location] of pending) if (keeperArrivalCovered(action, world, location, id, split)) pending.delete(id);
+    }
+  }
+  const byLocation = new Map<string, string[]>();
+  for (const [id, location] of pending) byLocation.set(location, [...byLocation.get(location) ?? [], id]);
+  return byLocation.size ? [...byLocation].map(([location, tableSeatIds]) => ({ location, tableSeatIds })) : undefined;
+}
+
+function keeperArrivalCovered(
+  action: KeeperArrivalAction, world: RoomWorldStateV2, location: string, tableSeatId: string, split: boolean,
+): boolean {
+  const { proposal, roll, rewardWrite, weaponDamageWrite } = action;
+  // Deferred writes replace their proposal at commit time. Their chat-shaped
+  // placeholders are never published and cannot serve as an arrival response.
+  if (roll || rewardWrite || weaponDamageWrite) return false;
+  const seat = world.tableSeats.get(tableSeatId);
+  if (!seat?.occupantSeatId) return false;
+  if (proposal.audience.kind === "host" || proposal.heardBy && !proposal.heardBy.includes(tableSeatId)) return false;
+  if (proposal.audience.kind === "seats" && !proposal.audience.seatIds.includes(seat.occupantSeatId)) return false;
+  if (proposal.perceivedAt ? proposal.perceivedAt !== location : split && proposal.audience.kind === "room") return false;
+  if (proposal.type === "check.requested") return proposal.payload.characterId === seat.characterId;
+  if (proposal.type === "check.authorized" || proposal.type === "check.outcome.described" || proposal.type === "check.closed") {
+    return world.checkRequests.get(proposal.payload.requestId)?.characterId === seat.characterId;
+  }
+  if (proposal.type === "chat.message") return !isKeeperAcknowledgementOnly(proposal.payload.message);
+  return proposal.type === "scene.focused";
+}
+
+export function validateKeeperViewpointProgress(actions: readonly Pick<PlannedAction, "proposal" | "roll">[]): void {
+  if (!keeperMoveOnlyArrivals(actions) && actions.every(({ proposal, roll }) =>
+    !roll && proposal.type === "table.action" && proposal.payload.action.kind === "story.viewpoint")) {
+    throw new Error("本拍没有可提交的新回应，请描述当前现场或裁定调查员行动；切镜头无法完成本拍");
+  }
+}
+
+export function validateKeeperArrivals(
+  actions: readonly KeeperArrivalAction[], world: RoomWorldStateV2, arrivals: readonly KeeperArrival[],
+): void {
+  if (actions.some(({ proposal }) => proposal.type === "table.action" && proposal.payload.action.kind === "story.viewpoint"
+    && proposal.payload.action.tableSeatIds.length)) throw new Error("到达补叙只处理已提交的移动，请先交代这些席位抵达后的现场");
+  const occupied = investigatorLocations(world);
+  const split = new Set(occupied.values()).size > 1;
+  const places = new Set(occupied.values());
+  if (split && actions.some(({ proposal, roll }) => !roll && proposal.audience.kind === "room"
+    && ["chat.message", "scene.focused", "entity.upserted", "artifact.upserted", "check.requested", "check.authorized",
+      "check.closed", "check.outcome.described"].includes(proposal.type)
+    && (!proposal.perceivedAt || !places.has(proposal.perceivedAt)))) {
+    throw new Error("分头后的到达回应需要标明实际地点，请用 observe.location 或操作的 perceivedAt");
+  }
+  for (const { location, tableSeatIds } of arrivals) {
+    for (const id of tableSeatIds) {
+      const seat = world.tableSeats.get(id);
+      if (!seat?.occupantSeatId || occupied.get(id) !== location) throw new Error("待补叙的调查员或地点已变化，请核对本桌现场");
+      const covered = actions.some(action => keeperArrivalCovered(action, world, location, id, split));
+      if (!covered) throw new Error(`请用当地 observe、showScene 或实际 check 补叙「${location}」的到达回应（${seat.name}）`);
+    }
+  }
+}
+
+function investigatorLocations(world: RoomWorldStateV2): Map<string, string> {
+  return new Map([...world.tableSeats.values()].flatMap(seat => seat.gameRole === "investigator" && seat.occupantSeatId
+    ? [[seat.tableSeatId, tableLocation(world, seat.occupantSeatId)] as const] : []));
+}
+
+export function validateAllAiKeeperProgress(
+  actions: readonly Pick<PlannedAction, "proposal" | "roll">[], world: RoomWorldStateV2, keeper: HostSeat,
+  events: readonly RoomEventV2[], beat: AllAiKeeperBeat,
+): void {
+  const locations = investigatorLocations(world);
+  const basis = new Set(beat.eventIds);
+  let advancedPosition = false;
+  for (const { proposal, roll } of actions) {
+    if (proposal.type === "table.action" && proposal.payload.action.kind === "story.viewpoint") {
+      const { tableSeatIds, location, basisEventIds } = proposal.payload.action;
+      // On a recovery beat, executing a cited departure gives its speaker a
+      // new local turn. An action batch still needs its actual adjudications.
+      if (beat.kind === "advance" && proposal.audience.kind === "room" && basisEventIds?.some(id => basis.has(id))
+        && tableSeatIds.some(id => locations.has(id) && locations.get(id) !== location)) advancedPosition = true;
+      for (const id of tableSeatIds) if (locations.has(id)) locations.set(id, location);
+    }
+    const publicContent = proposal.audience.kind === "room" && (["chat.message", "scene.focused", "artifact.upserted", "check.outcome.described"].includes(proposal.type)
+      || proposal.type === "table.action" && proposal.payload.action.kind === "story.incident");
+    const occupied = new Set(locations.values());
+    if (!roll && publicContent && occupied.size > 1 && (!proposal.perceivedAt || !occupied.has(proposal.perceivedAt))) {
+      throw new Error("提交这段回应时调查员分处不同地点；请用 observe.location 或其他操作的 perceivedAt 指明能听到回应的实际地点，即使它是当前镜头地点。");
+    }
+  }
+  const visibleProgress = actions.some(({ proposal, roll }) => {
+    if (proposal.audience.kind !== "room") return false;
+    if (roll) return true;
+    if (proposal.type === "table.action" && proposal.payload.action.kind === "story.viewpoint") return false;
+    if (proposal.type === "table.action" && proposal.payload.action.kind === "story.incident"
+      && isKeeperAcknowledgementOnly(proposal.payload.action.text)) return false;
+    if (proposal.type === "chat.message") {
+      return !isKeeperAcknowledgementOnly(proposal.payload.message)
+        && !events.some(event => event.type === "chat.message" && event.sender.seatId === keeper.seatId
+        && event.audience.kind === "room" && event.perceivedAt === proposal.perceivedAt
+        && JSON.stringify(event.heardBy) === JSON.stringify(proposal.heardBy)
+        && event.payload.persona?.entityId === proposal.payload.persona?.entityId
+        && event.payload.message.trim() === proposal.payload.message.trim());
+    }
+    return proposal.type !== "entity.upserted";
+  });
+  if (keeperMoveOnlyArrivals(actions)) return; // The arrival beat also owes any original dice readback.
+  if (!visibleProgress && !advancedPosition) throw new Error("本拍没有可提交的新回应。请逐一给出已引用行动的具体答复、当地可见后果、实际检定或必要的澄清；仅说已经裁定、切镜头或重复已说的话无法处理本拍。");
+  const described = new Set(actions.flatMap(({ proposal }) => proposal.type === "check.outcome.described" ? [proposal.payload.requestId] : []));
+  if (actions.some(({ proposal }) => proposal.type === "table.action" && proposal.payload.action.kind === "story.ending")) {
+    const start = events.find(event => event.eventId === world.sessionId && event.type === "module.switched")?.sequence ?? 0;
+    const closed = new Set(actions.flatMap(({ proposal }) => proposal.type === "check.closed" ? [proposal.payload.requestId] : []));
+    const outstanding = events.find(event => event.sequence > start && event.type === "check.requested"
+      && !world.checkClosures.has(event.payload.requestId) && !closed.has(event.payload.requestId)
+      && !world.checkOutcomes.has(event.payload.requestId) && !described.has(event.payload.requestId));
+    if (outstanding?.type === "check.requested") throw new Error(`本次调查的检定 ${outstanding.payload.requestId} 尚待裁定、掷骰或读回。请先处理该检定，再发布结局。`);
+  }
+  if (beat.kind !== "resolution") return;
+  const requests = new Set(events.flatMap(event => {
+    if (!basis.has(event.eventId) || event.type !== "dice.result") return [];
+    if (event.payload.checkRequestId) return [event.payload.checkRequestId];
+    if (!event.payload.npcAuthorizationId) return [];
+    return world.tableStory.npcRollAuthorizations.get(event.payload.npcAuthorizationId)?.requestIds ?? [];
+  }));
+  for (const id of requests) {
+    // An opposed check may legitimately await a new NPC roll before it has an outcome.
+    const awaitingOpposition = actions.some(({ proposal }) => proposal.type === "table.action"
+      && proposal.payload.action.kind === "story.npcRoll.authorize" && proposal.payload.action.requestIds.includes(id));
+    if (!awaitingOpposition && !world.checkOutcomes.has(id) && !world.checkClosures.has(id) && !described.has(id)) {
+      throw new Error(`真实检定 ${id} 的骰点已提交，请用 checkOutcome 记录本次结果及有依据的后果，调查员才能继续行动。`);
+    }
   }
 }
 function validateProposal(world: RoomWorldStateV2, proposal: RoomEventProposalV2, sender: HostSeat, commandId: string): RoomWorldStateV2 {
@@ -378,15 +715,329 @@ export function soloKeeperAllowedChecks(character: Coc7Character): { skill: stri
   });
 }
 
+/** A positive mechanical projection: never copy weapon notes or source prose. */
+export function carriedWeapons(character: Coc7Character) {
+  const { damageBonus } = calculateBuild(character.characteristics.str + character.characteristics.siz);
+  return (readChargenExtension(character)?.weapons ?? []).map(({ instanceId, snapshot }) => {
+    const matches = character.skills.filter(skill => skill.id === (snapshot.skillId ?? snapshot.skillKey));
+    const skill = matches.length === 1 ? matches[0] : undefined;
+    let damage: string | null = null;
+    try {
+      const template = snapshot.halfDb ? snapshot.damage.replace(/\+\s*DB\b/gi, "+halfDB") : snapshot.damage;
+      const resolved = resolveWeaponDamageExpression(template, damageBonus);
+      if (resolved.length <= 64) damage = resolved;
+    } catch { /* An invalid imported formula is unavailable, never guessed. */ }
+    return { instanceId, name: snapshot.name, skillKey: snapshot.skillKey, skillId: skill?.id ?? null,
+      skillTarget: skill && Number.isInteger(skill.value) && skill.value >= 1 && skill.value <= 100 ? skill.value : null,
+      damage, ammo: snapshot.ammo, capacity: snapshot.capacity, malfunction: snapshot.malfunction };
+  });
+}
+
+/** Older Keeper outputs had no binding fields. Recognize a directly declared
+ * attack with a named item. A question about using a weapon or inspecting one
+ * with the same skill must never consume a round. */
+function namedAttackWeapon(character: Coc7Character, skill: string, reason: string): string | undefined {
+  const clauses = reason.normalize("NFKC").toLowerCase().split(/[。！？!?；;，,\n]/u);
+  const matchingSkills = character.skills.filter(entry => entry.id === skill || normalizeCheckSkill(entry.name) === normalizeCheckSkill(skill));
+  const skillWeapons = carriedWeapons(character).filter(weapon => matchingSkills.some(entry => entry.id === weapon.skillId));
+  // A bare shot declaration with one matching loaded-or-empty firearm is
+  // unambiguous. Keep empty instances in the set so the reducer rejects them.
+  const bareShot = /^(?:我?\s*(?:开枪|開槍|开火|開火|射击|射擊)|(?:i )?(?:shoot|open fire))[。.!！]?$/iu.test(reason.trim());
+  const named = skillWeapons.filter(weapon => {
+    if (bareShot) return weapon.skillKey.startsWith("firearms-");
+    const name = weapon.name.normalize("NFKC").toLowerCase();
+    return clauses.some(clause => {
+      const index = clause.indexOf(name);
+      if (index < 0 || /不|没|沒|未|禁止|避免|如果|假如|是否|能否|检查|檢查|维修|維修|装弹|裝彈|\b(?:not|never|without|if|inspect|repair|reload)\b/u.test(clause)) return false;
+      const before = clause.slice(0, index).trimEnd();
+      const after = clause.slice(index + name.length).trimStart();
+      return /(?:用|以|持|举起|舉起|挥动|揮動|拿起)$/u.test(before) && /攻击|攻擊|开枪|開槍|射击|射擊|开火|開火|挥击|揮擊|刺向|砍向/u.test(after)
+        || /\b(?:shoots?|shooting|attacks?|strikes?|fires?|firing)\b.*\b(?:with|using|the|his|her|my)$/u.test(before);
+    });
+  });
+  if (named.length > 1) throw new Error("本次攻击匹配多件武器，请指定实际使用的 weaponInstanceId 与 skillId");
+  return named[0]?.instanceId;
+}
+
+const damageReasonPrefix = "武器伤害 ";
+const damageBindingSchema = z.object({ requestId: z.string().min(1).max(120), targetCharacterId: z.string().min(1).max(120).nullable() }).strict();
+export const keeperWeaponDamageWriteSchema = z.object({ requestId: z.string().min(1).max(120), attackRollEventId: z.string().uuid(),
+  targetCharacterId: z.string().min(1).max(120), rollCommandId: z.string().uuid(), expression: z.string().min(1).max(64),
+  targetModule: z.object({ moduleId: entityIdSchema, revision: z.number().int().positive(),
+    targetCharacterId: z.string().min(1).max(120), attackRollEventId: z.string().uuid() }).strict().optional(),
+}).strict().refine(write => !write.targetModule || write.targetModule.targetCharacterId === write.targetCharacterId
+  && write.targetModule.attackRollEventId === write.attackRollEventId, "module target confirmation mismatch");
+export type KeeperWeaponDamageWrite = z.infer<typeof keeperWeaponDamageWriteSchema>;
+const damageReceiptSchema = z.object({ roomId: z.string().min(1), requestId: z.string().min(1), attackRollEventId: z.string().uuid(),
+  damageRollEventId: z.string().uuid(), expression: z.string().min(1), amount: z.number().int().nonnegative(),
+  targetCharacterId: z.string().min(1), before: z.number().int().nonnegative(), after: z.number().int().nonnegative(), status: z.literal("applied") }).strict()
+  .refine(row => row.after === Math.max(0, row.before - row.amount), "damage receipt HP mismatch");
+const damageLedgerKey = "cocRoom.keeperWeaponDamage.v1";
+function recordedDamage(character: Coc7Character, strict = true) {
+  if (character.extensions[damageLedgerKey] === undefined) return [];
+  const parsed = z.array(damageReceiptSchema).safeParse(character.extensions[damageLedgerKey]);
+  if (!parsed.success) {
+    if (!strict) return [];
+    throw new Error("角色卡武器伤害回执损坏，不能忽略后继续扣除 HP");
+  }
+  return parsed.data;
+}
+function damageBinding(event: RoomEventV2) {
+  if (event.type !== "dice.result" || event.audience.kind !== "room" || !isKeeperV2(event.sender)
+    || event.payload.checkRequestId || event.payload.npcAuthorizationId || event.payload.tableCheckId
+    || !event.payload.reason.startsWith(damageReasonPrefix)) return;
+  try {
+    const parsed = damageBindingSchema.safeParse(JSON.parse(event.payload.reason.slice(damageReasonPrefix.length)));
+    return parsed.success ? parsed.data : undefined;
+  } catch { return; }
+}
+function damageRollReason(requestId: string, targetCharacterId?: string): string {
+  return damageReasonPrefix + JSON.stringify({ requestId, targetCharacterId: targetCharacterId ?? null });
+}
+function successfulWeaponAttack(world: RoomWorldStateV2, requestId: string, events: readonly RoomEventV2[]) {
+  const request = world.checkRequests.get(requestId);
+  const authorization = world.checkAuthorizations.get(requestId);
+  const effect = authorization?.characterEffect;
+  const attack = events.find(event => event.eventId === authorization?.resolvedByEventId);
+  if (!request || request.audience.kind !== "room" || !authorization?.weaponInstanceId || !authorization.skillId
+    || !authorization.resolvedSuccess || !effect?.weaponAttack || effect.weaponAttack.malfunctioned
+    || effect.characterId !== request.characterId || effect.skillId !== authorization.skillId
+    || effect.weaponAttack.instanceId !== authorization.weaponInstanceId
+    || attack?.type !== "dice.result" || attack.audience.kind !== "room" || attack.payload.checkRequestId !== requestId
+    || attack.payload.result.kind !== "percentile" || !attack.payload.result.check?.success) {
+    throw new Error("武器伤害必须等待本桌公开、真实成功且未故障的武器绑定攻击骰");
+  }
+  return { request, authorization, attack };
+}
+function attackWeaponSnapshot(hit: ReturnType<typeof successfulWeaponAttack>, events: readonly RoomEventV2[]) {
+  const entry = [...events].reverse().find(event => event.sequence < hit.attack.sequence
+    && (event.type === "character.updated" || event.type === "table.seat.character.assigned")
+    && event.payload.character?.id === hit.request.characterId);
+  const character = entry && (entry.type === "character.updated" || entry.type === "table.seat.character.assigned") ? entry.payload.character : undefined;
+  const weapon = character && carriedWeapons(character).find(item => item.instanceId === hit.authorization.weaponInstanceId);
+  if (!weapon?.damage || weapon.skillId !== hit.authorization.skillId || weapon.skillTarget !== hit.authorization.target) {
+    throw new Error("缺少攻击当时的准确武器与角色卡快照，伤害须由 KP 人工核实");
+  }
+  return weapon;
+}
+
+/** Only the original attack request can identify a victim. A later damage
+ * operation, authorization note or incidental name cannot select another card.
+ * Pending writes also require that name to still identify the same live card. */
+function originalWeaponDamageTarget(hit: ReturnType<typeof successfulWeaponAttack>, events: readonly RoomEventV2[],
+  world: RoomWorldStateV2, module?: ModulePackageV1, settlementRoster?: ReadonlyMap<string, Coc7Character>): string | null {
+  if (hit.request.targetItemId || hit.request.targetItemName) return null;
+  const reason = hit.request.reason.normalize("NFKC").trim();
+  if (/[?？]|不|没|沒|未|如果|假如|是否|能否|\b(?:not|never|if|unless)\b/iu.test(reason)) return null;
+  const characters = new Map<string, Coc7Character>();
+  const npcNamesAtRequest = new Map<string, string>();
+  for (const event of events) {
+    if (event.sequence >= (hit.request.requestedSequence ?? hit.attack.sequence)) continue;
+    if ((event.type === "character.updated" || event.type === "table.seat.character.assigned") && event.payload.character) {
+      characters.set(event.payload.character.id, event.payload.character);
+    }
+    if (event.type === "entity.upserted" && event.payload.entity.kind === "npc") {
+      npcNamesAtRequest.set(event.payload.entity.entityId, event.payload.entity.name);
+    }
+  }
+  const attacker = characters.get(hit.request.characterId);
+  const weapon = attacker && carriedWeapons(attacker).find(item => item.instanceId === hit.authorization.weaponInstanceId);
+  if (!attacker || !weapon) return null;
+  const escaped = (value: string) => value.normalize("NFKC").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const actor = `(?:我|${escaped(attacker.name)})?`;
+  const equipment = `(?:(?:用|使用|以|持)\\s*${escaped(weapon.name)}\\s*)?`;
+  const direct = new RegExp(`^${actor}\\s*${equipment}(?:攻击|攻擊|射向|打向|刺向|砍向|击中|擊中)\\s*(.+)$`, "u");
+  const shot = new RegExp(`^${actor}\\s*${equipment}(?:向|朝|对|對)\\s*(.+?)\\s*(?:开枪|開槍|开火|開火|射击|射擊)$`, "u");
+  const english = new RegExp(`^(?:I|${escaped(attacker.name)})\\s+(?:attack|attacks|shoot|shoots|strike|strikes)\\s+(.+)$`, "iu");
+  // Accept a direct attack declaration. Extracting one clause from a longer
+  // account can turn someone else's reported or hypothetical attack into this hit.
+  const declaration = reason.replace(/[。.！!]+$/u, "").trim();
+  const target = (direct.exec(declaration)?.[1] ?? shot.exec(declaration)?.[1] ?? english.exec(declaration)?.[1])?.trim();
+  if (!target) return null;
+  if (/^(?:我?(?:自己|本人|自身)|myself|self)$/iu.test(target)) return hit.request.characterId;
+  const fold = (value: string) => value.normalize("NFKC").trim().toLowerCase();
+  const blueprint = module && extractModuleV2Blueprint(module);
+  const npcNames = [
+    ...[...world.entities.values()].filter(entity => entity.kind === "npc").map(entity => entity.name),
+    ...npcNamesAtRequest.values(),
+    ...(module?.npcs.map(npc => npc.name) ?? []),
+    ...(blueprint?.npcs.flatMap(npc => [npc.trueName, npc.safePublicAlias, ...npc.aliases]) ?? []),
+  ];
+  // Naming the attacker can also name a scene NPC. Only a reflexive attack
+  // target above authorizes self-damage; names never imply that intent.
+  const targetName = fold(target);
+  const matches = [...characters.values()].filter(character => fold(character.name) === targetName);
+  const original = matches[0];
+  if (!original || matches.length !== 1 || original.id === hit.request.characterId
+    || npcNames.some(name => fold(name) === targetName)) return null;
+  if (settlementRoster) {
+    const currentMatches = [...settlementRoster.values()].filter(character => fold(character.name) === targetName);
+    if (currentMatches.length !== 1 || currentMatches[0]?.id !== original.id) return null;
+  }
+  return original.id;
+}
+
+function assertWeaponDamageTarget(hit: ReturnType<typeof successfulWeaponAttack>, targetCharacterId: string, events: readonly RoomEventV2[],
+  world: RoomWorldStateV2, module?: ModulePackageV1): void {
+  if (originalWeaponDamageTarget(hit, events, world, module, world.latestCharacters) !== targetCharacterId) {
+    throw new Error("自动 HP 结算必须匹配原攻击请求中明确确认的完整目标；不能替换受伤角色或推定攻击者受伤，目标不明时请 KP 人工结算");
+  }
+}
+
+/** Readback is derived from committed dice and exact card receipts, not narration. */
+export function keeperWeaponDamageReceipts(world: RoomWorldStateV2, events: readonly RoomEventV2[], module?: ModulePackageV1) {
+  return events.flatMap(event => {
+    const binding = damageBinding(event);
+    if (!binding || event.type !== "dice.result" || event.payload.result.kind !== "standard") return [];
+    let attack: ReturnType<typeof successfulWeaponAttack>;
+    try { attack = successfulWeaponAttack(world, binding.requestId, events); } catch { return []; }
+    if (event.sequence <= attack.attack.sequence) return [];
+    const applied = binding.targetCharacterId ? world.latestCharacters.get(binding.targetCharacterId) : undefined;
+    const receipt = applied && recordedDamage(applied, false).find(row => row.roomId === world.roomId && row.requestId === binding.requestId
+      && row.damageRollEventId === event.eventId && row.attackRollEventId === attack.attack.eventId
+      && row.targetCharacterId === binding.targetCharacterId && row.amount === Math.max(0, event.payload.result.total)
+      && row.expression === event.payload.result.expression);
+    const written = receipt && originalWeaponDamageTarget(attack, events, world, module) === binding.targetCharacterId
+      && events.some(update => update.type === "character.updated" && update.sequence > event.sequence
+      && update.audience.kind === "room" && isKeeperV2(update.sender) && update.payload.character.id === receipt.targetCharacterId
+      && update.payload.character.derived.hitPoints === receipt.after
+      && recordedDamage(update.payload.character, false).some(row => JSON.stringify(row) === JSON.stringify(receipt)));
+    return [{ requestId: binding.requestId, attackRollEventId: attack.attack.eventId, damageRollEventId: event.eventId,
+      expression: event.payload.result.expression, amount: Math.max(0, event.payload.result.total),
+      ...(binding.targetCharacterId ? { targetCharacterId: binding.targetCharacterId } : {}),
+      ...(receipt && written ? { before: receipt.before, after: receipt.after, status: "applied" as const } : { status: "manual" as const }) }];
+  });
+}
+
+/** Runs only after the room returned the planned real die. The victim is bound
+ * into that die's reason, so a resumed write cannot substitute another card. */
+export function weaponDamageCardProposal(candidate: KeeperWeaponDamageWrite, world: RoomWorldStateV2, events: readonly RoomEventV2[],
+  module?: ModulePackageV1): RoomEventProposalV2 {
+  const write = keeperWeaponDamageWriteSchema.parse(candidate);
+  const hit = successfulWeaponAttack(world, write.requestId, events);
+  if (module) assertSoloKeeperModuleIdentity(module, world);
+  const activeModule = world.activeModule ?? module;
+  if (write.targetModule && activeModule && (write.targetModule.moduleId !== activeModule.moduleId
+    || write.targetModule.revision !== activeModule.revision)) throw new Error("伤害目标确认与当前模组版本不符，请 KP 重新核实");
+  assertWeaponDamageTarget(hit, write.targetCharacterId, events, world, module);
+  // Old journals did not retain the module-name ambiguity check. Explicit
+  // reflexives remain sufficient, but named victims need revalidation or the
+  // exact confirmation persisted by the planner before its real damage die.
+  if (!module && !write.targetModule && write.targetCharacterId !== hit.request.characterId) {
+    throw new Error("旧伤害写卡缺少模组目标确认，请提供当前模组核实 NPC 同名后再结算");
+  }
+  const character = world.latestCharacters.get(write.targetCharacterId);
+  const roll = events.find(event => event.type === "dice.result" && event.causedByCommandId === write.rollCommandId);
+  if (!character || hit.attack.eventId !== write.attackRollEventId || roll?.type !== "dice.result"
+    || roll.payload.result.kind !== "standard" || roll.sequence <= hit.attack.sequence
+    || roll.payload.result.expression !== write.expression || roll.payload.reason !== damageRollReason(write.requestId, write.targetCharacterId)
+    || damageBinding(roll)?.targetCharacterId !== character.id) throw new Error("伤害写卡必须对应本次真实伤害骰与原定受伤角色");
+  if (attackWeaponSnapshot(hit, events).damage !== write.expression) throw new Error("伤害骰与攻击当时的武器公式不符");
+  if (recordedDamage(character).some(row => row.roomId === world.roomId && row.requestId === write.requestId)) {
+    throw new Error("本次攻击伤害已经写卡，不能重复扣除 HP");
+  }
+  if (events.some(event => event.sequence > roll.sequence
+    && (event.type === "character.updated" || event.type === "table.seat.character.assigned")
+    && event.payload.character?.id === character.id)) throw new Error("伤害骰之后受伤角色卡已有改动，请 KP 核实后人工结算，避免重复扣除 HP");
+  const amount = Math.max(0, roll.payload.result.total);
+  const before = character.derived.hitPoints;
+  const after = Math.max(0, before - amount);
+  const receipt = damageReceiptSchema.parse({ roomId: world.roomId, requestId: write.requestId, attackRollEventId: hit.attack.eventId,
+    damageRollEventId: roll.eventId, expression: write.expression, amount, targetCharacterId: character.id, before, after, status: "applied" });
+  const seat = [...world.tableSeats.values()].find(item => item.characterId === character.id);
+  return { type: "character.updated", audience: { kind: "room" }, payload: {
+    expectedCharacterRevision: world.characterRevisions.get(character.id) ?? 0,
+    ...(seat ? { expectedSeatEpoch: world.seatEpochs.get(seat.tableSeatId) ?? 0 } : {}),
+    character: { ...character, derived: { ...character.derived, hitPoints: after }, updatedAt: new Date().toISOString(),
+      extensions: { ...character.extensions, [damageLedgerKey]: [...recordedDamage(character), receipt] } },
+  } };
+}
+
 /** A cited departure sentence cannot borrow an unrelated sentence's intent. */
 function movementStatement(message: string, quote: string, location: string): string {
   const destination = message.indexOf(quote) + quote.indexOf(location);
   let start = destination;
   let end = destination + location.length;
-  const boundary = /[。！？!?；;\n]/u;
-  while (start > 0 && !boundary.test(message[start - 1]!)) start--;
-  while (end < message.length && !boundary.test(message[end]!)) end++;
-  return message.slice(start, end);
+  const boundary = /[。！？.!?\n]/u;
+  // Ignore ellipses as sentence boundaries while preserving the quote offsets.
+  const boundaryText = message.replace(/\.{2,}|…+/gu, ellipsis => " ".repeat(ellipsis.length));
+  while (start > 0 && !boundary.test(boundaryText[start - 1]!)) start--;
+  while (end < message.length && !boundary.test(boundaryText[end]!)) end++;
+  // A deferral, hold or alternative can cancel the departure after the destination.
+  const trailingText = message.slice(destination + location.length);
+  const target = location.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const sameTarget = String.raw`(?:先|直接|快|赶紧)?(?:去|前往|赶往|到|回|往)${target}(?=$|[，,；;。！？.!?\s…])`;
+  const alternative = new RegExp(String.raw`(?:(?:^|[，,；;。！？.!?\s…])还是|还是(?=去|前往|赶往|到|回|往|留|待|先))(?!${sameTarget})`, "u");
+  const followUpQuestion = /^\s*[。，,；;….]*\s*(?:吗|呢|行不行|好不好|可以吗|对不对|是不是)/u;
+  if (deferredMovement.test(trailingText) || explicitStay.test(trailingText) || /或者|抑或|要么/u.test(trailingText)
+    || alternative.test(trailingText) || followUpQuestion.test(trailingText)
+    || (/还是/u.test(trailingText) && /[?？]/u.test(trailingText))) return "";
+  const terminator = /^[。！？.!?\n]+/u.exec(boundaryText.slice(end))?.[0] ?? "";
+  return /[?？]/u.test(terminator) ? "" : message.slice(start, end);
+}
+
+const conditionalMovement = /(?:[?？]|吗|行不行|好不好|可不可以|能不能|要不要|去不去|是否|谁去|怎么去|哪儿|哪里|未必|不一定|假装|如果|要是|万一|不去|不进|不離開|不离开|别去|不要去|还没|尚未|假如|能否|誰去|怎麼去|有人去|想让|让你|让他|让她|叫你|叫他|叫她|建议|提议|邀请|或者|抑或|要么|或去|是.+还是|等.+再|(?:嗎|么|麼|呢)$|\b(?:if|unless|won't|wouldn't|not going|don't go)\b)/iu;
+const deferredMovement = /(?:先放|放一放|缓一缓|暂缓|再说|改天|明天|晚点|以后|回头|下次|算了)/u;
+const explicitStay = /(?:^|[^不别没未])(?:原地|留下(?!的)|留守|留在这|待在这|先不动|暂不动|不动了?|不走了?|先不去|暂不去|不去了?)|等一等|先等等|停下|算了|(?:^|[。！？.!?；;，,\n])\s*(?:我?(?:还是|先|决定|就|这就)*(?:等你|等等|慢着|且慢|先别|别去)|我(?:还是|先)?(?:留在|留这|留這|待在|呆在)|我(?:还是|先)?留(?=[，,。！？.!?；;\s]|$))/u;
+
+function affirmativeMovement(statement: string, destination: string): boolean {
+  // Ellipses do not end a nominalized phrase. Keep offsets for the destination suffix.
+  const nominalizationText = statement.replace(/\.{2,}|…+/gu, ellipsis => " ".repeat(ellipsis.length));
+  if (conditionalMovement.test(statement) || deferredMovement.test(statement) || /去[^。！？.!?\n;；]*的事|([\u4e00-\u9fff]{1,2})不\1/u.test(nominalizationText)) return false;
+  const index = statement.indexOf(destination);
+  if (index < 0 || /^[^。！？.!?\n;；]*的事/u.test(nominalizationText.slice(index + destination.length))) return false;
+  const leadIn = /^[\s，,]*(?:那|我看|既然这样)?(?:我|我们|咱们)?还是(?:先|直接|快|赶紧)?(?=去|前往|赶往|到|回|往)/u.exec(statement);
+  if (/还是/u.test(statement) && (!leadIn || statement.split("还是").length !== 2)) return false;
+  const prefix = (leadIn ? `我${statement.slice(leadIn[0].length, index)}` : statement.slice(0, index)).trim();
+  const clause = prefix.split(/[，,：:；;]/u).at(-1)!.trim();
+  if (/^i\s+(?:(?:am|will|now|just)\s+)*(?:go(?:ing)?|head(?:ing)?|walk(?:ing)?|return(?:ing)?)\s+(?:to|towards?|into|back to)\s*$/iu.test(clause)) return true;
+  if (/看着|看著|看见|看見|目送|听说|聽說|想知道|希望|我想/u.test(prefix)) return false;
+  const subject = /^(?:我们|我們|我|自己)/u.exec(clause);
+  // A speaker may omit the repeated subject after their own action or "走，".
+  if (!subject && !/(?:^|[，,：:；;])(?:我[^，,：:；;]*|走)[，,；;]/u.test(prefix)) return false;
+  const action = clause.slice(subject?.[0].length ?? 0).trim();
+  return /^(?:还是(?:决定|先|直接|快|赶紧)?)?(?:也|先|就|这就|這就|现在|現在|立刻|马上|馬上|准备|準備|决定|決定|动身|動身|起身|然后|然後|接着|接著|一起|跟你|沿街|照这地址|照這地址)*(?:去|往|到|进|進|回|前往|赶往|趕往|出发去|出發去|走向|走到|走进|走進|回到|返回|进入|進入|抵达|抵達)$/u.test(action);
+}
+
+/** An explicit short destination can refer to a unique occupied location, with
+ * its original spelling left intact in the evidence. */
+function spokenDestination(quote: string, location: string, occupiedLocations: ReadonlySet<string>): string | undefined {
+  if (quote.includes(location)) return location;
+  const alias = /(?:往|去|到|前往|回到?)([\p{Script=Han}]{2,20}?)(?:去)?(?:看看|查看|会合|會合)?[。！!]?$/u.exec(quote.trim())?.[1];
+  if (!alias || !occupiedLocations.has(location) || !location.endsWith(alias)) return;
+  if ([...occupiedLocations].filter(name => name.endsWith(alias)).length === 1) return alias;
+}
+
+type MovementChat = Extract<RoomEventV2, { type: "chat.message" }>;
+
+function linkedDeparture(source: MovementChat, quote: string, location: string, world: RoomWorldStateV2,
+  operations: readonly SoloKeeperOperation[], history: readonly RoomEventV2[], occupied: ReadonlySet<string>): boolean {
+  if (!/^我(?:就|也)?跟你(?:过去|過去|去)[。！!]?$/u.test(quote.trim()) || source.heardBy?.length) return false;
+  const lead = history.find(event => event.sequence === source.sequence - 1);
+  if (lead?.type !== "chat.message" || lead.audience.kind !== "room" || lead.heardBy?.length || lead.payload.persona
+    || !witnessedEvents(world, history, source.sender.seatId).some(event => event.eventId === lead.eventId)
+    || tableLocation(world, source.sender.seatId) !== tableLocation(world, lead.sender.seatId)) return false;
+  const follower = [...world.tableSeats.values()].find(seat => seat.occupantSeatId === source.sender.seatId);
+  const leader = [...world.tableSeats.values()].find(seat => seat.gameRole === "investigator" && seat.occupantSeatId === lead.sender.seatId);
+  if (!follower || !leader || leader === follower) return false;
+  const names = (seat: typeof leader) => new Set([seat.name, world.latestCharacters.get(seat.characterId ?? "")?.name ?? ""]
+    .filter(Boolean).flatMap(name => [name, ...name.split(/[·・]/u)]));
+  const addressed = (message: string, seat: typeof leader) => {
+    const called = message.split(/[，,:：。！？!?\n]/u).slice(0, -1).map(fragment => fragment.trim());
+    return [...names(seat)].some(name => called.includes(name) && ![...world.tableSeats.values()].some(other =>
+      other.tableSeatId !== seat.tableSeatId && other.gameRole === "investigator" && other.occupantSeatId && names(other).has(name)));
+  };
+  if (!addressed(lead.payload.message, follower) || !addressed(source.payload.message.slice(0, source.payload.message.indexOf(quote)), leader)) return false;
+  if (history.some(event => event.sequence > source.sequence && event.type === "chat.message" && !event.payload.persona
+    && (event.sender.seatId === source.sender.seatId || event.sender.seatId === lead.sender.seatId))) return false;
+  return operations.some(op => op.kind === "viewpoint" && op.location === location && op.tableSeatIds.includes(leader.tableSeatId)
+    && op.basis.some(basis => {
+      if (basis.tableSeatId !== leader.tableSeatId || basis.eventId !== lead.eventId || !lead.payload.message.includes(basis.quote)) return false;
+      const destination = spokenDestination(basis.quote, location, occupied);
+      if (!destination) return false;
+      const departure = movementStatement(lead.payload.message, basis.quote, destination);
+      return affirmativeMovement(departure, destination);
+    }));
 }
 
 /** Movement cites an already recorded action, so placing it before only local
@@ -430,7 +1081,14 @@ export async function planSoloKeeperActions(
   evidence: { sourceText?: string; events?: readonly RoomEventV2[] } = {},
 ): Promise<PlannedAction[]> {
   const output = soloKeeperTurnOutputSchema.parse(candidate);
+  const ending = output.operations.find(operation => operation.kind === "ending");
+  if (ending && !initialWorld.tableStory.facts.has(ending.causeEventId)) {
+    throw new Error("结局必须引用本回合开始前已实际发生并提交的剧情事实（world.facts[].eventId）");
+  }
   const operations = keeperOperationOrder(output.operations);
+  const history = evidence.events ?? [];
+  const occupiedLocations = new Set([...initialWorld.tableSeats.values()].flatMap(seat =>
+    seat.gameRole === "investigator" && seat.occupantSeatId ? [tableLocation(initialWorld, seat.occupantSeatId)] : []));
   if (!isKeeperV2(sender)) throw new Error("只有 KP 能主持游戏");
   assertSoloKeeperModuleIdentity(module, initialWorld);
   let world = initialWorld;
@@ -453,6 +1111,7 @@ export async function planSoloKeeperActions(
   const rewardRules = keeperRewardRules(module, evidence.sourceText);
   const rewardPairs = new Set<string>();
   const npcRollPairs = new Set<string>();
+  const weaponDamagePairs = new Set<string>();
   const spoken = new Set<string>();
   const say = (message: string, persona?: { name: string; entityId: string }) => {
     const key = `${perceivedAt ?? "unscoped"}:${JSON.stringify(hearingScope?.heardBy ?? [])}:${persona?.entityId ?? "keeper"}:${message}`;
@@ -515,14 +1174,19 @@ export async function planSoloKeeperActions(
       }
       case "viewpoint": {
         if (op.tableSeatIds.length === 0) {
-          const occupiedLocations = [...world.tableSeats.values()].filter(seat => seat.gameRole === "investigator" && seat.occupantSeatId)
-            .map(seat => world.tableStory.viewpoint.locationsBySeat.get(seat.occupantSeatId!) ?? DEFAULT_TABLE_LOCATION);
-          if (!occupiedLocations.includes(op.location)) throw new Error("纯切镜头只能选择当前已入座调查员实际所在的地点，不能新造地点或移动任何人");
+          const currentLocations = [...investigatorLocations(world).values()];
+          if (!currentLocations.includes(op.location)) {
+            // This draft's own validated moves may have just emptied its
+            // previous camera location. The cut carries no game decision.
+            if (occupiedLocations.has(op.location)) break;
+            throw new Error("纯切镜头只能选择当前已入座调查员实际所在的地点，不能新造地点或移动任何人");
+          }
           if (world.tableStory.viewpoint.location !== op.location) add({ type: "table.action", audience: room,
             payload: { action: { kind: "story.viewpoint", location: op.location, tableSeatIds: [] } } });
           break;
         }
         if (new Set(op.tableSeatIds).size !== op.tableSeatIds.length) throw new Error("地点变更不能重复列出席位");
+        const changedSeats: string[] = [];
         const basisEventIds = new Set<string>();
         for (const tableSeatId of op.tableSeatIds) {
           const seat = world.tableSeats.get(tableSeatId);
@@ -530,24 +1194,35 @@ export async function planSoloKeeperActions(
           if ((world.tableStory.viewpoint.locationsBySeat.get(seat.occupantSeatId) ?? DEFAULT_TABLE_LOCATION) === op.location) continue;
           const basis = op.basis.filter(item => item.tableSeatId === tableSeatId);
           if (basis.length !== 1) throw new Error("每位移动调查员都需要自己已声明或已确立的移动证据");
-          const source = evidence.events?.find(event => event.eventId === basis[0]!.eventId);
+          const source = history.find(event => event.eventId === basis[0]!.eventId);
           const quote = basis[0]!.quote;
-          const lastMove = evidence.events?.filter(event => event.type === "table.action" && event.payload.action.kind === "story.viewpoint" && event.payload.action.tableSeatIds.includes(tableSeatId)).at(-1);
-          if (!source || source.audience.kind !== "room" || source.sequence > initialWorld.lastSequence || source.sequence <= (lastMove?.sequence ?? 0)
-            || !quote.includes(op.location)) throw new Error("地点变更必须引用本桌当前移动之后的真实事件原句与目标地点");
+          const lastMove = history.filter(event => event.type === "table.action" && event.payload.action.kind === "story.viewpoint" && event.payload.action.tableSeatIds.includes(tableSeatId)).at(-1);
+          if (!source || source.audience.kind !== "room" || source.sequence > initialWorld.lastSequence || source.sequence <= (lastMove?.sequence ?? 0)) {
+            throw new Error("地点变更必须引用本桌当前移动之后的真实事件");
+          }
           const ownSpeech = source.type === "chat.message" && source.sender.seatId === seat.occupantSeatId && !source.payload.persona
             && source.payload.message.includes(quote) && (!seat.aiAssignmentId || source.sender.extensions.tableAiAssignmentId === seat.aiAssignmentId);
           const established = source.type === "table.action" && source.payload.action.kind === "story.incident" && isKeeperV2(source.sender)
             && initialWorld.tableStory.facts.has(source.eventId) && source.payload.action.text.includes(quote)
-            && [seat.name, world.latestCharacters.get(seat.characterId ?? "")?.name].some(name => name && quote.includes(name));
+            && quote.includes(op.location) && [seat.name, world.latestCharacters.get(seat.characterId ?? "")?.name].some(name => name && quote.includes(name));
           if (!ownSpeech && !established) throw new Error("不能代替其他调查员决定移动；需该席位本人的原话或已确立事实");
           // Inspect the complete original movement sentence: clipping "去邻居家"
           // out of "我不去邻居家" must not turn a refusal into authority. A later
           // sentence asking someone to testify does not undo one's own arrival.
-          if (ownSpeech && source.type === "chat.message" && /(?:不去|不进|不离开|别去|不要去|还没|尚未|如果|假如|要不要|是否|想让|让你|让他|让她|叫你|叫他|叫她|建议|提议|邀请|等.+再)/u.test(movementStatement(source.payload.message, quote, op.location))) throw new Error("提议、条件或否定不能当作调查员已声明移动");
-          if (ownSpeech) basisEventIds.add(source.eventId);
+          if (ownSpeech && source.type === "chat.message") {
+            const destination = spokenDestination(quote, op.location, occupiedLocations);
+            if (!destination && !linkedDeparture(source, quote, op.location, initialWorld, operations, history, occupiedLocations)) {
+              throw new Error(`「${quote}」没有明确指向「${op.location}」。请引用该调查员自己的原句，使用能唯一对应的地点称呼；如去向不明，请先询问本人。`);
+            }
+            const statement = movementStatement(source.payload.message, quote, destination ?? "跟你");
+            if (destination ? !affirmativeMovement(statement, destination) : !/^我(?:就|也)?跟你(?:过去|過去|去)$/u.test(statement.trim())) {
+              throw new Error("提议、条件或否定不能当作调查员已声明移动");
+            }
+            basisEventIds.add(source.eventId);
+          }
+          changedSeats.push(tableSeatId);
         }
-        add({ type: "table.action", audience: room, payload: { action: { kind: "story.viewpoint", location: op.location, tableSeatIds: op.tableSeatIds,
+        if (changedSeats.length) add({ type: "table.action", audience: room, payload: { action: { kind: "story.viewpoint", location: op.location, tableSeatIds: changedSeats,
           ...(basisEventIds.size ? { basisEventIds: [...basisEventIds] } : {}) } } });
         break;
       }
@@ -577,8 +1252,21 @@ export async function planSoloKeeperActions(
       case "check": {
         const character = world.latestCharacters.get(op.characterId);
         if (!character) throw new Error("检定角色不在当前房间");
-        const target = soloKeeperSkillTarget(character, op.skill);
+        const pending = op.requestId ? world.checkRequests.get(op.requestId) : undefined;
+        if (op.requestId && (!pending || pending.characterId !== character.id)) throw new Error("待裁定检定与当前角色不匹配");
+        const weaponInstanceId = op.weaponInstanceId ?? pending?.weaponInstanceId ?? namedAttackWeapon(character, op.skill, op.reason);
+        const weapon = weaponInstanceId ? carriedWeapons(character).find(item => item.instanceId === weaponInstanceId) : undefined;
+        const skillId = op.skillId ?? (weaponInstanceId ? pending?.skillId ?? weapon?.skillId ?? undefined
+          : pending && normalizeCheckSkill(pending.skillName) === normalizeCheckSkill(op.skill) ? pending.skillId : undefined);
+        // Legacy checks may name one exact weapon and attack skill. Tool names
+        // in STR/utility reasons never select a weapon or spend ammunition.
+        const binding = skillId || weaponInstanceId ? validateCharacterCheckBinding(character, { characterId: character.id,
+          skillName: op.skill, ...(skillId ? { skillId } : {}), ...(weaponInstanceId ? { weaponInstanceId } : {}) }) : undefined;
+        const target = binding?.skill?.value ?? soloKeeperSkillTarget(character, op.skill);
         if (!target) throw new Error(`角色卡没有可用的${op.skill}数值，KP 不能编造检定值`);
+        const skillName = binding?.skill?.name ?? op.skill;
+        const bound = { ...(skillId ? { skillId } : {}), ...(weaponInstanceId ? { weaponInstanceId } : {}) };
+        if (weaponInstanceId && (hearingScope || pending && pending.audience.kind !== "room")) throw new Error("武器攻击必须使用公开检定，不能在私语中静默扣弹");
         const requestId = op.requestId ?? crypto.randomUUID();
         if (op.requestId) {
           const request = world.checkRequests.get(requestId);
@@ -587,12 +1275,55 @@ export async function planSoloKeeperActions(
           if ([...world.checkRequests.values()].some(request => request.characterId === character.id && !world.checkClosures.has(request.requestId) && !world.checkAuthorizations.get(request.requestId)?.resolvedByEventId)) {
             throw new Error("调查员已有待处理检定，请先裁定或等待实际掷骰");
           }
-          add({ type: "check.requested", audience: room, payload: { requestId, characterId: character.id, characterName: character.name, skillName: op.skill, proposedTarget: target, reason: op.reason } });
+          add({ type: "check.requested", audience: room, payload: { requestId, characterId: character.id, characterName: character.name, skillName, ...bound, proposedTarget: target, reason: op.reason } });
         }
-        add({ type: "check.authorized", audience: world.checkRequests.get(requestId)?.audience ?? room, payload: { requestId, skillName: op.skill, target, requiredDifficulty: op.difficulty,
+        add({ type: "check.authorized", audience: world.checkRequests.get(requestId)?.audience ?? room, payload: { requestId, skillName, ...bound, target, requiredDifficulty: op.difficulty,
           bonusDice: op.bonusDice ?? 0, penaltyDice: op.penaltyDice ?? 0, note: op.reason,
           ...(op.failureConsequence ? { failureConsequence: op.failureConsequence } : {}),
         } });
+        break;
+      }
+      case "weaponDamage": {
+        if (hearingScope) throw new Error("武器伤害骰必须公开，不能放入私语");
+        const events = evidence.events ?? [];
+        const hit = successfulWeaponAttack(world, op.requestId, events);
+        if (op.targetCharacterId) assertWeaponDamageTarget(hit, op.targetCharacterId, events, world, module);
+        const targetModule = op.targetCharacterId ? { moduleId: module.moduleId, revision: module.revision,
+          targetCharacterId: op.targetCharacterId, attackRollEventId: hit.attack.eventId } : undefined;
+        if (weaponDamagePairs.has(op.requestId)) throw new Error("本次攻击已经掷过伤害，不能重复结算或替换目标");
+        weaponDamagePairs.add(op.requestId);
+        const previous = events.filter(event => damageBinding(event)?.requestId === op.requestId);
+        if (previous.length) {
+          const die = previous[0]!;
+          if (previous.length !== 1 || die.type !== "dice.result" || die.payload.result.kind !== "standard"
+            || !op.targetCharacterId || damageBinding(die)?.targetCharacterId !== op.targetCharacterId || !die.causedByCommandId) {
+            throw new Error("本次攻击已经掷过伤害，不能重投或替换原定目标");
+          }
+          const write: KeeperWeaponDamageWrite = { requestId: op.requestId, targetCharacterId: op.targetCharacterId,
+            attackRollEventId: hit.attack.eventId, rollCommandId: die.causedByCommandId, expression: die.payload.result.expression, targetModule };
+          const proposal = weaponDamageCardProposal(write, world, events, module);
+          actions.push({ commandId: crypto.randomUUID(), proposal, weaponDamageWrite: write });
+          break;
+        }
+        const attacker = world.latestCharacters.get(hit.request.characterId);
+        const weapon = attacker && carriedWeapons(attacker).find(item => item.instanceId === hit.authorization.weaponInstanceId);
+        if (!weapon?.damage || weapon.skillId !== hit.authorization.skillId) throw new Error("攻击使用的武器或伤害公式已不可用，不能编造伤害骰");
+        const original = attackWeaponSnapshot(hit, events);
+        if (original.damage !== weapon.damage || original.skillTarget !== weapon.skillTarget || original.malfunction !== weapon.malfunction) {
+          throw new Error("攻击之后武器或角色数值已经改变，请 KP 核实原伤害后人工结算");
+        }
+        if (op.targetCharacterId && !world.latestCharacters.has(op.targetCharacterId)) throw new Error("自动 HP 结算只支持本桌真实角色；NPC 或物件须人工裁定");
+        // Only the actual victim's ledger participates in this write. An
+        // unrelated imported card cannot freeze the table's real dice.
+        if (op.targetCharacterId) recordedDamage(world.latestCharacters.get(op.targetCharacterId)!);
+        const commandId = crypto.randomUUID();
+        const proposal: RoomEventProposalV2 = { type: "chat.message", audience: room, payload: { message: "结算本次真实武器伤害", format: "plain" } };
+        actions.push({ commandId, proposal, roll: { expression: weapon.damage,
+          reason: damageRollReason(op.requestId, op.targetCharacterId), bonusDice: 0, penaltyDice: 0 } });
+        if (op.targetCharacterId) actions.push({ commandId: crypto.randomUUID(), proposal,
+          weaponDamageWrite: { requestId: op.requestId, targetCharacterId: op.targetCharacterId, attackRollEventId: hit.attack.eventId,
+            rollCommandId: commandId, expression: weapon.damage, targetModule } });
+        else say("本次命中的武器伤害由房间真实掷骰；NPC、物件的 HP、护甲及其他战斗效果仍需 KP 按模组人工结算，尚未自动写入。");
         break;
       }
       case "closeCheck":
@@ -620,13 +1351,13 @@ export async function planSoloKeeperActions(
       }
       case "showScene": {
         const current = world.entities.get(op.sceneId);
-        const source = module.scenes.find(scene => scene.id === op.sceneId) ?? module.locations.find(location => location.id === op.sceneId);
         if (current && (current.kind === "location" || current.kind === "scene") && current.audience.kind === "room") {
           if (world.activeSceneEntityId !== current.entityId) add({ type: "scene.focused", audience: room, payload: { sceneEntityId: current.entityId } });
           say(op.text);
           break;
         }
-        if (!source) throw new Error("KP 引用了不存在或未公开的场景");
+        const source = moduleSceneReference(module, op.sceneId);
+        if (!source) throw new Error(`showScene.sceneId「${op.sceneId}」不在当前模组或已公开的房间场景中；请使用当前模组或房间内的准确 ID`);
         const existing = [...world.entities.values()].find(item => (item.kind === "scene" || item.kind === "location") && item.audience.kind === "room" && item.data.soloModuleSceneId === source.id);
         // Module scene names are outline headings and are not guaranteed public copy.
         const entity: RoomEntityV2 = existing ?? { schemaVersion: 2, entityId: crypto.randomUUID(), revision: 1, kind: "scene", name: op.title ?? "当前场景", description: op.text, artifactIds: [], audience: room, data: { soloModuleSceneId: source.id }, extensions: {} };
@@ -640,7 +1371,6 @@ export async function planSoloKeeperActions(
         add({ type: "table.action", audience: room, payload: { action: { kind: "story.incident", text: op.text } } });
         break;
       case "sanityReward": {
-        if (op.delivery !== "manual" && output.operations.some(item => item.kind === "ending")) throw new Error("先真实掷奖励骰并写卡，下一回合读回后再发布结局");
         const rule = rewardRules.find(rule => rule.id === op.ruleId);
         validateRewardEvidence(rule, op.quote, op.basisEventIds, initialWorld);
         validateRewardOutcome(rule, op.outcomeEvidence, initialWorld);

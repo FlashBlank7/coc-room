@@ -155,12 +155,16 @@ def resolve_quote_in_passage(
     return (index or CodePointUtf16Index(text)).resolve_quote_in_passage(passage, text, quote)
 
 
-def format_passage(passage: PassageBlockV2, text: str, index: CodePointUtf16Index) -> str:
+def format_passage(passage: PassageBlockV2, text: str, index: CodePointUtf16Index,
+                   *, include_context: bool = True) -> str:
     if text != index.text:
         raise ValueError("passage text differs from indexed source")
+    body = index.passage_text(passage)
+    if not include_context:
+        return f"[{passage['passageId']}] {body}"
     page = f"P.{passage['pageNumber']}" if "pageNumber" in passage else "P.-"
     heading = " > ".join(passage["headingPath"]) or "正文"
-    return f"[{passage['passageId']} | {page} | {heading}] {index.passage_text(passage)}"
+    return f"[{passage['passageId']} | {page} | {heading}] {body}"
 
 
 _ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$")

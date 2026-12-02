@@ -1,10 +1,12 @@
-import type { ModulePackageV1, RoomCommandV2, RoomEventProposalV2, RoomEventV2, RoomWorldStateV2, SeatV2 } from "@coc-room/protocol";
+import type { ModulePackageV1, RoomCommandV2, RoomEventProposalV2, RoomEventV2, RoomWorldStateV2, SeatV2, TableSeatV2 } from "@coc-room/protocol";
+import { readChargenExtension } from "@coc-room/protocol";
 import type { LocalRepository } from "../data/repository";
+import { personalSessionSnapshot } from "../lib/table-seating";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
-import { buildSoloKeeperTurnRequest, planSoloKeeperActions, validateSoloKeeperOpening } from "./solo-keeper-engine";
+import { buildSoloKeeperTurnRequest, isKeeperAcknowledgementOnly, keeperPendingArrivals, keeperSessionEnded, keeperWeaponDamageWriteSchema, planSoloKeeperActions, validateAllAiKeeperProgress, validateKeeperArrivals, validateKeeperViewpointProgress, validateSoloKeeperResponse, weaponDamageCardProposal, type KeeperWeaponDamageWrite } from "./solo-keeper-engine";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
-import type { SoloKeeperTrigger, SoloKeeperTurnOutput, SoloKeeperTurnRequest } from "./solo-keeper-contract";
-import { buildTableInvestigatorContext, draftTableInvestigatorTurn, type TableInvestigatorRequest } from "./table-investigator-provider";
+import type { AllAiKeeperBeat, KeeperArrival, SoloKeeperTrigger, SoloKeeperTurnOutput, SoloKeeperTurnRequest } from "./solo-keeper-contract";
+import { buildTableInvestigatorContext, draftTableInvestigatorTurn, TableInvestigatorOutputError, type TableInvestigatorRequest, type TableInvestigatorTurn } from "./table-investigator-provider";
 import { rewardCardProposal, type KeeperRewardWrite } from "./keeper-settlement";
 import { tableSpeakers } from "./table-speakers";
 import { canGatherTableDeclarations } from "./table-declarations";
@@ -21,13 +23,23 @@ import { requestedAcceptedFreeDie } from "./table-accepted-free-dice";
 import { publicFollowupEvents, unansweredPrivateQuestions } from "./table-private-questions";
 import { confirmedPositions } from "./keeper-confirmed-positions";
 import { keeperPerceptionRoutingNeed, planKeeperPerceptionDelivery, type KeeperPerceptionPlan } from "./keeper-perception-delivery";
-import { acceptInvestigatorSleep, evaluateInvestigatorWait, handoffEventText, keeperNextSchema, validateKeeperNext, witnessedEvents, type CommittedHandoff, type InvestigatorAction, type KeeperNext, type WaitingSeat } from "./table-handoff";
+import { acceptInvestigatorSleep, directlyAddresses, evaluateInvestigatorWait, handoffEventText, keeperNextSchema, tableLocation, validateKeeperNext, witnessedEvents, type CommittedHandoff, type KeeperNext, type WaitingSeat } from "./table-handoff";
 
-type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
+type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">
+  & Partial<Pick<LocalRepository, "listPersonalCharactersV2">>;
 type DicePayload = Extract<RoomCommandV2, { type: "dice.roll" }>["payload"];
-type Action = { commandId: ReturnType<Crypto["randomUUID"]> } & ({ kind: "event"; proposal: RoomEventProposalV2; rewardWrite?: KeeperRewardWrite } | { kind: "roll"; payload: DicePayload });
-interface Turn { tableSeatId: string; assignmentId?: string; role: "keeper" | "investigator" | "roll"; trigger: SoloKeeperTrigger; phase: "pending" | "applying" | "done" | "error"; requestId: string; baseline?: number; actions?: Action[]; error?: string; afterSequence?: number; dialogueAfter?: number; giveFloor?: boolean; handoffNext?: KeeperNext; handoffRoot?: string; waiting?: WaitingSeat; groupRolls?: GroupRollWait; perceptionPlan?: KeeperPerceptionPlan }
-interface Journal { version: 1; paused: boolean; watermark: number; turns: Turn[]; completed: boolean; waiting?: Record<string, WaitingSeat>; handoff?: CommittedHandoff }
+type Action = { commandId: ReturnType<Crypto["randomUUID"]> } & ({ kind: "event"; proposal: RoomEventProposalV2; rewardWrite?: KeeperRewardWrite; weaponDamageWrite?: KeeperWeaponDamageWrite } | { kind: "roll"; payload: DicePayload });
+interface Turn { tableSeatId: string; assignmentId?: string; role: "keeper" | "investigator" | "roll"; trigger: SoloKeeperTrigger; phase: "pending" | "applying" | "done" | "error"; requestId: string; baseline?: number; actions?: Action[]; error?: string; correction?: string; afterSequence?: number; dialogueAfter?: number; giveFloor?: boolean; handoffNext?: KeeperNext; handoffRoot?: string; waiting?: WaitingSeat; groupRolls?: GroupRollWait; perceptionPlan?: KeeperPerceptionPlan; allAiBeat?: AllAiKeeperBeat; pendingArrivals?: KeeperArrival[] }
+interface AllAiRound {
+  trigger: SoloKeeperTrigger;
+  keeper: Pick<Turn, "tableSeatId" | "assignmentId">;
+  investigated: boolean;
+  respondedToAdvance?: boolean;
+  arrivalResponders?: string[];
+  respondedToArrival?: boolean;
+}
+interface Journal { version: 1; paused: boolean; watermark: number; turns: Turn[]; completed: boolean; waiting?: Record<string, WaitingSeat>; handoff?: CommittedHandoff; allAiRound?: AllAiRound; allAiReadThrough?: number }
+const maxAllAiReadbacks = 4;
 const activeRunners = new Set<string>();
 const closingRunners = new Map<string, Promise<void>>();
 export interface TableAiSnapshot { status: "idle" | "thinking" | "applying" | "paused" | "error" | "completed"; pendingCount: number; completedCount: number; activeSeatId?: string; error?: string }
@@ -40,6 +52,8 @@ export interface TableAiEngineOptions {
   turnTaking?: "spotlight" | "shared-declarations" | "keeper-handoff";
   /** Combine declaration gathering with keeper-handoff without spotlight filtering. */
   sharedDeclarations?: boolean;
+  /** Also allow bounded all-AI rounds with human Keeper seats present, for an observing host. */
+  allAiRounds?: boolean;
   localKeeperSearch?: boolean;
   /** Experimental exact-source, mechanical-only dice handling. Defaults off. */
   localRollRuling?: boolean;
@@ -69,7 +83,7 @@ export interface TableAiEngineOptions {
   /** Share ordinary conversation between companions, also when direct handoffs are enabled. */
   rotateConversation?: boolean;
   runKeeper?: (request: SoloKeeperTurnRequest, signal: AbortSignal) => Promise<SoloKeeperTurnOutput>;
-  runInvestigator?: (request: TableInvestigatorRequest, signal: AbortSignal) => Promise<string | InvestigatorAction>;
+  runInvestigator?: (request: TableInvestigatorRequest, signal: AbortSignal) => Promise<TableInvestigatorTurn>;
 }
 
 /** One authority-owned runner for the ordinary shared table. A human trigger (or
@@ -128,8 +142,11 @@ export class TableAiEngine {
         if (value.version !== 1 || !Array.isArray(value.turns) || typeof value.paused !== "boolean" || !Number.isInteger(value.watermark)) throw new Error("共享桌 AI 进度记录无效，不能自动重放");
         this.journal = value;
       } else {
-        this.journal = { version: 1, paused: false, watermark: this.world().lastSequence, turns: [], completed: false };
-        this.schedule({ id: "start", kind: this.world().activeSceneEntityId ? "continue" : "start" });
+        const world = this.world();
+        const completed = world.tableStory.endings.size > 0 && keeperSessionEnded(world,
+          await this.options.repository.listAuthorityEventsV2(this.options.host.room.id));
+        this.journal = { version: 1, paused: false, watermark: world.lastSequence, turns: [], completed };
+        if (!this.journal.completed) this.schedule({ id: "start", kind: world.activeSceneEntityId ? "continue" : "start" });
       }
       this.error = this.journal.turns.find(turn => turn.phase === "error")?.error;
       if (this.error) this.state = "error";
@@ -171,6 +188,7 @@ export class TableAiEngine {
     const events = await this.options.repository.listAuthorityEventsV2(this.options.host.room.id);
     if (events.some(event => event.sequence > journal.watermark && event.type === "table.action" && event.payload.action.kind === "story.ending")) {
       journal.completed = true; this.abort?.abort();
+      delete journal.allAiRound;
       for (const turn of journal.turns) if (turn.phase !== "done") turn.phase = "done";
     }
     // Exclude persisted AI actor identities even if a seat was subsequently removed.
@@ -179,10 +197,91 @@ export class TableAiEngine {
         || event.type === "table.action" && (event.payload.action.kind.startsWith("story.") || ["activity.entry.start", "activity.location.move", "activity.investigation.start", "activity.investigation.reveal", "activity.day.set"].includes(event.payload.action.kind))));
     journal.watermark = Math.max(journal.watermark, ...events.map(event => event.sequence));
     const latest = real.at(-1);
-    if (latest && !journal.completed) this.schedule({ id: latest.eventId, kind: "event", eventId: latest.eventId },
+    if (latest && !journal.completed && !journal.allAiRound) this.schedule({ id: latest.eventId, kind: "event", eventId: latest.eventId },
       (this.options.turnTaking === "shared-declarations" || this.options.sharedDeclarations) && real.length === 1 && canGatherTableDeclarations(this.world(), latest, events));
-    else if (this.options.deliverAiHandoffs && this.options.turnTaking === "keeper-handoff" && !journal.completed && !journal.paused
+    if (journal.allAiRound && !journal.completed && !journal.paused && journal.turns.every(turn => turn.phase === "done")) {
+      this.advanceAllAiRound(journal, journal.allAiRound, events);
+    } else if (!latest && !journal.allAiRound && !this.usesAllAiRounds()
+      && this.options.deliverAiHandoffs && this.options.turnTaking === "keeper-handoff" && !journal.completed && !journal.paused
       && journal.turns.every(turn => turn.phase === "done")) this.deliverPendingHandoff(journal, events);
+  }
+  private allAiInvestigators(): TableSeatV2[] {
+    const occupied = [...this.world().tableSeats.values()].filter(seat => seat.gameRole === "investigator" && seat.occupantSeatId);
+    if (occupied.some(seat => seat.occupantKind !== "ai")) return [];
+    return occupied.filter(seat => seat.characterId && this.options.host.getAiSeat(seat.tableSeatId))
+      .sort((a, b) => a.tableSeatId.localeCompare(b.tableSeatId));
+  }
+  private usesAllAiRounds(): boolean {
+    if (this.options.allAiRounds === false || !this.allAiInvestigators().length) return false;
+    return this.options.allAiRounds === true || ![...this.world().tableSeats.values()]
+      .some(seat => seat.occupantKind === "human" && seat.occupantSeatId
+        && (seat.gameRole === "keeper" || seat.gameRole === "investigator"));
+  }
+  private queueAllAiKeeper(round: AllAiRound, kind: AllAiKeeperBeat["kind"], events: readonly RoomEventV2[] = []): void {
+    this.journal!.turns.push({ ...round.keeper, role: "keeper", trigger: round.trigger, phase: "pending",
+      requestId: crypto.randomUUID(), allAiBeat: { kind, eventIds: events.map(event => event.eventId) } });
+  }
+  private advanceAllAiRound(journal: Journal, round: AllAiRound, events: readonly RoomEventV2[]): void {
+    const investigators = this.allAiInvestigators();
+    const keeper = this.options.host.getAiSeat(round.keeper.tableSeatId);
+    if (!this.usesAllAiRounds() || keeper?.gameRole !== "keeper" || keeper.extensions.tableAiAssignmentId !== round.keeper.assignmentId) {
+      delete journal.allAiRound;
+      return;
+    }
+    const turns = journal.turns.filter(turn => turn.trigger.id === round.trigger.id);
+    const readbacks = turns.filter(turn => turn.allAiBeat?.kind === "resolution" && !turn.pendingArrivals).length;
+    const world = this.world();
+    const currentActors = new Map(investigators.map(seat => [seat.occupantSeatId!, seat.aiAssignmentId]));
+    const isCurrentInvestigator = (event: RoomEventV2) => currentActors.has(event.sender.seatId)
+      && currentActors.get(event.sender.seatId) === event.sender.extensions.tableAiAssignmentId;
+    const rollCommands = new Set(journal.turns.filter(turn => turn.allAiBeat || turn.role === "roll").flatMap(turn =>
+      (turn.actions ?? []).flatMap(action => action.kind === "roll" ? [action.commandId as string] : [])));
+    // Completing a dice readback cannot acknowledge a simultaneous declaration,
+    // nor can a camera correction or a failed/partial commit consume its batch.
+    const committed = new Set(events.map(event => event.causedByCommandId));
+    const handled = new Set(journal.turns.flatMap(turn => turn.phase === "done" && turn.actions?.length
+      && turn.actions.every(action => committed.has(action.commandId))
+      && (turn.allAiBeat?.kind === "action" || turn.allAiBeat?.kind === "resolution") ? turn.allAiBeat.eventIds : []));
+    const fresh = events.filter(event => event.sequence > (journal.allAiReadThrough ?? 0)
+      && !handled.has(event.eventId) && event.audience.kind === "room" && !event.heardBy?.length);
+    const rolls = fresh.filter(event => event.type === "dice.result" && (event.payload.checkRequestId && isCurrentInvestigator(event)
+      || rollCommands.has(event.causedByCommandId ?? "")));
+    const add = (seat: TableSeatV2, role: "roll" | "investigator") => journal.turns.push({
+      tableSeatId: seat.tableSeatId, assignmentId: seat.aiAssignmentId, role, trigger: round.trigger,
+      phase: "pending", requestId: crypto.randomUUID() });
+    const ready = investigators.filter(seat => {
+      const projected = this.options.host.projectForSeat(seat.occupantSeatId!);
+      const seen = projected.views.flatMap(view => view.view === "full" ? [view.event] : []);
+      return approvedInvestigatorChecks(projected.world, seat.characterId!, seat.occupantSeatId!).length > 0
+        || this.requestedEffectDie(projected.world, seen, seat.occupantSeatId!)
+        || this.requestedSanityWrite(projected.world, seen, seat.occupantSeatId!);
+    });
+    if (ready.length || rolls.length) {
+      if (readbacks >= maxAllAiReadbacks) delete journal.allAiRound;
+      else if (ready.length) ready.forEach(seat => add(seat, "roll"));
+      else this.queueAllAiKeeper(round, "resolution", rolls);
+      return;
+    }
+    const declarations = fresh.filter(event => isCurrentInvestigator(event)
+      && (event.type === "chat.message" && !event.payload.persona || event.type === "check.requested"));
+    if (declarations.length) this.queueAllAiKeeper(round, "action", declarations);
+    else if (round.arrivalResponders?.length && !round.respondedToArrival) {
+      round.respondedToArrival = true;
+      round.respondedToAdvance = true;
+      investigators.filter(seat => round.arrivalResponders!.includes(seat.tableSeatId)).forEach(seat => add(seat, "investigator"));
+      delete round.arrivalResponders;
+    }
+    else if (!round.investigated) {
+      round.investigated = true;
+      investigators.forEach(seat => add(seat, "investigator"));
+    } else if (!round.respondedToAdvance && turns.some(turn => turn.allAiBeat?.kind === "advance"
+      && turn.actions?.some(action => committed.has(action.commandId)))) {
+      // A local reply or a committed departure can wake waiting investigators
+      // in this round. Each seat still checks its own view before calling the model.
+      round.respondedToAdvance = true;
+      investigators.forEach(seat => add(seat, "investigator"));
+    } else if (!turns.some(turn => turn.allAiBeat)) this.queueAllAiKeeper(round, "advance");
+    else delete journal.allAiRound;
   }
   /** At the end of a bounded round a Keeper sometimes asks an AI, while the
    * empty queue would hand control back to a human. Deliver that one question
@@ -232,6 +331,15 @@ export class TableAiEngine {
     const investigators = seats.filter(seat => seat.gameRole === "investigator");
     // Only one designated AI KP answers a trigger even when several are seated.
     const keeper = keepers.length ? keepers[hash(trigger.id) % keepers.length] : undefined;
+    if (keeper && journal.turns.every(turn => turn.phase === "done") && this.usesAllAiRounds()) {
+      const actor = this.options.host.getAiSeat(keeper.tableSeatId)!;
+      const round: AllAiRound = { trigger, keeper: { tableSeatId: keeper.tableSeatId, assignmentId: actor.extensions.tableAiAssignmentId as string },
+        investigated: false };
+      journal.allAiRound = round;
+      journal.allAiReadThrough ??= this.world().lastSequence;
+      if (trigger.kind === "start") this.queueAllAiKeeper(round, "opening");
+      return;
+    }
     const add = (tableSeatId: string, role: Turn["role"], afterSequence?: number) => journal.turns.push({ tableSeatId, role, trigger,
       assignmentId: this.options.host.getAiSeat(tableSeatId)?.extensions.tableAiAssignmentId as string | undefined,
       phase: "pending", requestId: crypto.randomUUID(), ...(afterSequence === undefined ? {} : { afterSequence }),
@@ -265,6 +373,7 @@ export class TableAiEngine {
     await this.serialize(async () => {
       if (!this.journal || this.disposed) return;
       this.assertModule();
+      if (this.journal.completed && this.journal.allAiReadThrough !== undefined && this.usesAllAiRounds()) return;
       const failed = this.journal.turns.find(turn => turn.phase === "error");
       if (failed) {
         if (failed.actions) {
@@ -273,11 +382,15 @@ export class TableAiEngine {
           if (events.some(event => event.sequence > failed.baseline! && !own.has(event.causedByCommandId ?? ""))) delete failed.actions;
         }
         failed.phase = failed.actions ? "applying" : "pending";
-        if (!failed.actions) failed.requestId = crypto.randomUUID();
+        if (!failed.actions) {
+          failed.requestId = crypto.randomUUID();
+          if (failed.allAiBeat || failed.pendingArrivals) failed.correction = failed.error?.slice(0, 2_000);
+        }
         delete failed.error;
       }
       else if (!this.journal.turns.some(turn => turn.phase !== "done")) this.schedule({ id: crypto.randomUUID(), kind: "continue" });
       this.journal.paused = false; this.journal.completed = false; this.error = undefined; this.state = "idle";
+      if (this.journal.allAiRound) await this.scan();
       await this.save(); this.notify();
     });
     this.kick();
@@ -289,6 +402,7 @@ export class TableAiEngine {
       if (!this.journal) return;
       for (const turn of this.journal.turns) if (turn.phase !== "done") turn.phase = "done";
       delete this.journal.handoff;
+      delete this.journal.allAiRound;
       this.state = "idle"; this.error = undefined;
       await this.save(); this.notify();
     });
@@ -366,7 +480,8 @@ export class TableAiEngine {
         const own = new Set(turn.actions.map(item => item.commandId));
         if (events.some(event => event.sequence > turn.baseline! && !own.has(event.causedByCommandId as ReturnType<Crypto["randomUUID"]>))) throw new Error("现场变化后已停止未执行的旧 AI 行动；请取消后继续");
         if (action.kind === "roll") await this.options.host.rollAsAiSeat(turn.tableSeatId, action.payload, action.commandId);
-        else await this.options.host.submitAsAiSeat(turn.tableSeatId, action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.world(), events) : action.proposal, action.commandId);
+        else await this.options.host.submitAsAiSeat(turn.tableSeatId, action.weaponDamageWrite ? weaponDamageCardProposal(action.weaponDamageWrite, this.world(), events)
+          : action.rewardWrite ? rewardCardProposal(action.rewardWrite, this.world(), events) : action.proposal, action.commandId);
         await this.save();
       }
       if (this.options.turnTaking === "keeper-handoff") {
@@ -380,10 +495,28 @@ export class TableAiEngine {
         }
         if (turn.waiting) (journal.waiting ??= {})[turn.tableSeatId] = { ...turn.waiting, lastSequence: this.world().lastSequence };
       }
-      turn.phase = "done"; this.state = "idle"; this.error = undefined;
+      turn.phase = "done"; this.error = undefined;
+      if (turn.role === "keeper") {
+        const arrivals = !turn.pendingArrivals
+          ? keeperPendingArrivals(turn.actions.filter(action => action.kind === "event"), this.world()) : undefined;
+        if (arrivals) this.journal!.turns.splice(this.journal!.turns.indexOf(turn) + 1, 0, {
+          role: "keeper", tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
+          trigger: turn.trigger, allAiBeat: turn.allAiBeat, handoffRoot: turn.handoffRoot,
+          requestId: crypto.randomUUID(), phase: "pending", pendingArrivals: arrivals,
+        });
+        if (turn.pendingArrivals) {
+          const round = this.journal!.allAiRound;
+          if (round?.trigger.id === turn.trigger.id && !round.respondedToArrival) {
+            const destinations = new Set(turn.pendingArrivals.map(arrival => arrival.location));
+            round.arrivalResponders = this.allAiInvestigators()
+              .filter(seat => destinations.has(tableLocation(this.world(), seat.occupantSeatId!)))
+              .map(seat => seat.tableSeatId);
+          }
+        }
+      }
       // A Keeper may confirm a real loss in the final turn of a bounded round.
       // Add only the earned local card writes, never another model/Keeper round.
-      if (this.options.localSanitySettlement && turn.role === "keeper") {
+      if (this.options.localSanitySettlement && turn.role === "keeper" && !turn.allAiBeat) {
         const writes: Turn[] = [];
         for (const seat of this.world().tableSeats.values()) {
           if (seat.occupantKind !== "ai" || seat.gameRole !== "investigator" || !seat.occupantSeatId) continue;
@@ -397,7 +530,7 @@ export class TableAiEngine {
         }
         if (writes.length) this.journal!.turns.splice(this.journal!.turns.indexOf(turn) + 1, 0, ...writes);
       }
-      if (this.options.localNpcOpposition && turn.role === "keeper" && !turn.trigger.id.startsWith("npc-readback:")) {
+      if (this.options.localNpcOpposition && turn.role === "keeper" && !turn.allAiBeat && !turn.trigger.id.startsWith("npc-readback:")) {
         const results = [...this.world().tableStory.npcRollReceipts.values()];
         const earned = turn.actions.flatMap(action => action.kind === "roll" && action.payload.npcAuthorizationId
           ? results.filter(result => result.authorizationId === action.payload.npcAuthorizationId) : []);
@@ -411,9 +544,11 @@ export class TableAiEngine {
       }
       if (turn.actions.some(action => action.kind === "event" && action.proposal.type === "table.action" && action.proposal.payload.action.kind === "story.ending")) {
         this.journal!.completed = true;
+        delete this.journal!.allAiRound;
         for (const queued of this.journal!.turns) if (queued.phase === "pending") queued.phase = "done";
       }
       await this.serialize(async () => { await this.scan(); await this.save(); });
+      this.state = "idle";
     } catch (cause) {
       if (!abort.signal.aborted && !this.disposed) {
         turn.phase = "error"; turn.error = cause instanceof Error ? cause.message : String(cause);
@@ -442,6 +577,23 @@ export class TableAiEngine {
       const module = this.options.module;
       if (!module || !this.world().activeModule) throw new Error("AI KP 需要当前房间已经指定的真实模组版本");
       const events = await this.options.repository.listAuthorityEventsV2(host.room.id);
+      if (!turn.pendingArrivals && turn.allAiBeat?.kind === "advance" && !turn.allAiBeat.eventIds.length) {
+        // Waits are silent. Pin their cited public questions even when resuming
+        // an older checkpoint whose failed advance had an empty event list.
+        const seats = this.allAiInvestigators();
+        const waitingOn = seats.flatMap(seat => {
+          const wait = this.journal!.waiting?.[seat.tableSeatId];
+          if (!wait || wait.assignmentId !== seat.aiAssignmentId) return [];
+          const declarations = events.filter(event => event.sequence <= wait.lastSequence
+            && event.type === "chat.message" && !event.payload.persona && event.audience.kind === "room" && !event.heardBy?.length
+            && seat.occupantSeatId === event.sender.seatId && seat.aiAssignmentId === event.sender.extensions.tableAiAssignmentId);
+          // A wait can cite the KP's last acknowledgement. Retain the seat's
+          // recorded declaration as context even when that is not its quote.
+          const basis = declarations.find(event => event.eventId === wait.basis.eventId) ?? declarations.at(-1);
+          return basis ? [basis] : [];
+        });
+        turn.allAiBeat.eventIds = waitingOn.sort((a, b) => a.sequence - b.sequence).map(event => event.eventId);
+      }
       if (this.options.reconcileWaitLocations && turn.trigger.id.startsWith("confirmed-positions:")) {
         const operations = confirmedPositions(this.world(), events);
         if (!operations.length) return [];
@@ -454,7 +606,9 @@ export class TableAiEngine {
       const npcGrants = this.options.localNpcOpposition && !privateTurn
         ? selectNpcRollAuthorizations(this.world(), module, events, this.options.sourceText) : [];
       const onlyGrant = npcGrants.length === 1 ? npcGrants[0] : undefined;
-      if (onlyGrant && !turn.trigger.id.startsWith("npc-readback:") && onlyGrant.requestIds.every(id => this.world().checkAuthorizations.get(id)?.resolvedByEventId)) {
+      const grantMatchesBeat = !turn.allAiBeat || (turn.allAiBeat.kind === "resolution" && turn.allAiBeat.eventIds.length > 0
+        && turn.allAiBeat.eventIds.every(eventId => onlyGrant?.requestIds.some(id => this.world().checkAuthorizations.get(id)?.resolvedByEventId === eventId)));
+      if (!turn.pendingArrivals && grantMatchesBeat && onlyGrant && !turn.trigger.id.startsWith("npc-readback:") && onlyGrant.requestIds.every(id => this.world().checkAuthorizations.get(id)?.resolvedByEventId)) {
         const anchor = events.find(e => e.eventId === onlyGrant.basisEventId);
         const newer = anchor ? events.filter(e => e.sequence > anchor.sequence) : [];
         const justDice = newer.every(e => e.sender.gameRole === "keeper" || e.type === "dice.result"
@@ -466,7 +620,7 @@ export class TableAiEngine {
           return planned.map(a => a.roll ? { kind: "roll", payload: a.roll, commandId: a.commandId } : { ...a, kind: "event" });
         }
       }
-      if (!privateTurn && this.options.collectGroupRolls && (turn.trigger.kind === "event" || turn.afterSequence !== undefined)) {
+      if (!turn.pendingArrivals && !turn.allAiBeat && !privateTurn && this.options.collectGroupRolls && (turn.trigger.kind === "event" || turn.afterSequence !== undefined)) {
         const group = this.journal!.turns.slice(0, this.journal!.turns.indexOf(turn)).reverse()
           .find(item => item.groupRolls && item.phase === "done")?.groupRolls;
         if (group && awaitingGroupDice(group, this.world(), events)) return [];
@@ -474,11 +628,13 @@ export class TableAiEngine {
       // Follow-up KP turns require new actual investigator activity since its last answer.
       if (turn.afterSequence !== undefined && !events.some(event => event.sequence > (previous?.baseline ?? turn.afterSequence!) && event.sender.seatId !== actor.seatId
         && event.audience.kind === "room" && ["chat.message", "dice.result", "check.requested"].includes(event.type) && event.sender.gameRole !== "keeper")) return [];
-      if (!privateTurn && this.options.localRollRuling) {
+      const singleRoll = turn.allAiBeat?.kind === "resolution" && turn.allAiBeat.eventIds.length === 1 ? turn.allAiBeat.eventIds[0] : undefined;
+      if (!turn.pendingArrivals && (!turn.allAiBeat || singleRoll) && !privateTurn && this.options.localRollRuling) {
         const latest = events.at(-1);
         // An AI's actual roll belongs to the existing bounded round. It need
         // not masquerade as a new human trigger, nor schedule another round.
-        const diceTrigger = turn.afterSequence !== undefined && latest?.type === "dice.result"
+        const diceTrigger = singleRoll ? { id: singleRoll, kind: "event" as const, eventId: singleRoll }
+          : turn.afterSequence !== undefined && latest?.type === "dice.result"
           && latest.sequence > (previous?.baseline ?? turn.afterSequence)
           ? { id: latest.eventId, kind: "event" as const, eventId: latest.eventId } : turn.trigger;
         const local = localRollRuling({ trigger: diceTrigger, world: this.world(), events, module,
@@ -486,14 +642,33 @@ export class TableAiEngine {
         if (local.kind === "local") return (await planSoloKeeperActions(local.output, module, this.world(), actor,
           { sourceText: this.options.sourceText, events })).map(action => ({ ...action, kind: "event" as const }));
       }
-      const trigger = turn.afterSequence === undefined ? turn.trigger : { ...turn.trigger, kind: "continue" as const };
+      // An advance can cite older questions that the seats are waiting on.
+      // Retain its continue trigger so those declarations are not new actions.
+      const beatEventId = turn.allAiBeat?.kind === "advance" ? undefined : turn.allAiBeat?.eventIds.at(-1);
+      const trigger: SoloKeeperTrigger = turn.pendingArrivals ? { ...turn.trigger, kind: "continue", eventId: beatEventId ?? turn.trigger.eventId }
+        : beatEventId ? { id: turn.trigger.id, kind: "event", eventId: beatEventId }
+        : turn.afterSequence === undefined ? turn.trigger : { ...turn.trigger, kind: "continue" };
       const completedPrivate = this.options.separatePrivateQuestions && !privateTurn
         ? new Set(this.journal!.turns.filter(t => t.phase === "done" && t.trigger.id.startsWith("private-question:"))
           .map(t => t.trigger.eventId!)) : new Set<string>();
       const draftEvents = completedPrivate.size ? publicFollowupEvents(events, completedPrivate) : events;
       if (completedPrivate.size && turn.afterSequence !== undefined && !draftEvents.some(e => e.sequence > (previous?.baseline ?? turn.afterSequence!)
         && e.sender.gameRole === "investigator" && ["chat.message", "check.requested", "dice.result"].includes(e.type))) return [];
-      const request = buildSoloKeeperTurnRequest({ module, provider: this.options.provider, model: this.options.model, sourceText: this.options.sourceText }, turn.requestId, trigger, this.world(), draftEvents);
+      const request = buildSoloKeeperTurnRequest({ module, provider: this.options.provider, model: this.options.model, sourceText: this.options.sourceText }, turn.requestId, trigger, this.world(), draftEvents, turn.pendingArrivals);
+      if (turn.allAiBeat) {
+        request.context.world.allAiBeat = turn.allAiBeat;
+        const recent = request.context.recentPublicEvents;
+        const missing = new Set(turn.allAiBeat.eventIds);
+        for (const event of recent) missing.delete(event.eventId);
+        for (const event of draftEvents) {
+          if (missing.has(event.eventId) && event.audience.kind === "room" && !event.heardBy?.length
+            && (event.type === "chat.message" || event.type === "check.requested" || event.type === "dice.result")) {
+            recent.push({ ...event, sender: { ...event.sender, extensions: {} } });
+          }
+        }
+        recent.sort((a, b) => a.sequence - b.sequence);
+      }
+      if (turn.correction) request.context.correction = { reason: turn.correction };
       if (completedPrivate.size && request.context.world.hearingAuthorizations) {
         request.context.world.hearingAuthorizations = request.context.world.hearingAuthorizations.filter(grant => !completedPrivate.has(grant.eventId));
       }
@@ -517,7 +692,7 @@ export class TableAiEngine {
       request.context.tableRole = { seatId: actor.seatId, displayName: actor.displayName, mode: "multiplayer",
         roomId: host.room.id, tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
         agentId: JSON.stringify([host.room.id, actor.seatId, turn.assignmentId ?? turn.tableSeatId]) };
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < (turn.pendingArrivals ? 1 : 2); attempt++) {
         const output = await (this.options.runKeeper ?? draftSoloKeeperTurn)(request, signal);
         let usedPerceptionRouting = false;
         try {
@@ -525,7 +700,7 @@ export class TableAiEngine {
             !("hearingBasis" in op) || op.hearingBasis?.eventId !== trigger.eventId || !op.heardBy?.length))) {
             throw new Error("这句悄声提问的答复只能提交给原事件授权的听众");
           }
-          validateSoloKeeperOpening(output, module, trigger);
+          validateSoloKeeperResponse(output, module, trigger, request.context.world);
           const routingEvents = this.options.reviewedPerceptionPlan ? await this.options.repository.listAuthorityEventsV2(host.room.id) : events;
           if(this.options.reviewedPerceptionPlan && this.world().lastSequence !== turn.baseline) throw new Error("现场已变化，旧回答未再请求听众路由");
           const routingNeed = this.options.reviewedPerceptionPlan ? keeperPerceptionRoutingNeed(this.world(), routingEvents, output) : undefined;
@@ -540,14 +715,21 @@ export class TableAiEngine {
           const delivery = await planKeeperPerceptionDelivery({ enabled: usedPerceptionRouting, plan: scopePlan,
             turn: output, module, world: this.world(), actor, events:usedPerceptionRouting?routingEvents:events, sourceText: this.options.sourceText });
           if (scopePlan) { turn.perceptionPlan = scopePlan; await this.save(); }
-          const prepared = this.options.restrictNamedObservations ? delivery.actions.flatMap(action => {
-            if (action.proposal.type !== "chat.message" || action.proposal.payload.persona || action.roll || action.rewardWrite) return [action];
+          // The delivery boundary predates weapon damage. Validate and retain
+          // its actual deferred write rather than erasing it in the older type.
+          const delivered = delivery.actions.map(action => ({ ...action, ...("weaponDamageWrite" in action
+            ? { weaponDamageWrite: keeperWeaponDamageWriteSchema.parse(action.weaponDamageWrite) } : {}) }));
+          const prepared = this.options.restrictNamedObservations ? delivered.flatMap(action => {
+            if (action.proposal.type !== "chat.message" || action.proposal.payload.persona || action.roll || action.rewardWrite || action.weaponDamageWrite) return [action];
             return addressedKeeperParagraphs(this.world(), action.proposal).map((proposal, index) => ({...action, proposal,
               commandId:index === 0 ? action.commandId : crypto.randomUUID()}));
-          }) : delivery.actions;
+          }) : delivered;
           if (this.options.restrictNamedObservations) {
             validateKeeperPassageAudience(this.world(), routingEvents, prepared.map(action => action.proposal));
           }
+          if (turn.pendingArrivals) validateKeeperArrivals(prepared, this.world(), turn.pendingArrivals);
+          if (turn.allAiBeat) validateAllAiKeeperProgress(prepared, this.world(), actor, events, turn.allAiBeat);
+          else if (!turn.pendingArrivals) validateKeeperViewpointProgress(prepared);
           const actions = prepared.map(action => action.roll
             ? { commandId: action.commandId, kind: "roll" as const, payload: action.roll }
             : { ...action, kind: "event" as const });
@@ -555,7 +737,7 @@ export class TableAiEngine {
           if (this.options.collectGroupRolls) turn.groupRolls = groupRollWait(output, actions, this.world(), this.options.collectMatchingSanity);
           return actions;
         } catch (cause) {
-          if (usedPerceptionRouting) throw cause;
+          if (turn.pendingArrivals || usedPerceptionRouting) throw cause;
           if (attempt || signal.aborted || this.world().lastSequence !== turn.baseline) throw cause;
           request.requestId = crypto.randomUUID(); turn.requestId = request.requestId;
           request.context.correction = { reason: (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000), previousOutput: output };
@@ -568,11 +750,7 @@ export class TableAiEngine {
     const world = projected.world;
     const character = tableSeat.characterId ? world.latestCharacters.get(tableSeat.characterId) : undefined;
     if (!character) return [];
-    const pending = [...world.checkRequests.values()].filter(request => request.characterId === character.id && !world.checkClosures.has(request.requestId));
-    const approved = pending.filter(request => {
-      const auth = world.checkAuthorizations.get(request.requestId);
-      return auth && !auth.resolvedByEventId && auth.requesterSeatId === actor.seatId;
-    });
+    const approved = approvedInvestigatorChecks(world, character.id, actor.seatId);
     if (approved.length) return approved.map(request => {
       const auth = world.checkAuthorizations.get(request.requestId)!;
       return { kind: "roll" as const, commandId: crypto.randomUUID(), payload: { expression: "1d100", reason: request.reason.slice(0, 500),
@@ -583,6 +761,7 @@ export class TableAiEngine {
     if (sanityWrite) return [{ kind: "event", commandId: crypto.randomUUID(), proposal: sanityWrite.proposal }];
     const effectDie = this.requestedEffectDie(world, events, actor.seatId);
     if (effectDie) return [{ kind: "roll", commandId: crypto.randomUUID(), payload: effectDie }];
+    const pending = openInvestigatorChecks(world, character.id);
     if (turn.role === "roll" || pending.some(request => !world.checkAuthorizations.get(request.requestId)?.resolvedByEventId
       || !world.checkOutcomes.has(request.requestId))) return [];
     // Real checks above always outrank conversational waiting. This branch can
@@ -592,8 +771,13 @@ export class TableAiEngine {
       const waits = this.journal!.waiting ??= {};
       const previousWait = waits[turn.tableSeatId];
       const evaluation = evaluateInvestigatorWait(previousWait, world, events, turn.tableSeatId, turn.assignmentId, this.journal!.handoff);
-      if (evaluation.wait) { waits[turn.tableSeatId] = evaluation.wait; await this.save(); return []; }
-      if (previousWait && evaluation.reason !== "assignment") resumption = { plan: previousWait.plan, reason: evaluation.reason };
+      const activeRound = this.journal!.allAiRound;
+      const keeperProgress = previousWait && evaluation.wait && activeRound?.trigger.id === turn.trigger.id
+        && witnessedKeeperProgress(world, events, tableSeat, previousWait);
+      if (evaluation.wait && !keeperProgress) { waits[turn.tableSeatId] = evaluation.wait; await this.save(); return []; }
+      if (previousWait && evaluation.reason !== "assignment") {
+        resumption = { plan: previousWait.plan, reason: keeperProgress || evaluation.reason };
+      }
       delete waits[turn.tableSeatId];
     }
     if (turn.dialogueAfter !== undefined) {
@@ -607,20 +791,106 @@ export class TableAiEngine {
       }
       if (!turn.giveFloor && !resumption) return [];
     }
-    // Exact visible event stream, including only this seat's private knowledge.
+    // A library reference travels with the public card. Only a locally archived
+    // entry snapshot proves this AI seat actually received that card's notes.
+    const reference = readChargenExtension(character)?.sourceCardRef;
+    const libraryCard = (await this.options.repository.listPersonalCharactersV2?.())
+      ?.find(record => record.characterId === (reference?.libraryCardId ?? character.id));
+    const snapshot = reference && libraryCard && personalSessionSnapshot(libraryCard, character, world.sessionId ?? host.room.id);
+    const privateSource = reference ? snapshot : libraryCard;
+    const ownPrivateNotes = privateSource?.character.ownerPeerId === actor.seatId && privateSource.privateNotes
+      ? { characterId: character.id, ownerSeatId: actor.seatId, privateNotes: privateSource.privateNotes } : undefined;
+    if (signal.aborted || host.getAiSeat(turn.tableSeatId)?.extensions.tableAiAssignmentId !== turn.assignmentId
+      || this.world().tableSeats.get(turn.tableSeatId)?.characterId !== character.id) return [];
     const context = buildTableInvestigatorContext(world, events, actor, character, {
       roomId: host.room.id, seatId: actor.seatId, tableSeatId: turn.tableSeatId, assignmentId: turn.assignmentId,
       agentId: JSON.stringify([host.room.id, actor.seatId, turn.assignmentId ?? turn.tableSeatId]),
-    }, this.options.turnTaking === "keeper-handoff", resumption, this.options.readableClues);
+    }, this.options.turnTaking === "keeper-handoff", resumption, this.options.readableClues, ownPrivateNotes);
     const override = this.options.provider === "deepseek" ? this.options.investigatorModel : undefined;
     const investigatorModel = typeof override === "function" ? override() : override ?? this.options.model;
-    const result = await (this.options.runInvestigator ?? draftTableInvestigatorTurn)({ requestId: turn.requestId,
-      provider: this.options.provider, model: investigatorModel, context }, signal);
-    const message = typeof result === "string" ? result : result.message;
-    if (this.options.turnTaking === "keeper-handoff" && typeof result !== "string") turn.waiting = acceptInvestigatorSleep(result.sleep, world, events, actor.seatId, turn.assignmentId);
-    if (!message.trim() && turn.waiting) return [];
-    if (!message.trim() || message.length > 8_000) throw new Error("AI 调查员返回的行动格式无效");
-    return [{ kind: "event", commandId: crypto.randomUUID(), proposal: { type: "chat.message", audience: { kind: "room" }, payload: { message: message.trim(), format: "plain" } } }];
+    const runInvestigator = this.options.runInvestigator ?? draftTableInvestigatorTurn;
+    const directlyHandedOff = turn.handoffRoot !== undefined || resumption?.reason === "addressed";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await runInvestigator({ requestId: turn.requestId, provider: this.options.provider,
+          model: investigatorModel, context, correction: turn.correction }, signal);
+        const publicText = typeof result === "string" ? result : result?.message;
+        if (typeof publicText !== "string") throw new TableInvestigatorOutputError("公开行动必须是文本");
+        const message = publicText.trim();
+        const decision = typeof result === "string" ? undefined : result.decision;
+        const sleep = typeof result === "string" || decision === "pass" ? undefined : result.sleep;
+        const citedEvent = context.turnHandoff?.visibleBasis.find(event => event.eventId === sleep?.basis?.eventId);
+        const quoteMatches = typeof sleep?.basis?.quote === "string" && citedEvent?.text.includes(sleep.basis.quote.trim());
+        const citedWait = quoteMatches
+          ? acceptInvestigatorSleep(sleep, world, events, actor.seatId, turn.assignmentId) : undefined;
+        if (message.length > 8_000) throw new TableInvestigatorOutputError("公开行动超过 8000 字符");
+        if (!message && !(context.turnHandoff?.allowSilentWait && citedWait) && decision !== "wait" && decision !== "pass") {
+          let reason = "公开行动为空，且缺少 wait/pass 决定或有依据的 sleep";
+          if (sleep) {
+            if (!citedEvent) reason = "sleep.basis.eventId 不在本席的 visibleBasis 中，请从同一条可见记录复制事件 ID 与引文";
+            else if (!quoteMatches) reason = "sleep.basis.quote 与此事件不符，请从 visibleBasis 对应事件原样复制";
+            else reason = "sleep 缺少可登记的等待计划或实际见闻";
+          }
+          throw new TableInvestigatorOutputError(reason);
+        }
+        turn.waiting = citedWait;
+        delete turn.correction;
+        return message ? [{ kind: "event", commandId: crypto.randomUUID(), proposal: { type: "chat.message", audience: { kind: "room" }, payload: { message, format: "plain" } } }] : [];
+      } catch (cause) {
+        if (!(cause instanceof TableInvestigatorOutputError) || signal.aborted || this.disposed
+          || this.world().lastSequence !== turn.baseline) throw cause;
+        turn.correction = cause.reason.slice(0, 500);
+        if (attempt) {
+          // Conversational gaps must not discard other seats' declarations.
+          // Checks and effect dice were already handled above this model call.
+          if (directlyHandedOff) throw cause;
+          return [];
+        }
+        turn.requestId = crypto.randomUUID();
+        await this.save();
+        if (signal.aborted || this.disposed || this.world().lastSequence !== turn.baseline) throw cause;
+      }
+    }
+    throw new Error("AI 调查员未能完成本次行动");
   }
+}
+
+/** Only committed, witnessed Keeper progress can interrupt these all-AI waits.
+ * A named question belongs to its addressee even when everyone hears it. */
+function witnessedKeeperProgress(world: RoomWorldStateV2, events: readonly RoomEventV2[], seat: TableSeatV2, wait: WaitingSeat): "addressed" | "task" | undefined {
+  const seats = [...world.tableSeats.values()].filter(other => other.gameRole === "investigator" && other.occupantSeatId);
+  const names = new Map(seats.map(other => [other.tableSeatId, [...new Set([other.name, world.latestCharacters.get(other.characterId ?? "")?.name ?? ""]
+    .filter(Boolean).flatMap(name => [name, ...name.split(/[·・]/u)]))]]));
+  const counts = new Map<string, number>();
+  for (const list of names.values()) for (const name of list) counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const event of witnessedEvents(world, events, seat.occupantSeatId!).reverse()) {
+    if (event.sequence <= wait.lastSequence) break;
+    if (event.sender.gameRole !== "keeper" || event.audience.kind !== "room" || event.heardBy?.length) continue;
+    if (event.type === "scene.focused" || event.type === "artifact.upserted" && event.payload.artifact.kind === "clue"
+      || event.type === "table.action" && ["story.clue.publish", "story.clue.give", "inventory.item.publish", "activity.investigation.reveal"].includes(event.payload.action.kind)) return "task";
+    if (event.type !== "chat.message" && (event.type !== "table.action" || event.payload.action.kind !== "story.incident")) continue;
+    const reply = handoffEventText(event);
+    if (isKeeperAcknowledgementOnly(reply)) continue;
+    const text = reply.replace(/[“「『]/gu, "\n");
+    const addressees = seats.filter(other => names.get(other.tableSeatId)!.some(name => counts.get(name) === 1
+      && (directlyAddresses(text, [name, name + "先生", name + "小姐", name + "女士"])
+        || text.split(/[。！？!?\n]/u).some(part => {
+          const sentence = part.trimStart();
+          return sentence.startsWith(name) && /^(?:可以|请先|請先|接下来)/u.test(sentence.slice(name.length));
+        }))));
+    if (addressees.some(other => other.tableSeatId === seat.tableSeatId)) return "addressed";
+    if (addressees.length === 0 && /(?:接下来|接下來|接着|接著|下一步)[^。！？!?\n]{0,30}(?:去哪|怎么做|怎麼做|做什么|做什麼|[？?])/u.test(text)) return "addressed";
+    if (addressees.length === 0 && text.trim()) return "task";
+  }
+}
+
+function openInvestigatorChecks(world: RoomWorldStateV2, characterId: string) {
+  return [...world.checkRequests.values()].filter(request => request.characterId === characterId && !world.checkClosures.has(request.requestId));
+}
+function approvedInvestigatorChecks(world: RoomWorldStateV2, characterId: string, seatId: string) {
+  return openInvestigatorChecks(world, characterId).filter(request => {
+    const auth = world.checkAuthorizations.get(request.requestId);
+    return auth && !auth.resolvedByEventId && auth.requesterSeatId === seatId;
+  });
 }
 function hash(value: string): number { let result = 0; for (const char of value) result = (Math.imul(result, 31) + char.charCodeAt(0)) >>> 0; return result; }

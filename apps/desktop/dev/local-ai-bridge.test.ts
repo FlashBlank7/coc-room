@@ -39,6 +39,12 @@ it("allows only bounded JSON keeper context and fixed providers, never commands 
   for (const field of ["api_key", "base_url", "command", "tools", "source_path"]) expect(() => validateKeeperTurnRequest({ ...valid, [field]: "forbidden" })).toThrow();
   expect(() => validateKeeperTurnRequest({ ...valid, context: "x".repeat(4_000_001) })).toThrow();
   expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ command: "cmd" }) })).toThrow();
+  for (const sourceCoverage of ["structured-only", "full-original", "original-excerpt"]) {
+    expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, sourceCoverage }) })).not.toThrow();
+  }
+  for (const sourceCoverage of [null, 1, true, {}, ["full-original"], "unknown"]) {
+    expect(() => validateKeeperTurnRequest({ ...valid, context: JSON.stringify({ ...multiplayer, sourceCoverage }) })).toThrow();
+  }
   expect(sanitizeSidecarMessage({ type: "error", error: { code: "INVALID_STRUCTURE", message: "secret" } }, "generate_keeper_turn")).toMatchObject({ message: "AI 主持回合失败，当前游戏进度已保留" });
 });
 
@@ -53,6 +59,51 @@ it("accepts the private scene retrieval envelope on the real Keeper route", () =
   for (const change of [{ visibility: "room" }, { evidence: null }, { version: 2 }, { omittedRecentEvents: -1 }, { tools: [] }]) {
     expect(() => submit({ ...retrieval, ...change })).toThrow();
   }
+});
+
+it("preserves V2 hybrid retrieval metadata while rejecting malformed and extraneous fields", () => {
+  const hybrid = { version: 1, blueprintKey: "a".repeat(32), query: { queryText: "",
+    activeSceneId: "opening", activeLocationRefs: ["hall"], coLocatedNpcIds: [], heldItemRefs: ["key"] } };
+  const submit = (hybridContext: unknown) => validateKeeperTurnRequest({
+    id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "",
+    context: JSON.stringify({ module: {}, world: {}, trigger: { kind: "start" }, recentPublicEvents: [],
+      retrieval: { version: 1, mode: "scene-retrieval", visibility: "keeper-only", selectedSceneIds: [],
+        catalog: [], evidence: [], warnings: [], record: [], omittedRecentEvents: 0, hybridContext } }),
+  });
+  expect(JSON.parse(submit(hybrid).context).retrieval.hybridContext).toEqual(hybrid);
+  expect(() => submit({ version: 1, blueprintKey: hybrid.blueprintKey, query: { queryText: "下一回合" } })).not.toThrow();
+  expect(() => submit({ ...hybrid, query: { ...hybrid.query, queryText: "蝶".repeat(120_000) } })).not.toThrow();
+  for (const change of [null, [], { ...hybrid, version: true }, { ...hybrid, version: 2 },
+    { ...hybrid, blueprintKey: "A".repeat(32) }, { ...hybrid, blueprintKey: "a".repeat(31) },
+    { ...hybrid, blueprint: {} }, { ...hybrid, tools: [] }, { ...hybrid, query: null },
+    { ...hybrid, query: {} }, { ...hybrid, query: { queryText: 1 } }, { ...hybrid, query: { queryText: "\0" } },
+    { ...hybrid, query: { queryText: "蝶".repeat(120_001) } },
+    { ...hybrid, query: { queryText: "", command: "blocked" } }]) {
+    expect(() => submit(change)).toThrow();
+  }
+  for (const key of ["activeSceneId", "activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"]) {
+    const isList = key !== "activeSceneId";
+    const good = isList ? ["x".repeat(500)] : "x".repeat(500);
+    expect(() => submit({ ...hybrid, query: { queryText: "", [key]: good } })).not.toThrow();
+    if (isList) expect(() => submit({ ...hybrid, query: { queryText: "", [key]: Array(1_000).fill("hall") } })).not.toThrow();
+    for (const invalid of [null, 1, {}, ...(isList ? ["hall", [null], [1], [""], ["\0"], ["x".repeat(501)], Array(1_001).fill("hall")] : [[], "", "\0", "x".repeat(501)])]) {
+      expect(() => submit({ ...hybrid, query: { queryText: "", [key]: invalid } })).toThrow();
+    }
+  }
+});
+
+it("rejects empty field names in the Keeper request body and hybrid retrieval query", () => {
+  const request = (query: object) => ({
+    id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "",
+    context: JSON.stringify({ module: {}, world: {}, trigger: { kind: "start" }, recentPublicEvents: [],
+      retrieval: { version: 1, mode: "scene-retrieval", visibility: "keeper-only", selectedSceneIds: [],
+        catalog: [], evidence: [], warnings: [], record: [], omittedRecentEvents: 0,
+        hybridContext: { version: 1, blueprintKey: "a".repeat(32), query } } }),
+  });
+  const unexpectedField = expect.objectContaining({ status: 400, code: "UNEXPECTED_FIELD" });
+
+  expect(() => validateKeeperTurnRequest(request({ queryText: "", "": true }))).toThrow(unexpectedField);
+  expect(() => validateKeeperTurnRequest({ ...request({ queryText: "" }), "": true })).toThrow(unexpectedField);
 });
 
 it("accepts supported input modes inside keeper context while preserving legacy requests", () => {
@@ -318,6 +369,10 @@ describe("local AI bridge boundary", () => {
   it("recursively bounds the NPC panel context and rejects proxy fields", () => {
     const reply = safeNpcReplyRequest();
     expect(validateNpcReplyRequest(reply).messages).toHaveLength(1);
+    expect(validateNpcReplyRequest({ ...reply, npcCard: { ...reply.npcCard, role: "角".repeat(1_000) } }).npcCard.role).toHaveLength(1_000);
+    for (const role of [null, 1, {}, ["调查员"], "角".repeat(1_001)]) {
+      expect(() => validateNpcReplyRequest({ ...reply, npcCard: { ...reply.npcCard, role } })).toThrow();
+    }
     expect(validateNpcReplyRequest({
       ...reply,
       messages: [{ ...reply.messages[0], content: "蝶".repeat(100_000) }],

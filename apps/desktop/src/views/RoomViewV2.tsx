@@ -207,6 +207,11 @@ const HUMAN_RECORD_CATEGORIES: ReadonlyArray<{ readonly id: HumanRecordCategory;
   { id: "status", label: "角色与状态" },
 ];
 
+const ALL_AI_GENTLE_BANNER_MESSAGES = {
+  withoutHumanKeeper: "当前桌上还没有真人入座领队。AI 角色定位为缺人补位的“工具人队友”，无人拍板带节奏时容易在查档细节上反复横跳；建议至少由一位真人担任调查员或 KP 把控主线。",
+  withHumanKeeper: "当前还没有真人调查员入座。AI 调查员定位为缺人补位的“工具人队友”，缺少真人玩家拍板时容易在细节上发散拖沓；建议至少有一位真人调查员带队推进，或由 KP 主动收束节奏。",
+};
+
 export function RoomViewV2({
   room,
   session,
@@ -355,6 +360,10 @@ export function RoomViewV2({
   const [commemorativeCopies, setCommemorativeCopies] = useState<readonly TeammateCommemorativeSnapshot[]>([]);
   const closeSettlement = useCallback(() => setRoomDialog(undefined), []);
   const sharedRoom = world.sharedTable && !readOnly && Boolean(session);
+  const tableSeats = [...world.tableSeats.values()];
+  const showAllAiGentleBanner = tableSeats.some(seat => seat.occupantKind === "ai")
+    && !tableSeats.some(seat => seat.occupantKind === "human" && seat.gameRole === "investigator");
+  const hasHumanKeeper = tableSeats.some(seat => seat.occupantKind === "human" && seat.gameRole === "keeper");
   const storyToolsRef = useRef<HTMLDetailsElement>(null);
   function openRoomTask(task: NonNullable<typeof roomDialog>) {
     if (roomMenuRef.current) {
@@ -2025,11 +2034,15 @@ export function RoomViewV2({
           </details>
           </div>
         </header>
-        {sharedRoom && session ? <SharedTableSeatsV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} moduleItems={moduleInventoryItems} onJumpToCheck={jumpToCheck} onInventoryDropError={setConnectionError}
+        {sharedRoom && session ? <><SharedTableSeatsV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} moduleItems={moduleInventoryItems} onJumpToCheck={jumpToCheck} onInventoryDropError={setConnectionError}
           onShowCharacterLocation={characterId => {
             setFocusCharacterRequest(previous => ({ characterId, nonce: Math.max(Date.now(), (previous?.nonce ?? 0) + 1) }));
             setActiveRoomTab("canvas");
-          }}/> :
+          }}/>
+          {showAllAiGentleBanner ? <p role="status" aria-live="polite" data-testid="all-ai-gentle-banner" className="shrink-0 border-b border-amber-800/40 bg-amber-950/20 px-3 py-2 text-xs leading-5 text-amber-100/80 sm:px-5">
+            {hasHumanKeeper ? ALL_AI_GENTLE_BANNER_MESSAGES.withHumanKeeper : ALL_AI_GENTLE_BANNER_MESSAGES.withoutHumanKeeper}
+          </p> : null}
+        </> :
         world.sharedTable ? <SharedTableSeatsReadOnlyV2 world={world} participants={seats} resolveAsset={resolveAsset} localSeatId={session?.localSeat.seatId}/> :
         <div aria-label="在桌调查员" className="flex shrink-0 justify-center gap-2 overflow-x-auto border-b border-zinc-800 px-3 py-2">
           {[...world.tableSeats.values()].map(seat => {

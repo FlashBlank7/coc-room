@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2 } from "@coc-room/protocol";
+import { createRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getRepository, type RoomRecord } from "../data/repository";
@@ -54,6 +54,85 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "indexedDB");
   Reflect.deleteProperty(URL, "createObjectURL");
   useAppStore.setState({ activeView: "lobby" });
+});
+
+describe("RoomViewV2 all-AI gentle banner", () => {
+  const pureAiMessage = "当前桌上还没有真人入座领队。AI 角色定位为缺人补位的“工具人队友”，无人拍板带节奏时容易在查档细节上反复横跳；建议至少由一位真人担任调查员或 KP 把控主线。";
+  const humanKeeperMessage = "当前还没有真人调查员入座。AI 调查员定位为缺人补位的“工具人队友”，缺少真人玩家拍板时容易在细节上发散拖沓；建议至少有一位真人调查员带队推进，或由 KP 主动收束节奏。";
+  const aiInvestigator: TableSeatV2 = { tableSeatId: "table-ai-investigator", keeperSeatId: "seat-host", occupantSeatId: "seat-ai-investigator", occupantKind: "ai", gameRole: "investigator", name: "AI 调查员" };
+  const aiKeeper: TableSeatV2 = { tableSeatId: "table-ai-keeper", keeperSeatId: "seat-host", occupantSeatId: "seat-ai-keeper", occupantKind: "ai", gameRole: "keeper", name: "AI KP" };
+  const humanKeeper: TableSeatV2 = { tableSeatId: "table-human-keeper", keeperSeatId: "seat-host", occupantSeatId: "seat-host", occupantKind: "human", gameRole: "keeper", name: "真人 KP" };
+  const humanInvestigator: TableSeatV2 = { tableSeatId: "table-human-investigator", keeperSeatId: "seat-host", occupantSeatId: "seat-player", occupantKind: "human", gameRole: "investigator", name: "真人调查员" };
+  const humanUnassigned: TableSeatV2 = { ...humanInvestigator, gameRole: "unassigned" };
+
+  function sharedTableProps(tableSeats: TableSeatV2[]) {
+    const room = roomRecord("room-all-ai-banner", "host");
+    const session = { isHost: true, canKeep: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
+    const world = { ...createRoomWorldStateV2(room.id), sharedTable: true, tableSeats: new Map(tableSeats.map(seat => [seat.tableSeatId, seat])) };
+    return { room, session, world, views: [], seats: [], paths: {}, authenticationState: "authenticated", setConnectionError: vi.fn(), onLeave: vi.fn() } satisfies RoomViewV2Props;
+  }
+
+  it.each([
+    { name: "AI keeper and investigators", seats: [aiKeeper, aiInvestigator], message: pureAiMessage },
+    { name: "human keeper and AI investigators", seats: [humanKeeper, aiInvestigator], message: humanKeeperMessage },
+    { name: "AI keeper with no investigator", seats: [aiKeeper], message: pureAiMessage },
+    { name: "human with no chosen role", seats: [aiInvestigator, humanUnassigned], message: pureAiMessage },
+  ])("shows a polite inline status for $name", ({ seats, message }) => {
+    render(<RoomViewV2 {...sharedTableProps(seats)} />);
+
+    const banner = screen.getByTestId("all-ai-gentle-banner");
+    expect(banner.textContent).toBe(message);
+    expect(banner.getAttribute("role")).toBe("status");
+    expect(banner.getAttribute("aria-live")).toBe("polite");
+    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling).toBe(banner);
+    expect(within(banner).queryByRole("button")).toBeNull();
+  });
+
+  it("updates immediately when a human keeper or investigator joins", () => {
+    const props = sharedTableProps([aiKeeper, aiInvestigator]);
+    const { rerender } = render(<RoomViewV2 {...props} />);
+    expect(screen.getByTestId("all-ai-gentle-banner").textContent).toBe(pureAiMessage);
+    const banner = screen.getByTestId("all-ai-gentle-banner");
+
+    props.world.tableSeats.set(humanKeeper.tableSeatId, humanKeeper);
+    rerender(<RoomViewV2 {...props} />);
+    expect(screen.getByTestId("all-ai-gentle-banner").textContent).toBe(humanKeeperMessage);
+    expect(screen.getByTestId("all-ai-gentle-banner")).toBe(banner);
+
+    props.world.tableSeats.set(humanInvestigator.tableSeatId, humanInvestigator);
+    rerender(<RoomViewV2 {...props} />);
+    expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
+    expect(screen.queryByText(/工具人队友/)).toBeNull();
+    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+  });
+
+  it("removes the banner immediately when the last AI seat is cleared", () => {
+    const props = sharedTableProps([humanKeeper, aiInvestigator]);
+    const { rerender } = render(<RoomViewV2 {...props} />);
+    expect(screen.getByTestId("all-ai-gentle-banner")).toBeTruthy();
+
+    props.world.tableSeats.set(aiInvestigator.tableSeatId, { tableSeatId: aiInvestigator.tableSeatId, keeperSeatId: "seat-host", name: "空位", occupantKind: "empty", gameRole: "unassigned" });
+    rerender(<RoomViewV2 {...props} />);
+    expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
+  });
+
+  it("keeps a qualifying archived table free of live guidance", () => {
+    render(<RoomViewV2 {...sharedTableProps([aiKeeper, aiInvestigator])} readOnly />);
+    expect(screen.getByLabelText("桌上座位与分工")).toBeTruthy();
+    expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
+    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+  });
+
+  it.each([
+    { name: "an empty table", seats: [] },
+    { name: "a table with only humans", seats: [humanKeeper, humanUnassigned] },
+    { name: "AI teammates led by a human investigator", seats: [aiKeeper, aiInvestigator, humanInvestigator] },
+  ])("does not show guidance for $name", ({ seats }) => {
+    render(<RoomViewV2 {...sharedTableProps(seats)} />);
+    expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
+    expect(screen.queryByText(/工具人队友/)).toBeNull();
+    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+  });
 });
 
 describe("RoomViewV2 board creation", () => {
