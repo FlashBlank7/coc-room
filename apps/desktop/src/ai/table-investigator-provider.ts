@@ -181,72 +181,44 @@ function copiesInvestigatorPrivateNote(message: string, motive: string, isWholeN
 }
 
 function matchesInvestigatorPrivateNote(message: string, motive: string, isWholeNote: boolean): boolean {
-  const escapeLiteral = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const escapeLiteral = (value: string) => value.replace(/[.*+?^{}()|[\]\\$]/gu, "\\$&");
   const trimDecoration = (value: string) => value.replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, "");
-  const genericLabel = /^(?:密码|暗号|秘密|笔记|线索|任务|目标)/u;
-  const tokenPattern = /[\p{L}\p{N}\p{M}]+(?:[-_/.][\p{L}\p{N}\p{M}]+)*/gu;
+  const length = (value: string) => [...value].filter(char => /[\p{L}\p{N}\p{M}]/u.test(char)).length;
   const candidates = new Set<string>();
-  const explicitQuoted = new Set<string>();
-  const wholeClauses = new Set<string>();
-  for (const match of motive.matchAll(/「([^」]+)」|『([^』]+)』|“([^”]+)”|"([^"]+)"|'([^']+)'|《([^》]+)》/gu)) {
-    const content = match.slice(1).find(Boolean)?.trim();
-    if (!content) continue;
-    explicitQuoted.add(content);
-    candidates.add(content);
-  }
+  // Keep literal lines or clauses; short words inside prose are not secrets.
+  // Economy excerpts can end mid-clause, so only full notes supply short lines.
   for (const line of motive.split(/\r?\n/u)) {
-    // Keep phrases, compound identifiers and their inner values.
-    const segments = [line.trim(), ...line.split(/[,，、;；:：。.!?！？"'`“”‘’「」『』《》〈〉()[\]{}【】]+/u)];
-    for (const segment of segments) {
-      const content = trimDecoration(segment);
-      if (content) {
-        candidates.add(content);
-        // Economy excerpts may stop mid-clause; the full note supplies its boundaries.
-        if (isWholeNote) wholeClauses.add(content);
-      }
-    }
-    // Preserve the original tokens and use Han boundaries to find adjacent codes.
-    const nonHan = line.replace(/\p{Script=Han}+/gu, " ");
-    for (const token of [...(line.match(tokenPattern) ?? []), ...(nonHan.match(tokenPattern) ?? [])]) {
-      candidates.add(token);
-      for (const part of token.split(/[-_/.]/u)) candidates.add(part);
-    }
-    for (const number of line.match(/\p{N}{2,}/gu) ?? []) candidates.add(number);
-    for (const mixed of line.match(/[A-Za-z\p{N}]{1,4}\p{Script=Han}/gu) ?? []) candidates.add(mixed);
-    for (const run of line.replace(/^\p{Script=Han}{1,3}里(?=[有在藏放])/u, "").match(/[\p{Script=Han}\p{Script=Latin}\p{N}]{2,}/gu) ?? []) {
-      for (const part of run.split(/[的了是在有和与及把被让给向从到这那我你他她它们要会能可着过之其将拿带藏放写叫作称交送还递转留借卖偷抢毁烧扔丢拆开锁]+/u)) {
-        if ([...part].length < 2) continue;
-        candidates.add(part);
-        // Keep compound nouns such as 暗格密码; also expose a concrete value
-        // following a generic label, as in 秘密蓝钥匙.
-        const value = part.replace(genericLabel, "");
-        if ([...value].length >= 2) candidates.add(value);
-        for (const mixed of value.matchAll(/(?:^|\p{Script=Han})(?=([\p{Script=Latin}\p{N}]{1,4}\p{Script=Han}{1,4}))/gu)) candidates.add(mixed[1]!);
-        for (const mixed of value.matchAll(/(\p{Script=Han}{1,4}[\p{Script=Latin}\p{N}]{1,4})(?![\p{Script=Latin}\p{N}])/gu)) candidates.add(mixed[1]!);
-      }
+    const content = trimDecoration(line);
+    if (length(content) >= 4 || (isWholeNote && length(content) >= 2 && !/[。.!?！？,，;；:：]/u.test(content))) candidates.add(content);
+    for (const clause of line.split(/[。.!?！？,，;；:：]/u)) {
+      const content = trimDecoration(clause);
+      if (length(content) >= 4) candidates.add(content);
     }
   }
-  for (const candidate of [...candidates]) {
-    const stem = candidate.replace(/[里上中下内外]面?$/u, "");
-    if (stem !== candidate && /\p{Script=Han}/u.test(stem)
-      && (stem.match(/[\p{Script=Han}\p{Script=Latin}\p{N}]/gu)?.length ?? 0) >= 2) candidates.add(stem);
+  for (const match of motive.matchAll(/「([^」]+)」|『([^』]+)』|“([^”]+)”|‘([^’]+)’|"([^"]+)"|'([^']+)'|《([^》]+)》|〈([^〉]+)〉|【([^】]+)】|\[([^\]]+)\]|\(([^)]+)\)|（([^）]+)）|\{([^}]+)\}/gu)) {
+    const content = match.slice(1).find(Boolean)?.trim();
+    if (content && length(content) >= 1) candidates.add(content);
   }
-  const wordChars = "\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{N}";
+  // Values must be explicit, not harvested by splitting prose on glue words.
+  for (const match of motive.matchAll(/(?:密码|暗号|口令|代码|编号|真凶|凶手|幕后|身份)\s*(?:是|为|:|：)\s*([^\s，。！？,.;；]+)/gu)) {
+    const content = trimDecoration(match[1]!);
+    if (length(content) >= 1) candidates.add(content);
+  }
+  // Codes remain detectable inside prose; ordinary nouns do not become candidates.
+  for (const number of motive.match(/\p{N}{2,}/gu) ?? []) candidates.add(number);
+  const codeText = motive.replace(/\p{Script=Han}+/gu, " ");
+  for (const token of codeText.match(/[\p{L}\p{N}\p{M}]+(?:[-_/.][\p{L}\p{N}\p{M}]+)*/gu) ?? []) {
+    if (/\p{L}/u.test(token) && /\p{N}/u.test(token) || (token.match(/\p{N}/gu)?.length ?? 0) >= 2) candidates.add(token);
+  }
+  const wordChars = "\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{N}\\p{M}";
   return [...candidates].some(content => {
-    if (!explicitQuoted.has(content) && !wholeClauses.has(content) && genericLabel.exec(content)?.[0] === content) return false;
-    const literal = escapeLiteral(content);
+    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(content)) return message.includes(content);
     const numeric = /^\p{N}{2,}$/u.test(content);
     const compound = /^[\p{L}\p{N}\p{M}]+(?:[-_/.][\p{L}\p{N}\p{M}]+)+$/u.test(content);
-    const letters = content.match(/\p{L}/gu)?.length ?? 0;
-    const mixedCode = letters > 0 && /\p{N}/u.test(content);
-    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(content)
-      && (content.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 2) {
-      return message.includes(content);
-    }
-    if (!numeric && !compound && !mixedCode && letters < (explicitQuoted.has(content) ? 2 : 3)) return false;
     const boundary = (char: string) => numeric || compound && /\p{N}/u.test(char) ? "\\p{N}" : wordChars;
     // Consume the left boundary for compatibility with older WebViews.
-    return new RegExp(`(?:^|[^${boundary([...content][0]!)}])${literal}(?![${boundary([...content].at(-1)!)}])`, "iu").test(message);
+    return new RegExp("(?:^|[^" + boundary([...content][0]!) + "])" + escapeLiteral(content)
+      + "(?![" + boundary([...content].at(-1)!) + "])", "iu").test(message);
   });
 }
 
@@ -325,8 +297,7 @@ export async function draftTableInvestigatorTurn(request: TableInvestigatorReque
   // lines and the excerpt the model could copy verbatim.
   const wholeMotive = context.actor.personality.personalMotive;
   const motives = new Set([wholeMotive, seatView.actor.personality.personalMotive]);
-  if (/我的私密笔记|我的笔记写着/u.test(message)
-    || [...motives].some(note => note && copiesInvestigatorPrivateNote(message, note, note === wholeMotive))) {
+  if ([...motives].some(note => note && copiesInvestigatorPrivateNote(message, note, note === wholeMotive))) {
     throw new TableInvestigatorOutputError("回应照抄了本席私人笔记，本次回应未发布");
   }
   if (sleep?.success) return { message, sleep: sleep.data, ...(decision ? { decision } : {}) };

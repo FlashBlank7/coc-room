@@ -1,79 +1,74 @@
 mod assets;
 mod authority_storage;
+mod codex_discovery;
 mod codex_image;
+mod module_parse;
 mod npc_reply;
 mod seat_credentials;
 mod smoke_isolation;
 mod transport_observations;
 
 use keyring::Entry;
+use module_parse::{
+    authorize_native_module_drop, dropped_package_limit, AuthorizedModuleSources,
+    ModuleParserExecutionGate, ModuleSourceDrop,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
     fs::{File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
-    time::Duration,
 };
-use tauri::{Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{Emitter, Manager};
 use tauri_plugin_fs::FsExt;
-use tauri_plugin_shell::{
-    process::{CommandChild, CommandEvent},
-    ShellExt,
-};
 use tauri_plugin_sql::{Migration, MigrationKind};
-use tokio::{
-    io::AsyncReadExt,
-    process::Command as TokioCommand,
-    time::{timeout, timeout_at, Instant},
-};
 use zeroize::Zeroizing;
-
-#[cfg(target_os = "windows")]
-use std::os::windows::{
-    io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    process::CommandExt,
-};
-
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::{
-    Foundation::CloseHandle,
-    System::{
-        JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        },
-        Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
-    },
-};
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const KEYRING_SERVICE: &str = "org.coc-room.desktop";
 const KEYRING_ACCOUNT: &str = "deepseek-api-key";
-const MAX_SOURCE_FILE_BYTES: u64 = 100 * 1024 * 1024;
-const MAX_PDF_SOURCE_FILE_BYTES: u64 = 200 * 1024 * 1024;
-const MODULE_PARSER_TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
-const MODULE_PARSER_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(200);
-const MAX_SIDECAR_STDOUT_BYTES: usize = 256 * 1024 * 1024;
-const MAX_SIDECAR_STDERR_BYTES: usize = 1024 * 1024;
-const MAX_CODEX_PROBE_BYTES: u64 = 4 * 1024;
-const CODEX_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-const SIDECAR_STDIN_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_NETWORK_SMOKE_REPORT_BYTES: usize = 64 * 1024;
 const MAX_NETWORK_SMOKE_RENDEZVOUS_BYTES: usize = 8 * 1024;
 const MAX_STORAGE_SMOKE_EXPORT_BYTES: usize = 2 * 1024 * 1024;
 const STORAGE_SMOKE_MARKDOWN_FILE: &str = "transcript.md";
 const STORAGE_SMOKE_HTML_FILE: &str = "transcript.html";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopStorageInfo {
+    data_dir: PathBuf,
+    database_file: PathBuf,
+}
+
+#[tauri::command]
+fn get_desktop_storage_info(
+    app: tauri::AppHandle,
+    open_in_explorer: bool,
+) -> Result<DesktopStorageInfo, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    // tauri-plugin-sql resolves relative SQLite URLs against app_config_dir.
+    let database_file = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("coc-room.db");
+    if open_in_explorer {
+        #[cfg(windows)]
+        {
+            std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+            std::process::Command::new("explorer.exe")
+                .arg(&data_dir)
+                .spawn()
+                .map_err(|e| format!("无法打开数据目录: {e}"))?;
+        }
+        #[cfg(not(windows))]
+        return Err("资源管理器仅在 Windows 上可用".into());
+    }
+    Ok(DesktopStorageInfo {
+        data_dir,
+        database_file,
+    })
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,421 +115,6 @@ struct NetworkSmokeReport {
     mode: String,
     message: String,
     details: Option<Value>,
-}
-
-#[derive(Default)]
-struct AuthorizedModuleSources(Mutex<HashSet<PathBuf>>);
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SelectedModuleSource {
-    path: String,
-    size: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    text: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-struct ModuleSourceDrop {
-    paths: Vec<String>,
-    position: tauri::PhysicalPosition<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-}
-
-#[derive(Default)]
-struct ModuleParserExecutionGate {
-    running: AtomicBool,
-    cancel_requested: AtomicBool,
-}
-
-impl ModuleParserExecutionGate {
-    fn try_acquire(&self) -> Result<ModuleParserPermit<'_>, String> {
-        self.running
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| "已有模组解析任务正在运行".to_string())?;
-        // A cancel request always belongs to exactly one run; a stale flag
-        // from a request that raced a finished run must not kill this one.
-        self.cancel_requested.store(false, Ordering::Release);
-        Ok(ModuleParserPermit {
-            running: &self.running,
-        })
-    }
-
-    /// Requests the active parse to stop. Returns whether a parse was running.
-    fn request_cancel(&self) -> bool {
-        if !self.running.load(Ordering::Acquire) {
-            return false;
-        }
-        self.cancel_requested.store(true, Ordering::Release);
-        true
-    }
-
-    fn cancel_pending(&self) -> bool {
-        self.cancel_requested.load(Ordering::Acquire)
-    }
-}
-
-struct ModuleParserPermit<'a> {
-    running: &'a AtomicBool,
-}
-
-impl Drop for ModuleParserPermit<'_> {
-    fn drop(&mut self) {
-        self.running.store(false, Ordering::Release);
-    }
-}
-
-// Stays armed across awaits so early returns and cancelled command futures terminate the child.
-#[cfg(target_os = "windows")]
-struct ParserJobObject {
-    handle: Option<OwnedHandle>,
-}
-
-#[cfg(target_os = "windows")]
-impl ParserJobObject {
-    fn assign(process_id: u32) -> Result<Self, String> {
-        // SAFETY: every handle is checked for null, the information buffer has the exact
-        // Windows ABI type/size, and temporary process handles are closed on every path.
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if job.is_null() {
-                return Err("无法创建模组解析进程作业".to_string());
-            }
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            ) == 0
-            {
-                CloseHandle(job);
-                return Err("无法配置模组解析进程作业".to_string());
-            }
-            let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, process_id);
-            if process.is_null() {
-                CloseHandle(job);
-                return Err("无法打开模组解析器进程".to_string());
-            }
-            let assigned = AssignProcessToJobObject(job, process);
-            CloseHandle(process);
-            if assigned == 0 {
-                CloseHandle(job);
-                return Err("无法隔离模组解析器进程树".to_string());
-            }
-            Ok(Self {
-                handle: Some(OwnedHandle::from_raw_handle(job)),
-            })
-        }
-    }
-
-    fn terminate(&mut self) -> Result<(), String> {
-        let Some(handle) = self.handle.as_ref() else {
-            return Ok(());
-        };
-        // SAFETY: handle is an owned, live Job Object handle created in assign().
-        if unsafe { TerminateJobObject(handle.as_raw_handle(), 1) } != 0 {
-            return Ok(());
-        }
-        // Closing a configured KILL_ON_JOB_CLOSE handle is the fail-safe if an
-        // explicit termination request itself fails.
-        drop(self.handle.take());
-        Err("无法终止模组解析进程作业".to_string())
-    }
-}
-
-struct SidecarChildGuard {
-    child: Option<CommandChild>,
-    #[cfg(target_os = "windows")]
-    job: ParserJobObject,
-}
-
-impl SidecarChildGuard {
-    fn new(child: CommandChild) -> Result<Self, String> {
-        #[cfg(target_os = "windows")]
-        {
-            let job = match ParserJobObject::assign(child.pid()) {
-                Ok(job) => job,
-                Err(error) => {
-                    let _ = child.kill();
-                    return Err(error);
-                }
-            };
-            Ok(Self {
-                child: Some(child),
-                job,
-            })
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            Ok(Self { child: Some(child) })
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    async fn write_with_deadline(
-        &mut self,
-        payload: Zeroizing<Vec<u8>>,
-        deadline: Instant,
-    ) -> Result<(), String> {
-        let child = self
-            .child
-            .take()
-            .ok_or_else(|| "模组解析器进程不可用".to_string())?;
-        let mut writer = tokio::task::spawn_blocking(move || {
-            let mut child = child;
-            let result = child
-                .write(payload.as_slice())
-                .map_err(|_| "无法向模组解析器写入请求".to_string());
-            (child, result)
-        });
-        match timeout_at(deadline, &mut writer).await {
-            Ok(Ok((child, result))) => {
-                self.child = Some(child);
-                result
-            }
-            Ok(Err(_)) => {
-                let _ = self.job.terminate();
-                Err("模组解析器写入任务异常".to_string())
-            }
-            Err(_) => {
-                let termination = self.job.terminate();
-                // Terminating (or fail-safe closing) the Job closes every pipe reader,
-                // so the blocking WriteFile completes and can be joined instead of
-                // leaking a detached blocking task.
-                if let Ok((child, _)) = writer.await {
-                    self.child = Some(child);
-                }
-                match termination {
-                    Ok(()) => Err("向模组解析器写入请求超时，已终止解析器".to_string()),
-                    Err(error) => Err(error),
-                }
-            }
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn write(&mut self, payload: &[u8]) -> Result<(), String> {
-        let child = self
-            .child
-            .as_mut()
-            .ok_or_else(|| "模组解析器进程不可用".to_string())?;
-        child
-            .write(payload)
-            .map_err(|_| "无法向模组解析器写入请求".to_string())
-    }
-
-    fn disarm(&mut self) {
-        drop(self.child.take());
-    }
-
-    fn kill(&mut self) {
-        if let Some(child) = self.child.take() {
-            let _ = child.kill();
-        }
-    }
-}
-
-impl Drop for SidecarChildGuard {
-    fn drop(&mut self) {
-        self.kill();
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModuleParseRequest {
-    id: String,
-    action: String,
-    #[serde(default, rename = "schemaVersion")]
-    pub schema_version: Option<u8>,
-    source_text: Option<String>,
-    source_path: Option<String>,
-    source_name: Option<String>,
-    provider: Option<String>,
-    model: Option<String>,
-    page_numbers: Option<Vec<u16>>,
-    pdf_visual_page_numbers: Option<Vec<u16>>,
-    mock: Option<bool>,
-}
-
-#[derive(Serialize)]
-struct SidecarParseRequest<'a> {
-    id: &'a str,
-    action: &'a str,
-    #[serde(rename = "schemaVersion", skip_serializing_if = "Option::is_none")]
-    schema_version: Option<u8>,
-    source_text: Option<&'a str>,
-    source_path: Option<&'a str>,
-    source_name: Option<&'a str>,
-    provider: Option<&'a str>,
-    model: Option<&'a str>,
-    page_numbers: Option<&'a [u16]>,
-    pdf_visual_page_numbers: Option<&'a [u16]>,
-    mock: bool,
-    api_key: Option<&'a str>,
-    codex_executable: Option<&'a str>,
-    cache_dir: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CodexStatus {
-    installed: bool,
-    compatible: bool,
-    authenticated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-}
-
-fn find_codex_executable() -> Option<PathBuf> {
-    if let Some(path_value) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path_value) {
-            #[cfg(target_os = "windows")]
-            let candidate = directory.join("codex.exe");
-            #[cfg(not(target_os = "windows"))]
-            let candidate = directory.join("codex");
-            if candidate.is_file() {
-                if let Ok(canonical) = candidate.canonicalize() {
-                    return Some(canonical);
-                }
-            }
-        }
-    }
-    let mut candidates = Vec::new();
-    #[cfg(target_os = "windows")]
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        for extension_root in [".vscode/extensions", ".vscode-insiders/extensions"] {
-            let root = PathBuf::from(&profile).join(extension_root);
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if !name.starts_with("openai.chatgpt-") || !name.ends_with("-win32-x64") {
-                    continue;
-                }
-                let candidate = entry.path().join("bin/windows-x86_64/codex.exe");
-                if candidate.is_file() {
-                    if let Ok(canonical) = candidate.canonicalize() {
-                        candidates.push(canonical);
-                    }
-                }
-            }
-        }
-    }
-    candidates.into_iter().max_by_key(|path| {
-        path.metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-    })
-}
-
-fn apply_minimal_codex_environment(command: &mut TokioCommand) {
-    command.env_clear();
-    for key in [
-        "APPDATA",
-        "CODEX_HOME",
-        "COMSPEC",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "LANG",
-        "LC_ALL",
-        "LOCALAPPDATA",
-        "NO_PROXY",
-        "PATH",
-        "PATHEXT",
-        "SSL_CERT_DIR",
-        "SSL_CERT_FILE",
-        "SystemRoot",
-        "TEMP",
-        "TMP",
-        "USERPROFILE",
-        "WINDIR",
-    ] {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-    command.env("NO_COLOR", "1");
-}
-
-async fn run_codex_probe(program: &Path, arguments: &[&str]) -> Option<(bool, Vec<u8>)> {
-    let mut command = TokioCommand::new(program);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    apply_minimal_codex_environment(&mut command);
-    #[cfg(target_os = "windows")]
-    command.as_std_mut().creation_flags(CREATE_NO_WINDOW);
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let outcome = timeout(CODEX_PROBE_TIMEOUT, async {
-        let mut output = Vec::new();
-        stdout
-            .take(MAX_CODEX_PROBE_BYTES + 1)
-            .read_to_end(&mut output)
-            .await?;
-        let status = child.wait().await?;
-        Ok::<_, std::io::Error>((status.success(), output))
-    })
-    .await;
-    match outcome {
-        Ok(Ok((success, output))) if output.len() as u64 <= MAX_CODEX_PROBE_BYTES => {
-            Some((success, output))
-        }
-        _ => {
-            let _ = child.kill().await;
-            None
-        }
-    }
-}
-
-async fn inspect_codex_executable(executable: &Path) -> CodexStatus {
-    let version_probe = run_codex_probe(executable, &["--version"]).await;
-    let version = version_probe
-        .as_ref()
-        .filter(|(success, _)| *success)
-        .and_then(|(_, output)| String::from_utf8(output.clone()).ok())
-        .map(|value| value.trim().chars().take(160).collect::<String>())
-        .filter(|value| !value.is_empty());
-    let compatible = version
-        .as_deref()
-        .is_some_and(|value| value.starts_with("codex-cli "));
-    let authenticated = if compatible {
-        run_codex_probe(executable, &["login", "status"])
-            .await
-            .is_some_and(|(success, _)| success)
-    } else {
-        false
-    };
-    CodexStatus {
-        installed: true,
-        compatible,
-        authenticated,
-        version,
-    }
-}
-
-#[tauri::command]
-async fn codex_status() -> CodexStatus {
-    let Some(executable) = find_codex_executable() else {
-        return CodexStatus {
-            installed: false,
-            compatible: false,
-            authenticated: false,
-            version: None,
-        };
-    };
-    inspect_codex_executable(&executable).await
 }
 
 fn keyring_entry() -> Result<Entry, String> {
@@ -1055,538 +635,6 @@ fn write_new_storage_smoke_file(
     Ok(content.len())
 }
 
-#[tauri::command]
-async fn select_module_source(
-    app: tauri::AppHandle,
-    authorized: State<'_, AuthorizedModuleSources>,
-) -> Result<Option<String>, String> {
-    let selected = app
-        .dialog()
-        .file()
-        .add_filter("模组原文", &["txt", "md", "markdown", "docx", "pdf", "zip"])
-        .blocking_pick_file();
-    let Some(selected) = selected else {
-        return Ok(None);
-    };
-    let path = selected
-        .into_path()
-        .map_err(|_| "文件对话框没有返回本机路径".to_string())?;
-    let canonical = inspect_module_source(&path)?;
-    authorized
-        .0
-        .lock()
-        .map_err(|_| "模组文件授权状态不可用".to_string())?
-        .insert(canonical.clone());
-    Ok(Some(path_to_string(&canonical)?))
-}
-
-#[tauri::command]
-async fn inspect_selected_module_source(
-    window: tauri::WebviewWindow,
-    authorized: State<'_, AuthorizedModuleSources>,
-    path: String,
-) -> Result<SelectedModuleSource, String> {
-    if window.label() != "main" {
-        return Err("请在主窗口选择模组原文".to_string());
-    }
-    read_selected_module_source(&authorized, Path::new(&path))
-}
-
-fn authorized_module_source(
-    authorized: &AuthorizedModuleSources,
-    path: &Path,
-) -> Result<PathBuf, String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| "所选模组文件不存在或不可访问".to_string())?;
-    if !authorized
-        .0
-        .lock()
-        .map_err(|_| "模组文件授权状态不可用".to_string())?
-        .contains(&canonical)
-    {
-        return Err("请通过模组编辑器选择文件，或将单个模组原文拖入窗口".to_string());
-    }
-    inspect_module_source(&canonical)
-}
-
-fn read_selected_module_source(
-    authorized: &AuthorizedModuleSources,
-    path: &Path,
-) -> Result<SelectedModuleSource, String> {
-    let canonical = authorized_module_source(authorized, path)?;
-    let file = File::open(&canonical).map_err(|_| "无法读取所选模组文件".to_string())?;
-    let mut size = file
-        .metadata()
-        .map_err(|_| "无法读取所选模组文件信息".to_string())?
-        .len();
-    let extension = canonical
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    validate_module_source_size(size, &extension)?;
-    let text = if matches!(extension.as_str(), "txt" | "md" | "markdown") {
-        let mut bytes = Vec::new();
-        // Bound the read as well as metadata: a selected file may grow meanwhile.
-        file.take(MAX_SOURCE_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "无法读取所选模组文本".to_string())?;
-        size = bytes.len() as u64;
-        validate_module_source_size(size, &extension)?;
-        // Match the existing browser TextDecoder/readTextFile UTF-8 preview.
-        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-        Some(String::from_utf8_lossy(bytes).into_owned())
-    } else {
-        None
-    };
-    Ok(SelectedModuleSource {
-        path: path_to_string(&canonical)?,
-        size,
-        text,
-    })
-}
-
-fn authorize_native_module_drop(
-    authorized: &AuthorizedModuleSources,
-    window_label: &str,
-    event: &tauri::DragDropEvent,
-) -> Result<(), String> {
-    let tauri::DragDropEvent::Drop { paths, .. } = event else {
-        return Ok(());
-    };
-    if window_label != "main" || paths.len() != 1 {
-        return Err("请在主窗口一次拖入一个模组原文文件".to_string());
-    }
-    let canonical = inspect_module_source(&paths[0])?;
-    path_to_string(&canonical)?;
-    authorized
-        .0
-        .lock()
-        .map_err(|_| "模组文件授权状态不可用".to_string())?
-        .insert(canonical);
-    Ok(())
-}
-
-fn dropped_package_limit(path: &Path) -> Option<u64> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "cocmod" => Some(512 * 1024 * 1024),
-        "json" => Some(16 * 1024 * 1024),
-        _ => None,
-    }
-}
-
-#[tauri::command]
-async fn run_module_parser(
-    app: tauri::AppHandle,
-    authorized: State<'_, AuthorizedModuleSources>,
-    execution_gate: State<'_, ModuleParserExecutionGate>,
-    request: ModuleParseRequest,
-) -> Result<Vec<Value>, String> {
-    validate_parse_request(&request)?;
-    if smoke_isolation::enabled() && request.action != "parse" && !request.mock.unwrap_or(false) {
-        return Err("real AI is unavailable in isolated QA".into());
-    }
-    let _permit = execution_gate.try_acquire()?;
-    let deadline = Instant::now() + MODULE_PARSER_TIMEOUT;
-    let mock = request.mock.unwrap_or(false);
-
-    let source_path = if let Some(raw_path) = request.source_path.as_deref() {
-        Some(authorized_module_source(&authorized, Path::new(raw_path))?)
-    } else {
-        None
-    };
-    let source_path_text = source_path.as_deref().map(path_to_string).transpose()?;
-    let source_name = source_path
-        .as_deref()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .or(request.source_name.as_deref())
-        .unwrap_or("module")
-        .to_string();
-
-    let cache_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|error| format!("无法定位应用缓存目录: {error}"))?
-        .join("module-parser");
-    std::fs::create_dir_all(&cache_dir)
-        .map_err(|error| format!("无法创建模组解析缓存目录: {error}"))?;
-    let cache_dir_text = path_to_string(&cache_dir)?;
-
-    let provider = request.provider.as_deref();
-    let model = request.model.as_deref();
-    let codex_executable = if !mock && provider == Some("codex") {
-        let executable = find_codex_executable()
-            .ok_or_else(|| "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展".to_string())?;
-        let status = inspect_codex_executable(&executable).await;
-        if !status.compatible {
-            return Err("Codex CLI 版本不兼容；请更新 Codex 后重试".to_string());
-        }
-        if !status.authenticated {
-            return Err("Codex CLI 尚未登录；请先在终端运行 codex login".to_string());
-        }
-        Some(executable)
-    } else {
-        None
-    };
-    let codex_executable_text = codex_executable
-        .as_deref()
-        .map(path_to_string)
-        .transpose()?;
-    let api_key = if mock || provider != Some("deepseek") {
-        None
-    } else {
-        Some(Zeroizing::new(
-            keyring_entry()?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    };
-    let serialized = {
-        let sidecar_request = SidecarParseRequest {
-            id: &request.id,
-            action: &request.action,
-            schema_version: request.schema_version,
-            source_text: request.source_text.as_deref(),
-            source_path: source_path_text.as_deref(),
-            source_name: Some(&source_name),
-            provider,
-            model,
-            page_numbers: request.page_numbers.as_deref(),
-            pdf_visual_page_numbers: request.pdf_visual_page_numbers.as_deref(),
-            mock,
-            api_key: api_key.as_deref().map(String::as_str),
-            codex_executable: codex_executable_text.as_deref(),
-            cache_dir: &cache_dir_text,
-        };
-        Zeroizing::new(
-            serde_json::to_string(&sidecar_request)
-                .map_err(|error| format!("无法序列化解析请求: {error}"))?,
-        )
-    };
-
-    let sidecar = app
-        .shell()
-        .sidecar("module-parser")
-        .map_err(|error| format!("无法加载模组解析器: {error}"))?
-        // Line mode buffers until a delimiter; raw mode lets our byte caps apply incrementally.
-        .set_raw_out(true);
-    let (mut receiver, child) = sidecar
-        .spawn()
-        .map_err(|error| format!("无法启动模组解析器: {error}"))?;
-    let mut child = SidecarChildGuard::new(child)?;
-    let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
-    stdin_payload.extend_from_slice(serialized.as_bytes());
-    stdin_payload.push(b'\n');
-    #[cfg(target_os = "windows")]
-    child
-        .write_with_deadline(
-            stdin_payload,
-            deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
-        )
-        .await?;
-    #[cfg(not(target_os = "windows"))]
-    {
-        child.write(stdin_payload.as_slice())?;
-        drop(stdin_payload);
-    }
-    drop(serialized);
-    drop(api_key);
-
-    let mut stdout = Vec::new();
-    let mut stdout_cursor = 0;
-    let mut messages = Vec::new();
-    let mut stderr_bytes = 0;
-    loop {
-        // Check the cancel flag between short recv windows so an explicit stop
-        // from the module editor terminates the sidecar promptly. Returning
-        // drops `child` (SidecarChildGuard), which kills the sidecar and, on
-        // Windows, closes the KILL_ON_JOB_CLOSE job for its whole process tree.
-        let event = loop {
-            if execution_gate.cancel_pending() {
-                return Err("模组解析已按请求停止，本次结果已丢弃".to_string());
-            }
-            let poll_deadline = deadline.min(Instant::now() + MODULE_PARSER_CANCEL_POLL_INTERVAL);
-            match timeout_at(poll_deadline, receiver.recv()).await {
-                Ok(Some(event)) => break event,
-                Ok(None) => return Err("模组解析器通信异常".to_string()),
-                Err(_) if Instant::now() >= deadline => {
-                    return Err("模组解析超时，已终止解析器".to_string())
-                }
-                Err(_) => {}
-            }
-        };
-        match event {
-            CommandEvent::Stdout(bytes) => {
-                if !append_bytes_bounded(&mut stdout, &bytes, MAX_SIDECAR_STDOUT_BYTES) {
-                    return Err("模组解析器输出超过安全上限，已终止解析器".to_string());
-                }
-                for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
-                    validate_sidecar_request_id(&message, &request.id)?;
-                    if message.get("type").and_then(Value::as_str) == Some("progress") {
-                        app.emit("module-parser-progress", message.clone())
-                            .map_err(|_| "无法向模组编辑器发送解析进度".to_string())?;
-                    }
-                    messages.push(message);
-                }
-            }
-            CommandEvent::Stderr(bytes) => {
-                if !add_size_bounded(&mut stderr_bytes, bytes.len(), MAX_SIDECAR_STDERR_BYTES) {
-                    return Err("模组解析器错误输出超过安全上限，已终止解析器".to_string());
-                }
-            }
-            CommandEvent::Error(_) => {
-                return Err("模组解析器通信异常".to_string());
-            }
-            CommandEvent::Terminated(status) => {
-                child.disarm();
-                if status.code != Some(0) {
-                    return Err(sidecar_exit_summary(stderr_bytes).to_string());
-                }
-                break;
-            }
-            _ => return Err("模组解析器返回未知事件".to_string()),
-        }
-    }
-
-    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
-        validate_sidecar_request_id(&message, &request.id)?;
-        if message.get("type").and_then(Value::as_str) == Some("progress") {
-            app.emit("module-parser-progress", message.clone())
-                .map_err(|_| "无法向模组编辑器发送解析进度".to_string())?;
-        }
-        messages.push(message);
-    }
-    if messages.is_empty() {
-        Err("模组解析器没有返回结果".to_string())
-    } else {
-        Ok(messages)
-    }
-}
-
-/// Stops the parse currently running in `run_module_parser`, terminating its
-/// sidecar so it stops consuming provider tokens. Returns whether a parse was
-/// running when the request arrived.
-#[tauri::command]
-fn cancel_module_parse(execution_gate: State<'_, ModuleParserExecutionGate>) -> bool {
-    execution_gate.request_cancel()
-}
-
-fn parse_jsonl_messages(
-    bytes: &[u8],
-    cursor: &mut usize,
-    include_unterminated: bool,
-) -> Result<Vec<Value>, String> {
-    let mut messages = Vec::new();
-    while *cursor < bytes.len() {
-        let remaining = &bytes[*cursor..];
-        let newline = remaining.iter().position(|byte| *byte == b'\n');
-        let Some(line_len) = newline.or_else(|| include_unterminated.then_some(remaining.len()))
-        else {
-            break;
-        };
-        let line_end = *cursor + line_len;
-        let next_cursor = if newline.is_some() {
-            line_end + 1
-        } else {
-            line_end
-        };
-        let line = std::str::from_utf8(&bytes[*cursor..line_end])
-            .map_err(|_| "模组解析器返回了非 UTF-8 输出".to_string())?
-            .trim_end_matches('\r')
-            .trim();
-        *cursor = next_cursor;
-        if line.is_empty() {
-            continue;
-        }
-        messages.push(
-            serde_json::from_str::<Value>(line)
-                .map_err(|error| format!("解析器返回了非法 JSONL: {error}"))?,
-        );
-    }
-    Ok(messages)
-}
-
-fn validate_sidecar_request_id(message: &Value, request_id: &str) -> Result<(), String> {
-    if message.get("request_id").and_then(Value::as_str) != Some(request_id) {
-        return Err("模组解析器返回了不匹配的任务 ID".to_string());
-    }
-    Ok(())
-}
-
-fn append_bytes_bounded(buffer: &mut Vec<u8>, bytes: &[u8], limit: usize) -> bool {
-    let Some(new_len) = buffer.len().checked_add(bytes.len()) else {
-        return false;
-    };
-    if new_len > limit {
-        return false;
-    }
-    buffer.extend_from_slice(bytes);
-    true
-}
-
-fn add_size_bounded(total: &mut usize, added: usize, limit: usize) -> bool {
-    let Some(new_total) = total.checked_add(added) else {
-        return false;
-    };
-    if new_total > limit {
-        return false;
-    }
-    *total = new_total;
-    true
-}
-
-fn sidecar_exit_summary(stderr_bytes: usize) -> &'static str {
-    if stderr_bytes == 0 {
-        "模组解析器异常退出"
-    } else {
-        "模组解析器异常退出（stderr 已脱敏）"
-    }
-}
-
-fn validate_parse_request(request: &ModuleParseRequest) -> Result<(), String> {
-    if !matches!(
-        request.action.as_str(),
-        "parse_module" | "render_pdf_pages" | "inspect_pdf_pages"
-    ) {
-        return Err("不支持的模组解析操作".to_string());
-    }
-    if request.id.is_empty() || request.id.len() > 200 {
-        return Err("解析任务 ID 长度无效".to_string());
-    }
-    if request.action != "parse_module" {
-        if request.source_text.is_some()
-            || request.source_path.is_none()
-            || request.pdf_visual_page_numbers.is_some()
-            || request.schema_version.is_some()
-        {
-            return Err("PDF 页面检查必须提供已授权 PDF 路径".to_string());
-        }
-        let pages = request
-            .page_numbers
-            .as_deref()
-            .ok_or_else(|| "PDF 页面检查缺少页码".to_string())?;
-        let unique = pages.iter().copied().collect::<HashSet<_>>();
-        if pages.is_empty()
-            || pages.len() > 4
-            || unique.len() != pages.len()
-            || pages.iter().any(|page| !(1..=300).contains(page))
-        {
-            return Err("PDF 页面检查页码必须是 1 到 300 内的 1–4 个不重复页码".to_string());
-        }
-        return Ok(());
-    }
-    if request.page_numbers.is_some()
-        || request.source_text.is_some() == request.source_path.is_some()
-    {
-        return Err("必须且只能提供文本或已授权文件路径之一".to_string());
-    }
-    if request
-        .source_text
-        .as_ref()
-        .is_some_and(|text| text.is_empty() || text.len() > 5_000_000)
-    {
-        return Err("模组文本为空或超过 500 万字符".to_string());
-    }
-    let source_name = request
-        .source_name
-        .as_deref()
-        .ok_or_else(|| "模组来源名称无效".to_string())?;
-    if source_name.is_empty()
-        || source_name.len() > 260
-        || source_name.chars().any(char::is_control)
-    {
-        return Err("模组来源名称无效".to_string());
-    }
-    let provider = request
-        .provider
-        .as_deref()
-        .ok_or_else(|| "不支持的模组解析服务".to_string())?;
-    if !matches!(provider, "codex" | "deepseek") {
-        return Err("不支持的模组解析服务".to_string());
-    }
-    if let Some(pages) = request.pdf_visual_page_numbers.as_deref() {
-        let unique = pages.iter().copied().collect::<HashSet<_>>();
-        let is_pdf_path = request.source_path.as_deref().is_some_and(|path| {
-            Path::new(path)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
-        });
-        if provider != "codex"
-            || request.mock.unwrap_or(false)
-            || !is_pdf_path
-            || pages.is_empty()
-            || pages.len() > 4
-            || unique.len() != pages.len()
-            || pages.iter().any(|page| !(1..=300).contains(page))
-        {
-            return Err("PDF 视觉解析仅支持 Codex 对已授权 PDF 的 1–4 个不重复页码".to_string());
-        }
-    }
-    let model = request.model.as_deref().unwrap_or("");
-    if (provider == "deepseek" && model.is_empty())
-        || model.len() > 100
-        || !model
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || ".-_".contains(character))
-    {
-        return Err("解析模型名称无效".to_string());
-    }
-    Ok(())
-}
-
-fn inspect_module_source(path: &Path) -> Result<PathBuf, String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| "所选模组文件不存在或不可访问".to_string())?;
-    let metadata = canonical
-        .metadata()
-        .map_err(|_| "无法读取所选模组文件信息".to_string())?;
-    if !metadata.is_file() {
-        return Err("模组来源必须是普通文件".to_string());
-    }
-    let extension = canonical
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| "模组文件缺少受支持的扩展名".to_string())?;
-    if !matches!(
-        extension.as_str(),
-        "txt" | "md" | "markdown" | "docx" | "pdf" | "zip"
-    ) {
-        return Err("只支持 TXT、Markdown、DOCX、PDF 或单文档 ZIP".to_string());
-    }
-    validate_module_source_size(metadata.len(), &extension)?;
-    Ok(canonical)
-}
-
-fn validate_module_source_size(size: u64, extension: &str) -> Result<(), String> {
-    if size == 0 {
-        return Err("模组原文文件为空".to_string());
-    }
-    let size_limit = if extension == "pdf" {
-        MAX_PDF_SOURCE_FILE_BYTES
-    } else {
-        MAX_SOURCE_FILE_BYTES
-    };
-    if size > size_limit {
-        return Err(if extension == "pdf" {
-            "PDF 模组来源不能超过 200 MiB".to_string()
-        } else {
-            "模组来源不能超过 100 MiB".to_string()
-        });
-    }
-    Ok(())
-}
-
-fn path_to_string(path: &Path) -> Result<String, String> {
-    path.to_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| "当前版本不支持非 Unicode 文件路径".to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
@@ -1673,19 +721,32 @@ pub fn run() {
             let result = if let (Some(limit), [path]) = (package, paths.as_slice()) {
                 // Only the individual file physically dropped into the main window is readable.
                 (|| {
-                    let file = path.canonicalize().map_err(|_| "无法访问拖入的模组包".to_string())?;
-                    let meta = file.metadata().map_err(|_| "无法读取模组包信息".to_string())?;
-                    if dropped_package_limit(&file) != Some(limit) || !meta.is_file() || meta.len() == 0 || meta.len() > limit {
+                    let file = path
+                        .canonicalize()
+                        .map_err(|_| "无法访问拖入的模组包".to_string())?;
+                    let meta = file
+                        .metadata()
+                        .map_err(|_| "无法读取模组包信息".to_string())?;
+                    if dropped_package_limit(&file) != Some(limit)
+                        || !meta.is_file()
+                        || meta.len() == 0
+                        || meta.len() > limit
+                    {
                         return Err("模组包为空、是文件夹或超过文件大小上限".to_string());
                     }
-                    window.fs_scope().allow_file(file).map_err(|error| error.to_string())
+                    window
+                        .fs_scope()
+                        .allow_file(file)
+                        .map_err(|error| error.to_string())
                 })()
             } else {
-                authorize_native_module_drop(&window.state::<AuthorizedModuleSources>(), window.label(), event)
+                authorize_native_module_drop(
+                    &window.state::<AuthorizedModuleSources>(),
+                    window.label(),
+                    event,
+                )
             };
-            let error = result
-            .err()
-            .filter(|_| paths.len() == 1);
+            let error = result.err().filter(|_| paths.len() == 1);
             // Tauri emits its built-in drop event BEFORE Builder listeners run.
             // This separate event guarantees authorization precedes JS inspection.
             // Invalid drops still reach the UI for a specific validation message.
@@ -1723,7 +784,11 @@ pub fn run() {
                     seat_credentials::compute_expected_seat_proof,
                     seat_credentials::register_room_seat_verifier,
                     seat_credentials::verify_room_seat_proof,
-                    codex_status,
+                    codex_discovery::codex_status,
+                    codex_discovery::check_codex_cli_status,
+                    codex_discovery::get_codex_executable_config,
+                    get_desktop_storage_info,
+                    codex_discovery::set_codex_executable_override,
                     network_smoke_config,
                     smoke_isolation::publish_network_smoke_phase,
                     smoke_isolation::read_network_smoke_control,
@@ -1758,10 +823,10 @@ pub fn run() {
                     npc_reply::cancel_keeper_turn,
                     npc_reply::run_keeper_guide,
                     npc_reply::cancel_keeper_guide,
-                    select_module_source,
-                    inspect_selected_module_source,
-                    run_module_parser,
-                    cancel_module_parse
+                    module_parse::select_module_source,
+                    module_parse::inspect_selected_module_source,
+                    module_parse::run_module_parser,
+                    module_parse::cancel_module_parse
                 ]);
             move |invoke: tauri::ipc::Invoke| {
                 if smoke_isolation::enabled()
@@ -1807,286 +872,6 @@ mod tests {
     use super::*;
     use sqlx::{Connection, Row, SqliteConnection};
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn module_source_inspection_rejects_unselected_paths_and_revalidates_selected_files() {
-        let directory = tempfile::tempdir().expect("test directory");
-        let path = directory.path().join("scenario.md");
-        std::fs::write(&path, "private source").expect("test source");
-        let authorized = AuthorizedModuleSources::default();
-        assert!(read_selected_module_source(&authorized, &path).is_err());
-
-        let canonical = inspect_module_source(&path).expect("valid source");
-        authorized.0.lock().unwrap().insert(canonical.clone());
-        assert_eq!(
-            authorized_module_source(&authorized, &path).unwrap(),
-            canonical
-        );
-        std::fs::write(&path, "").expect("empty selected source");
-        assert!(read_selected_module_source(&authorized, &path)
-            .err()
-            .unwrap()
-            .contains("为空"));
-    }
-
-    #[test]
-    fn module_source_native_drop_authorizes_only_one_actual_drop_in_main() {
-        let directory = tempfile::tempdir().expect("test directory");
-        let first = directory.path().join("first.md");
-        let second = directory.path().join("second.md");
-        std::fs::write(&first, "first").unwrap();
-        std::fs::write(&second, "second").unwrap();
-        let authorized = AuthorizedModuleSources::default();
-        let position = tauri::PhysicalPosition::new(10.0, 20.0);
-        for event in [
-            tauri::DragDropEvent::Enter {
-                paths: vec![first.clone()],
-                position,
-            },
-            tauri::DragDropEvent::Over { position },
-            tauri::DragDropEvent::Leave,
-        ] {
-            authorize_native_module_drop(&authorized, "main", &event).unwrap();
-            assert!(authorized_module_source(&authorized, &first).is_err());
-        }
-        let drop = tauri::DragDropEvent::Drop {
-            paths: vec![first.clone()],
-            position,
-        };
-        assert!(authorize_native_module_drop(&authorized, "other", &drop).is_err());
-        assert!(authorize_native_module_drop(
-            &authorized,
-            "main",
-            &tauri::DragDropEvent::Drop {
-                paths: vec![first.clone(), second.clone()],
-                position,
-            }
-        )
-        .is_err());
-        assert!(authorized.0.lock().unwrap().is_empty());
-
-        authorize_native_module_drop(&authorized, "main", &drop).unwrap();
-        assert!(authorized_module_source(&authorized, &first).is_ok());
-        assert!(authorized_module_source(&authorized, &second).is_err());
-    }
-
-    #[test]
-    fn module_source_native_drop_rejects_empty_unsupported_and_directory_sources() {
-        let directory = tempfile::tempdir().expect("test directory");
-        let empty = directory.path().join("empty.txt");
-        let unsupported = directory.path().join("program.exe");
-        std::fs::write(&empty, "").unwrap();
-        std::fs::write(&unsupported, "not a module").unwrap();
-        let authorized = AuthorizedModuleSources::default();
-        for path in [empty, unsupported, directory.path().to_path_buf()] {
-            assert!(authorize_native_module_drop(
-                &authorized,
-                "main",
-                &tauri::DragDropEvent::Drop {
-                    paths: vec![path],
-                    position: tauri::PhysicalPosition::new(0.0, 0.0),
-                }
-            )
-            .is_err());
-        }
-        assert!(authorized.0.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn module_source_preview_includes_utf8_text_and_binary_metadata_only() {
-        let directory = tempfile::tempdir().expect("test directory");
-        let authorized = AuthorizedModuleSources::default();
-        for extension in ["txt", "md", "MARKDOWN", "docx", "pdf", "zip"] {
-            let path = directory.path().join(format!("scenario.{extension}"));
-            std::fs::write(&path, "\u{feff}原文").unwrap();
-            authorize_native_module_drop(
-                &authorized,
-                "main",
-                &tauri::DragDropEvent::Drop {
-                    paths: vec![path.clone()],
-                    position: tauri::PhysicalPosition::new(0.0, 0.0),
-                },
-            )
-            .unwrap();
-            let result = read_selected_module_source(&authorized, &path).unwrap();
-            assert_eq!(result.size, 9);
-            assert_eq!(Path::new(&result.path), path.canonicalize().unwrap());
-            let json = serde_json::to_value(&result).unwrap();
-            if matches!(extension, "txt" | "md" | "MARKDOWN") {
-                assert_eq!(result.text.as_deref(), Some("原文"));
-            } else {
-                assert!(result.text.is_none());
-                assert!(json.get("text").is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn module_source_size_boundaries_match_the_reported_limits() {
-        assert!(validate_module_source_size(0, "md").is_err());
-        assert!(validate_module_source_size(MAX_SOURCE_FILE_BYTES, "md").is_ok());
-        assert_eq!(
-            validate_module_source_size(MAX_SOURCE_FILE_BYTES + 1, "md").unwrap_err(),
-            "模组来源不能超过 100 MiB"
-        );
-        assert!(validate_module_source_size(MAX_PDF_SOURCE_FILE_BYTES, "pdf").is_ok());
-        assert_eq!(
-            validate_module_source_size(MAX_PDF_SOURCE_FILE_BYTES + 1, "pdf").unwrap_err(),
-            "PDF 模组来源不能超过 200 MiB"
-        );
-    }
-
-    #[test]
-    fn parser_execution_gate_allows_only_one_permit() {
-        let gate = ModuleParserExecutionGate::default();
-        let permit = gate.try_acquire().expect("first permit should succeed");
-
-        assert!(gate.try_acquire().is_err());
-
-        drop(permit);
-        assert!(gate.try_acquire().is_ok());
-    }
-
-    #[test]
-    fn parser_cancel_requests_apply_only_to_the_active_run() {
-        let gate = ModuleParserExecutionGate::default();
-        assert!(!gate.request_cancel(), "idle gate has nothing to cancel");
-        assert!(!gate.cancel_pending());
-
-        let permit = gate.try_acquire().expect("permit should succeed");
-        assert!(gate.request_cancel());
-        assert!(gate.cancel_pending());
-        drop(permit);
-
-        let _next = gate
-            .try_acquire()
-            .expect("gate should be reusable after a cancelled run");
-        assert!(
-            !gate.cancel_pending(),
-            "a stale cancel must not kill the next run"
-        );
-    }
-
-    fn parser_request(provider: &str, model: &str) -> ModuleParseRequest {
-        ModuleParseRequest {
-            id: "parse-test".to_string(),
-            action: "parse_module".to_string(),
-            schema_version: None,
-            source_text: Some("# Test".to_string()),
-            source_path: None,
-            source_name: Some("test.md".to_string()),
-            provider: Some(provider.to_string()),
-            model: Some(model.to_string()),
-            page_numbers: None,
-            pdf_visual_page_numbers: None,
-            mock: Some(false),
-        }
-    }
-
-    #[test]
-    fn parser_request_allows_codex_default_but_requires_a_deepseek_model() {
-        assert!(validate_parse_request(&parser_request("codex", "")).is_ok());
-        assert!(validate_parse_request(&parser_request("deepseek", "")).is_err());
-        assert!(validate_parse_request(&parser_request("unknown", "model")).is_err());
-    }
-
-    #[test]
-    fn parser_request_accepts_only_bounded_unique_pdf_page_selections() {
-        let request = ModuleParseRequest {
-            id: "pdf-pages".to_string(),
-            action: "render_pdf_pages".to_string(),
-            schema_version: None,
-            source_text: None,
-            source_path: Some("C:\\module.pdf".to_string()),
-            source_name: None,
-            provider: None,
-            model: None,
-            page_numbers: Some(vec![1, 3, 8]),
-            pdf_visual_page_numbers: None,
-            mock: None,
-        };
-        assert!(validate_parse_request(&request).is_ok());
-        assert!(validate_parse_request(&ModuleParseRequest {
-            page_numbers: Some(vec![1, 1]),
-            ..request
-        })
-        .is_err());
-    }
-
-    #[test]
-    fn parser_request_limits_pdf_visual_pages_to_live_codex_pdf_sources() {
-        let mut request = parser_request("codex", "");
-        request.source_text = None;
-        request.source_path = Some("C:\\module.pdf".to_string());
-        request.source_name = Some("module.pdf".to_string());
-        request.pdf_visual_page_numbers = Some(vec![2, 4]);
-        assert!(validate_parse_request(&request).is_ok());
-
-        request.provider = Some("deepseek".to_string());
-        assert!(validate_parse_request(&request).is_err());
-        request.provider = Some("codex".to_string());
-        request.pdf_visual_page_numbers = Some(vec![2, 2]);
-        assert!(validate_parse_request(&request).is_err());
-        request.pdf_visual_page_numbers = Some(vec![1]);
-        request.source_path = Some("C:\\module.md".to_string());
-        assert!(validate_parse_request(&request).is_err());
-    }
-
-    #[test]
-    fn bounded_byte_append_is_atomic_at_limit() {
-        let mut buffer = Vec::new();
-
-        assert!(append_bytes_bounded(&mut buffer, b"abc", 3));
-        assert_eq!(buffer, b"abc");
-        assert!(!append_bytes_bounded(&mut buffer, b"x", 3));
-        assert_eq!(buffer, b"abc");
-    }
-
-    #[test]
-    fn bounded_stderr_counter_rejects_overflow_without_mutation() {
-        let mut total = 0;
-
-        assert!(add_size_bounded(&mut total, 3, 3));
-        assert_eq!(total, 3);
-        assert!(!add_size_bounded(&mut total, 1, 3));
-        assert_eq!(total, 3);
-    }
-
-    #[test]
-    fn stderr_summary_never_returns_raw_stderr() {
-        let secret = "sk-do-not-return-this";
-        let summary = sidecar_exit_summary(secret.len());
-
-        assert_eq!(summary, "模组解析器异常退出（stderr 已脱敏）");
-        assert!(!summary.contains(secret));
-    }
-
-    #[test]
-    fn jsonl_messages_are_emitted_only_after_a_complete_line() {
-        let mut cursor = 0;
-        let partial = br#"{"request_id":"task-1","type":"progress"}"#;
-
-        assert!(parse_jsonl_messages(partial, &mut cursor, false)
-            .expect("partial JSONL should wait")
-            .is_empty());
-        assert_eq!(cursor, 0);
-
-        let mut complete = partial.to_vec();
-        complete.extend_from_slice(b"\n");
-        let messages = parse_jsonl_messages(&complete, &mut cursor, false)
-            .expect("complete JSONL should parse");
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0]["type"], "progress");
-        assert_eq!(cursor, complete.len());
-    }
-
-    #[test]
-    fn sidecar_messages_must_match_the_active_request() {
-        let message = serde_json::json!({ "request_id": "other", "type": "progress" });
-
-        assert!(validate_sidecar_request_id(&message, "active").is_err());
-        assert!(validate_sidecar_request_id(&message, "other").is_ok());
-    }
 
     #[test]
     fn network_smoke_configuration_is_explicit_and_restricts_plain_http() {

@@ -5,6 +5,38 @@ const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const MAX_ERROR_BYTES = 1024 * 1024;
 const MAX_MESSAGES = 100_000;
 
+// Match the keeper provider's diagnostic vocabulary. Arbitrary provider prose
+// can echo private module text, so this must stay in sync with the Vite bridge filter.
+const safeKeeperDiagnostics = new Set([
+  "AI service unavailable", "Service unavailable", "AI provider unavailable", "Connection refused", "Request timed out",
+  "keeper turn task validation failed", "keeper turn generation failed",
+  "AI 主持回合失败，当前游戏进度已保留", "未找到本机 Codex CLI", "本机 Codex CLI 版本不兼容", "请先完成 Codex 登录",
+  "请先在桌面设置中保存 DeepSeek Key", "本地 AI 任务已达到固定时间上限", "已有本地 AI 任务正在运行",
+  "无法访问 Windows Credential Manager", "尚未保存 DeepSeek API Key", "AI 文本任务超时，已终止执行器",
+  "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展",
+  "Windows Credential Manager 中没有 DeepSeek API Key", "未找到 Codex CLI", "Codex CLI 版本不兼容", "请先运行 codex login", "本地 AI 桥执行失败",
+]);
+const keeperDiagnosticWords = new Set((
+  "a access after again ai an api at auth authentication authorization busy by cancelled cli codex code configuration configured connect connection " +
+  "credential credentials deepseek denied dns endpoint error exceeded expired failed failure fetch forbidden found from gateway generation http https " +
+  "has in incompatible insufficient internal invalid is json key keeper limit limited log login many mismatch missing model network no not of on out " +
+  "permission permissions please provider proxy quota rate reached refused rejected request requested requests required reset resource response " +
+  "retry returned run running schema seconds server service session sidecar sign status task temporarily the timed timeout to token too turn " +
+  "unable unavailable unauthorized unconfigured unknown unprocessable unsupported upstream validation was with"
+).split(" "));
+
+/** Returns only a single-line diagnosis, without credential/path attachments. */
+function sanitizeKeeperTurnDiagnostic(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 500 || /[\p{C}\p{Zl}\p{Zp}]/u.test(value)) return;
+  const message = value.trim();
+  if (safeKeeperDiagnostics.has(message)) return message;
+  const prefix = message.split(/(?:["'=\x60/\\]|[a-z]:[/\\]|(?:https?|file):\/\/|\b(?:bearer\s+|sk-|(?:api[-_ ]?key|token|password|secret)\s*[:=]))/iu, 1)[0]!;
+  const summary = prefix === message ? message : prefix.replace(/[\s:,(.-]+$/u, "");
+  const words = summary.toLowerCase().split(/[\s:;,().-]+/u).filter(Boolean);
+  if (words.length && words.every(word => keeperDiagnosticWords.has(word) || /^(?:[1-5]\d{2}|\d{1,5}(?:ms|s))$/u.test(word))
+    && /\b(?:auth\w*|busy|denied|error|exceeded|expired|fail\w*|forbidden|incompatible|invalid|limit\w*|missing|not found|quota|refused|required|reset|timed out|timeout|unavail\w*|unauthorized|unsupported|HTTP [1-5]\d{2})\b/iu.test(summary)) return summary;
+}
+
 export type WebDevelopmentAiRoute =
   | "character-draft"
   | "npc-stats-draft"
@@ -191,7 +223,8 @@ function validateEnvelope(
     : route === "npc-stats-draft"
       ? "NPC 属性草稿生成失败，未修改人物"
       : route === "keeper-turn"
-        ? "AI 主持回合失败，当前游戏进度已保留"
+        ? sanitizeKeeperTurnDiagnostic(rawError?.message) ?? sanitizeKeeperTurnDiagnostic(decoded.message)
+          ?? "AI 主持回合失败，当前游戏进度已保留"
       : route === "keeper-guide"
         ? "主持引导生成失败，已整理资料仍保留"
       : route === "image-generation"

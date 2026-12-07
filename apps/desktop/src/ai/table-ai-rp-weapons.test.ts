@@ -266,18 +266,18 @@ it.each([
   { privateNotes: "备用\n「蓝钥匙」。", spokenText: "我把蓝钥匙递给你。", blocked: true },
   { privateNotes: "密码是A7。", spokenText: "A7", blocked: true },
   { privateNotes: "密码是٤٢。", spokenText: "٤٢", blocked: true },
-  { privateNotes: "柜里有蓝钥匙。", spokenText: "我拿出蓝钥匙。", blocked: true },
-  { privateNotes: "把蓝钥匙交给怀特。", spokenText: "蓝钥匙", blocked: true },
-  { privateNotes: "柜里有U盘。", spokenText: "我拿出U盘。", blocked: true },
-  { privateNotes: "U盘里有42。", spokenText: "我拿出U盘。", blocked: true },
-  { privateNotes: "暗号在地下室里。", spokenText: "我去地下室。", blocked: true },
+  { privateNotes: "柜里有蓝钥匙。", spokenText: "我拿出蓝钥匙。", blocked: false },
+  { privateNotes: "把蓝钥匙交给怀特。", spokenText: "蓝钥匙", blocked: false },
+  { privateNotes: "柜里有U盘。", spokenText: "我拿出U盘。", blocked: false },
+  { privateNotes: "U盘里有42。", spokenText: "我拿出U盘。", blocked: false },
+  { privateNotes: "暗号在地下室里。", spokenText: "我去地下室。", blocked: false },
   { privateNotes: "暗号是地下室。", spokenText: "地下室", blocked: true },
   { privateNotes: "代码12-34", spokenText: "12-34", blocked: true },
-  { privateNotes: "暗号Ébène", spokenText: "Ébène", blocked: true },
+  { privateNotes: "暗号Ébène", spokenText: "Ébène", blocked: false },
   { privateNotes: "编号739号", spokenText: "739", blocked: true },
   { privateNotes: "暗格密码是红珊瑚", spokenText: "红珊瑚", blocked: true },
-  { privateNotes: "暗格密码是红珊瑚", spokenText: "暗格密码", blocked: true },
-  { privateNotes: "我有秘密蓝钥匙", spokenText: "蓝钥匙", blocked: true },
+  { privateNotes: "暗格密码是红珊瑚", spokenText: "暗格密码", blocked: false },
+  { privateNotes: "我有秘密蓝钥匙", spokenText: "蓝钥匙", blocked: false },
   { privateNotes: "我有秘密蓝钥匙", spokenText: "秘密", blocked: false },
   { privateNotes: "我有秘密。", spokenText: "秘密", blocked: false },
   { privateNotes: "口令：「目标」。", spokenText: "目标", blocked: true },
@@ -285,10 +285,10 @@ it.each([
   { privateNotes: '口令是"QZ"。', spokenText: "qz", blocked: true },
   { privateNotes: '口令是"QZ"。', spokenText: "AQZ", blocked: false },
   { privateNotes: '口令是"QZ"。', spokenText: "QZβ", blocked: false },
-  { privateNotes: '口令是"I"。', spokenText: "I", blocked: false },
-  { privateNotes: '口令是"a"。', spokenText: "a", blocked: false },
+  { privateNotes: '口令是"I"。', spokenText: "I", blocked: true },
+  { privateNotes: '口令是"a"。', spokenText: "a", blocked: true },
   { privateNotes: "蓝钥匙\n目标", spokenText: "目标", blocked: true },
-  { privateNotes: "蓝钥匙。目标。", spokenText: "目标", blocked: true },
+  { privateNotes: "蓝钥匙。目标。", spokenText: "目标", blocked: false },
   { privateNotes: "目标是怀特", spokenText: "目标", blocked: false },
   { privateNotes: "秘密", spokenText: "秘密", blocked: true },
   { privateNotes: `秘密${" ".repeat(598)}蓝钥匙`, spokenText: "秘密", blocked: false, economy: true },
@@ -353,11 +353,46 @@ it.each([
   { privateNotes: "1", spokenText: "我带了1个挂坠。", blocked: false },
   { privateNotes: "I", spokenText: "I", blocked: false },
   { privateNotes: "a", spokenText: "a", blocked: false },
-  { privateNotes: "an", spokenText: "I found an old map.", blocked: false },
-  { privateNotes: "go", spokenText: "We go home.", blocked: false },
+  { privateNotes: "an", spokenText: "I found an old map.", blocked: true },
+  { privateNotes: "go", spokenText: "We go home.", blocked: true },
   { privateNotes: "钥匙", spokenText: "我藏好蓝钥匙了。", blocked: true },
   { privateNotes: "蓝钥匙", spokenText: "我把蓝色钥匙收好。", blocked: false },
   { privateNotes: "我\n1\nlock", spokenText: "我带了1个 locket。", blocked: false },
+  { privateNotes: "钥匙藏在门口", spokenText: "我到门口等你", blocked: false },
+  { privateNotes: "钥匙藏在门口", spokenText: "我到门口等你。", blocked: false },
+  { privateNotes: "遗嘱在阁楼，钥匙归管家。", spokenText: "遗嘱在阁楼。", blocked: true },
+  { privateNotes: "遗嘱在阁楼，钥匙归管家。", spokenText: "钥匙归管家。", blocked: true },
+  { privateNotes: "遗嘱在阁楼，钥匙归管家。", spokenText: "我到阁楼等你。", blocked: false },
+  { privateNotes: "红门已锁，明天再来。", spokenText: "红门已锁。", blocked: true },
+  { privateNotes: "红门锁，明天再来。", spokenText: "红门锁。", blocked: false },
+  { privateNotes: "红门已锁，明天再来。", spokenText: "红门已锁。", blocked: true, economy: true },
+  { privateNotes: "钥匙藏在门口", spokenText: "钥匙藏在门口", blocked: true },
+  { privateNotes: "钥匙藏在门口，明天回来拿。", spokenText: "钥匙藏在门口", blocked: true },
+  { privateNotes: "门口\n只供本人读取", spokenText: "我到门口等你", blocked: true },
+  { privateNotes: "钥匙藏在【门口】", spokenText: "我到门口等你", blocked: true },
+  { privateNotes: "只记住[蓝钥匙]，别让人看到。", spokenText: "我拿着蓝钥匙。", blocked: true },
+  { privateNotes: "真凶：怀特", spokenText: "怀特", blocked: true },
+  { privateNotes: "凶手是怀特", spokenText: "怀特", blocked: true },
+  { privateNotes: "幕后为沃尔特", spokenText: "沃尔特", blocked: true },
+  { privateNotes: "身份=记者", spokenText: "记者", blocked: false },
+  { privateNotes: "记住蓝钥匙就行", spokenText: "蓝钥匙", blocked: false },
+  { privateNotes: "房东把钥匙交给怀特", spokenText: "钥匙", blocked: false },
+  { privateNotes: "拿着A7去找怀特", spokenText: "a7", blocked: true },
+  { privateNotes: "门口的钥匙", spokenText: "我的私密笔记还没整理。", blocked: false },
+  { privateNotes: "把‘蓝钥匙’藏好。", spokenText: "我把蓝钥匙收好。", blocked: true },
+  { privateNotes: "把‘蓝钥匙’藏好。", spokenText: "我到门口等你。", blocked: false },
+  { privateNotes: "口令是‘a’。", spokenText: "a", blocked: true },
+  { privateNotes: "口令是‘a’。", spokenText: "We go away.", blocked: false },
+  { privateNotes: "记住‘青’。", spokenText: "青", blocked: true },
+  { privateNotes: "记住【青】。", spokenText: "青", blocked: true },
+  { privateNotes: "暗号是蓝钥匙 请记好", spokenText: "蓝钥匙", blocked: true },
+  { privateNotes: "暗号是蓝钥匙 请记好", spokenText: "请记好", blocked: false },
+  { privateNotes: "密码为青 请记好", spokenText: "青", blocked: true },
+  { privateNotes: "编号 : A7 请记好", spokenText: "a7", blocked: true },
+  { privateNotes: "身份：记者 请记好", spokenText: "记者", blocked: true },
+  { privateNotes: "暗号蓝钥匙", spokenText: "蓝钥匙", blocked: false },
+  { privateNotes: "密码叫蓝钥匙", spokenText: "蓝钥匙", blocked: false },
+  { privateNotes: "口令就是蓝钥匙", spokenText: "蓝钥匙", blocked: false },
 ])("checks short private note $privateNotes in public reply $spokenText", async ({ privateNotes, spokenText, stageDirection, blocked, economy }) => {
   const f = await table();
   if (economy) {
@@ -1193,6 +1228,55 @@ it("keeps the solo relocation when the one automatic arrival reply fails and res
   ]);
 });
 
+it.each([
+  ["我跑向图书馆", "图书馆"],
+  ["我走向图书馆。", "图书馆"],
+  ["我向图书馆走去。", "图书馆"],
+  ["我去图书馆。", "图书馆"],
+  ["我看向街角后跑向图书馆。", "图书馆"],
+  ["我提到旧案后走向图书馆。", "图书馆"],
+  ["我快步跑向图书馆", "图书馆"],
+  ["我毫不犹豫地跑向图书馆", "图书馆"],
+  ["我没命地跑向图书馆", "图书馆"],
+  ["我特别快地跑向图书馆", "图书馆"],
+  ["我特别快跑向图书馆", "图书馆"],
+  ["我未雨绸缪地走向图书馆", "图书馆"],
+  ["我走进老宅", "老宅"],
+  ["我冲去警局", "警局"],
+  ["去市政厅查档案", "市政厅"],
+])("accepts natural own-seat movement: %s", async (message, location) => {
+  const f = await table();
+  const commandId = await f.host.submitAsAiSeat(f.companionSeat, { type: "chat.message", audience: room,
+    payload: { message, format: "plain" } });
+  const eventId = (await f.events()).find(event => event.causedByCommandId === commandId)!.eventId;
+  const [move] = await f.plan([{ kind: "viewpoint", location, tableSeatIds: [f.companionSeat],
+    basis: [{ tableSeatId: f.companionSeat, eventId, quote: message }] }]);
+  expect(move?.proposal.payload).toMatchObject({ action: { kind: "story.viewpoint", location, tableSeatIds: [f.companionSeat] } });
+});
+
+it.each([
+  "我不会独自去图书馆。", "我不能独自去图书馆。", "我不想独自去图书馆。",
+  "我不打算独自去图书馆。", "我没打算独自去图书馆。", "我未曾独自去图书馆。",
+  "我并未独自去图书馆。", "我没有独自去图书馆。", "我不要独自去图书馆。",
+  "我不用独自去图书馆。", "我不必独自去图书馆。", "我不准备独自去图书馆。",
+  "我没准备独自去图书馆。", "我不会小心翼翼地跑向图书馆。",
+  "我看向图书馆。", "我望向图书馆。", "我指向图书馆。", "我说到图书馆。",
+  "我瞥向图书馆。", "我瞪向图书馆。", "我朝图书馆看。", "我向图书馆望。", "我说起去图书馆。", "我讨论去图书馆。",
+  "我提到图书馆。", "我谈到图书馆。", "我念到图书馆。", "我想到图书馆。", "我想去图书馆。",
+  "我想跑向图书馆。", "我看见他跑向图书馆。",
+])("rejects modal refusals and non-locomotion toward a place: %s", async message => {
+  const f = await table();
+  const location = "图书馆";
+  const originalLocation = tableLocation(f.host.authorityWorld, f.companion.seatId);
+  const commandId = await f.host.submitAsAiSeat(f.companionSeat, { type: "chat.message", audience: room,
+    payload: { message, format: "plain" } });
+  const eventId = (await f.events()).find(event => event.causedByCommandId === commandId)!.eventId;
+  // Even a clipped citation cannot discard the speaker's refusal or predicate.
+  await expect(f.plan([{ kind: "viewpoint", location, tableSeatIds: [f.companionSeat],
+    basis: [{ tableSeatId: f.companionSeat, eventId, quote: location }] }])).rejects.toThrow("否定");
+  expect(tableLocation(f.host.authorityWorld, f.companion.seatId)).toBe(originalLocation);
+});
+
 it("requires the speaker's affirmative departure for an occupied short-name destination", async () => {
   const f = await table();
   const location = "科比特老宅";
@@ -1227,7 +1311,12 @@ it.each(["谁去老宅？我留在这里。", "要不要去老宅", "怎么去�
   "我去老宅；或者去警局。", "我去老宅，不过我决定留下。", "我去老宅；还是去警局？", "我去老宅。我暂时原地等你。",
   "我去老宅帮房东把阁楼里那几箱旧报纸和楼下的家具都搬出来的事，已经告诉你了。",
   "我去老宅...的事，你记下了。", "我去老宅..的事，你记下了。", "我去老宅……的事，你记下了。",
-  "你去老宅。", "我不去老宅。", "我看地图，怀特去老宅。", "我让怀特去老宅。"])(
+  "你去老宅。", "我不去老宅。", "我看地图，怀特去老宅。", "我让怀特去老宅。",
+  "我命令怀特去老宅。", "我请怀特去老宅。", "我派怀特去老宅。", "请你去老宅。",
+  "我不跑向老宅。", "我没有走进老宅。", "我没去老宅。", "我并非去老宅。", "我不是去老宅。",
+  "我并没有直接跑向老宅。", "我未曾走进老宅。", "我不愿意立刻快步走进老宅。",
+  "我先别跑向老宅。", "我决定别走进老宅。",
+  "我去老宅好不好", "我去老宅合不合适", "我去老宅是否可行", "我去老宅的事改天再说。"])(
   "rejects a non-departure to an occupied house: %s", async message => {
     const f = await table();
     const location = "科比特老宅";

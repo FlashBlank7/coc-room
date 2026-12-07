@@ -9,7 +9,7 @@ import { ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
 import { TABLE_SKILL_DRAG_MIME } from "../components/room/v2/TableCheckComposer";
 import { RoomViewV2 } from "./RoomViewV2";
 
-afterEach(() => {cleanup();localStorage.clear();});
+afterEach(() => {cleanup();localStorage.clear();sessionStorage.clear();});
 function fixture(keeper = true, views: RoomEventViewV2[] = []) {
   const room={id:"composer-room",name:"发言试验",protocolVersion:2,localRole:keeper?"host":"player",localPeerId:"peer",hostPeerId:"host-peer",localSeatId:keeper?"host":"player",hostSeatId:"host"} as RoomRecord;
   const world=createRoomWorldStateV2(room.id);

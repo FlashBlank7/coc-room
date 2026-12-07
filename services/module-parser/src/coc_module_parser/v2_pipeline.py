@@ -6,7 +6,8 @@ import json
 import re
 import sys
 from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -109,14 +110,19 @@ def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index,
         yield window()
 
 
-def _extract_windows(windows, extract, *, workers: int, stage: str | None = None):
+def _extract_windows(windows, extract, *, workers: int, stage: str | None = None,
+                     completed: Callable[[int, V2Window], None] | None = None):
     total = len(windows)
     output_lock = Lock()
 
     def run(task):
         number, window = task
         if stage is None:
-            return extract(window)
+            result = extract(window)
+            with output_lock:
+                if completed is not None:
+                    completed(number, window)
+            return result
         label = f"parse-v2: {stage} chunk {number}/{total} ({window.scope})"
         started = monotonic()
         with output_lock:
@@ -125,6 +131,8 @@ def _extract_windows(windows, extract, *, workers: int, stage: str | None = None
         result = extract(window)
         with output_lock:
             print(f"{label} completed in {monotonic() - started:.1f}s", file=sys.stderr, flush=True)
+            if completed is not None:
+                completed(number, window)
         return result
 
     tasks = enumerate(windows, 1)
@@ -132,8 +140,20 @@ def _extract_windows(windows, extract, *, workers: int, stage: str | None = None
         yield from map(run, tasks)
     else:
         with ThreadPoolExecutor(max_workers=min(workers, total, _MAX_EXTRACTION_WORKERS)) as pool:
-            # Calls may finish out of order; only the caller merges their envelopes.
-            yield from pool.map(run, tasks)
+            futures = {pool.submit(run, task): number for number, task in enumerate(tasks)}
+            results = [None] * total
+            try:
+                # Observe failures promptly, including a later source window
+                # failing before the first window returns. Cancel work that has
+                # not started; the context still joins bounded running calls.
+                for future in as_completed(futures):
+                    results[futures[future]] = future.result()
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+            # Only the caller merges envelopes, always in source order.
+            yield from results
 
 
 # Offline extraction deliberately uses explicit source labels. Public copy stays
@@ -560,7 +580,8 @@ def _guide(package: Row) -> Row:
 
 def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | None = None,
                       *, keeper_guide: bool = False, source_path: str | Path | None = None,
-                      title: str | None = None, workers: int = 1) -> Row:
+                      title: str | None = None, workers: int = 1,
+                      progress: Callable[[Row], None] | None = None) -> Row:
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     provider = provider if provider is not None else DeterministicV2RuleExtractor()
@@ -572,6 +593,25 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
         loaded_source, _id("src", loaded_source.sha256), pdf_path=pdf)
     passages = {block["passageId"]: block for block in blocks}
     windows = list(_windows(blocks, index, batch_sections=live))
+    total = 2 * len(windows)
+    completed_count = 0
+
+    def stage_completion(stage: str):
+        stage_completed = 0
+
+        def completed(number: int, window: V2Window):
+            # _extract_windows serializes this callback at actual completion,
+            # independently from its deterministic source-ordered merge.
+            nonlocal stage_completed, completed_count
+            stage_completed += 1
+            completed_count += 1
+            if progress is not None:
+                progress({"stage": stage, "completed": completed_count, "total": total,
+                          "stage_completed": stage_completed, "stage_total": len(windows),
+                          "window_index": number, "scope": window.scope})
+
+        return completed
+
     scopes = {pid: w.scope for w in windows for pid in w.passage_ids}
     heading_paths = {p["passageId"]: path[:2] for p, path in _section_paths(blocks)}
     diagnostics = {"warnings": list(loaded_source.warnings), "quarantinedItems": [],
@@ -582,7 +622,8 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     batches = []
     handles: set[tuple[str, str, str]] = set()
     ontology = _extract_windows(windows, provider.extract_ontology, workers=workers if live else 1,
-                                stage="ontology" if live else None)
+                                stage="ontology" if live else None,
+                                completed=stage_completion("ontology"))
     for window, raw in zip(windows, ontology, strict=True):
         batch: Row = defaultdict(list)
         for collection, row in _envelope(raw, WORLD, window, diagnostics, "stage1", handles):
@@ -603,7 +644,8 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     def extract(window):
         return provider.extract_mechanics(window, _catalog(world, window, scopes))
 
-    mechanics = _extract_windows(windows, extract, workers=workers, stage="mechanics" if live else None)
+    mechanics = _extract_windows(windows, extract, workers=workers, stage="mechanics" if live else None,
+                                 completed=stage_completion("mechanics"))
     for window, envelope in zip(windows, mechanics, strict=True):
         for collection, raw in _envelope(envelope, MECHANICS, window, diagnostics, "stage2"):
             raw_id = raw.get("id")

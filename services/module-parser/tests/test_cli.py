@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 
@@ -47,6 +48,26 @@ def test_loop_mode_processes_multiple_tasks() -> None:
     assert [event["request_id"] for event in events(output)] == ["one", "two"]
 
 
+def test_preview_digest_is_checked_against_the_bytes_actually_parsed(tmp_path) -> None:
+    path = tmp_path / "原文.md"
+    text = "# 雾中车站\n地点：𠀀"
+    raw = text.encode("gb18030")
+    path.write_bytes(raw)
+    request = {"id": "picked", "action": "parse_module", "source_path": str(path),
+               "expected_source_sha256": hashlib.sha256(raw).hexdigest(), "mock": True}
+
+    def parse():
+        output = io.StringIO()
+        run_stream(io.StringIO(json.dumps(request) + "\n"), output)
+        return events(output)
+
+    assert parse()[-1]["normalizedText"] == text
+    path.write_text("# 新文件", encoding="utf-8")
+    changed = parse()
+    assert [event["type"] for event in changed] == ["progress", "error"]
+    assert changed[-1]["error"]["code"] == "SOURCE_CHANGED"
+
+
 def test_flat_desktop_contract_and_progress_order() -> None:
     output = io.StringIO()
     request = {
@@ -63,6 +84,7 @@ def test_flat_desktop_contract_and_progress_order() -> None:
     assert emitted[-1]["module"]["schemaVersion"] == 1
     assert emitted[-1]["module"]["revision"] == 1
     assert [event["stage"] for event in emitted if event["type"] == "progress"] == [
+        "prepare",
         "normalize",
         "segment",
         "segment",

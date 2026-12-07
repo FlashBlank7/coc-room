@@ -1,4 +1,6 @@
 import { relayCreateRoomRequestSchema, relayCreateRoomResponseSchema, relayRoomIdSchema } from "@coc-room/protocol";
+import { ActionError } from "./action-error";
+import { validateRelayOrigin } from "./relay-url";
 
 export const localTableUrl = "local://table";
 
@@ -11,22 +13,32 @@ export function relayChannelId(websocketUrl: string, roomId: string): string {
   } catch { return roomId; }
 }
 
-export async function createRelayRoom(baseUrl: string, hostPeerId: string) {
+export async function createRelayRoom(baseUrl: string, hostPeerId: string, signal = AbortSignal.timeout(5_000)) {
+  const url = validateRelayOrigin(baseUrl) + "/v1/rooms";
   const request = relayCreateRoomRequestSchema.parse({ hostPeerId });
-  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/rooms`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request), signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok) throw new Error(`中继节点创建房间失败（HTTP ${response.status}）`);
-  const value = relayCreateRoomResponseSchema.parse(await response.json());
-  if (value.hostPeerId !== hostPeerId) throw new Error("中继节点未正确预留房主身份");
-  return value;
+  let response: Response;
+  let data: unknown;
+  try {
+    response = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request), signal,
+    });
+    if (!response.ok) throw new ActionError("relay_http_error", `中继节点创建房间失败（HTTP ${response.status}）`, { url, httpStatus: response.status });
+    data = await response.json();
+  } catch (error) {
+    if (error instanceof ActionError) throw error;
+    if (error instanceof SyntaxError) throw new ActionError("validation", "中继节点返回了无效 JSON", { url });
+    throw new ActionError("relay_unreachable", error instanceof Error ? error.message : "无法连接中继节点", { url });
+  }
+  const parsed = relayCreateRoomResponseSchema.safeParse(data);
+  if (!parsed.success || parsed.data.hostPeerId !== hostPeerId) throw new ActionError("validation", "中继建房响应无效或房主身份不符", { url });
+  return parsed.data;
 }
 
 export async function createTableConnection(baseUrl: string, hostPeerId: string) {
   try { return await createRelayRoom(baseUrl, hostPeerId); }
   catch (error) {
-    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
+    if (!(error instanceof ActionError && error.kind === "relay_unreachable")) throw error;
     return { roomId: crypto.randomUUID(), hostToken: "", joinToken: undefined, websocketUrl: localTableUrl };
   }
 }

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Bot, KeyRound, RadioTower, RefreshCw, Save, Trash2 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { deleteDeepseekKey, getCodexStatus, hasDeepseekKey, saveDeepseekKey } from "../lib/module-parser";
 import { clearWebDevelopmentData, getRepository } from "../data/repository";
 import { isBrowserTrial, useAppStore, type DeepseekTeammateModel, type KeeperInputMode, type ModuleParserProvider } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Field";
 import { Panel } from "../components/ui/Panel";
-import { validateRelayOrigin } from "../lib/relay-url";
+import { isLoopbackRelayUrl, validateRelayOrigin } from "../lib/relay-url";
 import { runNetworkDiagnostic, type NetworkDiagnosticMode } from "../lib/network-diagnostic";
 import { clearWebDevelopmentAssetData } from "../lib/asset-store";
 import { clearWebDevelopmentSeatCredentialData } from "../lib/seat-credentials";
@@ -16,6 +17,8 @@ interface DiagnosticFeedback {
   kind: "success" | "error";
   summary: string;
   detail: string;
+  testedUrl?: string;
+  inputUrl: string;
 }
 
 interface CodexFeedback {
@@ -23,6 +26,18 @@ interface CodexFeedback {
   summary: string;
   detail?: string;
 }
+
+interface CodexExecutableConfig {
+  discoveredPath?: string | null;
+  overridePath?: string | null;
+}
+
+interface DesktopStorageInfo {
+  dataDir: string;
+  databaseFile: string;
+}
+
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
 export function SettingsView() {
   const localAiRuntime = getLocalAiRuntime();
@@ -52,10 +67,38 @@ export function SettingsView() {
   const [hasBrowserKey, setHasBrowserKey] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
+  const [savingAi, setSavingAi] = useState(false);
+  const [savingRelay, setSavingRelay] = useState(false);
+  const [relayFeedback, setRelayFeedback] = useState<CodexFeedback>();
   const [diagnosticMode, setDiagnosticMode] = useState<NetworkDiagnosticMode>();
   const [diagnosticFeedback, setDiagnosticFeedback] = useState<DiagnosticFeedback>();
   const [codexFeedback, setCodexFeedback] = useState<CodexFeedback>();
   const [checkingCodex, setCheckingCodex] = useState(false);
+  const [codexExecutable, setCodexExecutable] = useState<CodexExecutableConfig>();
+  const [codexPath, setCodexPath] = useState("");
+  const [pathBusy, setPathBusy] = useState(false);
+  const [pathFeedback, setPathFeedback] = useState<CodexFeedback>();
+  const [storageInfo, setStorageInfo] = useState<DesktopStorageInfo>();
+  const [storageError, setStorageError] = useState<string>();
+  const [openingStorage, setOpeningStorage] = useState(false);
+
+  useEffect(() => {
+    if (isWebDevelopment) return;
+    let active = true;
+    void invoke<CodexExecutableConfig>("get_codex_executable_config").then((config) => {
+      if (!active) return;
+      setCodexExecutable(config);
+      setCodexPath(config.overridePath ?? "");
+    }).catch((cause) => {
+      if (active) setPathFeedback({ kind: "error", summary: "无法读取 Codex 路径设置。", detail: errorMessage(cause) });
+    });
+    void invoke<DesktopStorageInfo>("get_desktop_storage_info", { openInExplorer: false }).then((info) => {
+      if (active) setStorageInfo(info);
+    }).catch((cause) => {
+      if (active) setStorageError(errorMessage(cause));
+    });
+    return () => { active = false; };
+  }, [isWebDevelopment]);
   useEffect(() => {
     if (!localAiAvailable) {
       setHasKey(false);
@@ -78,26 +121,17 @@ export function SettingsView() {
   useEffect(() => setKeeperInputMode(savedKeeperInputMode), [savedKeeperInputMode]);
   useEffect(() => setDeepseekTeammateModel(savedDeepseekTeammateModel), [savedDeepseekTeammateModel]);
 
-  const saveAll = async () => {
+  const saveAiSettings = async () => {
+    if (savingAi) return;
+    setSavingAi(true);
     try {
-      const normalizedRelayUrl = validateRelayOrigin(relayUrl);
       const normalizedCodexModel = codexModel.trim();
       const normalizedDeepseekModel = deepseekModel.trim();
       if (normalizedCodexModel && !/^[A-Za-z0-9._-]{1,100}$/.test(normalizedCodexModel)) throw new Error("Codex 模型名只能包含字母、数字、点、下划线或连字符");
       if (parserProvider === "deepseek" && !/^[A-Za-z0-9._-]{1,100}$/.test(normalizedDeepseekModel)) throw new Error("DeepSeek 模型名只能包含字母、数字、点、下划线或连字符");
       const repository = await getRepository();
-      await repository.setSetting("relayUrl", normalizedRelayUrl);
-      await repository.setSetting("moduleParserProvider", parserProvider);
-      await repository.setSetting("codexModel", normalizedCodexModel);
-      await repository.setSetting("deepseekModel", normalizedDeepseekModel);
-      await repository.setSetting("keeperInputMode", keeperInputMode);
-      await repository.setSetting("deepseekTeammateModel", deepseekTeammateModel);
-      setRelayUrl(normalizedRelayUrl);
-      commitParserProvider(parserProvider);
-      commitCodexModel(normalizedCodexModel);
-      commitDeepseekModel(normalizedDeepseekModel);
-      commitKeeperInputMode(keeperInputMode);
-      commitDeepseekTeammateModel(deepseekTeammateModel);
+      // Persist credentials first. A failed keyring write must not change the
+      // active provider or leave the repository set to the unusable provider.
       if (!isWebDevelopment && parserProvider === "deepseek" && key.trim()) {
         await saveDeepseekKey(key.trim());
         setKey("");
@@ -108,11 +142,69 @@ export function SettingsView() {
         setBrowserKey("");
         setHasBrowserKey(true);
       }
+      await repository.setSetting("codexModel", normalizedCodexModel);
+      await repository.setSetting("deepseekModel", normalizedDeepseekModel);
+      await repository.setSetting("keeperInputMode", keeperInputMode);
+      await repository.setSetting("deepseekTeammateModel", deepseekTeammateModel);
+      await repository.setSetting("moduleParserProvider", parserProvider);
+      commitParserProvider(parserProvider);
+      commitCodexModel(normalizedCodexModel);
+      commitDeepseekModel(normalizedDeepseekModel);
+      commitKeeperInputMode(keeperInputMode);
+      commitDeepseekTeammateModel(deepseekTeammateModel);
       setError(undefined);
-      setNotice("设置已保存");
+      setNotice("AI 服务设置已保存");
     } catch (cause) {
       setNotice(undefined);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
+    } finally {
+      setSavingAi(false);
+    }
+  };
+
+  const saveRelaySettings = async () => {
+    if (savingRelay) return;
+    setSavingRelay(true);
+    try {
+      const normalized = validateRelayOrigin(relayUrl);
+      await (await getRepository()).setSetting("relayUrl", normalized);
+      setRelayUrl(normalized);
+      setRelayUrlDraft(normalized);
+      setRelayFeedback({ kind: "success", summary: "联机中继地址已保存。" });
+    } catch (cause) {
+      setRelayFeedback({ kind: "error", summary: errorMessage(cause) });
+    } finally {
+      setSavingRelay(false);
+    }
+  };
+
+  const saveCodexPath = async (path: string | null) => {
+    if (isWebDevelopment || pathBusy) return;
+    setPathBusy(true);
+    setPathFeedback(undefined);
+    try {
+      const config = await invoke<CodexExecutableConfig>("set_codex_executable_override", { path });
+      setCodexExecutable(config);
+      setCodexPath(config.overridePath ?? "");
+      setCodexFeedback(undefined);
+      setPathFeedback({ kind: "success", summary: path ? "已保存 Codex 路径。" : "已恢复自动查找。" });
+    } catch (cause) {
+      setPathFeedback({ kind: "error", summary: "未能保存 Codex 路径。", detail: errorMessage(cause) });
+    } finally {
+      setPathBusy(false);
+    }
+  };
+
+  const openDataDirectory = async () => {
+    if (isWebDevelopment || openingStorage) return;
+    setOpeningStorage(true);
+    setStorageError(undefined);
+    try {
+      setStorageInfo(await invoke<DesktopStorageInfo>("get_desktop_storage_info", { openInExplorer: true }));
+    } catch (cause) {
+      setStorageError(errorMessage(cause));
+    } finally {
+      setOpeningStorage(false);
     }
   };
 
@@ -129,6 +221,12 @@ export function SettingsView() {
     setCodexFeedback(undefined);
     try {
       const status = await getCodexStatus();
+      if (!isWebDevelopment && (status.discoveredPath !== undefined || status.overridePath !== undefined)) {
+        setCodexExecutable((config) => ({
+          discoveredPath: status.discoveredPath !== undefined ? status.discoveredPath : config?.discoveredPath,
+          overridePath: status.overridePath !== undefined ? status.overridePath : config?.overridePath,
+        }));
+      }
       if (!status.installed) {
         setCodexFeedback({
           kind: "error",
@@ -165,43 +263,60 @@ export function SettingsView() {
   };
 
   const removeKey = async () => {
+    if (savingAi) return;
+    setKey("");
+    setBrowserKey("");
+    setSavingAi(true);
     try {
-      await deleteDeepseekKey();
-      setHasKey(false);
-      setKey("");
+      if (isWebDevelopment) {
+        await (await getRepository()).setSetting("deepseekApiKey", "");
+        setHasBrowserKey(false);
+      } else {
+        await deleteDeepseekKey();
+        setHasKey(false);
+      }
       setError(undefined);
-      setNotice("API Key 已从凭据管理器移除");
+      setNotice(isWebDevelopment ? "已删除此浏览器保存的 DeepSeek Key" : "API Key 已从凭据管理器移除");
     } catch (cause) {
       setNotice(undefined);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
+    } finally {
+      setSavingAi(false);
     }
   };
 
   const runDiagnostic = async (mode: NetworkDiagnosticMode) => {
     setDiagnosticMode(mode);
-    setNotice(undefined);
-    setError(undefined);
     setDiagnosticFeedback(undefined);
+    let testedUrl: string | undefined;
     try {
-      const result = await runNetworkDiagnostic(validateRelayOrigin(relayUrl), mode);
+      testedUrl = validateRelayOrigin(relayUrl);
+      const result = await runNetworkDiagnostic(testedUrl, mode);
       setDiagnosticFeedback({
         kind: "success",
+        testedUrl,
+        inputUrl: relayUrl,
         summary: mode === "direct"
           ? "直连可用。跑团时会优先使用这条连接。"
           : "备用连接可用。直连失败时仍可继续联机。",
         detail: `本次完整传输了 ${formatDataSize(result.payloadBytes)}，用时 ${formatDuration(result.durationMs)}。`,
       });
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : String(cause);
+      const detail = errorMessage(cause);
       setDiagnosticFeedback({
         kind: "error",
-        summary: humanizeDiagnosticFailure(detail, mode),
+        testedUrl,
+        inputUrl: relayUrl,
+        summary: testedUrl ? humanizeDiagnosticFailure(detail, mode) : "地址无效，未运行连接检查。",
         detail,
       });
     } finally {
       setDiagnosticMode(undefined);
     }
   };
+
+  const diagnosticStale = diagnosticFeedback && relayUrl !== diagnosticFeedback.inputUrl;
+  const pathControlsDisabled = pathBusy || (!codexExecutable && !pathFeedback);
 
   const clearBrowserDevelopmentData = async () => {
     if (window.__TAURI_INTERNALS__) return;
@@ -229,7 +344,9 @@ export function SettingsView() {
         <Panel className="grid gap-5">
           {isBrowserTrial ? (
             <p className="text-sm leading-6 text-zinc-400">试玩内置已准备好的模组与角色卡，实时 AI 暂未开放。</p>
-          ) : <div className="grid gap-5">
+          ) : <>
+          <fieldset aria-label="AI 服务设置" className="grid gap-5" disabled={savingAi}>
+          <legend className="mb-2 text-base font-semibold">AI 服务设置</legend>
           {!localAiAvailable && (
             <div role="status" aria-label="本地 AI 在当前网页不可用" className="rounded-lg border border-sky-900/70 bg-sky-950/20 p-4 text-sm leading-6 text-sky-100">
               <p className="font-medium">当前页面可以联机和调试界面，但不能直接运行本机 AI。</p>
@@ -315,12 +432,7 @@ export function SettingsView() {
                   <Field label="DeepSeek API Key" hint={hasBrowserKey ? "已保存在此浏览器；留空不会覆盖。" : "只保存在此浏览器的本地数据里，调用时直接发给 api.deepseek.com，不经过任何中转服务器。"}>
                     <Input type="password" autoComplete="off" value={browserKey} onChange={(event) => setBrowserKey(event.target.value)} placeholder={hasBrowserKey ? "••••••••••••" : "sk-…"} />
                   </Field>
-                  {hasBrowserKey && <Button variant="danger" className="w-fit" onClick={() => {
-                    void getRepository()
-                      .then((repository) => repository.setSetting("deepseekApiKey", ""))
-                      .then(() => { setHasBrowserKey(false); setNotice("已删除此浏览器保存的 DeepSeek Key"); })
-                      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
-                  }}><Trash2 className="mr-2 h-4 w-4" />删除 Key</Button>}
+                  {hasBrowserKey && <Button variant="danger" className="w-fit" onClick={() => void removeKey()}><Trash2 className="mr-2 h-4 w-4" />删除 Key</Button>}
                   <p className="text-xs leading-5 text-zinc-500">网页端车卡会用这把 Key 从浏览器直连 DeepSeek；图片生成与模组解析仍需本机 Codex（KP 开发页）。</p>
                 </>
               ) : (
@@ -334,17 +446,38 @@ export function SettingsView() {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void saveAll()}><Save className="mr-2 h-4 w-4" />保存设置</Button>
+            <Button onClick={() => void saveAiSettings()}><Save className="mr-2 h-4 w-4" />保存 AI 设置</Button>
           </div>
+          </fieldset>
+          {!isWebDevelopment && (
+            <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
+              <summary className="cursor-pointer text-sm font-medium text-zinc-300">Codex 可执行文件</summary>
+              <div className="mt-3 grid gap-3">
+                <p className="break-all text-xs text-zinc-400">自动发现路径：{codexExecutable?.discoveredPath ?? (codexExecutable ? "未找到" : "尚未读取")}</p>
+                <p className="break-all text-xs text-zinc-400">当前自定义路径：{codexExecutable?.overridePath ?? "无"}</p>
+                <Field label="自定义 codex.exe 路径" hint="请填写可执行文件的完整路径。留空保存会恢复自动查找。">
+                  <Input aria-label="自定义 codex.exe 路径" value={codexPath} disabled={pathControlsDisabled} onChange={(event) => setCodexPath(event.target.value)} />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" disabled={pathControlsDisabled} onClick={() => void saveCodexPath(codexPath.trim() || null)}>保存路径</Button>
+                  <Button variant="ghost" disabled={pathControlsDisabled} onClick={() => void saveCodexPath(null)}>恢复自动查找</Button>
+                </div>
+                {pathFeedback && <p role={pathFeedback.kind === "error" ? "alert" : "status"} className="break-words text-sm">{pathFeedback.summary} {pathFeedback.detail}</p>}
+              </div>
+            </details>
+          )}
           <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">房间连接设置（通常不用改）</summary>
-            <div className="mt-4">
+            <fieldset aria-label="联机中继设置" className="mt-4 grid gap-3" disabled={savingRelay}>
               <Field label="公网信令/中继节点" hint="只有自建服务器或开发调试时才需要修改。">
-                <Input aria-label="公网信令/中继节点" value={relayUrl} onChange={(event) => setRelayUrlDraft(event.target.value)} />
+                <Input aria-label="公网信令/中继节点" value={relayUrl} onChange={(event) => { setRelayUrlDraft(event.target.value); setRelayFeedback(undefined); }} />
               </Field>
-            </div>
+              {isLoopbackRelayUrl(relayUrl) && <p className="text-xs text-amber-200">这是本机回环地址，只能在这台电脑上使用。邀请异地朋友需要公网 HTTPS 中继。</p>}
+              <Button className="w-fit" variant="secondary" onClick={() => void saveRelaySettings()}><Save className="mr-2 h-4 w-4" />保存中继地址</Button>
+              {relayFeedback && <p role={relayFeedback.kind === "error" ? "alert" : "status"} className="text-sm">{relayFeedback.summary}</p>}
+            </fieldset>
           </details>
-          </div>}
+          </>}
           <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">联机遇到问题？运行连接检查</summary>
             <div className="mt-4">
@@ -368,6 +501,10 @@ export function SettingsView() {
                     : "border-red-900/70 bg-red-950/20 text-red-300"}`}
                 >
                   <p>{diagnosticFeedback.summary}</p>
+                  {diagnosticFeedback.testedUrl && <p className="mt-1 break-all text-xs">
+                    {isLoopbackRelayUrl(diagnosticFeedback.testedUrl) ? "本机回环联调检查（不含跨机公网验证）" : "公网中继检查"} · {diagnosticFeedback.testedUrl}
+                  </p>}
+                  {diagnosticStale && <p className="mt-1 text-xs text-amber-200">中继地址已编辑，以上是旧结果。请对当前地址重新检查。</p>}
                   <details className="mt-2 text-xs text-zinc-400">
                     <summary className="cursor-pointer">查看本次检查详情</summary>
                     <p className="mt-2 whitespace-pre-wrap break-words">{diagnosticFeedback.detail}</p>
@@ -376,7 +513,19 @@ export function SettingsView() {
               )}
             </div>
           </details>
-          {!window.__TAURI_INTERNALS__ && (
+          {!isWebDevelopment && (
+            <section aria-label="桌面数据目录" className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-sm">
+              <h2 className="font-medium text-zinc-300">桌面数据目录</h2>
+              <p className="text-xs text-zinc-400">模组、资源与 SQLite 数据使用本机 AppData，不在程序安装目录内，正常升级会保留。</p>
+              {storageInfo && <>
+                <p className="break-all text-xs">数据目录：{storageInfo.dataDir}</p>
+                <p className="break-all text-xs">SQLite 数据库：{storageInfo.databaseFile}</p>
+              </>}
+              <Button variant="secondary" className="w-fit" disabled={openingStorage} onClick={() => void openDataDirectory()}>打开数据目录</Button>
+              {storageError && <p role="alert" className="break-words text-xs text-red-300">{storageError}</p>}
+            </section>
+          )}
+          {isWebDevelopment && (
             <details className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-4">
               <summary className="cursor-pointer text-sm font-medium text-amber-200">开发调试：重置网页数据</summary>
               <p className="mb-3 text-xs leading-5 text-amber-100/60">
@@ -387,8 +536,8 @@ export function SettingsView() {
               </Button>
             </details>
           )}
-          {notice && <p className="text-sm text-emerald-400">{notice}</p>}
-          {error && <p className="text-sm text-red-400">{error}</p>}
+          {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
+          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
           <details className="rounded-lg bg-zinc-950 p-4 text-xs leading-5 text-zinc-500">
             <summary className="cursor-pointer text-zinc-400"><KeyRound className="mr-2 inline h-4 w-4 text-brass" />联机隐私说明</summary>
             <p className="mt-3">直连内容会加密传输；直连失败改用公共备用节点时，节点运营者理论上可以读取经过它转发的正文。当前版本尚未提供应用层端到端加密。</p>

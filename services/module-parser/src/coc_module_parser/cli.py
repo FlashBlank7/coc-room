@@ -3,13 +3,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 import uuid
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any, TextIO
 
 import httpx
@@ -114,6 +117,7 @@ class StructuredV2StageProvider:
         self.observe_usage = observe_usage
         self.calls = 0
         self.provider_usage: dict[str, int] = {}
+        self._usage_lock = Lock()
 
     def extract_ontology(self, window: V2Window) -> dict[str, Any]:
         from .v2_models import OntologyCandidateBatchV2
@@ -186,27 +190,29 @@ class StructuredV2StageProvider:
                 "timing, leaving, revival, endings and SAN rewards."
             )
         if isinstance(self.transport, CodexCliExtractor):
-            raw = self.transport._run_json_task(
+            # Each subprocess owns its readiness/usage state. Sharing the
+            # configured transport would let concurrent calls consume or reset
+            # another window's _last_usage.
+            transport = replace(self.transport)
+            raw = transport._run_json_task(
                 prompt=prompt,
                 schema=codex_compact_envelope_output_schema(),
                 schema_name=f"module-v2-{stage}",
                 developer_instructions=instructions,
                 progress=self.progress,
             )
+            usage = transport.take_last_usage()
         else:
-            raw = self._deepseek_request(prompt, instructions, stage)
-        # Only the sequential sidecar route observes shared transport usage.
-        # The standalone CLI may share this provider across worker threads.
+            raw, usage = self._deepseek_request(prompt, instructions, stage)
         if self.observe_usage:
-            self.calls += 1
-            take_usage = getattr(self.transport, "take_last_usage", None)
-            if callable(take_usage):
-                for key, value in take_usage().items():
+            with self._usage_lock:
+                self.calls += 1
+                for key, value in usage.items():
                     if type(value) is int and value >= 0:
                         self.provider_usage[key] = self.provider_usage.get(key, 0) + value
         return _v2_json_object(_unwrap_codex_compact_payload(raw))
 
-    def _deepseek_request(self, prompt: str, instructions: str, stage: str) -> str:
+    def _deepseek_request(self, prompt: str, instructions: str, stage: str) -> tuple[str, dict[str, int]]:
         transport = self.transport
         if not isinstance(transport, DeepSeekResponsesExtractor):
             raise TypeError("expected a DeepSeek transport")
@@ -271,7 +277,20 @@ class StructuredV2StageProvider:
                     text = content.get("text")
                     if isinstance(text, str):
                         texts.append(text)
-        return "".join(texts)
+        usage: dict[str, int] = {}
+        raw_usage = body.get("usage")
+        if isinstance(raw_usage, dict):
+            for key in ("input_tokens", "output_tokens", "total_tokens", "cached_input_tokens",
+                        "cache_write_input_tokens", "reasoning_output_tokens"):
+                value = raw_usage.get(key)
+                if type(value) is int and value >= 0:
+                    usage[key] = value
+            details = raw_usage.get("input_tokens_details")
+            if isinstance(details, dict):
+                cached = details.get("cached_tokens")
+                if "cached_input_tokens" not in usage and type(cached) is int and cached >= 0:
+                    usage["cached_input_tokens"] = cached
+        return "".join(texts), usage
 
 
 def _request_id(raw: Any) -> str:
@@ -331,8 +350,15 @@ def _parse_config(payload: dict[str, Any]) -> tuple[ParseConfig, LoadedSource]:
         raise InputError(
             "provide exactly one of source_text or source_path", code="INVALID_SOURCE"
         )
+    if "expected_source_sha256" in payload and (
+        not has_path or not isinstance(payload["expected_source_sha256"], str)
+        or not re.fullmatch("[0-9a-f]{64}", payload["expected_source_sha256"])
+    ):
+        raise InputError("invalid selected-source digest", code="INVALID_SOURCE")
     if has_path:
         loaded = load_source_path(payload["source_path"])
+        if "expected_source_sha256" in payload and loaded.sha256 != payload["expected_source_sha256"]:
+            raise InputError("所选模组原文已在预览后变更，请重新选择文件", code="SOURCE_CHANGED")
     else:
         loaded = load_source_text(
             payload["source_text"], payload.get("source_name", "pasted-text.md")
@@ -398,6 +424,13 @@ def _compile_sidecar_v2(
     from .v2_pipeline import compile_module_v2
 
     provider: StructuredV2StageProvider | None = None
+    progress_lock = Lock()
+    completed_fraction = 0.0
+
+    def provider_progress(phase: str, details: dict[str, Any]) -> None:
+        with progress_lock:
+            report("extract", completed_fraction, f"V2 正在抽取：{phase}", details)
+
     if not config.mock:
         transport: CodexCliExtractor | DeepSeekResponsesExtractor
         if config.provider == "codex":
@@ -416,18 +449,27 @@ def _compile_sidecar_v2(
                 base_url=config.base_url,
                 max_output_tokens=config.max_output_tokens,
             )
-        def provider_progress(phase: str, details: dict[str, Any]) -> None:
-            report("extract", 0.5, f"V2 Codex extraction: {phase}", details)
-
         provider = StructuredV2StageProvider(
             transport, progress=provider_progress, observe_usage=True
         )
-    report("extract", 0.05, "Compiling passage-cited V2 module", None)
+
+    def extraction_progress(details: dict[str, Any]) -> None:
+        nonlocal completed_fraction
+        completed, total = details["completed"], details["total"]
+        label = "正在抽取场景与要素" if details["stage"] == "ontology" else "正在抽取线索、物品与检定"
+        with progress_lock:
+            completed_fraction = completed / total if total else 0.0
+            report("extract", completed_fraction,
+                   f"{label}（已完成 {details['stage_completed']}/{details['stage_total']} 批）...",
+                   details)
+
+    report("extract", 0.0, "正在整理带原文引用的 V2 模组", None)
     module = compile_module_v2(
         loaded,
         provider,
         source_path=payload.get("source_path"),
-        workers=1,  # Transport usage is observed sequentially for each stage call.
+        workers=3,
+        progress=extraction_progress,
     )
     timestamp = config.generated_at.astimezone(timezone.utc).isoformat(
         timespec="milliseconds"
@@ -529,8 +571,6 @@ def process_request(raw: Any, emit: Emit) -> None:
     if operation in {"parse", "parse_module"}:
         try:
             schema_version = _module_schema_version(raw)
-            config, loaded = _parse_config(payload)
-
             def report(
                 stage: str,
                 progress: float,
@@ -548,6 +588,9 @@ def process_request(raw: Any, emit: Emit) -> None:
                 if details:
                     event["details"] = details
                 emit(event)
+
+            report("prepare", 0.0, "正在读取与提取文档正文...", None)
+            config, loaded = _parse_config(payload)
 
             visual_page_numbers = _pdf_visual_page_numbers(payload, config, loaded)
             visual_pages: tuple[dict[str, object], ...] = ()
@@ -1071,9 +1114,13 @@ def process_request(raw: Any, emit: Emit) -> None:
 
 
 def _json_emitter(stream: TextIO) -> Emit:
+    output_lock = Lock()
+
     def emit(event: dict[str, Any]) -> None:
-        stream.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
-        stream.flush()
+        line = json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+        with output_lock:
+            stream.write(line)
+            stream.flush()
 
     return emit
 

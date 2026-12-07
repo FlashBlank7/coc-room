@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { RoomWorldStateV2 } from "@coc-room/protocol";
 import type { TableAiEngine } from "../ai/table-ai-engine";
 import { getRepository } from "../data/repository";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import { useAppStore } from "../store/app-store";
 
+const subscribeIdle = () => () => {};
+
 export function useTableAi(session: RoomSessionV2 | undefined, world: RoomWorldStateV2) {
   const provider = useAppStore(state => state.parserProvider);
   const model = useAppStore(state => provider === "codex" ? state.codexModel : state.deepseekModel);
   const [engine, setEngine] = useState<TableAiEngine>();
+  const turnStatus = useSyncExternalStore(engine?.subscribe ?? subscribeIdle, () => engine?.snapshot?.status ?? "idle");
   const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
   const current = useRef<TableAiEngine>();
@@ -53,6 +56,18 @@ export function useTableAi(session: RoomSessionV2 | undefined, world: RoomWorldS
     });
   }, [world, engine]);
 
-  return { engine, failure, retry: () => setAttempt(value => value + 1),
+  const retry = async () => {
+    if (!engine) {
+      if (failure) setAttempt(value => value + 1);
+      return;
+    }
+    try {
+      await engine.continue();
+      if (current.current === engine) setFailure("");
+    } catch (error) {
+      if (current.current === engine) setFailure(error instanceof Error ? error.message : String(error));
+    }
+  };
+  return { engine, failure, retry, turnStatus,
     needsModule: ai.some(seat => seat.gameRole === "keeper") && !moduleId };
 }

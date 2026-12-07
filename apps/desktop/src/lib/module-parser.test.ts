@@ -109,6 +109,35 @@ describe("module parser progress events", () => {
     expect(mocks.unlisten).toHaveBeenCalledOnce();
   });
 
+  it("releases a late progress subscription without starting an aborted parse", async () => {
+    const controller = new AbortController();
+    mocks.listen.mockImplementation(async () => {
+      controller.abort();
+      return mocks.unlisten;
+    });
+    await expect(parseModule({
+      sourceText: "原文", sourceName: "模组.txt", provider: "codex", model: "",
+    }, vi.fn(), controller.signal)).rejects.toBeInstanceOf(ModuleParserCancelledError);
+    expect(mocks.unlisten).toHaveBeenCalledOnce();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it.each(["parse", "preview"])("cancels the active native %s by its request ID and discards late output", async (action) => {
+    const controller = new AbortController();
+    let finish!: (messages: unknown[]) => void;
+    mocks.invoke.mockImplementation((command) => command === "run_module_parser"
+      ? new Promise((resolve) => { finish = resolve; })
+      : Promise.resolve({ status: "recorded" }));
+    const task = action === "parse"
+      ? parseModule({ sourcePath: "F:/module.txt", sourceName: "module.txt", provider: "codex", model: "" }, undefined, controller.signal)
+      : renderPdfPages("F:/module.pdf", [1], controller.signal);
+    const requestId = mocks.invoke.mock.calls[0]![1].request.id;
+    controller.abort();
+    expect(mocks.invoke).toHaveBeenCalledWith("cancel_module_parse", { requestId });
+    finish([]);
+    await expect(task).rejects.toBeInstanceOf(ModuleParserCancelledError);
+  });
+
   it("requests an explicit bounded PDF visual page selection", async () => {
     mocks.invoke.mockResolvedValue([{ type: "result", pages: [{ pageNumber: 2, mediaType: "image/png", sha256: "a".repeat(64), byteLength: 8, width: 10, height: 20, dataBase64: "iVBORw0KGgo=" }] }]);
     const pages = await renderPdfPages("C:\\module.pdf", [2]);
@@ -335,6 +364,21 @@ describe("module parser web development bridge", () => {
 
     await expect(operation).rejects.toBeInstanceOf(ModuleParserCancelledError);
     await expect(operation).rejects.not.toThrow("无法连接本地 AI 桥");
+  });
+
+  it("forwards a PDF preview abort to the browser bridge and discards late pages", async () => {
+    const controller = new AbortController();
+    const bytes = new TextEncoder().encode("%PDF-1.7");
+    const file = new File([bytes], "source.pdf", { type: "application/pdf" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+    const fetchMock = vi.fn(async () => {
+      controller.abort();
+      return new Response('{"type":"result","pages":[]}\n');
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(renderPdfPages(file, [1], controller.signal)).rejects.toBeInstanceOf(ModuleParserCancelledError);
+    expect(fetchMock).toHaveBeenCalledWith("/__coc_room_local_ai/v1/render-pdf-pages",
+      expect.objectContaining({ signal: controller.signal }));
   });
 
   it("uploads a DOCX as an integrity-checked in-memory file without exposing a local path", async () => {

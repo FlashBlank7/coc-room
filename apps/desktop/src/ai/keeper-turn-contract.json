@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Keeper turn bridge request",
+  "description": "Web and native requests carry serialized JSON. Validate the envelope, then parse context and validate it against $defs/context. The desktop's pre-serialization request is described by $defs/SoloKeeperTurnRequest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "provider", "model", "context"],
+  "properties": {
+    "id": { "$ref": "#/$defs/requestId" },
+    "provider": { "$ref": "#/$defs/provider" },
+    "model": { "$ref": "#/$defs/model" },
+    "context": {
+      "$ref": "#/$defs/text",
+      "minLength": 1,
+      "maxLength": 4000000,
+      "contentMediaType": "application/json",
+      "contentSchema": { "$ref": "#/$defs/context" }
+    }
+  },
+  "$defs": {
+    "requestId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$"
+    },
+    "provider": { "enum": ["codex", "deepseek"] },
+    "model": { "type": "string", "maxLength": 100, "not": { "pattern": "[^a-zA-Z0-9._-]" } },
+    "text": { "type": "string", "not": { "pattern": "\u0000" } },
+    "reference": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 500 },
+    "references": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/reference" } },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "world", "recentPublicEvents", "trigger"],
+      "properties": {
+        "module": { "type": "object" },
+        "world": { "type": "object" },
+        "recentPublicEvents": { "type": "array" },
+        "trigger": { "type": "object" },
+        "originalSourceText": { "$ref": "#/$defs/text", "maxLength": 120000 },
+        "sourceCoverage": { "enum": ["structured-only", "full-original", "original-excerpt"] },
+        "keeperInputMode": { "enum": ["compact", "economy"] },
+        "retrieval": { "$ref": "#/$defs/retrieval" },
+        "tableRole": { "$ref": "#/$defs/tableRole" },
+        "correction": { "$ref": "#/$defs/correction" }
+      }
+    },
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "mode", "visibility", "omittedRecentEvents", "selectedSceneIds", "catalog", "evidence", "warnings", "record"],
+      "properties": {
+        "version": { "const": 1 },
+        "mode": { "const": "scene-retrieval" },
+        "visibility": { "const": "keeper-only" },
+        "omittedRecentEvents": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "selectedSceneIds": { "type": "array", "items": { "type": "string" } },
+        "catalog": {
+          "oneOf": [
+            { "type": "array", "items": { "$ref": "#/$defs/catalogEntry" } },
+            { "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "#/$defs/compactCatalog" } }
+          ]
+        },
+        "evidence": { "type": "array" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "record": { "type": "array" },
+        "hybridContext": { "$ref": "#/$defs/hybridContext" }
+      }
+    },
+    "catalogEntry": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "type": "string" }, "id": { "type": "string" },
+        "name": { "type": "string" }, "summary": { "type": "string" }
+      }
+    },
+    "compactCatalog": {
+      "description": "Lossless catalog table emitted by compactKeeperPromptContext. A null cell represents an absent optional summary.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows"
+      ],
+      "properties": {
+        "columns": {
+          "type": "array"
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "columns": {
+              "const": [
+                "kind",
+                "id",
+                "name"
+              ]
+            },
+            "rows": {
+              "items": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "columns": {
+              "const": [
+                "kind",
+                "id",
+                "name",
+                "summary"
+              ]
+            },
+            "rows": {
+              "items": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "hybridContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "blueprintKey", "query"],
+      "properties": {
+        "version": { "const": 1 },
+        "blueprintKey": { "type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[0-9a-f]{32}$" },
+        "query": { "$ref": "#/$defs/query" }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queryText"],
+      "properties": {
+        "queryText": { "$ref": "#/$defs/text", "maxLength": 120000 },
+        "activeSceneId": { "$ref": "#/$defs/reference" },
+        "activeLocationRefs": { "$ref": "#/$defs/references" },
+        "coLocatedNpcIds": { "$ref": "#/$defs/references" },
+        "heldItemRefs": { "$ref": "#/$defs/references" }
+      }
+    },
+    "tableRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seatId", "displayName", "mode"],
+      "properties": {
+        "seatId": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 120 },
+        "displayName": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 80 },
+        "mode": { "const": "multiplayer" },
+        "roomId": { "$ref": "#/$defs/reference" },
+        "tableSeatId": { "$ref": "#/$defs/reference" },
+        "assignmentId": { "$ref": "#/$defs/reference" },
+        "agentId": { "$ref": "#/$defs/reference" }
+      }
+    },
+    "correction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 2000 },
+        "previousOutput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["narration", "operations"],
+          "anyOf": [
+            { "properties": { "narration": { "pattern": "\\S" } } },
+            { "properties": { "operations": { "minItems": 1 } } }
+          ],
+          "properties": {
+            "narration": { "type": "string", "maxLength": 20000 },
+            "operations": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/operation" } },
+            "next": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["kind", "tableSeatId", "quote"],
+                  "properties": {
+                    "kind": { "const": "seat" },
+                    "tableSeatId": { "type": "string", "minLength": 1, "maxLength": 120 },
+                    "quote": { "type": "string", "minLength": 1, "maxLength": 1000 }
+                  }
+                },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["kind", "eventId"],
+                  "properties": { "kind": { "const": "action" }, "eventId": { "type": "string", "format": "uuid" } }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "operationId": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "operationText": { "type": "string", "minLength": 1, "maxLength": 8000, "pattern": "\\S" },
+    "operationShortText": { "type": "string", "minLength": 1, "maxLength": 4000, "pattern": "\\S" },
+    "operationLocation": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" },
+    "operationTitle": { "type": "string", "minLength": 1, "maxLength": 240, "pattern": "\\S" },
+    "operationHearing": {
+      "type": "object",
+      "properties": {
+        "heardBy": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/operationId" } },
+        "hearingBasis": {
+          "type": "object", "additionalProperties": false, "required": ["eventId", "quote"],
+          "properties": { "eventId": { "type": "string", "format": "uuid" }, "quote": { "$ref": "#/$defs/operationShortText" } }
+        },
+        "perceivedAt": { "$ref": "#/$defs/operationLocation" }
+      }
+    },
+    "operationOutcomeEvidence": {
+      "type": "object", "additionalProperties": false, "required": ["sourceQuote", "factEventId", "factQuote"],
+      "properties": {
+        "sourceQuote": { "type": "string", "minLength": 4, "maxLength": 8000 },
+        "factEventId": { "type": "string", "format": "uuid" },
+        "factQuote": { "type": "string", "minLength": 4, "maxLength": 4000 }
+      }
+    },
+    "operationRewardDecision": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ruleId", "characterId", "status", "quote", "basisEventIds", "reason"],
+      "properties": {
+        "ruleId": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "characterId": { "$ref": "#/$defs/operationId" },
+        "status": { "enum": ["eligible", "ineligible", "unknown"] },
+        "quote": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "basisEventIds": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "format": "uuid" } },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "outcomeConditionQuote": { "type": "string", "minLength": 4, "maxLength": 8000 },
+        "delivery": { "const": "manual" }
+      }
+    },
+    "operation": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "authorizationId"],
+          "properties": { "kind": { "const": "npcRoll" }, "authorizationId": { "$ref": "#/$defs/operationId" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "location", "tableSeatIds", "basis"],
+          "properties": {
+            "kind": { "const": "viewpoint" }, "location": { "$ref": "#/$defs/operationLocation" },
+            "tableSeatIds": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/operationId" } },
+            "basis": {
+              "type": "array", "maxItems": 32,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["tableSeatId", "eventId", "quote"],
+                "properties": {
+                  "tableSeatId": { "$ref": "#/$defs/operationId" }, "eventId": { "type": "string", "format": "uuid" },
+                  "quote": { "$ref": "#/$defs/operationShortText" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "location", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": { "kind": { "const": "observe" }, "location": { "$ref": "#/$defs/operationLocation" }, "text": { "$ref": "#/$defs/operationText" } }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "npcId", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "npc" }, "npcId": { "$ref": "#/$defs/operationId" },
+            "name": { "$ref": "#/$defs/operationLocation" }, "text": { "$ref": "#/$defs/operationText" }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "characterId", "skill", "difficulty", "reason"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "check" }, "collectTogether": { "const": true },
+            "requestId": { "$ref": "#/$defs/operationId" }, "characterId": { "$ref": "#/$defs/operationId" },
+            "skill": { "$ref": "#/$defs/operationLocation" }, "skillId": { "$ref": "#/$defs/operationId" },
+            "weaponInstanceId": { "$ref": "#/$defs/operationId" }, "difficulty": { "enum": ["regular", "hard", "extreme"] },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S" },
+            "bonusDice": { "type": "integer", "minimum": 0, "maximum": 2 },
+            "penaltyDice": { "type": "integer", "minimum": 0, "maximum": 2 },
+            "failureConsequence": { "$ref": "#/$defs/operationShortText" }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "requestId"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": { "kind": { "const": "weaponDamage" }, "requestId": { "$ref": "#/$defs/operationId" }, "targetCharacterId": { "$ref": "#/$defs/operationId" } }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "requestId", "outcome", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "closeCheck" }, "requestId": { "$ref": "#/$defs/operationId" },
+            "outcome": { "enum": ["no-roll", "declined"] }, "text": { "$ref": "#/$defs/operationShortText" }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "requestId", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": { "kind": { "const": "checkOutcome" }, "requestId": { "$ref": "#/$defs/operationId" }, "text": { "$ref": "#/$defs/operationShortText" } }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "clueId", "text", "basis", "reason"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "revealClue" }, "clueId": { "$ref": "#/$defs/operationId" },
+            "title": { "$ref": "#/$defs/operationTitle" }, "text": { "$ref": "#/$defs/operationText" },
+            "basis": { "enum": ["automatic", "check"] }, "requestId": { "$ref": "#/$defs/operationId" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S" }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "sceneId", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": { "kind": { "const": "showScene" }, "sceneId": { "$ref": "#/$defs/operationId" }, "title": { "$ref": "#/$defs/operationTitle" }, "text": { "$ref": "#/$defs/operationText" } }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": { "kind": { "const": "fact" }, "text": { "$ref": "#/$defs/operationShortText" } }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "ruleId", "characterId", "quote", "basisEventIds", "expression", "reason"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "sanityReward" }, "ruleId": { "type": "string", "minLength": 1, "maxLength": 300 },
+            "characterId": { "$ref": "#/$defs/operationId" }, "quote": { "type": "string", "minLength": 1, "maxLength": 8000 },
+            "basisEventIds": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "format": "uuid" } },
+            "expression": { "type": "string", "pattern": "^[0-9]{1,2}[dD][0-9]{1,3}$" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "outcomeEvidence": { "$ref": "#/$defs/operationOutcomeEvidence" }, "delivery": { "const": "manual" }
+          }
+        },
+        {
+          "type": "object", "unevaluatedProperties": false, "required": ["kind", "causeEventId", "title", "text"],
+          "allOf": [{ "$ref": "#/$defs/operationHearing" }],
+          "properties": {
+            "kind": { "const": "ending" }, "causeEventId": { "type": "string", "format": "uuid" },
+            "title": { "$ref": "#/$defs/operationTitle" }, "text": { "$ref": "#/$defs/operationText" },
+            "rewardReview": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/operationRewardDecision" } }
+          }
+        }
+      ]
+    },
+    "stringList": { "type": "array", "items": { "type": "string" } },
+    "soloWorld": {
+      "description": "World supplied by the desktop before compact or economy prompt transformation. Protocol objects and event payloads retain their own domain schemas.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lastSequence", "entities", "artifacts", "investigators", "tableSeats", "checkRequests", "checkAuthorizations", "checkClosures", "checkOutcomes", "facts", "endings", "tableActivities"],
+      "properties": {
+        "lastSequence": { "type": "integer", "minimum": 0 },
+        "entities": { "type": "array" },
+        "artifacts": { "type": "array" },
+        "investigators": { "type": "array" },
+        "tableSeats": { "type": "array" },
+        "checkRequests": { "type": "array" },
+        "checkAuthorizations": { "type": "array" },
+        "checkClosures": { "type": "array" },
+        "checkOutcomes": { "type": "array" },
+        "tableActivities": { "type": "object" },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["eventId", "text"],
+            "properties": { "eventId": { "type": "string" }, "text": { "type": "string" } }
+          }
+        },
+        "endings": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["causeEventId", "title"],
+            "properties": { "causeEventId": { "type": "string" }, "title": { "type": "string" } }
+          }
+        },
+        "npcRollAuthorizations": { "type": "array" },
+        "npcRollReceipts": { "type": "array" },
+        "pendingNpcMelee": { "type": "object" },
+        "weaponDamageReceipts": { "type": "array" },
+        "turnHandoffEnabled": { "type": "boolean" },
+        "collectGroupRolls": { "type": "boolean" },
+        "pendingPublicStatements": { "$ref": "#/$defs/stringList" },
+        "hearingAuthorizations": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["eventId", "quote", "speakerSeatId", "tableSeatIds"],
+            "properties": {
+              "eventId": { "type": "string" }, "quote": { "type": "string" }, "speakerSeatId": { "type": "string" },
+              "tableSeatIds": { "$ref": "#/$defs/stringList" }
+            }
+          }
+        },
+        "settlement": {
+          "type": "object", "additionalProperties": false, "required": ["rules", "receipts"],
+          "properties": { "rules": { "type": "array" }, "receipts": { "type": "array" }, "manualNotices": { "type": "array" } }
+        },
+        "viewpoint": {
+          "type": "object", "additionalProperties": false, "required": ["location", "locationsBySeat"],
+          "properties": { "location": { "type": "string" }, "locationsBySeat": { "type": "object", "additionalProperties": { "type": "string" } } }
+        },
+        "activeSceneEntityId": { "type": "string" },
+        "activeModule": { "type": "object" },
+        "openingSceneCandidates": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "name"],
+            "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+          }
+        },
+        "allAiBeat": {
+          "type": "object", "additionalProperties": false, "required": ["kind", "eventIds"],
+          "properties": { "kind": { "enum": ["opening", "action", "resolution", "advance"] }, "eventIds": { "$ref": "#/$defs/stringList" } }
+        },
+        "pendingArrivals": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["location", "tableSeatIds"],
+            "properties": { "location": { "type": "string" }, "tableSeatIds": { "$ref": "#/$defs/stringList" } }
+          }
+        },
+        "inventoryItems": { "type": "array" }
+      }
+    },
+    "SoloKeeperTurnRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId", "provider", "model", "context"],
+      "properties": {
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "localSearchSource": { "type": "string", "description": "Local-only source for selecting evidence." },
+        "provider": { "$ref": "#/$defs/provider" },
+        "model": { "$ref": "#/$defs/model" },
+        "context": {
+          "$ref": "#/$defs/context",
+          "required": ["sourceCoverage"],
+          "properties": {
+            "keeperInputMode": false,
+            "retrieval": {
+              "$ref": "#/$defs/retrieval",
+              "properties": { "catalog": { "type": "array", "items": { "$ref": "#/$defs/catalogEntry" } } }
+            },
+            "world": { "$ref": "#/$defs/soloWorld" },
+            "trigger": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "kind"],
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "enum": ["start", "continue", "event"] },
+                "eventId": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

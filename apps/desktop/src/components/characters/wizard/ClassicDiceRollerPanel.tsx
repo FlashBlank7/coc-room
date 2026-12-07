@@ -27,6 +27,9 @@ export function recordManualCharacteristicChanges(character: Coc7Character, chan
 }
 
 function commitCharacteristicRecords(character: Coc7Character, additions: CharacteristicRollRecordV1[]): Coc7Character {
+  const existing = readChargenExtension(character)?.characteristicRolls ?? [];
+  additions = additions.filter(record => !record.roomDiceEventId || !existing.some(old => old.roomDiceEventId === record.roomDiceEventId));
+  if (!additions.length) return character;
   const next = updateBaseCharacteristics(character, Object.fromEntries(additions.map(record => [record.characteristic, record.total])));
   return writeChargenExtension(next, extension => ({ ...extension,
     characteristicMethod: additions.every(record => record.source === "manual") ? "manual" : "classic_dice",
@@ -56,27 +59,24 @@ export function ClassicDiceRollerPanel({ character, onChange, briefing, inRoom, 
     const selected = requested.filter(mayRoll);
     if (!selected.length) return;
     flight.current = true; setBusy(true); busyCallback.current?.(true); setError(undefined);
-    const baseline = character;
-    const additions: CharacteristicRollRecordV1[] = [];
+    let baseline = character;
     try {
       if (inRoom && !roomRollCharacteristic) throw new Error("当前房间无法记录见证骰，请恢复连接后再投骰，或手动填写。");
       for (const key of selected) {
         if (!mounted.current) return;
         const rerollIndex = count(key);
+        let record: CharacteristicRollRecordV1;
         if (inRoom && roomRollCharacteristic) {
           const result = await roomRollCharacteristic(key);
-          additions.push(recordWitnessedCharacteristic(key, result.dice, { roomDiceEventId: result.eventId, rerollIndex }));
-        } else additions.push(rollClassicCharacteristic(key, { rerollIndex }));
+          record = recordWitnessedCharacteristic(key, result.dice, { roomDiceEventId: result.eventId, rerollIndex });
+        } else record = rollClassicCharacteristic(key, { rerollIndex });
+        if (live.current !== baseline) throw new Error("草稿已发生变化；本次骰点仍保留在房间记录，请核对后再采用。");
+        // Every confirmed event becomes a checkpoint before requesting the next roll.
+        const next = commitCharacteristicRecords(baseline, [record]);
+        live.current = next; baseline = next; onChange(next);
       }
-      if (!mounted.current) return;
-      if (live.current !== baseline) throw new Error("草稿已发生变化；本次骰点仍保留在房间记录，请核对后再采用。");
-      commit(baseline, additions);
     } catch (cause) {
-      // Successful room rolls are retained if a later request fails.
-      if (mounted.current) {
-        if (additions.length && live.current === baseline) commit(baseline, additions);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      }
+      if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally { flight.current = false; if (mounted.current) setBusy(false); busyCallback.current?.(false); }
   };
   return <section aria-label="经典属性投骰" className="grid gap-3">

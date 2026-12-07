@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
 import httpx
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, ValidationError, ValidationInfo, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, ValidationError, ValidationInfo, field_validator, model_validator
 
 from .client import (EmptyResponseError, InvalidStructureError, ProviderResponseError,
                      TruncatedResponseError, _codex_environment, _strictify_codex_schema)
@@ -510,16 +510,330 @@ class _FragmentedKeeperTurn(KeeperTurnOutput):
     operations: list[KeeperOperation] = Field(max_length=MAX_FRAGMENTED_OPERATIONS)
 
 
+# Same-shape projection of the canonical wire schema for wheels and frozen
+# builds, which do not include the desktop source tree.
+_EMBEDDED_KEEPER_REQUEST_CONTRACT: dict[str, Any] = json.loads(r'''
+{
+  "properties": {
+    "provider": {"$ref": "#/$defs/provider"},
+    "model": {"$ref": "#/$defs/model"},
+    "context": {
+      "$ref": "#/$defs/text",
+      "minLength": 1,
+      "maxLength": 4000000,
+      "contentMediaType": "application/json",
+      "contentSchema": {"$ref": "#/$defs/context"}
+    }
+  },
+  "$defs": {
+    "provider": {"enum": ["codex", "deepseek"]},
+    "model": {"type": "string", "maxLength": 100, "not": {"pattern": "[^a-zA-Z0-9._-]"}},
+    "text": {"type": "string", "not": {"pattern": "\u0000"}},
+    "reference": {"$ref": "#/$defs/text", "minLength": 1, "maxLength": 500},
+    "references": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/reference"}},
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "world", "recentPublicEvents", "trigger"],
+      "properties": {
+        "module": {"type": "object"},
+        "world": {"type": "object"},
+        "recentPublicEvents": {"type": "array"},
+        "trigger": {"type": "object"},
+        "originalSourceText": {"$ref": "#/$defs/text", "maxLength": 120000},
+        "sourceCoverage": {"enum": ["structured-only", "full-original", "original-excerpt"]},
+        "keeperInputMode": {"enum": ["compact", "economy"]},
+        "retrieval": {"$ref": "#/$defs/retrieval"},
+        "tableRole": {"$ref": "#/$defs/tableRole"},
+        "correction": {"$ref": "#/$defs/correction"}
+      }
+    },
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "mode",
+        "visibility",
+        "omittedRecentEvents",
+        "selectedSceneIds",
+        "catalog",
+        "evidence",
+        "warnings",
+        "record"
+      ],
+      "properties": {
+        "version": {"const": 1},
+        "mode": {"const": "scene-retrieval"},
+        "visibility": {"const": "keeper-only"},
+        "omittedRecentEvents": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "selectedSceneIds": {"type": "array", "items": {"type": "string"}},
+        "catalog": {
+          "oneOf": [
+            {"type": "array", "items": {"$ref": "#/$defs/catalogEntry"}},
+            {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/compactCatalog"}}
+          ]
+        },
+        "evidence": {"type": "array"},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "record": {"type": "array"},
+        "hybridContext": {"$ref": "#/$defs/hybridContext"}
+      }
+    },
+    "catalogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": {"type": "string"},
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "summary": {"type": "string"}
+      }
+    },
+    "compactCatalog": {
+      "description": "Lossless catalog table emitted by compactKeeperPromptContext. A null cell represents an absent optional summary.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columns", "rows"],
+      "properties": {"columns": {"type": "array"}, "rows": {"type": "array", "minItems": 1}},
+      "oneOf": [
+        {
+          "properties": {
+            "columns": {"const": ["kind", "id", "name"]},
+            "rows": {"items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "string"}}}
+          }
+        },
+        {
+          "properties": {
+            "columns": {"const": ["kind", "id", "name", "summary"]},
+            "rows": {
+              "items": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "prefixItems": [{"type": "string"}, {"type": "string"}, {"type": "string"}, {"type": ["string", "null"]}]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "hybridContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "blueprintKey", "query"],
+      "properties": {
+        "version": {"const": 1},
+        "blueprintKey": {"type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[0-9a-f]{32}$"},
+        "query": {"$ref": "#/$defs/query"}
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queryText"],
+      "properties": {
+        "queryText": {"$ref": "#/$defs/text", "maxLength": 120000},
+        "activeSceneId": {"$ref": "#/$defs/reference"},
+        "activeLocationRefs": {"$ref": "#/$defs/references"},
+        "coLocatedNpcIds": {"$ref": "#/$defs/references"},
+        "heldItemRefs": {"$ref": "#/$defs/references"}
+      }
+    },
+    "tableRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seatId", "displayName", "mode"],
+      "properties": {
+        "seatId": {"$ref": "#/$defs/text", "minLength": 1, "maxLength": 120},
+        "displayName": {"$ref": "#/$defs/text", "minLength": 1, "maxLength": 80},
+        "mode": {"const": "multiplayer"},
+        "roomId": {"$ref": "#/$defs/reference"},
+        "tableSeatId": {"$ref": "#/$defs/reference"},
+        "assignmentId": {"$ref": "#/$defs/reference"},
+        "agentId": {"$ref": "#/$defs/reference"}
+      }
+    },
+    "correction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "reason": {"$ref": "#/$defs/text", "minLength": 1, "maxLength": 2000},
+        "previousOutput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["narration", "operations"],
+          "anyOf": [{"properties": {"narration": {"pattern": "\\S"}}}, {"properties": {"operations": {"minItems": 1}}}],
+          "properties": {
+            "narration": {"type": "string", "maxLength": 20000},
+            "operations": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/operation"}},
+            "next": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "tableSeatId", "quote"],
+                  "properties": {
+                    "kind": {"const": "seat"},
+                    "tableSeatId": {"type": "string", "minLength": 1, "maxLength": 120},
+                    "quote": {"type": "string", "minLength": 1, "maxLength": 1000}
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "eventId"],
+                  "properties": {"kind": {"const": "action"}, "eventId": {"type": "string", "format": "uuid"}}
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+''')
+
+
+def _keeper_request_contract_path() -> Path | None:
+    # Anchor to this source checkout only. Never search cwd, sys._MEIPASS or
+    # arbitrary ancestors: packaged apps must not adopt a nearby repository.
+    source = Path(__file__).resolve()
+    suffix = ("services", "module-parser", "src", "coc_module_parser", "keeper_turn_provider.py")
+    if tuple(source.parts[-len(suffix):]) != suffix:
+        return None
+    return source.parents[4] / "apps/desktop/src/ai/keeper-turn-contract.json"
+
+
+def _load_keeper_request_contract() -> dict[str, Any]:
+    path = _keeper_request_contract_path()
+    if path is None:
+        return deepcopy(_EMBEDDED_KEEPER_REQUEST_CONTRACT)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return deepcopy(_EMBEDDED_KEEPER_REQUEST_CONTRACT)
+
+
+_KEEPER_REQUEST_CONTRACT = _load_keeper_request_contract()
+
+
+def _contract_node(name: str, field: str | None = None) -> dict[str, Any]:
+    node = (_KEEPER_REQUEST_CONTRACT if name == "$request"
+            else _KEEPER_REQUEST_CONTRACT["$defs"][name])
+    if field is not None:
+        node = node["properties"][field]
+    while "$ref" in node:
+        reference = node["$ref"]
+        if not reference.startswith("#/$defs/"):
+            raise ValueError("keeper contract must use local definition references")
+        node = {**_KEEPER_REQUEST_CONTRACT["$defs"][reference[len("#/$defs/"):]],
+                **{key: value for key, value in node.items() if key != "$ref"}}
+    return node
+
+
+def _contract_object(value: Any, name: str, field: str | None = None) -> bool:
+    return _contract_object_node(value, _contract_node(name, field))
+
+
+def _contract_object_node(value: Any, node: dict[str, Any]) -> bool:
+    return (isinstance(value, dict) and set(node.get("required", ())).issubset(value)
+            and not set(value) - set(node["properties"]))
+
+
+def _contract_scalar(value: Any, name: str, field: str | None = None) -> bool:
+    return _contract_scalar_node(value, _contract_node(name, field))
+
+
+def _contract_scalar_node(value: Any, node: dict[str, Any]) -> bool:
+    if "enum" in node and value not in node["enum"]:
+        return False
+    if "const" in node and (type(value) is not type(node["const"]) or value != node["const"]):
+        return False
+    if isinstance(node.get("type"), list):
+        return value is None and "null" in node["type"] or isinstance(value, str) and "string" in node["type"]
+    if node.get("type") == "string":
+        if not isinstance(value, str) or not node.get("minLength", 0) <= len(value) <= node.get("maxLength", float("inf")):
+            return False
+        if "pattern" in node and re.search(node["pattern"], value) is None:
+            return False
+        if "pattern" in node.get("not", {}) and re.search(node["not"]["pattern"], value) is not None:
+            return False
+    if node.get("type") == "integer":
+        return type(value) is int and node.get("minimum", -float("inf")) <= value <= node.get("maximum", float("inf"))
+    return True
+
+
+def _valid_retrieval_catalog(catalog: list[Any]) -> bool:
+    # Compact tables are a separate, single-entry form of the wire catalog.
+    if len(catalog) == 1 and _contract_object(catalog[0], "compactCatalog"):
+        columns, rows = catalog[0]["columns"], catalog[0]["rows"]
+        schema = _contract_node("compactCatalog")
+        branch = next((item for item in schema["oneOf"]
+                       if columns == item["properties"]["columns"]["const"]), None)
+        if (branch is None or not isinstance(rows, list)
+                or len(rows) < schema["properties"]["rows"]["minItems"]):
+            return False
+        row_schema = branch["properties"]["rows"]["items"]
+        for row in rows:
+            if not isinstance(row, list) or not row_schema["minItems"] <= len(row) <= row_schema["maxItems"]:
+                return False
+            cells = row_schema.get("prefixItems", [row_schema.get("items")] * len(row))
+            if not all(_contract_scalar_node(cell, cell_schema) for cell, cell_schema in zip(row, cells)):
+                return False
+        return True
+    return all(_contract_object(entry, "catalogEntry")
+               and all(_contract_scalar(value, "catalogEntry", key) for key, value in entry.items())
+               for entry in catalog)
+
+
+def _valid_previous_output(value: Any) -> bool:
+    schema = _contract_node("correction", "previousOutput")
+    if not _contract_object_node(value, schema):
+        return False
+    properties = schema["properties"]
+    if (not _contract_scalar_node(value["narration"], properties["narration"])
+            or not isinstance(value["operations"], list)
+            or len(value["operations"]) > properties["operations"]["maxItems"]):
+        return False
+    if value.get("next") is not None:
+        next_value = value["next"]
+        if not any(_contract_object_node(next_value, branch)
+                   and all(_contract_scalar_node(item, branch["properties"][key])
+                           for key, item in next_value.items())
+                   for branch in properties["next"]["oneOf"] if branch.get("type") == "object"):
+            return False
+    # Pydantic retains operation discriminants, UUID checks and all cross-field
+    # game semantics in addition to these wire key sets and scalar bounds.
+    KeeperTurnOutput.model_validate(value)
+    return True
+
+
 class GenerateKeeperTurnTask(Closed):
     provider: Literal["codex", "deepseek"] = "codex"
-    model: str = Field(default="", max_length=100, pattern=r"^[A-Za-z0-9._-]*$")
-    context: str = Field(min_length=1, max_length=4_000_000)
+    model: str = Field(default="", max_length=_contract_node("model")["maxLength"],
+                       json_schema_extra={"not": _contract_node("model")["not"]})
+    # The wire limit applies to the original serialized JSON, including whitespace.
+    context: Annotated[str, StringConstraints(strip_whitespace=False,
+        min_length=_contract_node("$request", "context")["minLength"],
+        max_length=_contract_node("$request", "context")["maxLength"])]
     api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     timeout_seconds: float = Field(
         default=MAX_TURN_TIMEOUT_SECONDS, allow_inf_nan=False,
         validation_alias=AliasChoices("timeoutSeconds", "timeout_seconds"),
         serialization_alias="timeoutSeconds",
     )
+
+    @field_validator("provider", "model", mode="before")
+    @classmethod
+    def valid_request_scalar(cls, value: Any, info: ValidationInfo) -> Any:
+        if not _contract_scalar(value, "$request", info.field_name):
+            raise ValueError("keeper request scalar is invalid")
+        return value
 
     @field_validator("timeout_seconds")
     @classmethod
@@ -537,10 +851,9 @@ class GenerateKeeperTurnTask(Closed):
             decoded = json.loads(value)
         except ValueError as exc:
             raise ValueError("keeper context must be JSON") from exc
-        required = {"module", "world", "recentPublicEvents", "trigger"}
-        if not isinstance(decoded, dict) or not required.issubset(decoded) or set(decoded) - required - {"originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"}:
+        if not _contract_object(decoded, "context"):
             raise ValueError("keeper context has invalid fields")
-        if "keeperInputMode" in decoded and decoded["keeperInputMode"] not in ("compact", "economy"):
+        if "keeperInputMode" in decoded and not _contract_scalar(decoded["keeperInputMode"], "context", "keeperInputMode"):
             raise ValueError("unknown keeper input mode")
         if not isinstance(decoded["module"], dict) or not isinstance(decoded["world"], dict) or not isinstance(decoded["recentPublicEvents"], list) or not isinstance(decoded["trigger"], dict):
             raise ValueError("keeper context has invalid field types")
@@ -567,53 +880,51 @@ class GenerateKeeperTurnTask(Closed):
                 seats.update(arrival_seats)
         if "retrieval" in decoded:
             retrieval = decoded["retrieval"]
-            fields = {"version", "mode", "visibility", "selectedSceneIds", "catalog", "evidence", "warnings", "record", "omittedRecentEvents"}
-            if (not isinstance(retrieval, dict) or not fields.issubset(retrieval) or set(retrieval) - fields - {"hybridContext"}
-                    or type(retrieval.get("version")) is not int or retrieval["version"] != 1
-                    or retrieval.get("mode") != "scene-retrieval"
-                    or retrieval.get("visibility") != "keeper-only"
+            if (not _contract_object(retrieval, "retrieval")
+                    or any(not _contract_scalar(retrieval[key], "retrieval", key)
+                           for key in ("version", "mode", "visibility"))
                     or any(not isinstance(retrieval.get(key), list) for key in ("selectedSceneIds", "catalog", "evidence", "warnings", "record"))
-                    or type(retrieval.get("omittedRecentEvents")) is not int
-                    or not 0 <= retrieval["omittedRecentEvents"] <= 9_007_199_254_740_991):
+                    or any(not isinstance(item, str) for key in ("selectedSceneIds", "warnings") for item in retrieval[key])
+                    or not _valid_retrieval_catalog(retrieval["catalog"])
+                    or not _contract_scalar(retrieval["omittedRecentEvents"], "retrieval", "omittedRecentEvents")):
                 raise ValueError("keeper scene retrieval is invalid")
             if "hybridContext" in retrieval:
                 # Desktop-only lookup metadata, not a blueprint, provider option
                 # or instruction surface. Keep the original serialized context.
                 hybrid = retrieval["hybridContext"]
-                if (not isinstance(hybrid, dict) or set(hybrid) != {"version", "blueprintKey", "query"}
-                        or type(hybrid.get("version")) is not int or hybrid["version"] != 1
-                        or not isinstance(hybrid.get("blueprintKey"), str)
-                        or re.fullmatch(r"[0-9a-f]{32}", hybrid["blueprintKey"]) is None):
+                if (not _contract_object(hybrid, "hybridContext")
+                        or any(not _contract_scalar(hybrid[key], "hybridContext", key)
+                               for key in ("version", "blueprintKey"))):
                     raise ValueError("keeper hybrid retrieval is invalid")
                 query = hybrid["query"]
-                references = {"activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"}
-                if (not isinstance(query, dict) or "queryText" not in query
-                        or set(query) - references - {"queryText", "activeSceneId"}
-                        or not isinstance(query["queryText"], str) or len(query["queryText"]) > 120_000
-                        or "\0" in query["queryText"]
-                        or "activeSceneId" in query and (not isinstance(query["activeSceneId"], str)
-                            or not 1 <= len(query["activeSceneId"]) <= 500 or "\0" in query["activeSceneId"])
-                        or any(not isinstance(query[key], list) or len(query[key]) > 1_000
-                            or any(not isinstance(ref, str) or not 1 <= len(ref) <= 500 or "\0" in ref for ref in query[key])
+                references = {key for key in _contract_node("query")["properties"]
+                              if _contract_node("query", key).get("type") == "array"}
+                if (not _contract_object(query, "query")
+                        or not _contract_scalar(query["queryText"], "query", "queryText")
+                        or "activeSceneId" in query and not _contract_scalar(query["activeSceneId"], "query", "activeSceneId")
+                        or any(not isinstance(query[key], list) or len(query[key]) > _contract_node("query", key)["maxItems"]
+                            or any(not _contract_scalar(ref, "reference") for ref in query[key])
                             for key in references if key in query)):
                     raise ValueError("keeper hybrid retrieval query is invalid")
         if "tableRole" in decoded:
             role = decoded["tableRole"]
-            if not isinstance(role, dict) or (not {"seatId", "displayName", "mode"}.issubset(role) or set(role) - {"seatId", "displayName", "mode", "roomId", "tableSeatId", "assignmentId", "agentId"}) or role.get("mode") != "multiplayer" or not isinstance(role.get("seatId"), str) or not 1 <= len(role["seatId"]) <= 120 or not isinstance(role.get("displayName"), str) or not 1 <= len(role["displayName"]) <= 80:
+            if (not _contract_object(role, "tableRole")
+                    or any(not _contract_scalar(role[key], "tableRole", key) for key in ("seatId", "displayName", "mode"))):
                 raise ValueError("keeper table role is invalid")
-            for key in ("roomId", "tableSeatId", "assignmentId", "agentId"):
-                if key in role and (not isinstance(role[key], str) or not 1 <= len(role[key]) <= 500):
+            for key in _contract_node("tableRole")["properties"].keys() - {"seatId", "displayName", "mode"}:
+                if key in role and not _contract_scalar(role[key], "tableRole", key):
                     raise ValueError("keeper table agent identity is invalid")
-        if "originalSourceText" in decoded and (not isinstance(decoded["originalSourceText"], str) or len(decoded["originalSourceText"]) > 120_000):
+        if "originalSourceText" in decoded and not _contract_scalar(decoded["originalSourceText"], "context", "originalSourceText"):
             raise ValueError("keeper original text exceeds allowed range")
-        if "sourceCoverage" in decoded and decoded["sourceCoverage"] not in ("structured-only", "full-original", "original-excerpt"):
+        if "sourceCoverage" in decoded and not _contract_scalar(decoded["sourceCoverage"], "context", "sourceCoverage"):
             raise ValueError("keeper source coverage is invalid")
         if "correction" in decoded:
             correction = decoded["correction"]
-            if not isinstance(correction, dict) or set(correction) - {"reason", "previousOutput"} or not isinstance(correction.get("reason"), str) or not 1 <= len(correction["reason"]) <= 2000:
+            if (not _contract_object(correction, "correction")
+                    or not _contract_scalar(correction["reason"], "correction", "reason")):
                 raise ValueError("keeper correction is invalid")
-            if "previousOutput" in correction:
-                KeeperTurnOutput.model_validate(correction["previousOutput"])
+            if "previousOutput" in correction and not _valid_previous_output(correction["previousOutput"]):
+                raise ValueError("keeper correction previous output is invalid")
         return value
 
 

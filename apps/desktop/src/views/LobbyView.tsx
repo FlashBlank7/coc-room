@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, BookOpen, DoorOpen, History, Play, Users } from "lucide-react";
-import { createTableConnection } from "../lib/room-relay";
+import { createRelayRoom, localTableUrl } from "../lib/room-relay";
+import { classifyActionError } from "../lib/action-error";
+import { isLoopbackRelayUrl, validateRelayOrigin } from "../lib/relay-url";
 import type { RoomRecord } from "../data/repository";
 import { decodeInvitation } from "../lib/invitation";
-import { saveLocalSeatSecret } from "../lib/seat-credentials";
 import { isBrowserTrial, useAppStore } from "../store/app-store";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Textarea } from "../components/ui/Field";
@@ -12,13 +13,33 @@ import { LocalRecordArchives } from "../components/room/LocalRecordArchives";
 
 interface LobbyViewProps {
   sharedTable?: boolean;
-  onConnect(room: RoomRecord, nickname: string, options?: { initializeTable: boolean }): Promise<void>;
+  onConnect(room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string }): Promise<void>;
   onOpenLocalRecord(room: RoomRecord): Promise<void>;
 }
 
 interface LobbyError {
   message: string;
   detail?: string;
+  allowLocalFallback?: boolean;
+}
+
+const LOBBY_DRAFT_KEY = "coc-room:lobby-draft:v1";
+type LobbyIntent = "choose" | "host" | "join";
+type TableMode = "local" | "online";
+type LobbyDraft = { intent: LobbyIntent; mode: TableMode; nickname: string; roomName: string; invite: string };
+
+function readLobbyDraft(): Partial<LobbyDraft> {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(LOBBY_DRAFT_KEY) ?? "null");
+    if (!value || typeof value !== "object") return {};
+    return {
+      intent: ["choose", "host", "join"].includes(value.intent) ? value.intent : undefined,
+      mode: value.mode === "online" || value.mode === "local" ? value.mode : undefined,
+      nickname: typeof value.nickname === "string" ? value.nickname : undefined,
+      roomName: typeof value.roomName === "string" ? value.roomName : undefined,
+      invite: typeof value.invite === "string" ? value.invite : undefined,
+    };
+  } catch { return {}; }
 }
 
 function technicalMessage(cause: unknown): string {
@@ -53,10 +74,12 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
   const setPendingRoomModule = useAppStore((state) => state.setPendingRoomModule);
   const setActiveView = useAppStore((state) => state.setActiveView);
-  const [intent, setIntent] = useState<"choose" | "host" | "join">(pendingRoomModule && !currentRoom ? "host" : "choose");
-  const [nickname, setNickname] = useState(localStorage.getItem("coc-room.nickname") ?? "");
-  const [roomName, setRoomName] = useState("周末调查局");
-  const [invite, setInvite] = useState("");
+  const [restoredDraft] = useState(readLobbyDraft);
+  const [intent, setIntent] = useState<LobbyIntent>(pendingRoomModule && !currentRoom ? "host" : restoredDraft.intent ?? "choose");
+  const [mode, setMode] = useState<TableMode>(restoredDraft.mode ?? (isBrowserTrial ? "online" : "local"));
+  const [nickname, setNickname] = useState(restoredDraft.nickname ?? localStorage.getItem("coc-room.nickname") ?? "");
+  const [roomName, setRoomName] = useState(restoredDraft.roomName ?? "周末调查局");
+  const [invite, setInvite] = useState(restoredDraft.invite ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LobbyError>();
   const [joinRecoveryRoom, setJoinRecoveryRoom] = useState<RoomRecord>();
@@ -64,6 +87,15 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
   const roomNameInputRef = useRef<HTMLInputElement>(null);
   const inviteInputRef = useRef<HTMLTextAreaElement>(null);
   const operationBusy = busy || connectionPhase === "connecting";
+  const loopbackRelay = isLoopbackRelayUrl(relayUrl);
+  const completed = useRef(false);
+
+  useEffect(() => {
+    if (completed.current) return;
+    try {
+      sessionStorage.setItem(LOBBY_DRAFT_KEY, JSON.stringify({ intent, mode, nickname, roomName, invite } satisfies LobbyDraft));
+    } catch { /* Storage restrictions do not prevent opening a room. */ }
+  }, [intent, mode, nickname, roomName, invite]);
 
   const savedRooms = currentRoom
     ? rooms.filter((room) => room.id !== currentRoom.id)
@@ -71,7 +103,11 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
 
   const hasPreviousInvestigation = Boolean(currentRoom || rooms.length > 0);
   const showLibrary = intent === "choose" && !currentRoom && moduleCount > 0;
-  const rememberNickname = () => localStorage.setItem("coc-room.nickname", nickname.trim());
+  const rememberNickname = () => {
+    completed.current = true;
+    try { sessionStorage.removeItem(LOBBY_DRAFT_KEY); } catch { /* Already connected. */ }
+    try { localStorage.setItem("coc-room.nickname", nickname.trim()); } catch { /* Already connected. */ }
+  };
   const clearError = () => setError(undefined);
 
   const confirmLeavingCurrentRoom = (nextAction: string) => {
@@ -81,7 +117,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
     );
   };
 
-  const createRoom = async () => {
+  const createRoom = async (requestedMode = mode) => {
     if (!nickname.trim()) {
       setError({ message: "还差一步：请填写大家在团里怎么称呼你。" });
       nicknameInputRef.current?.focus();
@@ -95,11 +131,21 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
     if (!confirmLeavingCurrentRoom("创建并进入新房间")) return;
     setBusy(true);
     setError(undefined);
+    let creatingOnline = requestedMode === "online";
+    let address = relayUrl;
     try {
       const now = new Date().toISOString();
       const peerId = crypto.randomUUID();
       const hostSeatId = crypto.randomUUID();
-      const created = await createTableConnection(relayUrl, peerId);
+      const createOnline = async () => {
+        const origin = validateRelayOrigin(relayUrl);
+        address = origin + "/v1/rooms";
+        return createRelayRoom(origin, peerId);
+      };
+      const created = creatingOnline ? await createOnline()
+        : { roomId: crypto.randomUUID(), hostToken: "", joinToken: undefined, websocketUrl: localTableUrl };
+      creatingOnline = false;
+      address = created.websocketUrl;
       const room: RoomRecord = {
         id: created.roomId, name: roomName.trim(), localRole: "host", localPeerId: peerId,
         hostPeerId: peerId, inviteToken: created.hostToken, joinToken: created.joinToken,
@@ -110,10 +156,16 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
       rememberNickname();
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
-      setError({
-        message: "暂时没能创建房间。请检查网络后再试一次；本机已有的调查记录不会受影响。",
-        detail: technicalMessage(cause),
-      });
+      if (requestedMode === "online") {
+        const classified = classifyActionError(cause, { url: address, operationName: "联机开桌" });
+        setError({
+          message: (creatingOnline ? "未能确认联机房间创建成功。" : "联机房间已创建，但未能进入。") + classified.userMessage + " 目标地址：" + address,
+          detail: classified.rawDetail || technicalMessage(cause),
+          allowLocalFallback: true,
+        });
+      } else {
+        setError({ message: "暂时没能进入本机桌，请稍后再试。", detail: technicalMessage(cause) });
+      }
     } finally {
       setBusy(false);
     }
@@ -164,7 +216,6 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
     if (!confirmLeavingCurrentRoom("加入另一个房间")) return;
     setBusy(true);
     try {
-      await saveLocalSeatSecret(parsed.roomId, parsed.seatId, parsed.seatSecret);
       const now = new Date().toISOString();
       // Rejoining a room with a fresh invite must extend the existing local
       // record instead of resetting it: keep the local peer identity, lastSeq
@@ -182,7 +233,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
         protocolVersion: 2, localSeatId: parsed.seatId, hostSeatId: parsed.hostSeatId,
         seatCredentialVersion: parsed.credentialVersion,
       };
-      await onConnect(room, nickname.trim());
+      await onConnect(room, nickname.trim(), { seatSecret: parsed.seatSecret });
       rememberNickname();
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
@@ -344,7 +395,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><Users className="h-5 w-5" /></span>
               <span className="mt-5 block font-serif text-2xl text-ink">创建房间</span>
-              <span className="mt-2 block text-sm leading-6 text-zinc-400">开一张新桌。进房后选择自己的身份，也可以把空席交给 AI。</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">在本机独自试团，或联机邀请朋友。进房后可以选择分工和安排 AI。</span>
               <span className="mt-5 block text-sm font-semibold text-brass">开始建房 →</span>
             </button>
             <button type="button" disabled={operationBusy} onClick={() => { setPendingRoomModule(undefined); setIntent("join"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-sky-700 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 disabled:opacity-50">
@@ -380,8 +431,29 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
               <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：阿岚" /></Field>
               <Field label="这次调查叫什么"><Input ref={roomNameInputRef} aria-label="房间名" aria-required="true" disabled={operationBusy} value={roomName} onChange={(event) => { setRoomName(event.target.value); clearError(); }} maxLength={120} /></Field>
             </div>
+            <fieldset disabled={operationBusy} className="grid gap-2">
+              <legend className="mb-2 text-sm font-medium">选择开桌方式</legend>
+              <label className="flex items-center gap-2 rounded-md border border-zinc-700 p-3 text-sm">
+                <input type="radio" name="table-mode" checked={mode === "local"} onChange={() => { setMode("local"); clearError(); }} />
+                本机开桌（单人 / AI 试团）
+              </label>
+              <label className="flex items-center gap-2 rounded-md border border-zinc-700 p-3 text-sm">
+                <input type="radio" name="table-mode" checked={mode === "online"} onChange={() => { setMode("online"); clearError(); }} />
+                联机开桌（邀请朋友）
+              </label>
+            </fieldset>
+            {mode === "online" && loopbackRelay && (
+              <section role="note" aria-label="本机回环地址提示" className="rounded-md border border-amber-800/60 bg-amber-950/20 p-3 text-sm text-amber-100">
+                <p>当前中继地址 {relayUrl} 只指向这台电脑（127.0.0.1 / localhost 等回环地址）。异地朋友无法用它加入；如果是在本机联调，仍可继续。</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {!isBrowserTrial && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => setActiveView("settings")}>去设置填写公网中继地址</Button>}
+                  <Button type="button" variant="ghost" disabled={operationBusy} onClick={() => { setMode("local"); clearError(); }}>改在本机开桌</Button>
+                </div>
+              </section>
+            )}
             <ErrorNotice error={error} />
-            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : "创建房间并进入"}</Button>
+            {error?.allowLocalFallback && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => { setMode("local"); void createRoom("local"); }}>先在本机开桌</Button>}
+            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : mode === "online" && loopbackRelay ? "继续本机联调并进入" : "创建房间并进入"}</Button>
           </form>
         </Panel>}
 

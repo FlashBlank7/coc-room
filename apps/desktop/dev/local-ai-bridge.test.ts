@@ -25,6 +25,107 @@ import {
 const origin = "http://127.0.0.1:1420";
 const sessionToken = "a".repeat(43);
 
+it("preserves only scrubbed keeper diagnostics through the host and browser hops", async () => {
+  // Load the browser entry through Vitest without putting it in the Node TS project.
+  const { runWebDevelopmentAiTask } = await vi.importActual<{
+    runWebDevelopmentAiTask(route: "keeper-turn", request: { id: string }, signal: AbortSignal): Promise<unknown[]>;
+  }>("../src/ai/web-development-ai-bridge");
+  const fallback = "AI 主持回合失败，当前游戏进度已保留";
+  const cases: [unknown, string][] = [
+    ["keeper turn task validation failed", "keeper turn task validation failed"],
+    ["keeper turn generation failed", "keeper turn generation failed"],
+    [" AI service unavailable ", "AI service unavailable"],
+    ["DeepSeek HTTP 429 rate limit exceeded after 1200ms", "DeepSeek HTTP 429 rate limit exceeded after 1200ms"],
+    ["DeepSeek HTTP 429 rate limit exceeded.", "DeepSeek HTTP 429 rate limit exceeded."],
+    ["Codex request failed: bearer bridge-test-credential", "Codex request failed"],
+    ["keeper turn generation failed: token=bridge-test-credential", "keeper turn generation failed"],
+    ["Codex request failed: C:\\private source\\module.txt", "Codex request failed"],
+    ["Codex request failed: https://private.invalid/module", "Codex request failed"],
+    ["private module narrative", fallback],
+    ["keeper turn generation failed\nprivate module narrative", fallback],
+    ["keeper turn generation failed\u2028private module narrative", fallback],
+    ["x".repeat(501), fallback],
+    ["", fallback],
+    [undefined, fallback],
+    [null, fallback],
+  ];
+  const fetchMock = vi.fn();
+  vi.stubGlobal("document", { querySelector: () => ({ content: sessionToken }) });
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    for (const [message, expected] of cases) {
+      const raw = {
+        protocol_version: "1.0", request_id: "keeper", type: "error", message,
+        error: { code: "INVALID_KEEPER_TURN_TASK", message, retryable: true,
+          details: { private: "bridge-test-credential" } },
+      };
+      const host = sanitizeSidecarMessage(raw, "generate_keeper_turn");
+      const terminal = {
+        protocol_version: "1.0", request_id: "keeper", type: "error", message: expected,
+        error: { code: "INVALID_KEEPER_TURN_TASK", message: expected, retryable: true },
+      };
+      expect(host).toEqual(terminal);
+      // Exercise browser sanitization independently as well as after the host.
+      for (const envelope of [raw, host]) {
+        fetchMock.mockResolvedValueOnce(new Response(`${JSON.stringify(envelope)}\n`));
+        await expect(runWebDevelopmentAiTask("keeper-turn", { id: "keeper" }, new AbortController().signal))
+          .resolves.toEqual([terminal]);
+      }
+    }
+    const topLevel = {
+      protocol_version: "1.0", request_id: "keeper", type: "error", message: "keeper turn generation failed",
+      error: { code: "INTERNAL_ERROR", message: "private module narrative" },
+    };
+    const host = sanitizeSidecarMessage(topLevel, "generate_keeper_turn");
+    expect(host.message).toBe("keeper turn generation failed");
+    fetchMock.mockResolvedValueOnce(new Response(`${JSON.stringify(topLevel)}\n`));
+    await expect(runWebDevelopmentAiTask("keeper-turn", { id: "keeper" }, new AbortController().signal))
+      .resolves.toEqual([host]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("validates composed previous outputs, required fields, and nested bounds from the shared contract", () => {
+  const base = { module: {}, world: {}, recentPublicEvents: [], trigger: {} };
+  const operation = { kind: "observe", location: "hall", text: "The door opens", heardBy: ["seat-1"],
+    hearingBasis: { eventId: "00000000-0000-4000-8000-000000000008", quote: "Come in" }, perceivedAt: "hall" };
+  const submit = (context: unknown) => validateKeeperTurnRequest({ id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify(context) });
+  const correction = (previousOutput: unknown) => ({ ...base, correction: { reason: "Try again", previousOutput } });
+  expect(() => submit(correction({ narration: "", operations: [operation], next: null }))).not.toThrow();
+  expect(() => submit(correction({ narration: "The door opens.", operations: [] }))).not.toThrow();
+  expect(() => submit(correction({ narration: "You hear footsteps.", operations: [operation] }))).not.toThrow();
+  for (const narration of ["", "   "]) {
+    expect(() => submit(correction({ narration, operations: [] }))).toThrow();
+  }
+  expect(() => submit(correction({ narration: "", operations: [operation], next: { kind: "seat", tableSeatId: "seat-1", quote: "Come in" } }))).not.toThrow();
+  for (const key of Object.keys(base)) {
+    const context: Record<string, unknown> = { ...base };
+    delete context[key];
+    expect(() => submit(context)).toThrow();
+  }
+  for (const output of [null, {}, { narration: "" }, { operations: [] }, { narration: "x".repeat(20_001), operations: [] },
+    { narration: "", operations: Array(21).fill(operation) }, { narration: "", operations: [{ ...operation, command: "blocked" }] },
+    { narration: "", operations: [{ ...operation, location: undefined }] }, { narration: "", operations: [{ ...operation, text: " " }] },
+    { narration: "", operations: [{ ...operation, heardBy: [] }] }, { narration: "", operations: [{ ...operation, heardBy: Array(9).fill("seat") }] },
+    { narration: "", operations: [{ ...operation, hearingBasis: { eventId: "invalid", quote: "x" } }] },
+    { narration: "", operations: [{ ...operation, hearingBasis: { ...operation.hearingBasis, secret: true } }] },
+    { narration: "", operations: [], extra: true }, { narration: "", operations: [], next: { kind: "seat", tableSeatId: "x" } },
+    { narration: "", operations: [], next: { kind: "action", eventId: "invalid" } }]) {
+    expect(() => submit(correction(output))).toThrow();
+  }
+  const retrieval = { version: 1, mode: "scene-retrieval", visibility: "keeper-only", omittedRecentEvents: 0,
+    selectedSceneIds: [], catalog: [], evidence: [], warnings: [], record: [] };
+  for (const field of Object.keys(retrieval)) {
+    const incomplete: Record<string, unknown> = { ...retrieval };
+    delete incomplete[field];
+    expect(() => submit({ ...base, retrieval: incomplete })).toThrow();
+  }
+  for (const fields of [{ selectedSceneIds: [null] }, { warnings: [false] }, { omittedRecentEvents: Number.MAX_SAFE_INTEGER + 1 }]) {
+    expect(() => submit({ ...base, retrieval: { ...retrieval, ...fields } })).toThrow();
+  }
+});
+
 it("allows only bounded JSON keeper context and fixed providers, never commands or secrets", () => {
   const valid = { id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "", context: JSON.stringify({ module: {}, world: {}, recentPublicEvents: [], trigger: { kind: "start" } }) };
   expect(validateKeeperTurnRequest(valid)).toEqual(valid);
@@ -58,6 +159,27 @@ it("accepts the private scene retrieval envelope on the real Keeper route", () =
   expect(submit(retrieval).context).toContain("scene-retrieval");
   for (const change of [{ visibility: "room" }, { evidence: null }, { version: 2 }, { omittedRecentEvents: -1 }, { tools: [] }]) {
     expect(() => submit({ ...retrieval, ...change })).toThrow();
+  }
+});
+
+it("validates compact catalog columns and their positional row types", () => {
+  const submit = (columns: string[], rows: unknown[][]) => validateKeeperTurnRequest({
+    id: "00000000-0000-4000-8000-000000000008", provider: "codex", model: "",
+    context: JSON.stringify({ module: {}, world: {}, recentPublicEvents: [], trigger: {},
+      retrieval: { version: 1, mode: "scene-retrieval", visibility: "keeper-only", selectedSceneIds: [],
+        omittedRecentEvents: 0, evidence: [], warnings: [], record: [], catalog: [{ columns, rows }] } }),
+  });
+  const columns = ["kind", "id", "name"];
+  const row = ["npc", "archivist", "Archivist"];
+  const withSummary = [...columns, "summary"];
+  expect(() => submit(columns, [row])).not.toThrow();
+  expect(() => submit(withSummary, [[...row, null], [...row, "Keeps the records"]])).not.toThrow();
+  expect(() => submit(["id", "kind", "name"], [row])).toThrow();
+  expect(() => submit(columns, [])).toThrow();
+  expect(() => submit(columns, [[...row, null]])).toThrow();
+  for (const invalid of [row, [null, "id", "name", null], ["npc", null, "name", null],
+    ["npc", "id", null, null], [...row, 1]]) {
+    expect(() => submit(withSummary, [invalid])).toThrow();
   }
 });
 

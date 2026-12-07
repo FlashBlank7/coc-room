@@ -22,6 +22,7 @@ const wireEventViewV2Schema: z.ZodType<RoomEventViewV2, z.ZodTypeDef, unknown> =
 export { RELAY_INGRESS_REQUEST_PREFIX, type RelayIngress } from "../relay-ingress.js";
 
 const requestIdSchema = z.string().min(1).max(128).optional();
+const aiJobIdSchema = z.string().uuid();
 const presenceStatusSchema = z.enum(["online", "away"]);
 export const MAX_RELAY_FRAME_BYTES = 64 * 1024;
 export const SAFE_RELAY_FRAME_BYTES = 60 * 1024;
@@ -273,15 +274,21 @@ export const peerMessageSchema = z.union([
   }).strict(),
   z.object({
     kind: z.literal("ai.job.request"),
-    jobId: z.string().uuid(),
+    jobId: aiJobIdSchema,
     task: z.enum(["character-draft", "npc-stats", "npc-dialogue"]),
     provider: z.enum(["deepseek", "codex"]),
     model: z.string().max(200),
     input: z.record(z.unknown()),
   }).strict(),
+  // A requester asks the host to stop its own job. Status travels back to the requester.
+  z.object({
+    kind: z.literal("ai.job.cancel"),
+    jobId: aiJobIdSchema,
+    reason: z.enum(["user_stopped", "approval_timeout"]).optional(),
+  }).strict(),
   z.object({
     kind: z.literal("ai.job.status"),
-    jobId: z.string().uuid(),
+    jobId: aiJobIdSchema,
     status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
     message: z.string().max(1_000),
     result: z.unknown().optional(),

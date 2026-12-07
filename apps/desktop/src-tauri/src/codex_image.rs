@@ -14,6 +14,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_shell::ShellExt;
 use tauri_plugin_sql::{DbInstances, DbPool};
 use tempfile::{Builder, TempDir};
 use tokio::{
@@ -523,7 +524,7 @@ struct AppServerProcess {
 }
 
 impl AppServerProcess {
-    fn spawn(executable: &Path, job: &IsolatedImageJob) -> Result<Self, CodexImageError> {
+    fn command(executable: &Path, job: &IsolatedImageJob) -> Command {
         let mut command = Command::new(executable);
         command
             .args([
@@ -565,7 +566,11 @@ impl AppServerProcess {
         apply_isolated_environment(&mut command, job);
         #[cfg(target_os = "windows")]
         command.as_std_mut().creation_flags(CREATE_NO_WINDOW);
-        let mut child = command
+        command
+    }
+
+    fn spawn(executable: &Path, job: &IsolatedImageJob) -> Result<Self, CodexImageError> {
+        let mut child = Self::command(executable, job)
             .spawn()
             .map_err(|_| CodexImageError::new("unavailable", "无法启动 Codex App Server。"))?;
         #[cfg(target_os = "windows")]
@@ -981,16 +986,19 @@ pub(crate) async fn codex_image_capabilities(
 }
 
 async fn codex_image_capabilities_unchecked(app: AppHandle) -> CodexImageCapabilities {
-    let Some(executable) = find_codex_executable() else {
-        return CodexImageCapabilities {
-            installed: false,
-            compatible: false,
-            authenticated: false,
-            image_generation: false,
-            version: None,
-            error_code: Some("unavailable"),
-            message: Some("未找到 Codex CLI。".to_string()),
-        };
+    let executable = match find_codex_executable(&app) {
+        Ok(executable) => executable,
+        Err(error) => {
+            return CodexImageCapabilities {
+                installed: false,
+                compatible: false,
+                authenticated: false,
+                image_generation: false,
+                version: None,
+                error_code: Some(error.code),
+                message: Some(error.message),
+            }
+        }
     };
     let version = probe_codex_version(&executable).await;
     let compatible = version
@@ -1076,8 +1084,7 @@ pub(crate) async fn run_codex_image_job(
     authorize_keeper(&window, databases.inner(), &authorization).await?;
     validate_request(&request)?;
     let _permit = execution.acquire()?;
-    let executable = find_codex_executable()
-        .ok_or_else(|| CodexImageError::new("unavailable", "未找到 Codex CLI，无法生成图片。"))?;
+    let executable = find_codex_executable(&app)?;
     if !probe_codex_version(&executable)
         .await
         .as_deref()
@@ -1780,48 +1787,18 @@ fn apply_isolated_environment(command: &mut Command, job: &IsolatedImageJob) {
         .env("NO_COLOR", "1");
 }
 
-fn find_codex_executable() -> Option<PathBuf> {
-    if let Some(path_value) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path_value) {
-            #[cfg(target_os = "windows")]
-            let candidate = directory.join("codex.exe");
-            #[cfg(not(target_os = "windows"))]
-            let candidate = directory.join("codex");
-            if candidate.is_file() {
-                if let Ok(canonical) = candidate.canonicalize() {
-                    return Some(canonical);
-                }
-            }
-        }
-    }
-    let mut candidates = Vec::new();
-    #[cfg(target_os = "windows")]
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        for extension_root in [".vscode/extensions", ".vscode-insiders/extensions"] {
-            let root = PathBuf::from(&profile).join(extension_root);
-            let Ok(entries) = fs::read_dir(root) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if !name.starts_with("openai.chatgpt-") || !name.ends_with("-win32-x64") {
-                    continue;
-                }
-                let candidate = entry.path().join("bin/windows-x86_64/codex.exe");
-                if candidate.is_file() {
-                    if let Ok(canonical) = candidate.canonicalize() {
-                        candidates.push(canonical);
-                    }
-                }
-            }
-        }
-    }
-    candidates.into_iter().max_by_key(|path| {
-        path.metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-    })
+fn find_codex_executable(app: &AppHandle) -> Result<PathBuf, CodexImageError> {
+    // Reuse the shared selection without spawning a sidecar or inheriting its
+    // environment. Image processes keep their separate isolated environment.
+    let (_, executable) =
+        crate::codex_discovery::configure_shell_sidecar(app, app.shell().command("codex"))
+            .map_err(|error| {
+                CodexImageError::new(
+                    "unavailable",
+                    format!("无法读取 Codex 可执行文件设置：{error}"),
+                )
+            })?;
+    executable.ok_or_else(|| CodexImageError::new("unavailable", "未找到 Codex CLI。"))
 }
 
 async fn probe_codex_version(executable: &Path) -> Option<String> {
@@ -1883,6 +1860,55 @@ mod tests {
             aspect_ratio: CodexImageAspectRatio::Landscape,
             model: Some("gpt-5.6-sol".to_string()),
         }
+    }
+
+    #[test]
+    fn selected_non_path_executable_keeps_the_image_process_isolated() {
+        let fixture = tempfile::tempdir().expect("fixture root");
+        let selected_directory = fixture.path().join("selected installation with spaces");
+        fs::create_dir_all(&selected_directory).expect("selected installation");
+        let selected = selected_directory.join(if cfg!(windows) { "codex.exe" } else { "codex" });
+        fs::write(&selected, b"selected binary fixture").expect("selected binary");
+        let selected = selected.canonicalize().expect("absolute selected binary");
+        let credentials = tempfile::tempdir_in(fixture.path()).expect("credential lease");
+        let home = credentials.path().to_path_buf();
+        let job_root = tempfile::tempdir_in(fixture.path()).expect("job root");
+        let root = job_root.path().to_path_buf();
+        let job = IsolatedImageJob {
+            _root: job_root,
+            _credentials: CredentialLease {
+                auth_guard: None,
+                auth_path: home.join("auth.json"),
+                home: home.clone(),
+                _root: credentials,
+            },
+            output: root.join("output"),
+            process_temp: root.join("temp"),
+            codex_home: home,
+            root,
+        };
+
+        let command = AppServerProcess::command(&selected, &job);
+        let command = command.as_std();
+        assert_eq!(command.get_program(), selected.as_os_str());
+        assert_eq!(command.get_current_dir(), Some(job.output.as_path()));
+        let arguments: Vec<_> = command.get_args().collect();
+        assert_eq!(arguments[0], "app-server");
+        assert!(arguments.contains(&std::ffi::OsStr::new("--strict-config")));
+        let environment: std::collections::HashMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("CODEX_HOME")),
+            Some(&Some(job.codex_home.as_os_str()))
+        );
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("HOME")),
+            Some(&Some(job.root.as_os_str()))
+        );
+        assert_eq!(
+            environment.get(std::ffi::OsStr::new("TEMP")),
+            Some(&Some(job.process_temp.as_os_str()))
+        );
+        assert!(!environment.contains_key(std::ffi::OsStr::new("COC_ROOM_CODEX_EXECUTABLE")));
     }
 
     #[test]

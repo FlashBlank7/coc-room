@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from copy import deepcopy
 from pathlib import Path
-from threading import Barrier, Event
+from threading import Barrier, Event, Lock
 
 import httpx
 import pytest
@@ -927,6 +927,175 @@ def test_codex_cli_batches_both_passes_with_bounded_parallelism(tmp_path, capsys
     for stage in stages:
         assert completed[stage].index(1) < completed[stage].index(0)
         assert stderr.count(f"parse-v2: {stage} chunk ") == 2 * len(windows)
+
+
+@pytest.mark.parametrize("provider_name", ["codex", "deepseek"])
+def test_sidecar_three_workers_report_real_completion_and_exact_isolated_usage(monkeypatch, provider_name):
+    text = "# Scenario\n\n" + "\n\n".join(
+        f"## Area {number}\n\n" + "Evidence. " * 240 for number in range(24)
+    )
+    loaded = load_source_text(text)
+    _, passages, index = slice_source_to_passages(loaded, v2_pipeline._id("src", loaded.sha256))
+    windows = list(v2_pipeline._windows(passages, index, batch_sections=True))
+    count = len(windows)
+    assert count >= 3
+    ordinals = {window.scope: number for number, window in enumerate(windows)}
+    stages = ("ontology", "mechanics")
+    barriers = {stage: Barrier(3) for stage in stages}
+    reported_second = {stage: Event() for stage in stages}
+    instances = []
+    worker_limits = []
+    requests = []
+    record_lock = Lock()
+    real_executor = v2_pipeline.ThreadPoolExecutor
+
+    def executor(*, max_workers):
+        worker_limits.append(max_workers)
+        return real_executor(max_workers=max_workers)
+
+    def answer(request):
+        stage = request["stage"]
+        number = ordinals[request["scope"]]
+        with record_lock:
+            requests.append((stage, number))
+        if number < 3:
+            barriers[stage].wait(timeout=5)
+        if number == 0:
+            # Completion must be reported before source-ordered map yields
+            # the first result. This would time out if progress followed merge.
+            assert reported_second[stage].wait(timeout=5)
+        pid = request["passageIds"][0]
+        clue = clue_row(pid)
+        clue["title"] = f"Lead {number}"
+        rows = ({"scenes": [{"rawId": "scene", "name": f"Scene {number}", "passageIds": [pid]}]}
+                if stage == "ontology" else {"clues": [clue]})
+        return json.dumps({"payload_json": json.dumps(rows)}), number
+
+    if provider_name == "codex":
+        class FakeCodex(CodexCliExtractor):
+            def _run_json_task(self, **kwargs):
+                with record_lock:
+                    instances.append(self)
+                self._last_usage = {}
+                # Simulate a charged initial attempt plus a charged retry;
+                # per-window usage must retain both turns exactly once.
+                self._capture_usage_event({"type": "turn.completed", "usage": {
+                    "input_tokens": 7, "output_tokens": 2,
+                }})
+                raw, number = answer(json.loads(kwargs["prompt"]))
+                self._capture_usage_event({"type": "turn.completed", "usage": {
+                    "input_tokens": 100 + number, "output_tokens": 10 + number,
+                    "cached_input_tokens": 3, "reasoning_output_tokens": True,
+                }})
+                return raw
+
+        monkeypatch.setattr(cli, "CodexCliExtractor", FakeCodex)
+    else:
+        def respond(request):
+            raw, number = answer(json.loads(json.loads(request.content)["input"]))
+            return httpx.Response(200, json={"status": "completed", "usage": {
+                "input_tokens": 100 + number, "output_tokens": 10 + number,
+                "input_tokens_details": {"cached_tokens": 3},
+                "total_tokens": True,
+            }, "output": [{"type": "message", "content": [{"type": "output_text", "text": raw}]}]})
+
+        class FakeDeepSeek(DeepSeekResponsesExtractor):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs, client=httpx.Client(transport=httpx.MockTransport(respond)))
+
+        monkeypatch.setattr(cli, "DeepSeekResponsesExtractor", FakeDeepSeek)
+
+    monkeypatch.setattr(v2_pipeline, "ThreadPoolExecutor", executor)
+    events = []
+
+    def emit(event):
+        events.append(event)
+        details = event.get("details", {})
+        if details.get("window_index") == 2:
+            reported_second[details["stage"]].set()
+
+    def read_source(path):
+        assert events and events[0]["stage"] == "prepare"
+        assert events[0]["message"] == "正在读取与提取文档正文..."
+        return loaded
+
+    monkeypatch.setattr(cli, "load_source_path", read_source)
+    cli.process_request({"action": "parse_module", "provider": provider_name,
+                         "mock": False, "api_key": "test", "source_path": "scenario.md"}, emit)
+    result = events[-1]
+    assert result["type"] == "result", result
+    assert worker_limits == [3, 3]
+    assert len(requests) == 2 * count
+    if provider_name == "codex":
+        assert len({id(instance) for instance in instances}) == 2 * count
+    assert [c["title"] for c in result["module"]["clues"]] == [f"Lead {i}" for i in range(count)]
+    assert [s["name"] for s in result["module"]["scenes"]] == [f"Scene {i}" for i in range(count)]
+    progress = [event for event in events if "stage_completed" in event.get("details", {})]
+    assert [event["details"]["completed"] for event in progress] == list(range(1, 2 * count + 1))
+    assert [event["progress"] for event in progress] == [round(k / (2 * count), 4) for k in range(1, 2 * count + 1)]
+    for stage in stages:
+        current = [event for event in progress if event["details"]["stage"] == stage]
+        assert [event["details"]["stage_completed"] for event in current] == list(range(1, count + 1))
+        assert current[0]["details"]["window_index"] != 1
+        label = "正在抽取场景与要素" if stage == "ontology" else "正在抽取线索、物品与检定"
+        assert [event["message"] for event in current] == [
+            f"{label}（已完成 {k}/{count} 批）..." for k in range(1, count + 1)
+        ]
+    expected = {"calls": 2 * count, "inputTokens": 2 * sum(100 + i for i in range(count)),
+                "outputTokens": 2 * sum(10 + i for i in range(count)), "cachedInputTokens": 6 * count}
+    if provider_name == "codex":
+        expected.update(completedTurns=4 * count,
+                        inputTokens=expected["inputTokens"] + 14 * count,
+                        outputTokens=expected["outputTokens"] + 4 * count)
+    assert result["usage"] == expected
+
+
+def test_jsonl_emitter_serializes_concurrent_writes():
+    from concurrent.futures import ThreadPoolExecutor
+    from time import sleep
+
+    class SplittingStream(io.StringIO):
+        def write(self, value):
+            midpoint = len(value) // 2
+            super().write(value[:midpoint])
+            sleep(0.001)
+            return super().write(value[midpoint:])
+
+    stream = SplittingStream()
+    emit = cli._json_emitter(stream)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda i: emit({"type": "progress", "index": i, "message": "中文"}), range(60)))
+    rows = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert sorted(row["index"] for row in rows) == list(range(60))
+    assert all(row["message"] == "中文" for row in rows)
+
+
+def test_parallel_extraction_cancels_pending_windows_when_later_source_window_fails(monkeypatch):
+    from concurrent.futures import Future
+
+    futures = []
+
+    class Executor:
+        def __init__(self, *, max_workers):
+            assert max_workers == 3
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def submit(self, function, task):
+            future = Future()
+            futures.append(future)
+            if len(futures) == 2:
+                future.set_exception(RuntimeError("window failed"))
+            return future
+
+    monkeypatch.setattr(v2_pipeline, "ThreadPoolExecutor", Executor)
+    with pytest.raises(RuntimeError, match="window failed"):
+        list(v2_pipeline._extract_windows([object()] * 4, lambda _: {}, workers=3))
+    assert [future.cancelled() for future in futures] == [True, False, True, True]
 
 
 @pytest.mark.parametrize("raw", ["[]", '{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}'])

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { ModulePackageV1, ParticipantV1, RoomEventV1 } from "@coc-room/protocol";
 import type { ConnectionPath } from "../network/RoomTransport";
 import type { RoomRecord } from "../data/repository";
+import type { LateCharacterAssist, LateScopedCompletion } from "../ai/room-ai-job-coordinator";
 
 export type AppView = "lobby" | "room" | "characters" | "modules" | "settings";
 export type ConnectionPhase = "idle" | "connecting" | "live";
@@ -15,7 +16,35 @@ export interface PendingRoomModule {
   title: string;
 }
 
+export interface LobbyFormDraft {
+  mode?: "local" | "online";
+  roomName?: string;
+  nickname?: string;
+  inviteInput?: string;
+}
+
+export type LateApprovedScopedDraft = LateScopedCompletion;
+export type LateApprovedCharacterAssist = LateCharacterAssist;
+export const LATE_APPROVED_QUEUE_LIMIT = 8;
+
+function enqueueLateApproved<T extends { jobId?: string }>(queue: T[], candidate: T): T[] {
+  if (candidate.jobId && queue.some(item => item.jobId === candidate.jobId)) return queue;
+  return [...queue, candidate].slice(-LATE_APPROVED_QUEUE_LIMIT);
+}
+
 interface AppState {
+  lobbyDraft?: LobbyFormDraft;
+  setLobbyDraft(patch: Partial<LobbyFormDraft> | undefined): void;
+  previousRoom?: RoomRecord;
+  setPreviousRoom(room?: RoomRecord): void;
+  lateApprovedScopedDraftQueue: LateApprovedScopedDraft[];
+  lateApprovedScopedDraft?: LateApprovedScopedDraft;
+  setLateApprovedScopedDraft(draft?: LateApprovedScopedDraft): void;
+  consumeLateApprovedScopedDraft(): void;
+  lateApprovedCharacterAssistQueue: LateApprovedCharacterAssist[];
+  lateApprovedCharacterAssist?: LateApprovedCharacterAssist;
+  setLateApprovedCharacterAssist(assist?: LateApprovedCharacterAssist): void;
+  clearLateApprovedCandidates(): void;
   activeView: AppView;
   relayUrl: string;
   parserProvider: ModuleParserProvider;
@@ -55,7 +84,38 @@ interface AppState {
   setConnectionError(value?: string): void;
 }
 
+function emptyLateApprovedCandidates(): Pick<AppState,
+  "lateApprovedScopedDraftQueue" | "lateApprovedScopedDraft"
+  | "lateApprovedCharacterAssistQueue" | "lateApprovedCharacterAssist"> {
+  return {
+    lateApprovedScopedDraftQueue: [],
+    lateApprovedScopedDraft: undefined,
+    lateApprovedCharacterAssistQueue: [],
+    lateApprovedCharacterAssist: undefined,
+  };
+}
+
 export const useAppStore = create<AppState>((set) => ({
+  ...emptyLateApprovedCandidates(),
+  setLobbyDraft: patch => set(state => ({ lobbyDraft: patch && { ...state.lobbyDraft, ...patch } })),
+  setPreviousRoom: previousRoom => set({ previousRoom }),
+  setLateApprovedScopedDraft: draft => set(state => {
+    const lateApprovedScopedDraftQueue = draft
+      ? enqueueLateApproved(state.lateApprovedScopedDraftQueue, draft)
+      : state.lateApprovedScopedDraftQueue.slice(1);
+    return { lateApprovedScopedDraftQueue, lateApprovedScopedDraft: lateApprovedScopedDraftQueue[0] };
+  }),
+  consumeLateApprovedScopedDraft: () => set(state => {
+    const lateApprovedScopedDraftQueue = state.lateApprovedScopedDraftQueue.slice(1);
+    return { lateApprovedScopedDraftQueue, lateApprovedScopedDraft: lateApprovedScopedDraftQueue[0] };
+  }),
+  setLateApprovedCharacterAssist: assist => set(state => {
+    const lateApprovedCharacterAssistQueue = assist
+      ? enqueueLateApproved(state.lateApprovedCharacterAssistQueue, assist)
+      : state.lateApprovedCharacterAssistQueue.slice(1);
+    return { lateApprovedCharacterAssistQueue, lateApprovedCharacterAssist: lateApprovedCharacterAssistQueue[0] };
+  }),
+  clearLateApprovedCandidates: () => set(emptyLateApprovedCandidates()),
   activeView: "lobby",
   relayUrl: isBrowserTrial
     ? window.location.origin
@@ -84,9 +144,9 @@ export const useAppStore = create<AppState>((set) => ({
   setRooms: (rooms) => set({ rooms }),
   setModules: (modules) => set({ modules }),
   setPendingRoomModule: (pendingRoomModule) => set({ pendingRoomModule }),
-  beginConnection: () => set({ currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "connecting", connectionError: undefined }),
-  enterRoom: (currentRoom, connectionPhase = "live") => set({ currentRoom, activeView: "room", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase, connectionError: undefined }),
-  leaveRoom: () => set({ currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "idle", connectionError: undefined }),
+  beginConnection: () => set({ ...emptyLateApprovedCandidates(), currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "connecting", connectionError: undefined }),
+  enterRoom: (currentRoom, connectionPhase = "live") => set({ ...emptyLateApprovedCandidates(), currentRoom, previousRoom: undefined, activeView: "room", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase, connectionError: undefined }),
+  leaveRoom: () => set({ ...emptyLateApprovedCandidates(), currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "idle", connectionError: undefined }),
   setEvents: (events) => set({ events }),
   setParticipants: (participants) => set({ participants }),
   setPath: (peerId, path) => set((state) => ({ paths: { ...state.paths, [peerId]: path } })),

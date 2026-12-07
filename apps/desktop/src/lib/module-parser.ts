@@ -31,6 +31,8 @@ export interface CodexStatus {
   compatible: boolean;
   authenticated: boolean;
   version?: string;
+  discoveredPath?: string | null;
+  overridePath?: string | null;
 }
 
 export interface LocalAiBridgeStatus {
@@ -148,22 +150,28 @@ export interface PdfVisualTranscript {
   height: number;
 }
 
-export async function renderPdfPages(source: string | File, pageNumbers: number[]): Promise<PdfVisualPage[]> {
+export async function renderPdfPages(source: string | File, pageNumbers: number[], signal?: AbortSignal): Promise<PdfVisualPage[]> {
+  throwIfModuleParserCancelled(signal);
   if (!window.__TAURI_INTERNALS__) {
     if (!(source instanceof File)) throw new Error("网页开发模式需要重新选择 PDF 文件");
+    const sourceFile = await fileToBridgeWire(source, signal);
+    throwIfModuleParserCancelled(signal);
     const messages = await fetchBridgeMessages(`${LOCAL_AI_BRIDGE_PREFIX}/render-pdf-pages`, {
       id: crypto.randomUUID(),
-      sourceFile: await fileToBridgeWire(source),
+      sourceFile,
       pageNumbers,
-    });
+    }, undefined, signal);
+    throwIfModuleParserCancelled(signal);
     const failure = messages.find(({ type }) => type === "error") as ParserError | undefined;
     if (failure) throw new Error(`${failure.error?.code ? `${failure.error.code}: ` : ""}${failure.message ?? "PDF 页面检查失败"}`);
     return (messages.find(({ type }) => type === "result") as { pages?: PdfVisualPage[] } | undefined)?.pages ?? [];
   }
   if (typeof source !== "string") throw new Error("桌面模式 PDF 页面检查需要已授权的本机路径");
-  const messages = await invoke<Array<{ type: string; pages?: PdfVisualPage[]; message?: string; error?: { code?: string } }>>("run_module_parser", {
-    request: { id: crypto.randomUUID(), action: "render_pdf_pages", source_path: source, page_numbers: pageNumbers },
-  });
+  const id = crypto.randomUUID();
+  const messages = await withNativeCancellation(id, signal, () =>
+    invoke<Array<{ type: string; pages?: PdfVisualPage[]; message?: string; error?: { code?: string } }>>("run_module_parser", {
+      request: { id, action: "render_pdf_pages", source_path: source, page_numbers: pageNumbers },
+    }));
   const failure = messages.find(({ type }) => type === "error");
   if (failure) throw new Error(`${failure.error?.code ? `${failure.error.code}: ` : ""}${failure.message ?? "PDF 页面检查失败"}`);
   return messages.find(({ type }) => type === "result")?.pages ?? [];
@@ -327,12 +335,13 @@ export async function parseModule(
   let unlisten: UnlistenFn | undefined;
   if (onProgress) {
     unlisten = await listen<ParserProgress & { request_id?: string }>("module-parser-progress", (event) => {
-      if (event.payload.request_id === requestId && event.payload.type === "progress") {
+      if (!signal?.aborted && event.payload.request_id === requestId && event.payload.type === "progress") {
         onProgress(event.payload);
       }
     });
   }
   try {
+    throwIfModuleParserCancelled(signal);
     const request = {
       id: requestId,
       action: "parse_module",
@@ -344,19 +353,21 @@ export async function parseModule(
       pdf_visual_page_numbers: input.mock ? undefined : input.pdfVisualPageNumbers,
       mock: input.mock ?? false,
     };
-    let messages: ParserMessage[];
-    try {
-      messages = await invoke("run_module_parser", { request: { ...request, schemaVersion } });
-    } catch (error) {
-      // Older Tauri commands reject the selector during deserialization, before
-      // starting a parser. Their canonical parse_module action defaults to V2
-      // with the V2 sidecar. Check the returned version for older installations.
-      if (schemaVersion !== 2 || !/unknown field [`'"]schemaVersion[`'"]/u.test(String(error))) throw error;
-      messages = await invoke("run_module_parser", { request });
-      if (messages.some(message => isParserResult(message) && message.module.schemaVersion !== 2)) {
-        throw new Error("当前桌面解析器未返回 V2 蓝图，请更新模组解析器");
+    const messages = await withNativeCancellation(requestId, signal, async () => {
+      try {
+        return await invoke<ParserMessage[]>("run_module_parser", { request: { ...request, schemaVersion } });
+      } catch (error) {
+        // Older Tauri commands reject the selector before starting a parser.
+        // Verify that their default sidecar actually produced V2.
+        throwIfModuleParserCancelled(signal);
+        if (schemaVersion !== 2 || !/unknown field [`'"]schemaVersion[`'"]/u.test(String(error))) throw error;
+        const legacy = await invoke<ParserMessage[]>("run_module_parser", { request });
+        if (legacy.some(message => isParserResult(message) && message.module.schemaVersion !== 2)) {
+          throw new Error("当前桌面解析器未返回 V2 蓝图，请更新模组解析器");
+        }
+        return legacy;
       }
-    }
+    });
     return messages.map((message) => isParserResult(message) ? withParserProvenance(message, input) : message);
   } finally {
     unlisten?.();
@@ -436,6 +447,22 @@ async function fetchBridgeMessages(
 
 function throwIfModuleParserCancelled(signal?: AbortSignal): void {
   if (signal?.aborted) throw new ModuleParserCancelledError();
+}
+
+async function withNativeCancellation<T>(requestId: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  throwIfModuleParserCancelled(signal);
+  const cancel = () => { void invoke("cancel_module_parse", { requestId }).catch(() => undefined); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await run();
+    throwIfModuleParserCancelled(signal);
+    return result;
+  } catch (error) {
+    throwIfModuleParserCancelled(signal);
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
 }
 
 function isAbortLike(value: unknown): boolean {

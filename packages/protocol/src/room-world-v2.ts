@@ -1,5 +1,4 @@
 import {
-  boardV1Schema,
   expandAudienceV2,
   isAudienceMemberV2,
   isKeeperV2,
@@ -187,7 +186,15 @@ export function reduceRoomWorldStateV2(
   candidateEvent: RoomEventV2,
   options: { readonly replay?: boolean; readonly projected?: boolean } = {},
 ): RoomWorldStateV2 {
-  const event = roomEventV2Schema.parse(candidateEvent);
+  return reduceParsedRoomEventV2(candidateState, roomEventV2Schema.parse(candidateEvent), options);
+}
+
+/** Internal entry point for events validated at the public replay boundary. */
+function reduceParsedRoomEventV2(
+  candidateState: RoomWorldStateV2,
+  event: RoomEventV2,
+  options: { readonly replay?: boolean; readonly projected?: boolean } = {},
+): RoomWorldStateV2 {
   validateHearingScopeV2(candidateState, event);
   if (event.perceivedAt !== undefined && !isKeeperV2(event.sender)) throw new Error("只有 KP 可以标明叙述的见证地点");
   if (event.adjudicationId !== undefined && !isKeeperV2(event.sender)) throw new Error("只有KP可以标明同次主持裁定");
@@ -212,9 +219,7 @@ export function reduceRoomWorldStateV2(
     tableStory: candidateState.tableStory,
     entities: new Map(candidateState.entities),
     artifacts: new Map(candidateState.artifacts),
-    boards: new Map(
-      [...candidateState.boards].map(([boardId, board]) => [boardId, cloneBoard(board)]),
-    ),
+    boards: candidateState.boards,
     npcSessions: new Map(candidateState.npcSessions),
     npcMessages: new Map(
       [...candidateState.npcMessages].map(([sessionId, messages]) => [sessionId, [...messages]]),
@@ -915,7 +920,7 @@ export function deriveRoomWorldStateV2(
   const roomId = events[0]?.roomId;
   let state = createRoomWorldStateV2(roomId);
   for (const event of [...events].sort((left, right) => left.sequence - right.sequence)) {
-    state = reduceRoomWorldStateV2(state, event, { replay: true });
+    state = reduceParsedRoomEventV2(state, event, { replay: true });
   }
   return state;
 }
@@ -944,7 +949,7 @@ export function deriveRoomWorldStateFromViewsV2(
       }
       state = { ...state, lastSequence: sequence };
     } else {
-      state = reduceRoomWorldStateV2(state, view.event, { replay: true, projected: true });
+      state = reduceParsedRoomEventV2(state, view.event, { replay: true, projected: true });
     }
   }
   return state;
@@ -994,7 +999,7 @@ interface MutableRoomWorldStateV2 {
   lastSequence: number;
   entities: Map<string, RoomEntityV2>;
   artifacts: Map<string, RoomArtifactV2>;
-  boards: Map<string, BoardV1>;
+  boards: ReadonlyMap<string, BoardV1>;
   npcSessions: Map<string, NpcInteractionSessionV1>;
   npcMessages: Map<string, NpcSessionMessageV2[]>;
   latestCharacters: Map<string, Coc7Character>;
@@ -1178,30 +1183,28 @@ function applyNpcSession(
 
 function applyBoardCreated(
   state: MutableRoomWorldStateV2,
-  candidateBoard: BoardV1,
+  board: BoardV1,
   eventAudience: AudienceV2,
 ): void {
-  const board = boardV1Schema.parse(candidateBoard);
   requireExactPayloadAudience(eventAudience, board.audience, `board ${board.boardId}`);
   if (state.boards.has(board.boardId)) throw new Error(`board ${board.boardId} already exists`);
   requireNextRevision(undefined, board.revision, `board ${board.boardId}`);
   validateBoardReferences(state, board);
-  state.boards.set(board.boardId, cloneBoard(board));
+  setBoard(state, board.boardId, board);
 }
 
 function applyBoardUpdated(
   state: MutableRoomWorldStateV2,
-  candidateBoard: BoardV1,
+  board: BoardV1,
   eventAudience: AudienceV2,
 ): void {
-  const board = boardV1Schema.parse(candidateBoard);
   const previous = requireBoard(state, board.boardId);
   requireNextRevision(previous.revision, board.revision, `board ${board.boardId}`);
   requireExactPayloadAudience(eventAudience, board.audience, `board ${board.boardId}`);
   if (previous.kind !== board.kind) throw new Error(`board ${board.boardId} cannot change kind`);
   expandAudienceV2(previous.audience, board.audience);
   validateBoardReferences(state, board);
-  state.boards.set(board.boardId, cloneBoard(board));
+  setBoard(state, board.boardId, board);
   if (board.archived && state.activeBoardId === board.boardId) state.activeBoardId = undefined;
 }
 
@@ -1226,7 +1229,7 @@ function applyBoardItemUpserted(
   const items = previous === undefined
     ? [...board.items, item]
     : board.items.map((candidate) => candidate.itemId === item.itemId ? item : candidate);
-  state.boards.set(boardId, { ...board, revision: boardRevision, items });
+  setBoard(state, boardId, { ...board, revision: boardRevision, items });
 }
 
 function applyBoardItemRemoved(
@@ -1242,7 +1245,7 @@ function applyBoardItemRemoved(
   if (!board.items.some((item) => item.itemId === itemId)) {
     throw new Error(`board item ${itemId} does not exist on ${boardId}`);
   }
-  state.boards.set(boardId, {
+  setBoard(state, boardId, {
     ...board,
     revision: boardRevision,
     items: board.items.filter((item) => item.itemId !== itemId),
@@ -1276,7 +1279,7 @@ function applyBoardEdgeUpserted(
   const edges = previous === undefined
     ? [...board.edges, edge]
     : board.edges.map((candidate) => candidate.edgeId === edge.edgeId ? edge : candidate);
-  state.boards.set(boardId, { ...board, revision: boardRevision, edges });
+  setBoard(state, boardId, { ...board, revision: boardRevision, edges });
 }
 
 function applyBoardEdgeRemoved(
@@ -1292,7 +1295,7 @@ function applyBoardEdgeRemoved(
   if (!board.edges.some((edge) => edge.edgeId === edgeId)) {
     throw new Error(`board edge ${edgeId} does not exist on ${boardId}`);
   }
-  state.boards.set(boardId, {
+  setBoard(state, boardId, {
     ...board,
     revision: boardRevision,
     edges: board.edges.filter((edge) => edge.edgeId !== edgeId),
@@ -1315,7 +1318,7 @@ function applyFogReveal(
   if (mask.revealedRegions.some(({ regionId }) => regionId === payload.region.regionId)) {
     throw new Error(`fog region ${payload.region.regionId} has already been revealed`);
   }
-  state.boards.set(board.boardId, {
+  setBoard(state, board.boardId, {
     ...board,
     revision: payload.boardRevision,
     fogMask: {
@@ -1393,10 +1396,10 @@ function applyAudienceExpansion(
           throw new Error(`expanded board audience exceeds its background artifact audience`);
         }
       }
-      state.boards.set(target.boardId, {
-        ...current,
-        audience: expandAudienceV2(current.audience, next),
-      });
+      const audience = expandAudienceV2(current.audience, next);
+      if (!hasSameAudienceValue(current.audience, audience)) {
+        setBoard(state, target.boardId, { ...current, audience });
+      }
       expandTargetEventAudiences(state, target, next);
       return;
     }
@@ -1408,12 +1411,13 @@ function applyAudienceExpansion(
         throw new Error(`expanded item audience exceeds board ${board.boardId}`);
       }
       validateReferenceAudience(state, current.reference, next);
-      state.boards.set(board.boardId, {
-        ...board,
-        items: board.items.map((item) => item.itemId === current.itemId
-          ? { ...item, audience: expandAudienceV2(item.audience, next) }
-          : item),
-      });
+      const audience = expandAudienceV2(current.audience, next);
+      if (!hasSameAudienceValue(current.audience, audience)) {
+        setBoard(state, board.boardId, {
+          ...board,
+          items: board.items.map((item) => item.itemId === current.itemId ? { ...item, audience } : item),
+        });
+      }
       expandTargetEventAudiences(state, target, next);
       return;
     }
@@ -1423,10 +1427,12 @@ function applyAudienceExpansion(
       if (current === undefined) throw new Error(`board edge ${target.edgeId} does not exist`);
       const expanded = { ...current, audience: expandAudienceV2(current.audience, next) };
       validateBoardEdge(board, expanded);
-      state.boards.set(board.boardId, {
-        ...board,
-        edges: board.edges.map((edge) => edge.edgeId === current.edgeId ? expanded : edge),
-      });
+      if (!hasSameAudienceValue(current.audience, expanded.audience)) {
+        setBoard(state, board.boardId, {
+          ...board,
+          edges: board.edges.map((edge) => edge.edgeId === current.edgeId ? expanded : edge),
+        });
+      }
       expandTargetEventAudiences(state, target, next);
       return;
     }
@@ -1439,10 +1445,10 @@ function applyAudienceExpansion(
       if (!isAudienceSubsetV2(next, board.audience)) {
         throw new Error(`expanded fog audience exceeds board ${board.boardId}`);
       }
-      state.boards.set(board.boardId, {
-        ...board,
-        fogMask: { ...current, audience: expandAudienceV2(current.audience, next) },
-      });
+      const audience = expandAudienceV2(current.audience, next);
+      if (!hasSameAudienceValue(current.audience, audience)) {
+        setBoard(state, board.boardId, { ...board, fogMask: { ...current, audience } });
+      }
       expandTargetEventAudiences(state, target, next);
     }
   }
@@ -1636,31 +1642,102 @@ function requireNpcSession(
   return session;
 }
 
+/** Board writes are the only point that copies the map and its changed value. */
+function setBoard(state: MutableRoomWorldStateV2, boardId: string, board: BoardV1): void {
+  const boards = new Map(state.boards);
+  boards.set(boardId, cloneBoard(board));
+  state.boards = boards;
+}
+
+/** Unlike membership equality, stored seat order is part of the audience value. */
+function hasSameAudienceValue(left: AudienceV2, right: AudienceV2): boolean {
+  return left.kind === right.kind && (left.kind !== "seats" || (right.kind === "seats"
+    && left.seatIds.length === right.seatIds.length
+    && left.seatIds.every((seatId, index) => seatId === right.seatIds[index])));
+}
+
+function cloneAudience(audience: AudienceV2): AudienceV2 {
+  return audience.kind === "seats" ? { ...audience, seatIds: [...audience.seatIds] } : { ...audience };
+}
+
 function cloneBoard(board: BoardV1): BoardV1 {
-  return {
-    ...board,
-    items: board.items.map((item) => ({
-      ...item,
-      reference: { ...item.reference },
-      position: { ...item.position },
-      ...(item.size === undefined ? {} : { size: { ...item.size } }),
-      extensions: { ...item.extensions },
-    })),
-    edges: board.edges.map((edge) => ({ ...edge, extensions: { ...edge.extensions } })),
-    ...(board.fogMask === undefined
-      ? {}
-      : {
-          fogMask: {
-            ...board.fogMask,
-            revealedRegions: board.fogMask.revealedRegions.map((region) => ({
-              ...region,
-              points: region.points.map((point) => ({ ...point })),
-            })),
-            extensions: { ...board.fogMask.extensions },
-          },
-        }),
-    extensions: { ...board.extensions },
-  };
+  // Native structured cloning shares SharedArrayBuffer memory and rejects
+  // legacy callbacks. Use the same snapshot semantics for every board write.
+  return cloneBoardValue(board, new WeakMap());
+}
+
+function isSharedBoardBuffer(value: object): value is SharedArrayBuffer {
+  return typeof SharedArrayBuffer === "undefined"
+    ? Object.prototype.toString.call(value) === "[object SharedArrayBuffer]"
+    : value instanceof SharedArrayBuffer;
+}
+
+function cloneBoardValue<T>(value: T, seen: WeakMap<object, unknown>): T {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value) as T;
+  let copy: object;
+  let nativeErrorStack: PropertyDescriptor | undefined;
+  if (value instanceof Error) {
+    // Keep the native Error brand without invoking a possibly custom constructor.
+    // Its own descriptors below provide the original message, stack and cause.
+    const cloned = new Error();
+    nativeErrorStack = Object.getOwnPropertyDescriptor(cloned, "stack");
+    for (const key of Reflect.ownKeys(cloned)) Reflect.deleteProperty(cloned, key);
+    Object.setPrototypeOf(cloned, Object.getPrototypeOf(value));
+    copy = cloned;
+  } else if (value instanceof Date) {
+    copy = new Date(value.getTime());
+  } else if (value instanceof RegExp) {
+    const cloned = new RegExp(value.source, value.flags);
+    cloned.lastIndex = value.lastIndex;
+    copy = cloned;
+  } else if (value instanceof Map) {
+    const cloned = new Map();
+    seen.set(value, cloned);
+    for (const [key, entry] of value) cloned.set(cloneBoardValue(key, seen), cloneBoardValue(entry, seen));
+    copy = cloned;
+  } else if (value instanceof Set) {
+    const cloned = new Set();
+    seen.set(value, cloned);
+    for (const entry of value) cloned.add(cloneBoardValue(entry, seen));
+    copy = cloned;
+  } else if (value instanceof ArrayBuffer) {
+    copy = value.slice(0);
+  } else if (isSharedBoardBuffer(value)) {
+    const cloned = typeof SharedArrayBuffer === "undefined"
+      ? new ArrayBuffer(value.byteLength) : new SharedArrayBuffer(value.byteLength);
+    new Uint8Array(cloned).set(new Uint8Array(value));
+    copy = cloned;
+  } else if (ArrayBuffer.isView(value)) {
+    // Copy each backing buffer once. Overlapping views still see each other
+    // within this snapshot, never the bytes in an earlier snapshot.
+    const buffer = cloneBoardValue(value.buffer, seen);
+    if (seen.has(value)) return seen.get(value) as T; // A property on the buffer may point back to this view.
+    const View = Object.getPrototypeOf(value).constructor as {
+      new(buffer: ArrayBufferLike, byteOffset: number, length: number): ArrayBufferView;
+      readonly BYTES_PER_ELEMENT: number;
+    };
+    copy = value instanceof DataView
+      ? new DataView(buffer, value.byteOffset, value.byteLength)
+      : new View(buffer, value.byteOffset, value.byteLength / View.BYTES_PER_ELEMENT);
+  } else {
+    copy = Array.isArray(value) ? new Array(value.length) : Object.create(Object.getPrototypeOf(value));
+  }
+  seen.set(value, copy);
+  const indexed = ArrayBuffer.isView(value) && !(value instanceof DataView);
+  for (const key of Reflect.ownKeys(value)) {
+    if (indexed && typeof key === "string" && key === String(Number(key))) continue; // Bytes already copied.
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (key === "stack" && descriptor.get !== undefined && descriptor.get === nativeErrorStack?.get && nativeErrorStack.set) {
+      // Newer V8 keeps stack data in Error internals behind a shared accessor.
+      // Copy those internals through its native setter before restoring the descriptor.
+      nativeErrorStack.set.call(copy, cloneBoardValue(descriptor.get.call(value), seen));
+    }
+    // Custom accessors remain descriptors; only data values are recursively cloned.
+    if ("value" in descriptor) descriptor.value = cloneBoardValue(descriptor.value, seen);
+    Object.defineProperty(copy, key, descriptor);
+  }
+  return copy as T;
 }
 
 function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
@@ -1673,7 +1750,7 @@ function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
     tableStory: state.tableStory,
     entities: new Map(state.entities),
     artifacts: new Map(state.artifacts),
-    boards: new Map(state.boards),
+    boards: state.boards,
     npcSessions: new Map(state.npcSessions),
     npcMessages: new Map(
       [...state.npcMessages].map(([sessionId, messages]) => [sessionId, [...messages]]),

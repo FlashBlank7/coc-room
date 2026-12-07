@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -20,6 +19,7 @@ from typing import Any, Callable, Literal, Protocol
 import httpx
 from pydantic import ValidationError
 
+from .codex_discovery import find_codex_executable
 from .models import (
     CheckDifficulty,
     ClueV1,
@@ -560,6 +560,23 @@ class DeepSeekResponsesExtractor:
 CodexRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
+def resolve_codex_executable(executable: str = "codex", *, runner: CodexRunner | None = None) -> str:
+    """Share production discovery while preserving the injected runner seam."""
+    # A supplied runner owns execution and may use a synthetic command label.
+    # Never derive that label from the environment or search it on PATH.
+    if runner is not None and executable.casefold() not in {"codex", "codex.exe"}:
+        return executable
+    resolved = find_codex_executable(executable)
+    if resolved is not None:
+        return str(resolved)
+    if runner is not None:
+        return executable
+    raise ProviderResponseError(
+        "Codex CLI is not installed or is not available on PATH; install Codex and run `codex login`",
+        retryable=False, code="CODEX_NOT_FOUND",
+    )
+
+
 def _codex_environment() -> dict[str, str]:
     """Give the local Codex CLI the full environment minus provider API keys.
 
@@ -637,43 +654,7 @@ class CodexCliExtractor:
         }
 
     def _resolve_executable(self) -> str:
-        candidate = Path(self.executable)
-        if candidate.is_absolute():
-            if candidate.is_file():
-                return str(candidate)
-            raise ProviderResponseError(
-                "Codex CLI executable was not found",
-                retryable=False,
-                code="CODEX_NOT_FOUND",
-            )
-        resolved = shutil.which(self.executable)
-        if resolved:
-            return resolved
-        if os.name == "nt" and self.executable.casefold() in {"codex", "codex.exe"}:
-            user_profile = os.environ.get("USERPROFILE")
-            if user_profile:
-                roots = [
-                    Path(user_profile) / ".vscode" / "extensions",
-                    Path(user_profile) / ".vscode-insiders" / "extensions",
-                ]
-                discovered = [
-                    path
-                    for root in roots
-                    for path in root.glob(
-                        "openai.chatgpt-*-win32-x64/bin/windows-x86_64/codex.exe"
-                    )
-                    if path.is_file()
-                ]
-                if discovered:
-                    return str(max(discovered, key=lambda path: path.stat().st_mtime_ns))
-        # Injected runners are test doubles and do not need a real executable.
-        if self.runner is not None:
-            return self.executable
-        raise ProviderResponseError(
-            "Codex CLI is not installed or is not available on PATH; install Codex and run `codex login`",
-            retryable=False,
-            code="CODEX_NOT_FOUND",
-        )
+        return resolve_codex_executable(self.executable, runner=self.runner)
 
     def _command(
         self,

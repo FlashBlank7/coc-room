@@ -1,5 +1,5 @@
 import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type SetStateAction } from "react";
 import { BookOpen, Check, Code2, Download, Eye, FlaskConical, History, LayoutList, Loader2, Play, Save, Square, Trash2, Upload } from "lucide-react";
 import {
   anyModulePackageSchema,
@@ -19,6 +19,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, readTextFile, writeFile } from "@tauri-apps/plugin-fs";
 import { useNativeModuleSourceDrop } from "../lib/use-native-module-source-drop";
 import { assertSameModuleBackup, getRepository, type StoredModule, type StoredModuleDraft } from "../data/repository";
+import { ModuleDraftStorage, moduleWorkspaceKey, type ModuleWorkspaceCheckpoint, type ModuleGuideNoteDraft } from "../data/module-draft-storage";
 import { describeParserFailure, describeParserProgress, getModuleParserProvenance, parseModule, renderPdfPages, selectModuleSource, type ParserError, type ParserProgress, type ParserResult, type PdfVisualPage } from "../lib/module-parser";
 import type { RoomSession } from "../network/RoomSession";
 import { RoomSessionV2 } from "../network/RoomSessionV2";
@@ -67,13 +68,66 @@ function hasDraggedFiles(dataTransfer: DataTransfer | null): boolean {
 
 type ModuleRoomSession = RoomSession | RoomSessionV2;
 type PreparationStage = "source" | "parse" | "review" | "saved" | "room";
+const preparationTarget = (step: PreparationStage) => `module-preparation-${step}`;
+const MAX_VISUAL_PAGES = 4;
+
+function readPdfPageSelection(value: string): number[] | undefined {
+  const tokens = value.split(/[，,\s]+/u).filter(Boolean);
+  if (tokens.some((token) => !/^\d+$/u.test(token))) return undefined;
+  const pages = [...new Set(tokens.map(Number))];
+  return pages.length <= MAX_VISUAL_PAGES && pages.every((page) => Number.isSafeInteger(page) && page > 0) ? pages : undefined;
+}
+
+function decodeBrowserModuleSource(bytes: Uint8Array): string {
+  const decode = (encoding: string, offset = 0) => {
+    const text = new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes.subarray(offset));
+    if (text.includes("\0")) throw new Error("Unexpected NUL in module text");
+    return text;
+  };
+  try {
+    // A BOM commits to its encoding, even if the remaining bytes are damaged.
+    if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return decode("utf-8", 3);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode("utf-16le", 2);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode("utf-16be", 2);
+    try { return decode("utf-8"); } catch { /* Check UTF-16 structure before trying GB18030. */ }
+    if (bytes.includes(0)) {
+      const candidates = bytes.length % 2 ? [] : ["utf-16le", "utf-16be"].flatMap((encoding) => {
+        let text: string;
+        try { text = decode(encoding); } catch { return []; }
+        if (/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u.test(text)) return [];
+        // Strict decoding pairs surrogates. Only BMP units can contribute
+        // misleading zero low bytes (for example U+4E00 in the opposite order).
+        let ascii = 0, lines = 0, structure = 0, hasZeroLowByte = false;
+        for (const char of text) {
+          const unit = char.charCodeAt(0);
+          if (unit === 10 || unit === 13) { ascii++; lines++; }
+          else if (unit === 9 || (unit >= 32 && unit <= 126)) {
+            ascii++;
+            if (!/[a-z]/iu.test(char)) structure++;
+          }
+          if (char.length === 1 && (unit & 0xff) === 0) hasZeroLowByte = true;
+        }
+        if (!ascii || (ascii < 2 && !lines && !structure && hasZeroLowByte)) return [];
+        return [{ text, lines, structure }];
+      }).sort((a, b) => b.lines - a.lines || b.structure - a.structure);
+      const [best, next] = candidates;
+      if (best && (!next || best.lines !== next.lines || best.structure !== next.structure)) return best.text;
+      throw new Error("Ambiguous UTF-16 byte order");
+    }
+    return decode("gb18030");
+  } catch {
+    throw new Error("无法无损读取模组原文。请确认文件使用 UTF-8、UTF-16 或 GB18030，或另存为带 BOM 的 UTF-16 后重试。");
+  }
+}
+
 type PreparationMode = "play-aid" | "keeper-reference";
 type WorkflowError = { step: Exclude<PreparationStage, "saved">; message: string };
 type ActiveParseTask = { id: number; controller: AbortController; stopped: boolean; hasParsedResult?: boolean };
 type SwitchModuleOptions = { returnToRoom?: boolean };
 const ACTIVE_MODULE_DRAFT_ID = "active-module-editor";
 const LAST_OPENED_MODULE_SETTING = "modules.last-opened";
-type RetainedParserPreparation = {
+type ModuleWorkspaceState = {
+  checkpoint: ModuleWorkspaceCheckpoint;
   preparationMode: PreparationMode;
   sourceName: string;
   sourceText: string;
@@ -83,19 +137,135 @@ type RetainedParserPreparation = {
   pdfPageSelection: string;
   pdfVisualPages: PdfVisualPage[];
   workflowError?: WorkflowError;
+  draft: string;
+  draftSourceText: string;
+  draftDirty: boolean;
+  draftOrigin: "parsed" | "mock" | "stored";
+  selectedModuleId?: string;
+  selectedRevision?: number;
+  workspaceMode: "browse" | "structured" | "json";
+  progress: ParserProgress[];
+  warnings: string[];
+  busy: boolean;
+  parsing: boolean;
+  savingDraft: boolean;
+  parseStopping: boolean;
+  parserNotice?: string;
+  guideBusy: boolean;
+  guideError?: string;
+  activeStep: PreparationStage;
+  reparseCandidate: ModulePackageV1 | null;
+  candidateSourceText?: string;
+  candidateWarnings?: string[];
+  guideNoteDrafts: Record<string, ModuleGuideNoteDraft>;
+  storageError?: string;
 };
 
-// Opening Settings unmounts this view. Keep only the in-progress parser input in
-// memory so the explicit recovery action can make a safe round trip without
-// persisting scenario text or uploaded files anywhere.
-let retainedParserPreparation: RetainedParserPreparation | undefined;
+// Jobs and browser File/page images live outside the view. Only schema-checked
+// checkpoint fields enter local storage; closing a tab never serializes bytes.
+const workspaceMemory = new Map<string, ModuleWorkspaceState>();
+const workspaceTasks = new Map<ModuleWorkspaceState, ActiveParseTask>();
+const workspaceListeners = new Set<() => void>();
+let activeWorkspace: ModuleWorkspaceState | undefined;
+const workspaceStorage = () => new ModuleDraftStorage();
+function notifyWorkspace() { workspaceListeners.forEach((listener) => listener()); }
+function createWorkspace(checkpoint?: ModuleWorkspaceCheckpoint): ModuleWorkspaceState {
+  const now = new Date().toISOString();
+  const saved = checkpoint ?? {
+    schemaVersion: 1, moduleId: null, draftId: crypto.randomUUID(), baseRevision: null, updatedAt: now,
+    activeStep: "source", reviewSection: "structured", stagedSource: null, rawJsonBuffer: null,
+    rawJsonRevision: 0, isJsonValid: true, lastValidPackage: null, reparseCandidate: null, guideNoteDrafts: {},
+  } satisfies ModuleWorkspaceCheckpoint;
+  const pkg = saved.lastValidPackage ? asModulePackageV1View(saved.lastValidPackage) : undefined;
+  return {
+    checkpoint: saved, preparationMode: saved.stagedSource?.mode === "reference" ? "keeper-reference" : "play-aid",
+    sourceName: saved.stagedSource?.fileName ?? "新模组.md", sourceText: saved.stagedSource?.rawText ?? "",
+    sourcePath: saved.stagedSource?.nativeSourcePath, sourcePending: saved.sourcePending === true,
+    pdfPageSelection: saved.stagedSource?.pdfSelectedPages?.join(", ") ?? "", pdfVisualPages: [],
+    draft: saved.rawJsonBuffer ?? (pkg ? stringifyModuleDraft(pkg) : ""),
+    draftSourceText: typeof saved.draftSourceText === "string" ? saved.draftSourceText : saved.stagedSource?.rawText ?? "",
+    draftDirty: saved.draftDirty === true, draftOrigin: saved.draftOrigin === "mock" ? "mock" : saved.draftOrigin === "parsed" ? "parsed" : "stored",
+    selectedModuleId: pkg?.moduleId, selectedRevision: pkg?.revision,
+    workspaceMode: saved.reviewSection === "json" ? "json" : saved.reviewSection === "guide" ? "browse" : "structured",
+    progress: [], warnings: Array.isArray(saved.warnings) ? saved.warnings as string[] : [], busy: false, parsing: false, savingDraft: false, parseStopping: false,
+    guideBusy: false, activeStep: saved.activeStep,
+    reparseCandidate: saved.reparseCandidate ? asModulePackageV1View(saved.reparseCandidate) : null,
+    candidateSourceText: typeof saved.candidateSourceText === "string" ? saved.candidateSourceText : undefined,
+    candidateWarnings: Array.isArray(saved.candidateWarnings) ? saved.candidateWarnings as string[] : undefined,
+    guideNoteDrafts: saved.guideNoteDrafts,
+  };
+}
+function persistWorkspace(state: ModuleWorkspaceState) {
+  const parsed = safeParseModuleDraftJson(state.draft);
+  const pkg = parsed?.success ? extractModuleV2Blueprint(parsed.data) ?? parsed.data : state.checkpoint.lastValidPackage;
+  state.checkpoint = {
+    ...state.checkpoint, moduleId: pkg?.moduleId ?? state.checkpoint.moduleId, updatedAt: new Date().toISOString(),
+    baseRevision: state.checkpoint.baseRevision ?? pkg?.revision ?? null, activeStep: state.activeStep,
+    reviewSection: state.workspaceMode === "browse" ? "guide" : state.workspaceMode,
+    stagedSource: { ...state.checkpoint.stagedSource, mode: state.preparationMode === "keeper-reference" ? "reference" : "aid",
+      rawText: state.sourceText, nativeSourcePath: state.sourcePath, fileName: state.sourceName,
+      pdfSelectedPages: readPdfPageSelection(state.pdfPageSelection) ?? state.checkpoint.stagedSource?.pdfSelectedPages },
+    rawJsonBuffer: state.draft || null, rawJsonRevision: state.checkpoint.rawJsonBuffer === state.draft ? state.checkpoint.rawJsonRevision : state.checkpoint.rawJsonRevision + 1,
+    isJsonValid: !state.draft || Boolean(parsed?.success), lastValidPackage: pkg, reparseCandidate: state.reparseCandidate ? extractModuleV2Blueprint(state.reparseCandidate) ?? state.reparseCandidate : null,
+    guideNoteDrafts: state.guideNoteDrafts, draftSourceText: state.draftSourceText, draftDirty: state.draftDirty,
+    draftOrigin: state.draftOrigin, sourcePending: state.sourcePending, warnings: state.warnings,
+    candidateSourceText: state.candidateSourceText, candidateWarnings: state.candidateWarnings,
+  };
+  for (const [key, item] of workspaceMemory) {
+    if (item === state && key !== moduleWorkspaceKey(state.checkpoint)) workspaceMemory.delete(key);
+  }
+  workspaceMemory.set(moduleWorkspaceKey(state.checkpoint), state);
+  const result = workspaceStorage().trySave(state.checkpoint, { activate: state === activeWorkspace });
+  state.storageError = result.ok ? undefined : `草稿检查点未能保存：${result.error.message}`;
+}
+function getActiveWorkspace() {
+  let checkpoint: ModuleWorkspaceCheckpoint | undefined;
+  let storageError: string | undefined;
+  try { checkpoint = workspaceStorage().getActive(); }
+  catch (cause) { storageError = cause instanceof Error ? cause.message : String(cause); }
+  // Tests and explicit storage clearing must not revive unrelated memory state.
+  if (activeWorkspace && (checkpoint && moduleWorkspaceKey(checkpoint) === moduleWorkspaceKey(activeWorkspace.checkpoint)
+    || workspaceTasks.has(activeWorkspace)
+    || activeWorkspace.storageError && Boolean(activeWorkspace.draft || activeWorkspace.sourceText || activeWorkspace.sourceFile || activeWorkspace.sourcePath))) return activeWorkspace;
+  if (!checkpoint && workspaceTasks.size === 0) workspaceMemory.clear();
+  try {
+    const savedWorkspaces = workspaceStorage().list();
+    for (const saved of savedWorkspaces) {
+      // A newly identified parse keeps its original source checkpoint in storage.
+      // Show the identified workspace rather than a duplicate source-only entry.
+      if (saved.moduleId === null && savedWorkspaces.some((item) => item.draftId === saved.draftId && item.moduleId !== null)) continue;
+      const key = moduleWorkspaceKey(saved);
+      if (!workspaceMemory.has(key)) workspaceMemory.set(key, createWorkspace(saved));
+    }
+  } catch { /* Preserve unreadable storage; the active-load error is shown above. */ }
+  const state = checkpoint && workspaceMemory.get(moduleWorkspaceKey(checkpoint)) || createWorkspace(checkpoint);
+  state.storageError = storageError;
+  workspaceMemory.set(moduleWorkspaceKey(state.checkpoint), state);
+  activeWorkspace = state;
+  return state;
+}
+function useWorkspaceField<K extends keyof ModuleWorkspaceState>(state: ModuleWorkspaceState, field: K): [ModuleWorkspaceState[K], (value: SetStateAction<ModuleWorkspaceState[K]>) => void] {
+  return [state[field], useCallback((value: SetStateAction<ModuleWorkspaceState[K]>) => {
+    state[field] = typeof value === "function" ? (value as (previous: ModuleWorkspaceState[K]) => ModuleWorkspaceState[K])(state[field]) : value;
+    if (!["progress", "busy", "parsing", "savingDraft", "parseStopping", "parserNotice", "workflowError", "guideBusy", "guideError", "pdfVisualPages", "sourceFile"].includes(field)) persistWorkspace(state);
+    notifyWorkspace();
+  }, [state, field])];
+}
+let workspaceVersion = 0;
+function subscribeWorkspaces(listener: () => void) {
+  const update = () => { workspaceVersion += 1; listener(); };
+  workspaceListeners.add(update);
+  return () => { workspaceListeners.delete(update); };
+}
 
 export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const isWebTrial = import.meta.env.MODE === "trial";
   const localAiRuntime = getLocalAiRuntime();
   const localAiAvailable = !isWebTrial && canExecuteLocalAi(localAiRuntime);
-  const restoredPreparationRef = useRef(retainedParserPreparation);
-  const restoredPreparation = restoredPreparationRef.current;
+  const initialWorkspace = useRef<ModuleWorkspaceState>();
+  if (!initialWorkspace.current) initialWorkspace.current = getActiveWorkspace();
+  useSyncExternalStore(subscribeWorkspaces, () => workspaceVersion);
+  const workspace = activeWorkspace ?? initialWorkspace.current;
   const modules = useAppStore((state) => state.modules);
   const setModules = useAppStore((state) => state.setModules);
   const events = useAppStore((state) => state.events);
@@ -108,46 +278,50 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
   const setPendingRoomModule = useAppStore((state) => state.setPendingRoomModule);
   const setActiveView = useAppStore((state) => state.setActiveView);
-  const [sourceName, setSourceName] = useState(() => restoredPreparation?.sourceName ?? "新模组.md");
-  const [preparationMode, setPreparationMode] = useState<PreparationMode>(() => restoredPreparation?.preparationMode ?? "play-aid");
-  const [sourceText, setSourceText] = useState(() => restoredPreparation?.sourceText ?? "");
-  const [sourcePath, setSourcePath] = useState<string | undefined>(() => restoredPreparation?.sourcePath);
-  const [sourceFile, setSourceFile] = useState<File | undefined>(() => restoredPreparation?.sourceFile);
-  const [sourcePending, setSourcePending] = useState(() => restoredPreparation?.sourcePending ?? false);
+  const [sourceName, setSourceName] = useWorkspaceField(workspace, "sourceName");
+  const [preparationMode, setPreparationMode] = useWorkspaceField(workspace, "preparationMode");
+  const [sourceText, setSourceText] = useWorkspaceField(workspace, "sourceText");
+  const [sourcePath, setSourcePath] = useWorkspaceField(workspace, "sourcePath");
+  const [sourceFile, setSourceFile] = useWorkspaceField(workspace, "sourceFile");
+  const [sourcePending, setSourcePending] = useWorkspaceField(workspace, "sourcePending");
   const [sourcePreparationOpen, setSourcePreparationOpen] = useState(false);
-  const [pdfPageSelection, setPdfPageSelection] = useState(() => restoredPreparation?.pdfPageSelection ?? "1");
-  const [pdfVisualPages, setPdfVisualPages] = useState<PdfVisualPage[]>(() => restoredPreparation?.pdfVisualPages ?? []);
-  const [draft, setDraft] = useState("");
+  const [pdfPageSelection, setPdfPageSelection] = useWorkspaceField(workspace, "pdfPageSelection");
+  const [pdfVisualPages, setPdfVisualPages] = useWorkspaceField(workspace, "pdfVisualPages");
+  const [draft, setDraft] = useWorkspaceField(workspace, "draft");
   const draftValueRef = useRef(draft);
   draftValueRef.current = draft;
   const guideTaskRef = useRef<AbortController>();
-  const [guideBusy, setGuideBusy] = useState(false);
-  const [guideError, setGuideError] = useState<string>();
-  const [draftSourceText, setDraftSourceText] = useState("");
-  const [draftDirty, setDraftDirty] = useState(false);
-  const [draftOrigin, setDraftOrigin] = useState<"parsed" | "mock" | "stored">("stored");
+  const [guideBusy, setGuideBusy] = useWorkspaceField(workspace, "guideBusy");
+  const [guideError, setGuideError] = useWorkspaceField(workspace, "guideError");
+  const [draftSourceText, setDraftSourceText] = useWorkspaceField(workspace, "draftSourceText");
+  const [draftDirty, setDraftDirty] = useWorkspaceField(workspace, "draftDirty");
+  const [draftOrigin, setDraftOrigin] = useWorkspaceField(workspace, "draftOrigin");
   const [recoveryDraft, setRecoveryDraft] = useState<StoredModuleDraft>();
+  const recoveryDraftRef = useRef(recoveryDraft);
+  recoveryDraftRef.current = recoveryDraft;
   const [recoveryChecked, setRecoveryChecked] = useState(false);
   const [draftRecoveryNotice, setDraftRecoveryNotice] = useState<string>();
-  const [selectedModuleId, setSelectedModuleId] = useState<string>();
-  const [selectedRevision, setSelectedRevision] = useState<number>();
+  const [selectedModuleId, setSelectedModuleId] = useWorkspaceField(workspace, "selectedModuleId");
+  const [selectedRevision, setSelectedRevision] = useWorkspaceField(workspace, "selectedRevision");
   const [moduleHistories, setModuleHistories] = useState<Record<string, StoredModule[]>>({});
-  const [workspaceMode, setWorkspaceMode] = useState<"browse" | "structured" | "json">("browse");
+  const [workspaceMode, setWorkspaceMode] = useWorkspaceField(workspace, "workspaceMode");
   const [libraryLookup, setLibraryLookup] = useState<{ moduleId: string; revision: number; entityId: string; sequence: number }>();
-  const [progress, setProgress] = useState<ParserProgress[]>([]);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useWorkspaceField(workspace, "progress");
+  const [warnings, setWarnings] = useWorkspaceField(workspace, "warnings");
+  const [busy, setBusy] = useWorkspaceField(workspace, "busy");
   const [sampleAction, setSampleAction] = useState<"load" | "remove">();
   const sampleActionInFlight = useRef(false);
-  const [parsing, setParsing] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
+  const [parsing, setParsing] = useWorkspaceField(workspace, "parsing");
+  const [savingDraft, setSavingDraft] = useWorkspaceField(workspace, "savingDraft");
   const [error, setError] = useState<string>();
-  const [workflowError, setWorkflowError] = useState<WorkflowError | undefined>(() => restoredPreparation?.workflowError);
-  const [parserNotice, setParserNotice] = useState<string>();
-  const [parseStopping, setParseStopping] = useState(false);
+  const [workflowError, setWorkflowError] = useWorkspaceField(workspace, "workflowError");
+  const [parserNotice, setParserNotice] = useWorkspaceField(workspace, "parserNotice");
+  const [parseStopping, setParseStopping] = useWorkspaceField(workspace, "parseStopping");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceDragOver, setSourceDragOver] = useState(false);
   const [sourceNotice, setSourceNotice] = useState<string>();
+  const preparationRef = useRef<HTMLDivElement>(null);
+  const [navigationTarget, setNavigationTarget] = useState<{ step: PreparationStage }>();
   const sourceLoadingRef = useRef(false);
   const sourceDropRef = useRef<HTMLDivElement>(null);
   const sourceDragDepthRef = useRef(0);
@@ -156,8 +330,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const packageDropRef = useRef<HTMLDivElement>(null);
   const [packageDragOver, setPackageDragOver] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const parseTaskIdRef = useRef(0);
-  const activeParseTaskRef = useRef<ActiveParseTask>();
+  const activeParseTaskRef = {
+    get current() { return workspaceTasks.get(workspace); },
+    set current(task: ActiveParseTask | undefined) {
+      if (task) workspaceTasks.set(workspace, task);
+      else workspaceTasks.delete(workspace);
+    },
+  };
   const draftRecoveryGenerationRef = useRef(0);
   const draftRecoveryWriteRef = useRef<Promise<void>>(Promise.resolve());
   const sessionV2 = session instanceof RoomSessionV2 ? session : undefined;
@@ -172,7 +351,6 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   const canSwitchParserProvider = alternateParserProvider === "codex" || !hasPdfSource;
   const hasUnsavedWork = draftDirty || parsing || guideBusy || (sourcePending && hasSource);
   const unsavedWorkRef = useRef(hasUnsavedWork);
-  const unsavedWorkMessageRef = useRef("");
   const parsedDraft = useMemo(() => safeParseModuleDraftJson(draft), [draft]);
   const draftBlueprint = parsedDraft?.success ? extractModuleV2Blueprint(parsedDraft.data) : undefined;
   const isMockDraft = draftOrigin === "mock" || Boolean(
@@ -210,24 +388,39 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     activeRoomModule?.moduleId === modulePackage.moduleId
       && activeRoomModule.revision === modulePackage.revision
   ), [activeRoomModule]);
-  const preparationStage: PreparationStage = (() => {
-    if (parsing) return "parse";
-    if (draftDirty) return "review";
-    if (sourcePending && hasSource) return "parse";
-    if (draft && parsedDraft?.success) {
-      return isActiveRoomModule(parsedDraft.data) ? "room" : "saved";
-    }
-    return hasSource ? "parse" : "source";
-  })();
+  const [preparationStage, setPreparationStage] = useWorkspaceField(workspace, "activeStep");
+  const [reparseCandidate, setReparseCandidate] = useWorkspaceField(workspace, "reparseCandidate");
+  const [guideNoteDrafts, setGuideNoteDrafts] = useWorkspaceField(workspace, "guideNoteDrafts");
+  const pdfSelectedPages = readPdfPageSelection(pdfPageSelection);
+  const currentPackage = parsedDraft?.success ? parsedDraft.data : undefined;
+  const isCurrentRevisionSaved = Boolean(!draftDirty && currentPackage && modules.some(
+    ({ moduleId, revision }) => moduleId === currentPackage.moduleId && revision === currentPackage.revision,
+  ));
+  const completedSteps: Record<PreparationStage, boolean> = {
+    source: hasSource,
+    parse: Boolean(currentPackage || workspace.checkpoint.lastValidPackage || reparseCandidate),
+    review: Boolean(currentPackage && !guideBusy && workflowError?.step !== "review"),
+    saved: isCurrentRevisionSaved,
+    room: Boolean(isCurrentRevisionSaved && currentPackage && (isActiveRoomModule(currentPackage)
+      || (pendingRoomModule?.moduleId === currentPackage.moduleId && pendingRoomModule.revision === currentPackage.revision))),
+  };
+
+  const navigatePreparation = (step: PreparationStage) => {
+    if (step === "source" || step === "parse") setSourcePreparationOpen(true);
+    setPreparationStage(step);
+    setNavigationTarget({ step });
+  };
+
+  useEffect(() => {
+    if (!navigationTarget) return;
+    const target = preparationRef.current?.querySelector<HTMLElement>(`#${preparationTarget(navigationTarget.step)}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start" });
+  }, [navigationTarget]);
+
 
   const rememberHistory = useCallback((moduleId: string, history: StoredModule[]) => {
     setModuleHistories((current) => ({ ...current, [moduleId]: history }));
-  }, []);
-
-  useEffect(() => {
-    if (retainedParserPreparation === restoredPreparationRef.current) {
-      retainedParserPreparation = undefined;
-    }
   }, []);
 
   useEffect(() => {
@@ -235,7 +428,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     void getRepository()
       .then((repository) => repository.getModuleDraft(ACTIVE_MODULE_DRAFT_ID))
       .then((stored) => {
-        if (!cancelled) setRecoveryDraft(stored);
+        if (!cancelled) {
+          if (stored) {
+            try { workspaceStorage().importLegacyDraft(stored); }
+            catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+          }
+          setRecoveryDraft(stored);
+        }
       })
       .catch((cause) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -246,9 +445,9 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     return () => { cancelled = true; };
   }, []);
 
-  const confirmReplaceDraft = useCallback((nextAction: string) => (
-    !draftDirty || window.confirm(`你还有尚未保存的模组修改。${nextAction}会丢失这些修改，确认继续吗？`)
-  ), [draftDirty]);
+  // Switching views suspends this workspace. Its checkpoint and in-memory job
+  // are kept independently, so navigation never asks to discard the draft.
+  const confirmReplaceDraft = useCallback((_nextAction: string) => !savingDraft && !guideBusy, [savingDraft, guideBusy]);
 
   const persistDraftRecovery = useCallback((value: StoredModuleDraft) => {
     const generation = draftRecoveryGenerationRef.current;
@@ -256,6 +455,10 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       if (generation !== draftRecoveryGenerationRef.current) return;
       const repository = await getRepository();
       if (generation !== draftRecoveryGenerationRef.current) return;
+      const existing = await repository.getModuleDraft(ACTIVE_MODULE_DRAFT_ID);
+      // A suspended workspace or an unrestored legacy draft still owns its
+      // recovery copy. New workspaces have their own independent checkpoints.
+      if (recoveryDraftRef.current || (existing && existing.package.moduleId !== value.package.moduleId)) return;
       await repository.saveModuleDraft(value);
     });
     // Keep later saves usable after a failed write, but let the caller report it.
@@ -263,12 +466,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     return write;
   }, []);
 
-  const invalidateDraftRecovery = useCallback(async () => {
+  const invalidateDraftRecovery = useCallback(async (ownerModuleId?: string) => {
     const generation = ++draftRecoveryGenerationRef.current;
     // A save already in progress must settle before deletion. Queued snapshots
     // from the previous generation are skipped, so they cannot revive a draft.
     const remove = draftRecoveryWriteRef.current.then(async () => {
       const repository = await getRepository();
+      if (ownerModuleId && (await repository.getModuleDraft(ACTIVE_MODULE_DRAFT_ID))?.package.moduleId !== ownerModuleId) return;
       await repository.deleteModuleDraft(ACTIVE_MODULE_DRAFT_ID);
     });
     draftRecoveryWriteRef.current = remove.catch(() => undefined);
@@ -293,20 +497,26 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   }, [setModules]);
 
   const showStoredModule = useCallback((stored: StoredModule) => {
+    persistWorkspace(workspace);
+    let restored: ModuleWorkspaceCheckpoint | undefined;
+    try {
+      const candidate = workspaceStorage().getActive(stored.package.moduleId);
+      if (candidate?.baseRevision === stored.package.revision) restored = candidate;
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    const next = restored && workspaceMemory.get(moduleWorkspaceKey(restored)) || createWorkspace(restored);
+    if (!restored) {
+      Object.assign(next, { draft: stringifyModuleDraft(stored.package), draftSourceText: stored.sourceText,
+        selectedModuleId: stored.package.moduleId, selectedRevision: stored.package.revision,
+        workspaceMode: "browse", activeStep: "saved", warnings: moduleSourceWarnings(stored.package) });
+      next.checkpoint.baseRevision = stored.package.revision;
+    }
+    workspaceMemory.set(moduleWorkspaceKey(next.checkpoint), next);
+    activeWorkspace = next;
+    persistWorkspace(next);
     setLibraryLookup(undefined);
-    setSelectedModuleId(stored.package.moduleId);
-    setSelectedRevision(stored.package.revision);
-    setDraft(stringifyModuleDraft(stored.package));
-    setDraftSourceText(stored.sourceText);
-    setDraftDirty(false);
-    setDraftOrigin("stored");
-    setSourcePending(false);
-    setWorkspaceMode("browse");
-    setWarnings(moduleSourceWarnings(stored.package));
+    notifyWorkspace();
     setError(undefined);
-    setWorkflowError(undefined);
-    setGuideError(undefined);
-  }, []);
+  }, [workspace]);
 
   useEffect(() => {
     if (!selectedModuleId || !selectedRevision || draftDirty) return;
@@ -336,7 +546,6 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       // work; browsing other saved material must never delete it. The slot is
       // only cleared when it holds the autosave of the dirty draft the keeper
       // just confirmed to drop.
-      if (draftDirty && !recoveryDraft) await invalidateDraftRecovery();
       showStoredModule(stored);
       if (entityId) setLibraryLookup({ moduleId: modulePackage.moduleId, revision: modulePackage.revision, entityId, sequence: performance.now() });
       rememberHistory(
@@ -362,53 +571,17 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     return () => { cancelled = true; };
   }, [modules]);
 
+  useEffect(() => { unsavedWorkRef.current = hasUnsavedWork; }, [hasUnsavedWork]);
   useEffect(() => {
-    unsavedWorkRef.current = hasUnsavedWork;
-    unsavedWorkMessageRef.current = draftDirty
-      ? draftRecoveryNotice?.startsWith("草稿恢复点已保存")
-        ? "这份草稿已在本机留下恢复点，但还没有进入正式模组库。现在离开后可回来恢复，确定暂时离开吗？"
-        : "AI 整理结果或模组修改还没有正式保存，本机恢复点也可能尚未写完。现在离开可能丢失最近修改，确定继续吗？"
-      : guideBusy
-        ? "主持引导仍在整理中。现在离开会中断引导，已有资料保留，确定继续吗？"
-      : parsing
-        ? "模组仍在整理中。现在离开会中断本次整理，确定继续吗？"
-        : "已经放入的模组原文还没有整理或保存。离开会丢失本次准备，确定继续吗？";
-  }, [draftDirty, draftRecoveryNotice, hasUnsavedWork, parsing, guideBusy]);
-
-  useEffect(() => {
-    const unsubscribe = useAppStore.subscribe((state, previous) => {
-      if (
-        previous.activeView === "modules"
-        && state.activeView !== "modules"
-        && unsavedWorkRef.current
-        && !window.confirm(unsavedWorkMessageRef.current)
-      ) {
-        useAppStore.getState().setActiveView("modules");
-      }
-    });
     const preventAccidentalClose = (event: BeforeUnloadEvent) => {
       if (!unsavedWorkRef.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", preventAccidentalClose);
-    return () => {
-      unsubscribe();
-      window.removeEventListener("beforeunload", preventAccidentalClose);
-    };
+    return () => { window.removeEventListener("beforeunload", preventAccidentalClose); };
   }, []);
-
-  useEffect(() => () => {
-    guideTaskRef.current?.abort();
-    const task = activeParseTaskRef.current;
-    if (!task) return;
-    activeParseTaskRef.current = undefined;
-    task.stopped = true;
-    task.controller.abort();
-    // The leave guard promises that leaving interrupts the run. On desktop the
-    // sidecar keeps billing unless the native side is told to terminate it.
-    if (window.__TAURI_INTERNALS__) void invoke("cancel_module_parse").catch(() => undefined);
-  }, []);
+  useEffect(() => () => { guideTaskRef.current?.abort(); }, []);
 
   useEffect(() => {
     if (!recoveryChecked || recoveryDraft || selectedModuleId || draft.trim() || hasSource || sourcePreparationOpen || modules.length === 0) return;
@@ -476,17 +649,15 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
 
   const restoreRecoveryDraft = () => {
     if (!recoveryDraft) return;
-    setDraft(stringifyModuleDraft(recoveryDraft.package));
-    setDraftSourceText(recoveryDraft.sourceText);
-    setSourceName(recoveryDraft.sourceName || "恢复的模组");
-    setWarnings([...recoveryDraft.warnings]);
-    setDraftDirty(true);
-    setDraftOrigin("parsed");
-    setSourcePending(false);
-    setSelectedModuleId(recoveryDraft.package.moduleId);
-    setSelectedRevision(recoveryDraft.package.revision);
-    setWorkspaceMode("browse");
-    setWorkflowError(undefined);
+    persistWorkspace(workspace);
+    const restored = workspaceStorage().importLegacyDraft(recoveryDraft);
+    const next = workspaceMemory.get(moduleWorkspaceKey(restored)) ?? createWorkspace(restored);
+    activeWorkspace = next;
+    workspaceMemory.set(moduleWorkspaceKey(restored), next);
+    // Restore into the selected workspace without touching the repository slot.
+    Object.assign(next, { draftDirty: true, draftOrigin: "parsed", activeStep: "review", workspaceMode: "browse" });
+    persistWorkspace(next);
+    notifyWorkspace();
     setRecoveryDraft(undefined);
     setDraftRecoveryNotice("已恢复上次未保存的草稿；它仍未进入正式模组库");
   };
@@ -540,12 +711,13 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       if (typeof source !== "string" && (info.size < 1 || info.size > maximum)) throw new Error(`文件为空或超过 ${maximum / 1024 / 1024} MiB 上限`);
       if (!confirmReplaceDraft("放入新的原文")) return;
       const text = /\.(txt|md|markdown)$/i.test(name)
-        ? "path" in info ? info.text ?? "" : await info.text()
+        ? "path" in info ? info.text ?? "" : decodeBrowserModuleSource(new Uint8Array(await info.arrayBuffer()))
         : "";
       setPdfVisualPages([]);
+      setPdfPageSelection("");
       setSourceName(name);
       setSourceText(text);
-      setSourceFile(!/\.(txt|md|markdown)$/i.test(name) && typeof source !== "string" ? source : undefined);
+      setSourceFile(typeof source === "string" ? undefined : source);
       setSourcePath(!/\.(txt|md|markdown)$/i.test(name) && "path" in info ? info.path : undefined);
       setSourcePending(true);
       setSourceNotice(`已选择：${name}（只在本次整理中使用）`);
@@ -598,37 +770,36 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   }, []);
 
   const inspectPdfPages = async () => {
+    if (parserProvider !== "codex" || activeParseTaskRef.current || savingDraft) return;
     if (!localAiAvailable) {
       setWorkflowError({ step: "source", message: "当前网页没有本地 AI 安全桥，不能渲染 PDF 页面。请改用 KP 开发页或桌面端。" });
       return;
     }
     const pdfSource = sourcePath ?? sourceFile;
     if (!pdfSource || !/\.pdf$/i.test(typeof pdfSource === "string" ? pdfSource : pdfSource.name)) return;
-    const pageNumbers = [...new Set(pdfPageSelection.split(/[，,\s]+/).filter(Boolean).map(Number))];
-    if (!pageNumbers.length || pageNumbers.length > 4 || pageNumbers.some((value) => !Number.isInteger(value) || value < 1)) {
+    const pageNumbers = pdfSelectedPages;
+    if (!pageNumbers?.length) {
       return setWorkflowError({ step: "source", message: "请输入 1–4 个有效页码，用逗号分隔" });
     }
-    setBusy(true); setWorkflowError(undefined);
-    try { setPdfVisualPages(await renderPdfPages(pdfSource, pageNumbers)); }
-    catch (cause) { setWorkflowError({ step: "source", message: cause instanceof Error ? cause.message : String(cause) }); }
-    finally { setBusy(false); }
+    const task: ActiveParseTask = { id: Date.now(), controller: new AbortController(), stopped: false };
+    activeParseTaskRef.current = task;
+    setBusy(true); setParsing(true); setPreparationStage("parse"); setWorkflowError(undefined);
+    try {
+      const pages = await renderPdfPages(pdfSource, pageNumbers, task.controller.signal);
+      if (!task.stopped) setPdfVisualPages(pages);
+    }
+    catch (cause) { if (!task.stopped) setWorkflowError({ step: "source", message: cause instanceof Error ? cause.message : String(cause) }); }
+    finally {
+      if (activeParseTaskRef.current === task) {
+        activeParseTaskRef.current = undefined;
+        setBusy(false); setParsing(false); setParseStopping(false);
+        if (task.stopped) setParserNotice("已停止本次整理；原文、已选页和当前草稿仍保留在这里。");
+      }
+    }
   };
 
   const openParserSettings = () => {
-    retainedParserPreparation = {
-      preparationMode,
-      sourceName,
-      sourceText,
-      sourcePath,
-      sourceFile,
-      sourcePending,
-      pdfPageSelection,
-      pdfVisualPages: [...pdfVisualPages],
-      workflowError,
-    };
-    // This is an explicit recovery route, so the normal destructive-navigation
-    // guard must not claim that the preparation will be discarded.
-    unsavedWorkRef.current = false;
+    persistWorkspace(workspace);
     setActiveView("settings");
   };
 
@@ -656,29 +827,31 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     if (!sourceText.trim() && !sourcePath && !sourceFile) {
       return setWorkflowError({ step: "source", message: "请粘贴文字或选择模组文件" });
     }
-    if (!confirmReplaceDraft("重新整理模组")) return;
-    if (recoveryDraft && !window.confirm(
-      `本机还保留着一份未恢复的备团草稿“${recoveryDraft.package.metadata.title}”。整理成功后会用新草稿覆盖它的恢复点，之后无法再找回，确认继续吗？`,
-    )) return;
+    const usePdfVisualPages = !mock && hasPdfSource && parserProvider === "codex";
+    if (usePdfVisualPages && !pdfSelectedPages) {
+      return setWorkflowError({ step: "source", message: "请输入 1–4 个有效页码，用逗号分隔；留空则自动识别。" });
+    }
+    if (savingDraft) return;
     const task: ActiveParseTask = {
-      id: ++parseTaskIdRef.current,
+      id: Date.now(),
       controller: new AbortController(),
       stopped: false,
     };
     activeParseTaskRef.current = task;
-    setBusy(true); setParsing(true); setParseStopping(false); setParserNotice(undefined); setWorkflowError(undefined); setProgress([]); setWarnings([]); setGuideError(undefined);
+    setBusy(true); setParsing(true); setParseStopping(false); setParserNotice(undefined); setWorkflowError(undefined); setProgress([]); setGuideError(undefined);
+    setPreparationStage("parse");
     try {
       const messages = await parseModule(
         {
-          sourceText: sourceText || undefined,
+          // The browser bridge accepts exactly one source. Use the original
+          // bytes unless the keeper edited the preview or requested a mock.
+          sourceText: !mock && sourceFile ? undefined : sourceText || undefined,
           sourcePath,
           sourceFile,
           sourceName,
           provider: parserProvider,
           model,
-          pdfVisualPageNumbers: pdfVisualPages.length
-            ? pdfVisualPages.map((page) => page.pageNumber)
-            : undefined,
+          pdfVisualPageNumbers: usePdfVisualPages && pdfSelectedPages?.length ? pdfSelectedPages : undefined,
           mock,
         },
         (update) => {
@@ -722,8 +895,15 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
           } } : {}),
         },
       });
-      await invalidateDraftRecovery();
-      setWarnings(moduleSourceWarnings(moduleWithVisualSelection, result.warnings ?? []));
+      const resultWarnings = moduleSourceWarnings(moduleWithVisualSelection, result.warnings ?? []);
+      if (workspace.draft.trim()) {
+        workspace.candidateSourceText = result.normalizedText ?? sourceText;
+        workspace.candidateWarnings = resultWarnings;
+        setReparseCandidate(moduleWithVisualSelection);
+        setParserNotice("新解析结果已暂存；当前审校草稿没有被覆盖，请选择采用或保留。");
+        return;
+      }
+      setWarnings(resultWarnings);
       setDraft(stringifyModuleDraft(moduleWithVisualSelection));
       setDraftSourceText(result.normalizedText ?? sourceText);
       setDraftDirty(true);
@@ -732,6 +912,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       setSelectedModuleId(result.module.moduleId);
       setSelectedRevision(result.module.revision);
       setWorkspaceMode("browse");
+      setPreparationStage("review");
       task.hasParsedResult = true;
       if (!mock && preparationMode === "keeper-reference" && (!moduleWithVisualSelection.keeperGuide?.preparation || moduleWithVisualSelection.keeperGuide.preparation.scenes.length < moduleWithVisualSelection.scenes.length || moduleWithVisualSelection.keeperGuide.preparation.cast.length < moduleWithVisualSelection.npcs.length || moduleWithVisualSelection.scenes.some((scene) => !hasCompleteScenePublications(moduleWithVisualSelection, scene.id, moduleWithVisualSelection.keeperGuide?.preparation?.scenes.find((entry) => entry.sceneId === scene.id)?.publicEntities)))) {
         const normalizedText = result.normalizedText ?? sourceText;
@@ -784,7 +965,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   };
 
   const prepareCurrentModule = async () => {
-    if (!parsedDraft?.success || busy || guideTaskRef.current) return;
+    if (!parsedDraft?.success || busy || savingDraft || guideTaskRef.current) return;
     setPreparationMode("keeper-reference");
     const originalDraft = draft;
     const modulePackage = parsedDraft.data;
@@ -850,10 +1031,12 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       await repository.saveModule({ package: modulePackage, sourceText: draftSourceText });
       // Only clear the recovery slot when it belongs to the draft that was
       // just saved; a pending, unrestored recovery draft must survive.
-      if (!recoveryDraft) await invalidateDraftRecovery();
+      if (!recoveryDraft) await invalidateDraftRecovery(modulePackage.moduleId);
       await refreshLibrary();
+      workspace.checkpoint.baseRevision = modulePackage.revision;
       setDraft(stringifyModuleDraft(modulePackage));
       setDraftDirty(false);
+      setPreparationStage("saved");
       setDraftOrigin("stored");
       setSelectedModuleId(modulePackage.moduleId);
       setSelectedRevision(modulePackage.revision);
@@ -867,6 +1050,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   };
 
   const removeModule = async (moduleId: string) => {
+    if (savingDraft) return;
     const modulePackage = modules.find((item) => item.moduleId === moduleId);
     const revisionCount = moduleHistories[moduleId]?.length ?? 1;
     if (!window.confirm(`确认删除本机的“${modulePackage?.metadata.title ?? moduleId}”以及全部 ${revisionCount} 个历史版本？已经发给玩家的内容和跑团记录不会消失，但以后无法再从本机打开这份备团资料。`)) return;
@@ -887,6 +1071,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   };
 
   const removeRevision = async (modulePackage: ModulePackageV1) => {
+    if (savingDraft) return;
     if (!window.confirm(`确认只删除“${modulePackage.metadata.title}”的第 ${modulePackage.revision} 版？其他历史版本和跑团记录都会保留。`)) return;
     try {
       const repository = await getRepository();
@@ -957,19 +1142,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     await options.storeAssetBytes?.();
     await repository.saveModule({ package: modulePackage, sourceText }, restoring ? "restore" : undefined);
     await options.linkAssets?.(modulePackage);
-    // Importing other material must not delete an unrestored recovery draft;
-    // the slot is only cleared alongside the dirty draft the keeper agreed to
-    // replace in the import confirmation.
-    if (draftDirty && !recoveryDraft) await invalidateDraftRecovery();
     await refreshLibrary();
-    setDraft(stringifyModuleDraft(modulePackage));
-    setDraftSourceText(sourceText);
-    setDraftDirty(false);
-    setDraftOrigin("stored");
-    setSourcePending(false);
-    setSelectedModuleId(modulePackage.moduleId);
-    setSelectedRevision(modulePackage.revision);
-    setWorkspaceMode("browse");
+    showStoredModule({ package: modulePackage, sourceText });
     setWorkflowError(undefined);
     return modulePackage;
   };
@@ -1105,7 +1279,8 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   };
 
   const startNewRoomWithModule = (modulePackage: ModulePackageV1) => {
-    if (currentRoom || hasUnsavedWork) return;
+    if (currentRoom || hasUnsavedWork || savingDraft) return;
+    setPreparationStage("room");
     setPendingRoomModule({
       moduleId: modulePackage.moduleId,
       revision: modulePackage.revision,
@@ -1118,7 +1293,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     modulePackage: ModulePackageV1,
     options: SwitchModuleOptions = {},
   ) => {
-    if (!session || !canManageRoomModule) return;
+    if (!session || !canManageRoomModule || savingDraft) return;
     try {
       if (sessionV2) {
         if (!sessionV2.isHost) {
@@ -1137,6 +1312,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
       } else if (sessionV1) {
         await sessionV1.submit("module.switch", { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title });
       }
+      setPreparationStage("room");
       const pending = useAppStore.getState().pendingRoomModule;
       if (pending?.moduleId === modulePackage.moduleId && pending.revision === modulePackage.revision) {
         setPendingRoomModule(undefined);
@@ -1232,8 +1408,88 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
     }
   };
 
+  const showSavedHandoff = !draftDirty && !sourcePending && parsedDraft?.success;
+  const roomHandoff = (pendingRoomModule || showSavedHandoff || preparationStage === "room") && (
+    <section id={preparationTarget("room")} tabIndex={-1} aria-label="房间交接" className="grid scroll-mt-4 gap-3">
+      {pendingRoomModule && (
+        <section aria-label="新房间模组交接" className="rounded-xl border border-brass/50 bg-brass/5 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-[.18em] text-brass">{currentRoom ? "房间已经建好 · 还差最后确认" : "新团备团计划"}</p>
+              <h2 className="mt-1 font-semibold text-ink">{pendingRoomModule.title} · 第 {pendingRoomModule.revision} 版</h2>
+              <p className="mt-2 text-sm leading-6 text-zinc-400">
+                {!currentRoom
+                  ? "这份模组已经预选，但房间还没创建。继续建房不会公开任何模组正文。"
+                  : currentRoom.localRole !== "host"
+                    ? "当前进入的是玩家房间，不能把 KP 模组带入；你可以取消这次预选，模组本身仍会留在资料库。"
+                    : !pendingModulePackage
+                      ? "房间已经创建，但正在读取预选的模组版本；在确认前，房间尚未使用任何模组。"
+                      : canManageRoomModule
+                        ? "房间已经连接，但这份模组尚未带入。请确认后再进入现场；只会发布模组名称和版本，不会公开正文。"
+                        : "房间已经创建，但连接尚未准备好。连接恢复后再确认；现在不会把模组标记为房间使用中。"}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {!currentRoom && <Button onClick={() => setActiveView("lobby")}><Play className="mr-2 h-4 w-4" />继续创建房间</Button>}
+              {currentRoom?.localRole === "host" && pendingModulePackage && (
+                <Button disabled={!canManageRoomModule} onClick={() => void switchModule(pendingModulePackage)}>
+                  <Play className="mr-2 h-4 w-4" />确认使用并进入现场
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => setPendingRoomModule(undefined)}>{currentRoom ? "稍后再决定" : "取消预选"}</Button>
+            </div>
+          </div>
+        </section>
+      )}
+      {!pendingRoomModule && preparationStage === "room" && (draftDirty || sourcePending || !currentPackage) && (
+        <p className="rounded-lg border border-zinc-800 p-4 text-sm text-zinc-400">带入房间前，请先从资料库打开已保存的版本，或检查并保存当前草稿。</p>
+      )}
+      <fieldset disabled={savingDraft} className="contents">
+        {showSavedHandoff && (
+          <div aria-label="模组已保存" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-900/50 bg-emerald-950/15 px-3 py-3 text-xs text-emerald-200">
+            <div className="flex min-w-0 items-start gap-2">
+              <Check className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <p className="font-medium">备团资料已保存</p>
+                <p className="mt-1 leading-5 text-zinc-400">
+                  {isActiveRoomModule(parsedDraft.data)
+                    ? "本次跑团正在使用它。进入房间后，KP 可以随时查阅并公开其中的场景、地点、人物和线索。"
+                    : canManageRoomModule
+                    ? "最后一步：把它用于当前房间，进入房间后就能直接查阅和公开内容。"
+                    : currentRoom?.localRole === "host"
+                    ? "连接回你的房间后，即可把它用于本次跑团。"
+                    : "可以直接用这份资料开新团；建房成功后仍会让你最后确认一次。"}
+                </p>
+              </div>
+            </div>
+            {canManageRoomModule && !isActiveRoomModule(parsedDraft.data) && (canManageV2RoomModule ? <div className="flex flex-wrap gap-2">
+              <Button aria-label={`用于本次跑团并回到现场：${parsedDraft.data.metadata.title}`} onClick={() => void switchModule(parsedDraft.data, { returnToRoom: true })}>
+                <Play className="mr-2 h-4 w-4" />用于本次跑团并回到现场
+              </Button>
+              <Button aria-label={`用于本次跑团，继续备团：${parsedDraft.data.metadata.title}`} variant="secondary" onClick={() => void switchModule(parsedDraft.data)}>
+                <Save className="mr-2 h-4 w-4" />用于本次跑团，继续备团
+              </Button>
+            </div> : (
+              <Button aria-label={`用于本次跑团：${parsedDraft.data.metadata.title}`} onClick={() => void switchModule(parsedDraft.data)}>
+                <Play className="mr-2 h-4 w-4" />用于本次跑团
+              </Button>
+            ))}
+            {currentRoom?.localRole === "host" && isActiveRoomModule(parsedDraft.data) && (
+              <Button onClick={() => setActiveView("room")}><Play className="mr-2 h-4 w-4" />回到现场</Button>
+            )}
+            {!currentRoom && (
+              <Button aria-label={`用这份模组开新团：${parsedDraft.data.metadata.title}`} onClick={() => startNewRoomWithModule(parsedDraft.data)}>
+                <Play className="mr-2 h-4 w-4" />用这份模组开新团
+              </Button>
+            )}
+          </div>
+        )}
+      </fieldset>
+    </section>
+  );
+
   return (
-    <div className="h-full overflow-y-auto p-7">
+    <div ref={preparationRef} className="h-full overflow-y-auto p-7">
       <div className="mx-auto grid max-w-6xl gap-6">
         <header>
           <p className="text-xs uppercase tracking-[.3em] text-brass">开团前准备</p>
@@ -1251,36 +1507,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
             {!currentRoom && <Button variant="ghost" disabled={Boolean(sampleAction) || hasUnsavedWork} onClick={() => void manageTrialSample("remove")}>{sampleAction === "remove" ? "正在移除…" : "移除本机样例"}</Button>}
           </div>
         </Panel>}
-        {pendingRoomModule && (
-          <section aria-label="新房间模组交接" className="rounded-xl border border-brass/50 bg-brass/5 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-[.18em] text-brass">{currentRoom ? "房间已经建好 · 还差最后确认" : "新团备团计划"}</p>
-                <h2 className="mt-1 font-semibold text-ink">{pendingRoomModule.title} · 第 {pendingRoomModule.revision} 版</h2>
-                <p className="mt-2 text-sm leading-6 text-zinc-400">
-                  {!currentRoom
-                    ? "这份模组已经预选，但房间还没创建。继续建房不会公开任何模组正文。"
-                    : currentRoom.localRole !== "host"
-                      ? "当前进入的是玩家房间，不能把 KP 模组带入；你可以取消这次预选，模组本身仍会留在资料库。"
-                      : !pendingModulePackage
-                        ? "房间已经创建，但正在读取预选的模组版本；在确认前，房间尚未使用任何模组。"
-                        : canManageRoomModule
-                          ? "房间已经连接，但这份模组尚未带入。请确认后再进入现场；只会发布模组名称和版本，不会公开正文。"
-                          : "房间已经创建，但连接尚未准备好。连接恢复后再确认；现在不会把模组标记为房间使用中。"}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {!currentRoom && <Button onClick={() => setActiveView("lobby")}><Play className="mr-2 h-4 w-4" />继续创建房间</Button>}
-                {currentRoom?.localRole === "host" && pendingModulePackage && (
-                  <Button disabled={!canManageRoomModule} onClick={() => void switchModule(pendingModulePackage)}>
-                    <Play className="mr-2 h-4 w-4" />确认使用并进入现场
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => setPendingRoomModule(undefined)}>{currentRoom ? "稍后再决定" : "取消预选"}</Button>
-              </div>
-            </div>
-          </section>
-        )}
+        {pendingRoomModule && roomHandoff}
         {recoveryDraft && !draftDirty && (
           <section aria-label="可恢复的模组草稿" className="rounded-xl border border-amber-700/60 bg-amber-950/20 p-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1301,10 +1528,16 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
             </div>
           </section>
         )}
-        <PreparationSteps stage={preparationStage} />
+        {workspace.storageError && <p role="alert" className="text-sm text-amber-200">{workspace.storageError}</p>}
+        <PreparationSteps stage={preparationStage} completed={completedSteps} disabled={savingDraft} onChange={navigatePreparation} />
+        {[...workspaceMemory.values()].some((item) => item !== workspace && (item.draftDirty || item.sourcePending || item.parsing)) && <section aria-label="已挂起的模组工作区" className="flex flex-wrap gap-2">
+          {[...workspaceMemory.values()].filter((item) => item !== workspace && (item.draftDirty || item.sourcePending || item.parsing)).map((item) => <Button key={moduleWorkspaceKey(item.checkpoint)} variant="secondary" disabled={savingDraft} onClick={() => {
+            persistWorkspace(workspace); activeWorkspace = item; persistWorkspace(item); notifyWorkspace();
+          }}>继续草稿：{item.checkpoint.lastValidPackage?.metadata.title ?? item.sourceName}{item.parsing ? "（解析中）" : ""}</Button>)}
+        </section>}
         <div className="grid gap-5 xl:grid-cols-[390px_minmax(0,1fr)]">
           <div className="grid content-start gap-5">
-            <Panel role="region" aria-label="我的备团资料" className="grid gap-3">
+            <Panel id={preparationTarget("saved")} tabIndex={-1} role="region" aria-label="我的备团资料" className="grid scroll-mt-4 gap-3">
               <input
                 ref={browserImportRef}
                 type="file"
@@ -1396,14 +1629,21 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 );
               })}
             </Panel>
+            {isWebTrial && (["source", "parse"] as const).map((step) => <section
+              key={step} id={preparationTarget(step)} tabIndex={-1} hidden={preparationStage !== step}
+              className="scroll-mt-4 rounded-lg border border-zinc-800 p-4 text-sm text-zinc-400"
+            >{step === "source" ? "试玩页可从资料库载入预写样例或导入已整理的模组包。" : "试玩页不运行 AI 解析，请在 KP 开发页或桌面端整理模组原文。"}</section>)}
             {!isWebTrial && <details
+              id={preparationTarget("source")}
+              tabIndex={-1}
               open={modules.length === 0 || sourcePreparationOpen || hasSource || parsing || draftDirty}
               onToggle={(event) => setSourcePreparationOpen(event.currentTarget.open)}
-              className="rounded-xl border border-zinc-800"
+              className="scroll-mt-4 rounded-xl border border-zinc-800"
             >
               <summary className="cursor-pointer p-4 text-sm font-semibold text-zinc-300">整理新模组原文</summary>
               <Panel aria-label="模组解析步骤" className="grid gap-4 border-0">
-              <fieldset aria-label="整理模式" disabled={busy || guideBusy} className="grid gap-2">
+              {draft && <Button variant="secondary" disabled={savingDraft} onClick={() => navigatePreparation("review")}>继续审校当前草稿</Button>}
+              <fieldset aria-label="整理模式" disabled={busy || guideBusy || savingDraft} className="grid gap-2">
                 <legend className="mb-2 text-sm font-semibold">整理模式</legend>
                 <label className={`cursor-pointer rounded-lg border p-3 ${preparationMode === "play-aid" ? "border-brass bg-brass/5" : "border-zinc-800"}`}>
                   <span className="flex items-center gap-2 text-sm font-medium"><input type="radio" name="preparation-mode" aria-label="跑团辅助" checked={preparationMode === "play-aid"} onChange={() => setPreparationMode("play-aid")} />跑团辅助</span>
@@ -1478,6 +1718,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     setSourcePath(undefined);
                     setSourceFile(undefined);
                     setPdfVisualPages([]);
+                    setPdfPageSelection("");
                     setSourcePending(Boolean(event.target.value.trim()));
                     setWorkflowError(undefined);
                   }}
@@ -1495,7 +1736,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
               {!sourceLoading && sourceNotice && <p role="status" aria-label="原文已放入" className="break-all text-xs text-emerald-200">{sourceNotice}</p>}
               </div>
 
-              <div className="mt-1 grid gap-3 border-t border-zinc-800 pt-4">
+              <section id={preparationTarget("parse")} tabIndex={-1} aria-label="解析抽取" className="mt-1 grid scroll-mt-4 gap-3 border-t border-zinc-800 pt-4">
                 <div className="flex items-center gap-2"><span className="grid h-7 w-7 place-items-center rounded-full bg-zinc-800 text-sm font-bold text-zinc-300">2</span><div><h2 className="font-semibold">让 AI 整理备团资料</h2><p className="text-xs text-zinc-500">结果只进入待检查草稿；原文较长时会分段调用，可以随时停止。</p></div></div>
                 {!localAiAvailable && <div role="status" aria-label="当前页面不能运行真实模组整理" className="rounded-md border border-sky-900/70 bg-sky-950/20 px-3 py-2 text-xs leading-5 text-sky-100/80">
                   这是没有本地安全桥的网页会话，只提供房间与界面调试。请在 KP 开发页或桌面端运行真实 Codex/DeepSeek；也可以继续导入已整理的模组包。
@@ -1503,9 +1744,9 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 {localAiAvailable && <div role="note" aria-label="本次模组整理使用的 AI" className="rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs leading-5 text-zinc-400">
                   点击后将使用 <span className="font-medium text-zinc-200">{parserProvider === "codex" ? "本机登录的 Codex" : "本机保存凭据的 DeepSeek"}</span>。只有点击按钮才会开始远端模型调用；解析完成后仍需由 KP 检查并明确保存。
                 </div>}
-                <Button onClick={() => void runParser(false)} disabled={busy || sourceLoading || !hasSource || !localAiAvailable}>
+                <Button onClick={() => void runParser(false)} disabled={busy || savingDraft || sourceLoading || !hasSource || !localAiAvailable}>
                   {parsing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-                  {parsing ? "正在整理，请稍候" : localAiAvailable ? "开始整理模组" : "当前页面不能运行真实整理"}
+                  {parsing ? "正在整理，请稍候" : localAiAvailable ? draft ? "重新解析" : "开始整理模组" : "当前页面不能运行真实整理"}
                 </Button>
                 <div aria-live="polite">
                   {parsing && (
@@ -1516,7 +1757,7 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                           <p className="mt-1">{parseStopping ? "正在终止本地 AI 任务；已选择的原文不会丢失。" : progress.at(-1) ? describeParserProgress(progress.at(-1)!) : "正在启动本地安全桥……"}</p>
                         </div>
                         <Button type="button" variant="secondary" className="h-8 shrink-0 px-2 text-xs" disabled={parseStopping} onClick={stopParser}>
-                          <Square className="mr-1.5 h-3.5 w-3.5" />{parseStopping ? "正在停止…" : "停止整理"}
+                          <Square className="mr-1.5 h-3.5 w-3.5" />{parseStopping ? "正在停止…" : "停止解析"}
                         </Button>
                       </div>
                     </div>
@@ -1541,13 +1782,41 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                     </div>
                   </details>
                 )}
-              </div>
+              </section>
 
               <details className="rounded-md border border-zinc-800 bg-zinc-950/40 p-3 text-xs text-zinc-500">
                 <summary className="cursor-pointer font-medium text-zinc-400 hover:text-zinc-200">高级设置与测试工具</summary>
                 <div className="mt-3 grid gap-3">
-                  <Field label="来源名称"><Input value={sourceName} onChange={(event) => setSourceName(event.target.value)} /></Field>
-                  {hasPdfSource && <div className="grid gap-2 rounded-md border border-zinc-800 p-3"><Field label="手选视觉页（最多 4 页）"><Input aria-label="视觉检查页" value={pdfPageSelection} onChange={(event) => setPdfPageSelection(event.target.value)} placeholder="例如 1, 3, 8" /></Field><Button variant="secondary" disabled={busy || !localAiAvailable} onClick={() => void inspectPdfPages()}><Eye className="mr-2 h-4 w-4" />预览并选中</Button>{pdfVisualPages.length > 0 && <><div className="grid grid-cols-2 gap-2">{pdfVisualPages.map((page) => <figure key={page.pageNumber} className="rounded border border-zinc-800 bg-zinc-950 p-1"><img src={`data:${page.mediaType};base64,${page.dataBase64}`} alt={`PDF 第 ${page.pageNumber} 页`} className="aspect-[3/4] w-full object-contain" /><figcaption className="text-center text-[11px] text-zinc-400">第 {page.pageNumber} 页</figcaption></figure>)}</div><p className="text-xs text-amber-300">所选页图将在下一次 Codex 解析中用于视觉识别。</p></>}</div>}
+                  <Field label="来源名称"><Input disabled={busy || savingDraft} value={sourceName} onChange={(event) => setSourceName(event.target.value)} /></Field>
+                  {hasPdfSource && <div className="grid gap-2 rounded-md border border-zinc-800 p-3">
+                    <Field label="手选视觉页（最多 4 页）">
+                      <Input aria-label="视觉检查页" disabled={busy || savingDraft || parserProvider === "deepseek"} value={pdfPageSelection} onChange={(event) => setPdfPageSelection(event.target.value)} placeholder="例如 1, 3, 8" />
+                    </Field>
+                    <Button variant="secondary" disabled={busy || savingDraft || parserProvider === "deepseek" || !localAiAvailable} onClick={() => void inspectPdfPages()}>
+                      <Eye className="mr-2 h-4 w-4" />预览并选中
+                    </Button>
+                    {parserProvider === "deepseek" && <p className="text-xs text-amber-300">DeepSeek 当前仅解析提取文本，不支持 PDF 页面视觉识图；如需识图请切换为本地 Codex。</p>}
+                    {pdfVisualPages.length > 0 && <div className="grid grid-cols-2 gap-2">
+                      {pdfVisualPages.map((page) => {
+                        const checked = pdfSelectedPages?.includes(page.pageNumber) ?? false;
+                        return <figure key={page.pageNumber} className="rounded border border-zinc-800 bg-zinc-950 p-1">
+                          <img src={`data:${page.mediaType};base64,${page.dataBase64}`} alt={`PDF 第 ${page.pageNumber} 页`} className="aspect-[3/4] w-full object-contain" />
+                          <figcaption>
+                            <label className="flex items-center justify-center gap-1 text-[11px] text-zinc-400">
+                              <input type="checkbox" aria-label={`选择第 ${page.pageNumber} 页进行视觉识图`} checked={checked}
+                                disabled={parserProvider === "deepseek" || busy || savingDraft || !pdfSelectedPages || (!checked && pdfSelectedPages.length >= MAX_VISUAL_PAGES)}
+                                onChange={(event) => {
+                                  if (!pdfSelectedPages) return;
+                                  const next = event.target.checked ? [...pdfSelectedPages, page.pageNumber] : pdfSelectedPages.filter((value) => value !== page.pageNumber);
+                                  setPdfPageSelection(next.join(", "));
+                                }} />
+                              第 {page.pageNumber} 页
+                            </label>
+                          </figcaption>
+                        </figure>;
+                      })}
+                    </div>}
+                  </div>}
                   <div className="rounded-md border border-zinc-800 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-400">
                     当前解析服务：<span className="text-brass">{parserProvider === "codex" ? "Codex CLI" : "DeepSeek API"}</span>
                     <span className="mt-1 block text-zinc-600">
@@ -1558,20 +1827,34 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                           : "当前页面没有本地 AI 执行通道；真实整理按钮已停用。"}
                     </span>
                     {parserProvider === "codex" && <span className="mt-1 block text-zinc-600">复用本机 Codex 登录。本机负责转交任务，整理所需的正文和页图会送到 OpenAI 云端。</span>}
-                    {hasPdfSource && <span className="mt-1 block text-amber-300">{localAiRuntime === "web-bridge"
-                      ? `PDF 会逐页提取文字；${pdfVisualPages.length > 0 ? "已手选页面，视觉识别只处理所选页。" : "未手选时，所有低文本页都会自动尝试视觉识别。"}网页解析 PDF 需要 Codex。`
+                    {hasPdfSource && parserProvider === "deepseek" && localAiRuntime === "web-bridge" && <p className="mt-1 text-amber-300">当前网页安全桥仅接受 Codex PDF；请切换为本地 Codex，或先提取文字再交给 DeepSeek。</p>}
+                    {hasPdfSource && parserProvider === "codex" && <span className="mt-1 block text-amber-300">{localAiRuntime === "web-bridge"
+                      ? `PDF 会逐页提取文字；${!pdfSelectedPages ? "请检查输入的页码。" : pdfSelectedPages.length > 0 ? "已手选页面，视觉识别只处理所选页。" : "未手选时，所有低文本页都会自动尝试视觉识别。"}网页解析 PDF 需要 Codex。`
                       : localAiRuntime === "native"
                         ? "PDF 会提取文字并补充视觉识别，自动识别范围以当前桌面版本为准；手选页用于 Codex 视觉解析。"
                         : "当前页面不能解析 PDF，请使用 KP 开发页或桌面端。"}</span>}
                   </div>
-                  <Button variant="ghost" onClick={() => void runParser(true)} disabled={busy || sourceLoading || !hasSource}><FlaskConical className="mr-2 h-4 w-4" />使用模拟结果测试流程</Button>
+                  <Button variant="ghost" onClick={() => void runParser(true)} disabled={busy || savingDraft || sourceLoading || !hasSource}><FlaskConical className="mr-2 h-4 w-4" />使用模拟结果测试流程</Button>
                 </div>
               </details>
               </Panel>
             </details>}
 
           </div>
-          <Panel ref={workspaceRef} tabIndex={-1} className="flex min-h-[700px] flex-col gap-4 xl:h-[calc(100vh-10rem)]">
+          <Panel ref={workspaceRef} id={preparationTarget("review")} tabIndex={-1} className="flex min-h-[700px] scroll-mt-4 flex-col gap-4 xl:h-[calc(100vh-10rem)]">
+            <fieldset disabled={savingDraft} className="contents">
+            {reparseCandidate && <section aria-label="待采用的新解析结果" className="grid gap-3 rounded-lg border border-brass/40 p-4">
+              <p>新解析结果：{reparseCandidate.metadata.title}。当前审校草稿仍保留；采用后将替换当前草稿。</p>
+              <div className="flex flex-wrap gap-2"><Button disabled={savingDraft || parsing} onClick={() => {
+                setGuideNoteDrafts({});
+                setDraft(stringifyModuleDraft(reparseCandidate));
+                setDraftSourceText(workspace.candidateSourceText ?? sourceText);
+                setWarnings(workspace.candidateWarnings ?? []);
+                setDraftDirty(true); setDraftOrigin("parsed"); setSourcePending(false);
+                setSelectedModuleId(reparseCandidate.moduleId); setSelectedRevision(reparseCandidate.revision);
+                setWorkspaceMode("browse"); setPreparationStage("review"); setReparseCandidate(null);
+              }}>采用新解析结果覆盖当前草稿</Button><Button variant="secondary" disabled={savingDraft} onClick={() => { setReparseCandidate(null); setPreparationStage("review"); }}>保留当前审校草稿</Button></div>
+            </section>}
             {isTrialSampleDraft && <p className="rounded-lg border border-brass/30 bg-brass/5 px-3 py-2 text-sm text-zinc-300">预写样例。开团后，在「调查员座位」添加座位，再从本机角色库选择预置卡。</p>}
             {draftDirty && (
               <section
@@ -1612,45 +1895,6 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                   </div>
                 )}
               </section>
-            )}
-            {!draftDirty && !sourcePending && draft && parsedDraft?.success && (
-              <div aria-label="模组已保存" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-900/50 bg-emerald-950/15 px-3 py-3 text-xs text-emerald-200">
-                <div className="flex min-w-0 items-start gap-2">
-                  <Check className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div>
-                    <p className="font-medium">备团资料已保存</p>
-                    <p className="mt-1 leading-5 text-zinc-400">
-                      {isActiveRoomModule(parsedDraft.data)
-                        ? "本次跑团正在使用它。进入房间后，KP 可以随时查阅并公开其中的场景、地点、人物和线索。"
-                        : canManageRoomModule
-                        ? "最后一步：把它用于当前房间，进入房间后就能直接查阅和公开内容。"
-                        : currentRoom?.localRole === "host"
-                        ? "连接回你的房间后，即可把它用于本次跑团。"
-                        : "可以直接用这份资料开新团；建房成功后仍会让你最后确认一次。"}
-                    </p>
-                  </div>
-                </div>
-                {canManageRoomModule && !isActiveRoomModule(parsedDraft.data) && (canManageV2RoomModule ? <div className="flex flex-wrap gap-2">
-                  <Button aria-label={`用于本次跑团并回到现场：${parsedDraft.data.metadata.title}`} onClick={() => void switchModule(parsedDraft.data, { returnToRoom: true })}>
-                    <Play className="mr-2 h-4 w-4" />用于本次跑团并回到现场
-                  </Button>
-                  <Button aria-label={`用于本次跑团，继续备团：${parsedDraft.data.metadata.title}`} variant="secondary" onClick={() => void switchModule(parsedDraft.data)}>
-                    <Save className="mr-2 h-4 w-4" />用于本次跑团，继续备团
-                  </Button>
-                </div> : (
-                  <Button aria-label={`用于本次跑团：${parsedDraft.data.metadata.title}`} onClick={() => void switchModule(parsedDraft.data)}>
-                    <Play className="mr-2 h-4 w-4" />用于本次跑团
-                  </Button>
-                ))}
-                {currentRoom?.localRole === "host" && isActiveRoomModule(parsedDraft.data) && (
-                  <Button onClick={() => setActiveView("room")}><Play className="mr-2 h-4 w-4" />回到现场</Button>
-                )}
-                {!currentRoom && (
-                  <Button aria-label={`用这份模组开新团：${parsedDraft.data.metadata.title}`} onClick={() => startNewRoomWithModule(parsedDraft.data)}>
-                    <Play className="mr-2 h-4 w-4" />用这份模组开新团
-                  </Button>
-                )}
-              </div>
             )}
             {!draftDirty && warnings.length > 0 && (
               <div aria-label="模组处理提醒" className="grid gap-1 rounded-md border border-amber-900/60 bg-amber-950/20 p-3">
@@ -1719,7 +1963,17 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
                 {parsedDraft.data.keeperGuide || preparationMode === "keeper-reference" || guideBusy ? <KeeperPreparationReader
                   key={parsedDraft.data.moduleId}
-                  modulePackage={parsedDraft.data} sourceText={draftSourceText} busy={guideBusy} error={guideError}
+                  modulePackage={parsedDraft.data} sourceText={draftSourceText} busy={guideBusy} disabled={savingDraft} error={guideError}
+                  noteDrafts={guideNoteDrafts}
+                  onNoteDraftChange={(key, next) => {
+                    if (savingDraft) return;
+                    setGuideNoteDrafts((current) => {
+                      const updated = { ...current };
+                      if (next) updated[key] = next;
+                      else delete updated[key];
+                      return updated;
+                    });
+                  }}
                   onGenerate={isWebTrial ? undefined : () => void prepareCurrentModule()}
                   onStop={() => {
                     if (guideTaskRef.current) {
@@ -1825,8 +2079,10 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
                 底层数据无法保存：{parsedDraft ? parsedDraft.error.issues.slice(0, 5).map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("；") : "不是有效 JSON"}
               </div>
             )}
+            </fieldset>
           </Panel>
         </div>
+        {!pendingRoomModule && roomHandoff}
         {/* Errors can fire from actions anywhere on this long page; keep the
             notice fixed to the viewport so it is visible without scrolling. */}
         {error && (
@@ -1848,30 +2104,31 @@ export function ModulesView({ session }: { session?: ModuleRoomSession }) {
   );
 }
 
-function PreparationSteps({ stage }: { stage: PreparationStage }) {
+function PreparationSteps({ stage, completed, onChange, disabled }: { stage: PreparationStage; completed: Record<PreparationStage, boolean>; onChange: (step: PreparationStage) => void; disabled?: boolean }) {
   const steps: Array<{ id: PreparationStage; label: string }> = [
-    { id: "source", label: "放入原文" },
-    { id: "parse", label: "AI 整理" },
-    { id: "review", label: "检查资料" },
-    { id: "saved", label: "保存" },
-    { id: "room", label: "用于跑团" },
+    { id: "source", label: "原文与模式" },
+    { id: "parse", label: "解析抽取" },
+    { id: "review", label: "审校编辑" },
+    { id: "saved", label: "已保存版本" },
+    { id: "room", label: "带入房间" },
   ];
-  const activeIndex = steps.findIndex((step) => step.id === stage);
   return (
     <ol aria-label="模组准备进度" className="grid grid-cols-2 gap-2 rounded-xl border border-zinc-800 bg-zinc-900/55 p-3 sm:grid-cols-5">
       {steps.map((step, index) => {
-        const complete = index < activeIndex || stage === "room";
-        const active = index === activeIndex;
+        const complete = completed[step.id];
+        const active = step.id === stage;
         return (
           <li
             key={step.id}
             aria-current={active ? "step" : undefined}
             className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs ${active ? "bg-brass/10 text-brass" : complete ? "text-emerald-300" : "text-zinc-600"}`}
           >
+            <button type="button" disabled={disabled} onClick={() => onChange(step.id)} aria-controls={preparationTarget(step.id)} aria-current={active ? "step" : undefined} className="flex items-center gap-2 text-left">
             <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[10px] font-semibold ${active ? "border-brass" : complete ? "border-emerald-700" : "border-zinc-700"}`}>
-              {complete ? <Check className="h-3 w-3" /> : index + 1}
+              {complete ? <Check role="img" aria-label="已完成" className="h-3 w-3" /> : index + 1}
             </span>
             {step.label}
+            </button>
           </li>
         );
       })}

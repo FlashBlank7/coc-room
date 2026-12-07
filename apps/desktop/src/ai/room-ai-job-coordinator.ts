@@ -6,6 +6,8 @@ import {
 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import type { RoomWireMessage } from "../network/RoomTransport";
+import type { CharacterAiRequestOptions } from "../components/characters/HostCharacterRequests";
+import { ActionError } from "../lib/action-error";
 import { z } from "zod";
 import {
   characterAssistActionSchema, extractRoomPublicScenarioContext, isScopedAiCompletionCurrent,
@@ -15,6 +17,23 @@ import {
 
 type AiJobRequest = Extract<RoomWireMessage, { kind: "ai.job.request" }>;
 type AiJobStatus = Extract<RoomWireMessage, { kind: "ai.job.status" }>;
+type AiJobCancel = Extract<RoomWireMessage, { kind: "ai.job.cancel" }>;
+
+export interface LateCharacterDraft {
+  jobId: string;
+  character: Coc7Character;
+  draftId?: string;
+  baselineRevision?: number;
+}
+export interface LateScopedCompletion extends Omit<LateCharacterDraft, "draftId" | "baselineRevision">, DraftBinding {
+  request: ScopedAiCompletionRequest;
+}
+export type LateCharacterAssist = CharacterAssistAction & {
+  jobId: string;
+  result: ReturnType<typeof parseCharacterAssistResult>;
+  draftId?: string;
+  baselineRevision?: number;
+};
 
 interface CharacterDraftExecutionFields {
   jobId: string;
@@ -57,7 +76,7 @@ export interface ScopedRoomDraftOptions extends z.infer<typeof lockedInputsSchem
 export interface RoomAiDraftExecutor {
   executeCharacterDraft(
     request: CharacterDraftExecutionRequest,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ): Promise<unknown>;
 }
 
@@ -71,6 +90,9 @@ export interface RoomAiJobCoordinatorOptions {
   timeoutMs?: number;
   onHostStatus?(seat: SeatV2, status: AiJobStatus): void;
   onClientStatus?(status: AiJobStatus): void;
+  onLateCharacterDraft?(result: LateCharacterDraft): void;
+  onLateScopedCompletion?(result: LateScopedCompletion): void;
+  onLateCharacterAssist?(result: LateCharacterAssist): void;
 }
 
 interface QueuedJob {
@@ -88,6 +110,9 @@ interface PendingClientRequest {
   timer: ReturnType<typeof globalThis.setTimeout>;
   awaitingReview: boolean;
   seatContext: string;
+  onPhase?: CharacterAiRequestOptions["onPhase"];
+  deliverLate(result: Record<string, unknown>): void;
+  detachAbort(): void;
 }
 
 const MAX_PROMPT_CODE_POINTS = 100_000;
@@ -100,6 +125,7 @@ const DEFAULT_TIMEOUT_MS = 600_000;
  * in every table role. Results are delivered privately to the requesting seat.
  */
 export class RoomAiJobCoordinator {
+  private readonly callbacks: RoomAiJobCoordinatorOptions;
   private readonly session: RoomSessionV2;
   private readonly executor?: RoomAiDraftExecutor;
   private readonly provider: "deepseek" | "codex";
@@ -115,13 +141,15 @@ export class RoomAiJobCoordinator {
   private readonly seenJobIds = new Map<string, string>();
   private readonly pendingClients = new Map<string, PendingClientRequest>();
   private readonly pendingApproval = new Map<string, QueuedJob>();
-  /** Only ordinary new-card requests are recoverable outside their original editor. */
-  private readonly recoverableDrafts = new Map<string, string>();
+  /** FIFO bounded recovery inbox, retaining validation and cancellation bindings. */
+  private readonly lateInbox = new Map<string, PendingClientRequest>();
+  private readonly pendingCancels = new Map<string, AiJobCancel>();
   private readonly terminalByJobId = new Map<string, AiJobStatus>();
   private readonly outbox = new Map<string, AiJobStatus[]>();
   private disposed = false;
 
   constructor(options: RoomAiJobCoordinatorOptions) {
+    this.callbacks = options;
     this.session = options.session;
     this.executor = options.executor;
     this.provider = options.provider;
@@ -133,7 +161,11 @@ export class RoomAiJobCoordinator {
     this.onClientStatus = options.onClientStatus;
   }
 
-  async requestCharacterDraft(prompt: string, playerName: string, scoped?: ScopedRoomDraftOptions): Promise<Coc7Character> {
+  async requestCharacterDraft(prompt: string, playerName: string,
+    scopedOrOptions?: ScopedRoomDraftOptions | CharacterAiRequestOptions,
+    requestOptions: CharacterAiRequestOptions = {}): Promise<Coc7Character> {
+    const scoped = scopedOrOptions && "request" in scopedOrOptions ? scopedOrOptions : undefined;
+    const options = scoped ? requestOptions : (scopedOrOptions as CharacterAiRequestOptions | undefined) ?? requestOptions;
     const scope = scoped && scopedAiCompletionRequestSchema.parse(scoped.request);
     const locked = scoped && lockedInputsSchema.parse({
       lockedCharacteristics: scoped.lockedCharacteristics, weaponIds: scoped.weaponIds, gender: scoped.gender,
@@ -152,16 +184,32 @@ export class RoomAiJobCoordinator {
           || !isScopedAiCompletionCurrent(binding, current)) throw staleDraft();
       }
       return coc7CharacterSchema.parse(result.character);
+    }, options, (jobId, result) => {
+      const character = coc7CharacterSchema.parse(result.character);
+      if (scope && binding) {
+        const echoed = bindingSchema.parse(result.binding);
+        if (!isScopedAiCompletionCurrent(binding, echoed)) throw staleDraft();
+        this.callbacks.onLateScopedCompletion?.({ jobId, character, ...binding, request: scope });
+      } else {
+        this.callbacks.onLateCharacterDraft?.({ jobId, character, draftId: options.draftId, baselineRevision: options.baselineRevision });
+      }
     });
   }
 
-  async requestCharacterAssist(action: CharacterAssistAction, playerName: string): Promise<{ candidate: string } | { titles: string[] }> {
+  async requestCharacterAssist(action: CharacterAssistAction, playerName: string, options: CharacterAiRequestOptions = {}): Promise<{ candidate: string } | { titles: string[] }> {
     const assist = characterAssistActionSchema.parse(action);
-    return this.requestJob({ assist }, playerName, result => parseCharacterAssistResult(assist.action, result));
+    return this.requestJob({ assist }, playerName, result => parseCharacterAssistResult(assist.action, result), options,
+      (jobId, result) => {
+        const parsed = parseCharacterAssistResult(assist.action, result);
+        this.callbacks.onLateCharacterAssist?.({ jobId, ...assist,
+          result: parsed, draftId: options.draftId, baselineRevision: options.baselineRevision });
+      });
   }
 
-  private requestJob<T>(input: Record<string, unknown>, playerName: string, readResult: (result: Record<string, unknown>) => T): Promise<T> {
+  private requestJob<T>(input: Record<string, unknown>, playerName: string, readResult: (result: Record<string, unknown>) => T,
+    options: CharacterAiRequestOptions, deliverLate: (jobId: string, result: Record<string, unknown>) => void): Promise<T> {
     if (this.disposed) return Promise.reject(new Error("房间 AI 草稿代理已经关闭"));
+    if (options.signal?.aborted) return Promise.reject(cancelledError());
     const normalizedPlayerName = validatePlayerName(playerName);
     const jobId = globalThis.crypto.randomUUID();
     const request: AiJobRequest = {
@@ -176,6 +224,7 @@ export class RoomAiJobCoordinator {
     };
 
     const seatContext = this.seatContext(this.session.localSeat.seatId);
+    const abort = () => { this.cancelJob(jobId); };
     const promise = new Promise<T>((resolve, reject) => {
       this.pendingClients.set(jobId, {
         request,
@@ -187,9 +236,15 @@ export class RoomAiJobCoordinator {
         timer: this.armClientTimer(jobId),
         awaitingReview: false,
         seatContext,
+        onPhase: options.onPhase,
+        deliverLate: result => deliverLate(jobId, result),
+        detachAbort: () => options.signal?.removeEventListener("abort", abort),
       });
     });
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) this.cancelJob(jobId);
 
+    if (!this.pendingClients.has(jobId)) return promise;
     if (this.session.isHost) {
       this.acceptHostRequest(this.session.localSeat, request);
     } else {
@@ -202,8 +257,40 @@ export class RoomAiJobCoordinator {
     return promise;
   }
 
+  /** A user stop also discards any result retained after a local timeout. */
+  cancelJob(jobId: string): boolean {
+    const pending = this.pendingClients.get(jobId) ?? this.lateInbox.get(jobId);
+    if (!pending) return false;
+    this.lateInbox.delete(jobId);
+    pending.detachAbort();
+    this.rejectPending(jobId, cancelledError());
+    const message: AiJobCancel = { kind: "ai.job.cancel", jobId, reason: "user_stopped" };
+    this.sendCancel(message);
+    return true;
+  }
+
+  private sendCancel(message: AiJobCancel): boolean {
+    if (this.session.isHost) {
+      this.acceptHostCancel(this.session.localSeat, message);
+      return true;
+    }
+    else {
+      this.pendingCancels.set(message.jobId, message);
+      try {
+        this.session.sendAiJobCancel(message);
+        // Socket send is not host acknowledgement. Keep replaying until a
+        // terminal status confirms the host has finished handling this job.
+        return true;
+      } catch { return false; /* Flush cancellations before request replay on reconnect. */ }
+    }
+  }
+
   /** Multiplex this from RoomSessionV2.onUnhandledWireMessage. */
   handleWireMessage(fromSeat: SeatV2, message: RoomWireMessage): boolean {
+    if (message.kind === "ai.job.cancel") {
+      if (this.session.isHost) this.acceptHostCancel(fromSeat, message);
+      return true;
+    }
     if (message.kind === "ai.job.request") {
       if (!this.session.isHost) return true;
       this.acceptHostRequest(fromSeat, message);
@@ -230,11 +317,11 @@ export class RoomAiJobCoordinator {
     if (!held) return false;
     this.pendingApproval.delete(jobId);
     if (this.queue.length + this.running.size >= this.maxQueued + this.maxConcurrent) {
-      this.dispatchToRequester(held.requester, status(jobId, "failed", "房主 AI 队列已满，请稍后重新申请"));
+      this.deliver(held.requester, status(jobId, "failed", "房主 AI 队列已满，请稍后重新申请"));
       return true;
     }
     this.queue.push(held);
-    this.dispatchToRequester(held.requester, status(jobId, "queued", "房主已同意，角色草稿进入生成队列"));
+    this.deliver(held.requester, status(jobId, "queued", "房主已同意，角色草稿进入生成队列"));
     this.drain();
     return true;
   }
@@ -245,7 +332,7 @@ export class RoomAiJobCoordinator {
     if (!held) return false;
     this.pendingApproval.delete(jobId);
     const detail = reason?.trim();
-    this.dispatchToRequester(held.requester, status(
+    this.deliver(held.requester, status(
       jobId,
       "cancelled",
       `${this.approverLabel()} 拒绝了这次 AI 车卡申请${detail ? `：${detail}` : ""}`,
@@ -268,7 +355,14 @@ export class RoomAiJobCoordinator {
   /** Player-side recovery: re-request unfinished jobs after re-authentication. */
   resendPendingRequests(): void {
     if (this.disposed || this.session.isHost) return;
+    for (const message of [...this.pendingCancels.values()]) {
+      if (!this.sendCancel(message)) return;
+    }
     for (const pending of this.pendingClients.values()) {
+      if (pending.seatContext !== this.seatContext(this.session.localSeat.seatId)) {
+        this.cancelJob(pending.request.jobId);
+        continue;
+      }
       try {
         this.session.sendAiJobRequest(pending.request);
       } catch {
@@ -297,7 +391,9 @@ export class RoomAiJobCoordinator {
       }
     }
     this.pendingApproval.clear();
-    this.recoverableDrafts.clear();
+    for (const pending of this.lateInbox.values()) pending.detachAbort();
+    this.lateInbox.clear();
+    this.pendingCancels.clear();
     this.outbox.clear();
     for (const [jobId] of this.pendingClients) this.rejectPending(jobId, new Error("房间 AI 草稿代理已经关闭"));
   }
@@ -308,6 +404,14 @@ export class RoomAiJobCoordinator {
    */
   forgetSeat(seatId: string): void {
     this.outbox.delete(seatId);
+    if (seatId === this.session.localSeat.seatId) {
+      for (const [jobId, pending] of this.lateInbox) {
+        pending.detachAbort();
+        this.lateInbox.delete(jobId);
+      }
+      for (const jobId of [...this.pendingClients.keys()]) this.rejectPending(jobId, staleDraft());
+      this.pendingCancels.clear();
+    }
     for (const [jobId, held] of [...this.pendingApproval]) {
       if (held.requester.seatId === seatId) this.pendingApproval.delete(jobId);
     }
@@ -336,6 +440,27 @@ export class RoomAiJobCoordinator {
     return this.session.world?.sharedTable ? "房主" : "KP";
   }
 
+  private acceptHostCancel(requester: SeatV2, message: AiJobCancel): void {
+    if (this.disposed) return;
+    const owner = this.seenJobIds.get(message.jobId);
+    if (owner !== undefined && owner !== requester.seatId) return;
+    const terminal = this.terminalByJobId.get(message.jobId);
+    if (terminal) {
+      this.dispatchToRequester(requester, terminal);
+      return;
+    }
+    // Keep a tombstone when cancel overtakes the original request.
+    this.seenJobIds.set(message.jobId, requester.seatId);
+    this.pendingApproval.delete(message.jobId);
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (this.queue[i]!.jobId === message.jobId) this.queue.splice(i, 1);
+    }
+    this.deliver(requester, status(message.jobId, "cancelled",
+      message.reason === "approval_timeout" ? "等待房主审批已超时，申请已撤回" : "已停止这次 AI 生成"));
+    this.running.get(message.jobId)?.abort(cancelledError());
+    this.drain();
+  }
+
   private acceptHostRequest(requester: SeatV2, request: AiJobRequest): void {
     if (this.disposed) return;
     this.flushOutbox(requester.seatId);
@@ -353,7 +478,8 @@ export class RoomAiJobCoordinator {
         this.sendToSeatOrPark(requester.seatId, terminal);
         return;
       }
-      this.sendToSeatOrPark(requester.seatId, status(request.jobId, "running", "角色草稿仍在处理中"));
+      this.sendToSeatOrPark(requester.seatId, status(request.jobId,
+        this.queue.some(job => job.jobId === request.jobId) ? "queued" : "running", "角色草稿仍在处理中"));
       return;
     }
     this.seenJobIds.set(request.jobId, requester.seatId);
@@ -427,9 +553,11 @@ export class RoomAiJobCoordinator {
     this.deliver(requester, status(jobId, "running", "房主正在生成候选"));
     const timeout = globalThis.setTimeout(() => controller.abort(new Error("角色草稿执行超时")), this.timeoutMs);
     try {
+      if (controller.signal.aborted) throw controller.signal.reason;
       if (job.seatContext !== this.seatContext(requester.seatId)) throw staleDraft();
-      const raw = await this.executor.executeCharacterDraft(execution, controller.signal);
+      const raw = await raceExecutionAbort(this.executor.executeCharacterDraft(execution, controller.signal), controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason ?? new Error("角色草稿执行超时");
+      if (this.disposed || this.seenJobIds.get(jobId) !== requester.seatId || this.terminalByJobId.has(jobId)) return;
       if (job.seatContext !== this.seatContext(requester.seatId)) throw staleDraft();
       const result = execution.action ? parseCharacterAssistResult(execution.action, raw) : {
         character: validateCharacterDraft(raw, requester, execution.playerName),
@@ -437,7 +565,8 @@ export class RoomAiJobCoordinator {
       };
       this.deliver(requester, status(jobId, "completed", "候选已生成", result));
     } catch (error) {
-      if (this.disposed || this.seenJobIds.get(jobId) !== requester.seatId || this.running.get(jobId) !== controller) return;
+      if (this.disposed || this.seenJobIds.get(jobId) !== requester.seatId || this.running.get(jobId) !== controller
+        || this.terminalByJobId.has(jobId)) return;
       const message = controller.signal.aborted ? "角色草稿执行超时" : toError(error).message;
       this.deliver(requester, status(jobId, "failed", message));
     } finally {
@@ -467,32 +596,57 @@ export class RoomAiJobCoordinator {
   }
 
   private acceptClientStatus(message: AiJobStatus): void {
+    if (this.pendingCancels.has(message.jobId)) {
+      if (isTerminalStatus(message.status)) this.pendingCancels.delete(message.jobId);
+      // A stopped editor cannot recover a result, even if completion won the
+      // race at the host. The terminal only acknowledges our cancel replay.
+      return;
+    }
     const pending = this.pendingClients.get(message.jobId);
+    if (pending && pending.seatContext !== this.seatContext(this.session.localSeat.seatId)) {
+      this.rejectPending(message.jobId, staleDraft());
+      return;
+    }
     if (!pending) {
-      // A terminal that arrives after the local timer fired (slow KP review,
-      // reconnect) must still reach the UI instead of vanishing: an approved
-      // character is recoverable through onClientStatus.
-      const context = this.recoverableDrafts.get(message.jobId);
-      if (context === undefined || !isTerminalStatus(message.status)) return;
-      this.recoverableDrafts.delete(message.jobId);
-      if (context === this.seatContext(this.session.localSeat.seatId)) this.onClientStatus?.(message);
+      const late = this.lateInbox.get(message.jobId);
+      if (!late) return;
+      if (late.seatContext !== this.seatContext(this.session.localSeat.seatId)) {
+        late.detachAbort();
+        this.lateInbox.delete(message.jobId);
+        return;
+      }
+      if (!isTerminalStatus(message.status)) {
+        late.onPhase?.(phaseOf(message));
+        this.onClientStatus?.(message);
+        return;
+      }
+      late.detachAbort();
+      this.lateInbox.delete(message.jobId);
+      if (message.status === "completed") {
+        try { late.deliverLate(asRecord(message.result)); }
+        catch { return; /* Malformed or wrongly bound results are never recoverable. */ }
+      }
+      this.onClientStatus?.(message);
       return;
     }
     if (message.status === "completed") {
       try {
         pending.resolveResult(asRecord(message.result));
         globalThis.clearTimeout(pending.timer);
+        pending.detachAbort();
         this.pendingClients.delete(message.jobId);
       } catch (error) {
         this.rejectPending(message.jobId, new Error(`房主返回了无效角色草稿：${toError(error).message}`));
       }
     } else if (message.status === "failed" || message.status === "cancelled") {
-      this.rejectPending(message.jobId, new Error(message.message));
+      this.rejectPending(message.jobId, message.status === "cancelled"
+        ? cancelledError(message.message) : new ActionError("ai_provider_error", message.message));
     } else {
       // The host is alive and still holds this job; restart the full wait.
       globalThis.clearTimeout(pending.timer);
       pending.timer = this.armClientTimer(message.jobId);
-      if (isReviewNotice(message)) pending.awaitingReview = true;
+      pending.awaitingReview = isReviewNotice(message);
+      pending.onPhase?.(phaseOf(message));
       this.onClientStatus?.(message);
     }
   }
@@ -502,10 +656,13 @@ export class RoomAiJobCoordinator {
       const pending = this.pendingClients.get(jobId);
       if (!pending) return;
       this.pendingClients.delete(jobId);
-      if (!pending.request.input.scope && !pending.request.input.assist) {
-        this.recoverableDrafts.set(jobId, pending.seatContext);
+      this.lateInbox.set(jobId, pending);
+      while (this.lateInbox.size > 8) {
+        const oldest = this.lateInbox.keys().next().value!;
+        this.lateInbox.get(oldest)?.detachAbort();
+        this.lateInbox.delete(oldest);
       }
-      pending.reject(new Error(pending.awaitingReview
+      pending.reject(new ActionError("ai_provider_error", pending.awaitingReview
         ? (this.session.world?.sharedTable ? "房主尚未同意这次 AI 车卡申请，可以稍后重新申请" : "KP 尚未同意这次 AI 车卡申请；可以稍后重新申请，或当面和 KP 说一声")
         : "角色草稿请求超时"));
     }, this.timeoutMs + 5_000);
@@ -515,6 +672,7 @@ export class RoomAiJobCoordinator {
     const pending = this.pendingClients.get(jobId);
     if (!pending) return;
     globalThis.clearTimeout(pending.timer);
+    pending.detachAbort();
     this.pendingClients.delete(jobId);
     pending.reject(error);
   }
@@ -582,6 +740,27 @@ function isReviewNotice(message: AiJobStatus): boolean {
     message.result && typeof message.result === "object"
     && (message.result as { pendingApproval?: unknown }).pendingApproval === true,
   );
+}
+
+function phaseOf(message: AiJobStatus): "awaiting_approval" | "queued" | "running" {
+  return isReviewNotice(message) ? "awaiting_approval" : message.status === "running" ? "running" : "queued";
+}
+
+function cancelledError(message = "已停止这次 AI 生成"): ActionError {
+  return new ActionError("cancelled", message);
+}
+
+function raceExecutionAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void operation.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => { signal.removeEventListener("abort", abort); reject(signal.reason); };
+    signal.addEventListener("abort", abort, { once: true });
+    operation.then(value => { signal.removeEventListener("abort", abort); resolve(value); },
+      error => { signal.removeEventListener("abort", abort); reject(error); });
+  });
 }
 
 function isTerminalStatus(state: AiJobStatus["status"]): boolean {

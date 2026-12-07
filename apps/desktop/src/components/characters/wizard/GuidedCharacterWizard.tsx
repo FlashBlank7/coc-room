@@ -1,3 +1,4 @@
+import type { CharacterWizardSession } from "../../../data/character-draft-storage";
 import { useContext, useEffect, useRef, useState } from "react";
 import { coc7CharacterSchema, readChargenExtension, writeChargenExtension,
   type CharacterBriefingV1, type Coc7Character, type PublicChargenPreviewDto } from "@coc-room/protocol";
@@ -23,10 +24,13 @@ import { ScopedAiCompletionPanel, type ScopedAiCompletionPanelProps } from "./Sc
 import { CharacterEntrySelector, type CharacterEntryMethod } from "./CharacterEntrySelector";
 import { ClassicDiceRollerPanel, characteristicLabels, recordManualCharacteristicChanges, type RoomCharacteristicRoller } from "./ClassicDiceRollerPanel";
 import { TemplateCharacterPicker, type ClaimedCharacterTemplate, type PublicCharacterTemplate } from "./TemplateCharacterPicker";
+import { defaultWizardAiScope, type WizardAiEntry } from "./wizard-session";
 
 export type WizardPreviewState = Pick<PublicChargenPreviewDto, "mode" | "stepIndex" | "stepLabel">;
 export interface GuidedCharacterWizardProps {
   character: Coc7Character;
+  wizardSession?: CharacterWizardSession;
+  onSessionChange?(session: CharacterWizardSession): void;
   onChange(character: Coc7Character): void;
   /** Resolves only after the completed card is durably saved in the personal library. */
   onComplete(character: Coc7Character): Promise<void | Coc7Character>;
@@ -43,7 +47,7 @@ export interface GuidedCharacterWizardProps {
   onTemplatePrivateNotes?(value: string): void;
   roomRollCharacteristic?: RoomCharacteristicRoller;
   onPreviewChange?(state: WizardPreviewState, status: "editing" | "ai_pending" | "finished"): void;
-  aiCompletionProps?: Omit<ScopedAiCompletionPanelProps, "character" | "onChange" | "briefing" | "disabled">;
+  aiCompletionProps?: Omit<ScopedAiCompletionPanelProps, "character" | "onChange" | "briefing" | "disabled" | "entry">;
 }
 const steps = [
   ["构想或选模板", "可选"], ["属性设定", "必填"], ["年龄调整", "推荐"], ["选择职业", "必填"],
@@ -61,10 +65,22 @@ type BackgroundCandidate = { text: string; binding?: { draftId: string; revision
 
 export function GuidedCharacterWizard({ character, onChange, onComplete, onAssign, onCancel, onDirectEdit,
   initialMethod, briefing, inRoom = false, partyOccupations = [], publicTemplates, onClaimTemplate, onTemplatePrivateNotes,
-  roomRollCharacteristic, onPreviewChange, aiCompletionProps }: GuidedCharacterWizardProps) {
-  const [entryOpen, setEntryOpen] = useState(initialMethod === undefined);
-  const [method, setMethod] = useState<CharacterEntryMethod>(initialMethod ?? "guided");
-  const [step, setStep] = useState(initialMethod === "classic_dice" ? 1 : 0);
+  roomRollCharacteristic, onPreviewChange, aiCompletionProps, wizardSession, onSessionChange }: GuidedCharacterWizardProps) {
+  const [entryOpen, setEntryOpen] = useState(wizardSession ? wizardSession.entry === "selector" : initialMethod === undefined);
+  const [method, setMethod] = useState<CharacterEntryMethod>(wizardSession ? wizardSession.method === "classic" ? "classic_dice" : wizardSession.method : initialMethod ?? "guided");
+  const [step, setStep] = useState(Math.min(7, wizardSession?.step ?? (initialMethod === "classic_dice" ? 1 : 0)));
+  const [returnStep, setReturnStep] = useState<number | null>(wizardSession?.returnStep ?? null);
+  const returnMethod = useRef<CharacterEntryMethod>("guided");
+  const backstoryAiDraft = useRef<{ draftId: string; baseline: string; state: CharacterWizardSession["aiDraftState"] }>();
+  const sessionRef = useRef(wizardSession); sessionRef.current = wizardSession;
+  const sessionCallback = useRef(onSessionChange); sessionCallback.current = onSessionChange;
+  useEffect(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const next = { ...current, entry: entryOpen ? "selector" as const : "guided" as const,
+      method: method === "classic_dice" ? "classic" as const : method === "direct" ? "guided" as const : method, step, returnStep };
+    if (JSON.stringify(next) !== JSON.stringify(current)) sessionCallback.current?.(next);
+  }, [entryOpen, method, step, returnStep]);
   const [attributesMode, setAttributesMode] = useState<"dice" | "quick" | "manual">("dice");
   const [occupationEra, setOccupationEra] = useState<"all" | "1920s" | "modern">("all");
   const [assignment, setAssignment] = useState<QuickFireAssignment>({});
@@ -81,6 +97,8 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
   const [completed, setCompleted] = useState<Coc7Character>();
   const flight = useRef(false);
   const assistFlight = useRef(false);
+  const assistController = useRef<AbortController>();
+  useEffect(() => () => { assistController.current?.abort(); }, []);
   const aiRequests = useContext(CharacterAiRequestsContext);
   const live = useRef(character); live.current = character;
   const draftVersion = useRef({ fingerprint: "", revision: 0 });
@@ -118,7 +136,9 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
   const chooseMethod = (next: CharacterEntryMethod) => {
     if (busy) return;
     if (next === "direct" && onDirectEdit) { onDirectEdit(); return; }
-    setEntryOpen(false); setMethod(next); setStep(next === "classic_dice" ? 1 : 0);
+    if (next === "ai" || next === "template") { setReturnStep(entryOpen ? null : step); returnMethod.current = method; }
+    setEntryOpen(false); setMethod(next);
+    if (entryOpen && next === "classic_dice") setStep(1);
   };
   const recommendSkills = () => attempt(() => {
     const result = allocateRecommendedSkills(character, { briefing, includeWeaponSkills: true });
@@ -161,17 +181,19 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
   };
   const generateField = async (key: keyof Coc7Character["background"]) => {
     if (!aiRequests?.assist || assistFlight.current || busy) return;
+    const controller = new AbortController(); assistController.current = controller;
     assistFlight.current = true; setFieldPending(key); setError(undefined);
     const binding = { draftId: character.id, revision: draftVersion.current.revision };
     try {
-      const candidate = await generateSingleFieldBackstoryCandidate({ field: key, characterName: character.name, occupation: character.occupation, currentValue: character.background[key] }, aiRequests.assist, {
+      const candidate = await generateSingleFieldBackstoryCandidate({ field: key, characterName: character.name, occupation: character.occupation, currentValue: character.background[key] }, request => aiRequests.assist(request, { signal: controller.signal, draftId: wizardSession?.draftId ?? binding.draftId, baselineRevision: wizardSession?.editRevision ?? binding.revision }), {
         getCurrentValue: () => live.current.background[key],
         getCurrentBinding: () => ({ draftId: live.current.id, baselineRevision: draftVersion.current.revision }),
       });
+      if (controller.signal.aborted) return;
       if (candidate) setCandidates(previous => ({ ...previous, [key]: { text: candidate, binding } }));
       else setNotice("草稿已修改，旧背景候选已失效，请重新生成。");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { assistFlight.current = false; setFieldPending(undefined); }
+    } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { if (assistController.current === controller) { assistController.current = undefined; assistFlight.current = false; setFieldPending(undefined); } }
   };
   const finish = async () => {
     if (flight.current || completedCurrent) return;
@@ -194,9 +216,37 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
     catch (cause) { setError(`入座未成功：${cause instanceof Error ? cause.message : String(cause)}。已完成的卡仍在个人角色库，可稍后重试。`); }
     finally { flight.current = false; setAssigning(false); }
   };
-  const aiPanel = <ScopedAiCompletionPanel {...aiCompletionProps} character={character} onChange={change} briefing={briefing} disabled={busy}
-    initialScopes={{ characteristics: !readChargenExtension(character)?.characteristicMethod, ...aiCompletionProps?.initialScopes }}
-    onBusyChange={value => { setAiBusy(value); aiCompletionProps?.onBusyChange?.(value); }} />;
+  const returnFromDetour = () => {
+    if (returnStep === null) setEntryOpen(true);
+    else setStep(returnStep);
+    setMethod(returnMethod.current === "ai" || returnMethod.current === "template" ? "guided" : returnMethod.current);
+    setReturnStep(null);
+  };
+  const aiPanel = (entry: WizardAiEntry) => {
+    const draftId = wizardSession?.draftId ?? character.id;
+    const full = entry === "full-ai";
+    const baseline = full ? "" : JSON.stringify([character, wizardSession?.editRevision ?? draftVersion.current.revision, briefing, aiCompletionProps?.publicScenarioContext]);
+    const priorBackstory = backstoryAiDraft.current?.draftId === draftId ? backstoryAiDraft.current : undefined;
+    const fullDraft = wizardSession?.aiDraftState;
+    // The first visit can reuse the character idea, never the full-card mask
+    // or its candidate. Later visits keep this helper's own draft.
+    const backstoryDraft = priorBackstory ? {
+      ...priorBackstory.state,
+      candidatePreview: priorBackstory.baseline === baseline ? priorBackstory.state.candidatePreview : null,
+    } : fullDraft && { ...fullDraft, scopeMask: defaultWizardAiScope(entry), candidatePreview: null };
+    return <ScopedAiCompletionPanel key={`${draftId}:${entry}`} {...aiCompletionProps} entry={entry}
+      character={character} onChange={change} briefing={briefing} disabled={busy}
+      draftId={draftId} baselineRevision={wizardSession?.editRevision}
+      draftState={full ? fullDraft : backstoryDraft}
+      onDraftStateChange={aiDraftState => {
+        if (!full) { backstoryAiDraft.current = { draftId, baseline, state: aiDraftState }; return; }
+        const current = sessionRef.current;
+        if (current) sessionCallback.current?.({ ...current, aiDraftState });
+      }}
+      initialScopes={full ? { characteristics: !readChargenExtension(character)?.characteristicMethod, ...aiCompletionProps?.initialScopes }
+        : undefined}
+      onBusyChange={value => { setAiBusy(value); aiCompletionProps?.onBusyChange?.(value); }} />;
+  };
   const picker = <TemplateCharacterPicker character={character} onChange={change} publicTemplates={publicTemplates} onClaimTemplate={onClaimTemplate} onTemplatePrivateNotes={onTemplatePrivateNotes} onBusyChange={setTemplatesBusy} disabled={busy} />;
   const readiness = evaluateCharacterReadiness(character, briefing);
   const allocation = auditSkillAllocation(character, briefing);
@@ -228,8 +278,8 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
       onClick={() => { setStep(index); if (method === "ai" || method === "template") setMethod("guided"); }}>{index + 1}. {title} · {kind}</button>)}</nav>
     {error && <p role="alert" className="whitespace-pre-wrap text-sm text-red-300">{error}</p>}
     {notice && <p role="status" className="whitespace-pre-wrap text-sm text-amber-200">{notice}</p>}
-    {method === "ai" ? <>{aiPanel}<Button type="button" variant="secondary" disabled={busy || aiBusy} onClick={() => { setMethod("guided"); setStep(7); }}>查看总览并完成车卡</Button></>
-      : method === "template" ? <>{picker}<Button type="button" variant="secondary" disabled={busy} onClick={() => { setMethod("guided"); setStep(7); }}>查看总览并微调</Button></>
+    {method === "ai" ? <><Button type="button" variant="ghost" onClick={returnFromDetour}>← 返回上一步</Button>{aiPanel("full-ai")}<Button type="button" variant="secondary" disabled={busy || aiBusy} onClick={() => { setMethod("guided"); setStep(7); }}>查看总览并完成车卡</Button></>
+      : method === "template" ? <><Button type="button" variant="ghost" onClick={returnFromDetour}>← 返回上一步</Button>{picker}<Button type="button" variant="secondary" disabled={busy} onClick={() => { setMethod("guided"); setStep(7); }}>查看总览并微调</Button></>
       : <>
         <h3 className="text-base font-semibold text-brass">{step + 1}. {steps[step]![0]} <span className="text-xs text-zinc-400">{steps[step]![1]}</span></h3>
         {step === 0 && <div className="grid gap-3"><p className="text-sm text-zinc-400">想一想他平时靠什么生活，又为什么愿意调查怪事。也可以先套用原型再修改。</p>
@@ -279,7 +329,8 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
             <Button type="button" variant="secondary" disabled={busy} onClick={() => offerInspiration(key, pickRandomInspiration(inspiration as InspirationField, candidates[key]?.text ?? character.background[key]))}>抽个{label}灵感</Button>
             <Button type="button" variant="ghost" disabled={busy || !!fieldPending || !aiRequests?.assist} onClick={() => void generateField(key)}>{fieldPending === key ? "正在生成候选…" : `AI 帮写${label}一句`}</Button>
             {candidates[key] && <aside className="grid gap-2 rounded bg-zinc-950 p-3"><p className="text-sm text-zinc-300">{candidates[key]?.text}</p><Button type="button" variant="ghost" disabled={busy} onClick={() => applyCandidate(key)}>采用此候选</Button></aside>}</section>)}
-          <details><summary className="cursor-pointer text-sm text-brass">AI 帮写背景（圈选字段后生成候选）</summary><div className="mt-3">{aiPanel}</div></details></div>}
+          {fieldPending && <Button type="button" variant="ghost" onClick={() => { assistController.current?.abort(); assistController.current = undefined; assistFlight.current = false; setFieldPending(undefined); }}>停止生成，保留草稿</Button>}
+          <details><summary className="cursor-pointer text-sm text-brass">AI 帮写背景（圈选字段后生成候选）</summary><div className="mt-3">{aiPanel("step7-backstory")}</div></details></div>}
         {step === 7 && <div className="grid gap-4"><div className="rounded border border-zinc-700 p-4"><h4 className="font-semibold text-zinc-100">{character.name || "尚未取名"} · {character.occupation || "尚未选择职业"} · {character.age} 岁</h4>
           <TitleBadgesBar character={character} editable={false} /><p className="mt-2 text-sm text-zinc-400">{Object.entries(character.characteristics).map(([key, value]) => `${characteristicLabels[key as keyof typeof characteristicLabels]} ${value}`).join(" · ")}</p></div>
           {!readiness.ready && <div className="grid gap-2"><ul className="list-inside list-disc text-sm text-amber-200">{readiness.errors.map(issue => <li key={issue}>{issue}</li>)}</ul><Button type="button" variant="secondary" disabled={busy} onClick={fillRequired}>一键用推荐值补齐</Button></div>}

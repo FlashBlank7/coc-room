@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventV2, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
 import { CHARGEN_PREVIEW_CAPABILITY, CHARGEN_PREVIEW_TTL_MS, LEGACY_CHARGEN_VIEW_EXTENSION, asModulePackageV1View, modulePackageV2Schema, chargenPreviewMessageSchema, encodeLegacyChargenViewV2, normalizeLegacyChargenViewV2, peerMessageSchema, relayClientEnvelopeSchema, roomEventV2Schema, roomEventViewV2Schema, rollDice, seatV2Schema, writeChargenExtension, readChargenExtension, createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
-import { saveLocalSeatSecret } from "../lib/seat-credentials";
+import { computeSeatProof, saveLocalSeatSecret, verifySeatProof } from "../lib/seat-credentials";
+import * as seatCredentials from "../lib/seat-credentials";
 import { RoomCommandRejectedError, RoomSessionV2, paginateRoomEventViewsV2 } from "./RoomSessionV2";
 import type { ConnectionPath, RoomWireMessage } from "./RoomTransport";
 
@@ -76,6 +77,366 @@ class MemoryTransportV2 {
 }
 
 describe("RoomSessionV2", () => {
+  it("reports every unauthenticated or stopped command entry as definitively unsent", async () => {
+    const hub = new MemoryTransportHub();
+    const room = roomRecord("unauth-command-peer", "player", "unauth-command-seat");
+    const transport = hub.create(participant(room, "Guest"), room.hostPeerId);
+    const guest = new RoomSessionV2({ room, displayName: "Guest", repository: new MemoryRepository(), transport });
+    const proposal = { type: "chat.message" as const, audience: { kind: "room" as const }, payload: { message: "unsent", format: "plain" as const } };
+    const commands = [
+      (id: ReturnType<Crypto["randomUUID"]>) => guest.submit(proposal, id),
+      (id: ReturnType<Crypto["randomUUID"]>) => guest.submitConfirmed(proposal, id),
+      (id: ReturnType<Crypto["randomUUID"]>) => guest.rollDice({ expression: "1d6", reason: "unsent", bonusDice: 0, penaltyDice: 0 }, { kind: "room" }, id),
+      (id: ReturnType<Crypto["randomUUID"]>) => guest.rollDiceConfirmed({ expression: "1d6", reason: "unsent", bonusDice: 0, penaltyDice: 0 }, { kind: "room" }, id),
+    ];
+    await guest.start();
+    transport.onWireMessage?.(room.hostPeerId, { kind: "v2.auth.result", protocolVersion: 2, ok: false, message: "Invalid invitation" });
+    const send = vi.spyOn(transport, "sendToHost");
+    for (const state of ["unauthenticated", "stopped"]) {
+      if (state === "stopped") guest.stop();
+      for (const command of commands) {
+        const id = crypto.randomUUID();
+        await expect(command(id)).rejects.toMatchObject({ kind: "offline", committedUnknown: false, commandId: id });
+      }
+    }
+    expect(send).not.toHaveBeenCalled();
+    guest.stop();
+  });
+
+  it.each(["room", "credential"] as const)("preserves a saved guest room when its authenticated replacement %s write fails", async failure => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord(`host-persistence-${failure}`, "host", `host-seat-persistence-${failure}`);
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository: new MemoryRepository(), transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", `guest-seat-persistence-${failure}`);
+    const candidate = playerRoom(invite, `guest-persistence-${failure}`);
+    const prior = { ...candidate, name: "Saved guest", localPeerId: "saved-guest-peer" };
+    const repository = new MemoryRepository();
+    await repository.saveRoom(prior);
+    await saveLocalSeatSecret(prior.id, invite.seatId, "former-guest-secret");
+    const formerProof = await computeSeatProof(prior.id, invite.seatId, "nonce");
+    const saveRoom = vi.spyOn(repository, "saveRoom");
+    const saveCredential = vi.spyOn(seatCredentials, "saveLocalSeatSecret");
+    const saveView = vi.spyOn(repository, "saveEventViewV2");
+    if (failure === "room") saveRoom.mockRejectedValueOnce(new Error("injected room write failure"));
+    else saveCredential.mockRejectedValueOnce(new Error("injected credential write failure"));
+    const guest = new RoomSessionV2({ room: candidate, displayName: "Guest", repository, seatSecret: invite.seatSecret, transport: hub.create(participant(candidate, "Guest"), hostRoom.hostPeerId) });
+    try {
+      await expect(guest.start({ waitForAuthentication: true })).rejects.toThrow(/认证失败/);
+      expect(hub.messages.some(row => row.to === candidate.localPeerId && row.message.kind === "v2.auth.result" && row.message.ok)).toBe(true);
+      expect(guest.isAuthenticated).toBe(false);
+      expect(await repository.listRooms()).toEqual([prior]);
+      expect(await computeSeatProof(prior.id, invite.seatId, "nonce")).toBe(formerProof);
+      expect(saveView).not.toHaveBeenCalled();
+      if (failure === "room") expect(saveCredential).not.toHaveBeenCalled();
+      else expect(saveRoom.mock.calls.map(([room]) => room)).toEqual([candidate, prior]);
+    } finally { guest.stop(); host.stop(); saveCredential.mockRestore(); }
+  });
+
+  it.each([
+    ["same-seat", "failure"], ["same-seat", "stop"], ["same-seat", "write-failure"],
+    ["different-seat", "failure"], ["different-seat", "stop"], ["different-seat", "write-failure"],
+    ["new-room", "failure"], ["new-room", "stop"], ["new-room", "write-failure"],
+  ] as const)("rolls back a delayed %s room write on %s before touching credentials", async (storage, interruption) => {
+    const hub = new MemoryTransportHub();
+    const candidate = roomRecord(`delayed-${storage}-${interruption}`, "player", `seat-${storage}-${interruption}`);
+    const prior = storage === "new-room" ? undefined : {
+      ...candidate, name: "Saved room", localPeerId: "saved-peer", lastSeq: 12,
+      createdAt: "2025-01-01T00:00:00.000Z",
+      localSeatId: storage === "same-seat" ? candidate.localSeatId : `old-${candidate.localSeatId}`,
+    };
+    const repository = new MemoryRepository();
+    if (prior) {
+      await repository.saveRoom(prior);
+      await saveLocalSeatSecret(prior.id, prior.localSeatId!, "former-secret");
+    }
+    const previousProof = prior ? await computeSeatProof(prior.id, prior.localSeatId!, "nonce") : undefined;
+    let releaseWrite!: () => void;
+    const blocked = new Promise<void>(resolve => { releaseWrite = resolve; });
+    let rollbackComplete = false;
+    const write = repository.saveRoom.bind(repository);
+    const remove = repository.deleteRoom.bind(repository);
+    const saveRoom = vi.spyOn(repository, "saveRoom").mockImplementation(async room => {
+      await write(room);
+      rollbackComplete = true;
+    }).mockImplementationOnce(async room => {
+      await blocked;
+      await write(room);
+      if (interruption === "write-failure") throw new Error("write applied before rejection");
+    });
+    const deleteRoom = vi.spyOn(repository, "deleteRoom").mockImplementation(async id => {
+      await remove(id);
+      rollbackComplete = true;
+    });
+    const saveCredential = vi.spyOn(seatCredentials, "saveLocalSeatSecret");
+    const saveView = vi.spyOn(repository, "saveEventViewV2");
+    const transport = hub.create(participant(candidate, "Guest"), candidate.hostPeerId);
+    const guest = new RoomSessionV2({ room: candidate, displayName: "Guest", repository, seatSecret: "candidate-secret", transport });
+    try {
+      await guest.start();
+      transport.onWireMessage?.(candidate.hostPeerId, {
+        kind: "v2.auth.result", protocolVersion: 2, ok: true, seat: guest.localSeat,
+      });
+      await eventually(() => saveRoom.mock.calls.length === 1);
+      // Neither mutation may change the write snapshot or its rollback target.
+      candidate.name = "Changed while saving";
+      if (prior) (await repository.listRooms())[0]!.name = "Changed after snapshot";
+      if (interruption === "failure") transport.onWireMessage?.(candidate.hostPeerId, {
+        kind: "v2.auth.result", protocolVersion: 2, ok: false, message: "revoked during save",
+      });
+      if (interruption === "stop") guest.stop();
+      releaseWrite();
+      await eventually(() => rollbackComplete);
+      expect(guest.isAuthenticated).toBe(false);
+      expect(await repository.listRooms()).toEqual(prior ? [prior] : []);
+      expect(saveRoom.mock.calls[0]![0]).toMatchObject({ name: "V2 integration", lastSeq: prior?.lastSeq ?? 0 });
+      expect(saveCredential).not.toHaveBeenCalled();
+      expect(saveView).not.toHaveBeenCalled();
+      expect(hub.messages.some(row => row.message.kind === "v2.sync.request")).toBe(false);
+      expect(deleteRoom).toHaveBeenCalledTimes(prior ? 0 : 1);
+      if (prior) expect(await computeSeatProof(prior.id, prior.localSeatId!, "nonce")).toBe(previousProof);
+      if (storage !== "same-seat") await expect(computeSeatProof(candidate.id, candidate.localSeatId!, "nonce")).rejects.toThrow("没有该席位凭据");
+    } finally { releaseWrite(); guest.stop(); saveCredential.mockRestore(); }
+  });
+
+  it("serializes a stopped guest's pending replacement before a newer join persists", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("host-persistence-generation", "host", "host-seat-persistence-generation");
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository: new MemoryRepository(), transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", "guest-seat-persistence-generation");
+    const firstRoom = playerRoom(invite, "guest-persistence-old");
+    const secondRoom = { ...firstRoom, localPeerId: "guest-persistence-new" };
+    const prior = { ...firstRoom, localPeerId: "saved-guest", name: "Saved guest" };
+    const repository = new MemoryRepository();
+    await repository.saveRoom(prior);
+    await saveLocalSeatSecret(prior.id, invite.seatId, "former-guest-secret");
+    let releaseWrite!: () => void;
+    const blocked = new Promise<void>(resolve => { releaseWrite = resolve; });
+    const write = repository.saveRoom.bind(repository);
+    const saveRoom = vi.spyOn(repository, "saveRoom").mockImplementationOnce(async room => { await blocked; await write(room); });
+    const first = new RoomSessionV2({ room: firstRoom, displayName: "Guest", repository, seatSecret: invite.seatSecret, transport: hub.create(participant(firstRoom, "Guest"), hostRoom.hostPeerId) });
+    const second = new RoomSessionV2({ room: secondRoom, displayName: "Guest", repository, seatSecret: invite.seatSecret, transport: hub.create(participant(secondRoom, "Guest"), hostRoom.hostPeerId) });
+    try {
+      await first.start();
+      await eventually(() => saveRoom.mock.calls.length === 1);
+      first.stop();
+      const joined = second.start({ waitForAuthentication: true });
+      await eventually(() => hub.messages.some(row => row.to === secondRoom.localPeerId && row.message.kind === "v2.auth.result" && row.message.ok));
+      expect(saveRoom).toHaveBeenCalledTimes(1);
+      releaseWrite();
+      await joined;
+      expect(await repository.listRooms()).toEqual([secondRoom]);
+      expect(saveRoom.mock.calls.map(([room]) => room)).toEqual([firstRoom, prior, secondRoom]);
+      expect(await verifySeatProof(prior.id, invite.seatId, "nonce", await computeSeatProof(prior.id, invite.seatId, "nonce"))).toBe(true);
+      expect(first.isAuthenticated).toBe(false);
+      expect(second.isAuthenticated).toBe(true);
+    } finally { releaseWrite(); first.stop(); second.stop(); host.stop(); }
+  });
+
+  it("serializes a failed guest's delayed credential rejection before its next authentication attempt", async () => {
+    const hub = new MemoryTransportHub();
+    const candidate = roomRecord("vault-delay-peer", "player", "vault-delay-seat");
+    const prior = { ...candidate, name: "Saved guest", localPeerId: "saved-peer" };
+    const repository = new MemoryRepository();
+    await repository.saveRoom(prior);
+    await saveLocalSeatSecret(prior.id, prior.localSeatId!, "prior-secret");
+    let rejectWrite!: () => void;
+    const blocked = new Promise<void>(resolve => { rejectWrite = resolve; });
+    const saveCredential = vi.spyOn(seatCredentials, "saveLocalSeatSecret").mockImplementationOnce(async () => {
+      await blocked;
+      throw new Error("delayed credential rejection");
+    });
+    const saveRoom = vi.spyOn(repository, "saveRoom");
+    const transport = hub.create(participant(candidate, "Guest"), candidate.hostPeerId);
+    const guest = new RoomSessionV2({ room: candidate, displayName: "Guest", repository, seatSecret: "candidate-secret", transport });
+    const success = { kind: "v2.auth.result" as const, protocolVersion: 2 as const, ok: true, seat: guest.localSeat };
+    try {
+      await guest.start();
+      transport.onWireMessage?.(candidate.hostPeerId, success);
+      await eventually(() => saveCredential.mock.calls.length === 1);
+      transport.onWireMessage?.(candidate.hostPeerId, { kind: "v2.auth.result", protocolVersion: 2, ok: false });
+      transport.onWireMessage?.(candidate.hostPeerId, { kind: "v2.auth.challenge", protocolVersion: 2, seatId: guest.localSeat.seatId, nonce: "n".repeat(32) });
+      transport.onWireMessage?.(candidate.hostPeerId, success);
+      expect(saveRoom).toHaveBeenCalledTimes(1);
+      expect(saveCredential).toHaveBeenCalledTimes(1);
+      rejectWrite();
+      await guest.waitForAuthentication();
+      expect(saveRoom.mock.calls.map(([room]) => room)).toEqual([candidate, prior, candidate]);
+      expect(saveCredential).toHaveBeenCalledTimes(2);
+      expect(await repository.listRooms()).toEqual([candidate]);
+      expect(guest.isAuthenticated).toBe(true);
+    } finally { rejectWrite(); guest.stop(); saveCredential.mockRestore(); }
+  });
+
+  it("keeps an independently edited room when a pending authentication write is revoked", async () => {
+    const hub = new MemoryTransportHub();
+    const candidate = roomRecord("independent-edit-peer", "player", "independent-edit-seat");
+    const prior = { ...candidate, name: "Saved guest", localPeerId: "saved-peer", lastSeq: 5 };
+    candidate.lastSeq = 100;
+    candidate.seatCredentialVersion = undefined;
+    const repository = new MemoryRepository();
+    await repository.saveRoom(prior);
+    let releaseWrite!: () => void;
+    const blocked = new Promise<void>(resolve => { releaseWrite = resolve; });
+    const write = repository.saveRoom.bind(repository);
+    const saveRoom = vi.spyOn(repository, "saveRoom").mockImplementationOnce(async room => {
+      await write(room);
+      await blocked;
+    });
+    const saveCredential = vi.spyOn(seatCredentials, "saveLocalSeatSecret");
+    const transport = hub.create(participant(candidate, "Guest"), candidate.hostPeerId);
+    const guest = new RoomSessionV2({ room: candidate, displayName: "Guest", repository, seatSecret: "candidate-secret", transport });
+    let checkedRollback = false;
+    const listRooms = repository.listRooms.bind(repository);
+    try {
+      await guest.start();
+      transport.onWireMessage?.(candidate.hostPeerId, { kind: "v2.auth.result", protocolVersion: 2, ok: true, seat: guest.localSeat });
+      await eventually(() => saveRoom.mock.calls.length === 1);
+      expect(saveRoom.mock.calls[0]![0]).toMatchObject({ lastSeq: 5, seatCredentialVersion: 1 });
+      const independent = { ...saveRoom.mock.calls[0]![0], name: "Independently edited" };
+      await write(independent);
+      transport.onWireMessage?.(candidate.hostPeerId, { kind: "v2.auth.result", protocolVersion: 2, ok: false });
+      const read = vi.spyOn(repository, "listRooms").mockImplementation(async () => {
+        const rows = await listRooms();
+        checkedRollback = true;
+        return rows;
+      });
+      releaseWrite();
+      await eventually(() => checkedRollback);
+      expect(await repository.listRooms()).toEqual([independent]);
+      expect(saveRoom).toHaveBeenCalledTimes(1);
+      expect(saveCredential).not.toHaveBeenCalled();
+      read.mockRestore();
+    } finally { releaseWrite(); guest.stop(); saveCredential.mockRestore(); }
+  });
+
+  it("stages an invitation until proof succeeds, preserving failed-join storage and the prior credential", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("host-staged", "host", "seat-host-staged");
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository: new MemoryRepository(), transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", "seat-staged-guest");
+    const guestRoom = playerRoom(invite, "guest-staged");
+    await saveLocalSeatSecret(guestRoom.id, invite.seatId, "previous-vault-secret");
+    const oldProof = await computeSeatProof(guestRoom.id, invite.seatId, "nonce");
+    const repository = new MemoryRepository();
+    const oldRoom = { ...guestRoom, name: "Previously saved", localPeerId: "old-peer" };
+    await repository.saveRoom(oldRoom);
+    const saveRoom = vi.spyOn(repository, "saveRoom");
+    const saveView = vi.spyOn(repository, "saveEventViewV2");
+    const bad = new RoomSessionV2({ room: guestRoom, displayName: "Guest", repository, seatSecret: "invalid-candidate", transport: hub.create(participant(guestRoom, "Guest"), hostRoom.hostPeerId) });
+    try {
+      await expect(bad.start({ waitForAuthentication: true })).rejects.toThrow(/认证失败/);
+      expect(saveRoom).not.toHaveBeenCalled();
+      expect(saveView).not.toHaveBeenCalled();
+      expect(await repository.listRooms()).toEqual([oldRoom]);
+      expect(await computeSeatProof(guestRoom.id, invite.seatId, "nonce")).toBe(oldProof);
+    } finally { bad.stop(); }
+    const freshRoom = { ...guestRoom, localPeerId: "guest-staged-fresh" };
+    const transport = hub.create(participant(freshRoom, "Guest"), hostRoom.hostPeerId);
+    const good = new RoomSessionV2({ room: freshRoom, displayName: "Guest", repository, seatSecret: invite.seatSecret, transport });
+    hub.dropOnce = (_from, _to, message) => message.kind === "v2.auth.result";
+    try {
+      await good.start();
+      await eventually(() => hub.messages.some(row => row.to === freshRoom.localPeerId && row.message.kind === "v2.auth.result"));
+      expect(saveRoom).not.toHaveBeenCalled();
+      expect(saveView).not.toHaveBeenCalled();
+      const success = hub.messages.find(row => row.to === freshRoom.localPeerId && row.message.kind === "v2.auth.result")!.message;
+      transport.onWireMessage?.(hostRoom.hostPeerId, success);
+      await good.waitForAuthentication();
+      expect(await repository.listRooms()).toEqual([freshRoom]);
+      const proof = await computeSeatProof(guestRoom.id, invite.seatId, "nonce");
+      expect(proof).not.toBe(oldProof);
+      expect(await verifySeatProof(guestRoom.id, invite.seatId, "nonce", proof)).toBe(true);
+    } finally { good.stop(); host.stop(); }
+  });
+
+  it("never overwrites a locally stored host room after a guest proof", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("host-guarded", "host", "seat-host-guarded");
+    const repository = new MemoryRepository();
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository, transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", "seat-guarded-guest");
+    const guestRoom = playerRoom(invite, "guest-guarded");
+    const guest = new RoomSessionV2({ room: guestRoom, displayName: "Guest", repository, seatSecret: invite.seatSecret, transport: hub.create(participant(guestRoom, "Guest"), hostRoom.hostPeerId) });
+    try {
+      await expect(guest.start({ waitForAuthentication: true })).rejects.toThrow(/认证失败/);
+      expect(await repository.listRooms()).toEqual([hostRoom]);
+    } finally { guest.stop(); host.stop(); }
+  });
+
+  it("routes cancel to the host with the authenticated seat and rejects unauthenticated or claimed identities", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("host-cancel", "host", "seat-host-cancel");
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository: new MemoryRepository(), transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", "seat-cancel-guest");
+    const guestRoom = playerRoom(invite, "guest-cancel");
+    const guest = new RoomSessionV2({ room: guestRoom, displayName: "Guest", repository: new MemoryRepository(), seatSecret: invite.seatSecret, transport: hub.create(participant(guestRoom, "Guest"), hostRoom.hostPeerId) });
+    const onCancel = vi.fn(); host.onAiJobCancel = onCancel;
+    const cancel = { kind: "ai.job.cancel" as const, jobId: uuidFor(33), reason: "user_stopped" as const };
+    try {
+      expect(() => guest.sendAiJobCancel(cancel)).toThrow(/认证/);
+      hub.deliver("unauthenticated-peer", hostRoom.hostPeerId, cancel);
+      expect(onCancel).not.toHaveBeenCalled();
+      await guest.start({ waitForAuthentication: true });
+      guest.sendAiJobCancel(cancel);
+      expect(onCancel).toHaveBeenCalledWith(expect.objectContaining({ seatId: invite.seatId, peerId: guestRoom.localPeerId }), cancel);
+      expect(() => guest.sendAiJobCancel({ ...cancel, requesterSeatId: "forged" } as typeof cancel)).toThrow();
+      hub.deliver(guestRoom.localPeerId, hostRoom.hostPeerId, { ...cancel, requesterSeatId: "forged" } as typeof cancel);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    } finally { guest.stop(); host.stop(); }
+  });
+
+  it("distinguishes unsent offline commands from sent commands with a missing acknowledgement", async () => {
+    const hub = new MemoryTransportHub();
+    const hostRoom = roomRecord("host-ack", "host", "seat-host-ack");
+    const host = new RoomSessionV2({ room: hostRoom, displayName: "KP", repository: new MemoryRepository(), transport: hub.create(participant(hostRoom, "KP"), hostRoom.hostPeerId) });
+    await host.start();
+    const invite = await host.issueSeatInvitation("Guest", "seat-ack-guest");
+    const guestRoom = playerRoom(invite, "guest-ack");
+    const transport = hub.create(participant(guestRoom, "Guest"), hostRoom.hostPeerId);
+    const guest = new RoomSessionV2({ room: guestRoom, displayName: "Guest", repository: new MemoryRepository(), seatSecret: invite.seatSecret, transport });
+    const proposal = { type: "chat.message" as const, audience: { kind: "room" as const }, payload: { message: "one command", format: "plain" as const } };
+    try {
+      await guest.start({ waitForAuthentication: true });
+      const send = vi.spyOn(transport, "sendToHost");
+      const commands = [
+        (id: ReturnType<Crypto["randomUUID"]>) => guest.submit(proposal, id),
+        (id: ReturnType<Crypto["randomUUID"]>) => guest.submitConfirmed(proposal, id),
+        (id: ReturnType<Crypto["randomUUID"]>) => guest.rollDice({ expression: "1d6", reason: "test", bonusDice: 0, penaltyDice: 0 }, { kind: "room" }, id),
+        (id: ReturnType<Crypto["randomUUID"]>) => guest.rollDiceConfirmed({ expression: "1d6", reason: "test", bonusDice: 0, penaltyDice: 0 }, { kind: "room" }, id),
+      ];
+      for (const command of commands) {
+        const unsentId = crypto.randomUUID();
+        send.mockReturnValueOnce(false);
+        await expect(command(unsentId)).rejects.toMatchObject({ kind: "offline", committedUnknown: false, commandId: unsentId });
+        const closedId = crypto.randomUUID();
+        send.mockImplementationOnce(() => { throw new DOMException("WebSocket is closed", "InvalidStateError"); });
+        await expect(command(closedId)).rejects.toMatchObject({ kind: "offline", committedUnknown: false, commandId: closedId });
+        const unknownId = crypto.randomUUID();
+        send.mockImplementationOnce(() => { throw new Error("transport callback failed"); });
+        await expect(command(unknownId)).rejects.toMatchObject({ kind: "ack_timeout", committedUnknown: true, commandId: unknownId });
+      }
+      send.mockRestore();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      hub.dropOnce = (_from, _to, message) => message.kind === "v2.command.result";
+      const timeoutId = crypto.randomUUID();
+      const timed = guest.submitConfirmed(proposal, timeoutId, 1_000).catch(error => error);
+      await host.whenCommandsIdle();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await timed).toMatchObject({ kind: "ack_timeout", committedUnknown: true, commandId: timeoutId });
+      vi.useRealTimers();
+      hub.dropOnce = (_from, _to, message) => message.kind === "v2.command.result";
+      const disconnectedId = crypto.randomUUID();
+      const disconnected = guest.submitConfirmed(proposal, disconnectedId).catch(error => error);
+      host.stop();
+      expect(await disconnected).toMatchObject({ kind: "ack_timeout", committedUnknown: true, commandId: disconnectedId });
+    } finally { vi.useRealTimers(); guest.stop(); host.stop(); }
+  });
+
   it("publishes a stored module's public directory to legacy peers and privately delivers claimed hooks", async () => {
     const hub = new MemoryTransportHub();
     hub.mapMessage = (_from, to, message) => {

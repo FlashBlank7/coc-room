@@ -15,6 +15,145 @@ from coc_module_parser import inputs
 from coc_module_parser.inputs import InputError, docx_to_markdown, load_source_path
 
 
+@pytest.mark.parametrize(
+    "encoding",
+    ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "gb18030"],
+)
+def test_text_source_decoding_preserves_characters(tmp_path: Path, encoding: str) -> None:
+    # The astral character requires GB18030's four-byte form; GBK is insufficient.
+    text = "# Scene 1: 雾中车站\n调查员发现𠀀。\n"
+    source = tmp_path / "scenario.txt"
+    source.write_bytes(text.encode(encoding))
+    assert load_source_path(source).text == text
+
+
+def test_text_source_decodes_utf16_big_endian_bom(tmp_path: Path) -> None:
+    text = "# 场景\n调查开始。"
+    source = tmp_path / "scenario.md"
+    source.write_bytes(b"\xfe\xff" + text.encode("utf-16-be"))
+    assert load_source_path(source).text == text
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# 雾中车站",
+        "# 雾中车站\n调查员在一片浓雾中看见一座车站。" * 10,
+        "调查员在一片浓雾中看见一座车站。\n" * 10,
+    ],
+)
+def test_bomless_utf16_uses_structure_for_cjk_heavy_text(
+    tmp_path: Path, encoding: str, text: str
+) -> None:
+    source = tmp_path / "scenario.md"
+    source.write_bytes(text.encode(encoding))
+    assert load_source_path(source).text == text
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "中文\n正文",
+        "中文\r\n正文",
+        "中文 正文",
+        "中文1正文",
+        "中文:正文",
+        "一一\n",
+        "调查员在一片浓雾中看见一座车站。" * 10 + "\n正文继续。",
+        "调查员在一片浓雾中看见一座车站。" * 10 + " 12: 正文继续。",
+        "调查员在一片浓雾中看见一座车站。" * 10 + "\t\t正文继续。",
+    ],
+    ids=["lf", "crlf", "space", "digit", "punctuation", "wrong-endian-letters",
+         "sparse-lf", "sparse-ascii", "sparse-tabs"],
+)
+def test_bomless_utf16_uses_sparse_ascii_interleaving(
+    tmp_path: Path, encoding: str, text: str
+) -> None:
+    source = tmp_path / "scenario.txt"
+    source.write_bytes(text.encode(encoding))
+    assert load_source_path(source).text == text
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"\x2d\x4e\x41\x00", b"\x4e\x2d\x00\x41"],
+    ids=["little-endian", "big-endian"],
+)
+def test_bomless_utf16_accepts_one_aligned_ascii_letter(
+    tmp_path: Path, data: bytes
+) -> None:
+    source = tmp_path / "scenario.txt"
+    source.write_bytes(data)
+    assert load_source_path(source).text == "中A"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("text", ["中A😀", "中A𐀀"])
+def test_bomless_utf16_surrogate_pair_preserves_lone_ascii_signal(
+    tmp_path: Path, encoding: str, text: str
+) -> None:
+    source = tmp_path / "scenario.txt"
+    source.write_bytes(text.encode(encoding))
+    assert load_source_path(source).text == text
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("text", ["A", "~", " ", "\t", "\r", "\n"])
+def test_bomless_utf16_decodes_single_ascii_code_unit(
+    encoding: str, text: str
+) -> None:
+    # Whitespace-only documents are separately rejected as EMPTY_SOURCE after
+    # decoding; each allowed ASCII code unit still supplies an endian signal.
+    assert inputs._decode_text(text.encode(encoding)) == text
+
+
+def test_ambiguous_bomless_cjk_keeps_gb18030_interpretation(tmp_path: Path) -> None:
+    # These bytes are valid both as UTF-16LE (中文) and as GB18030.
+    # With no BOM or NUL interleaving there is no evidence to prefer UTF-16.
+    source = tmp_path / "scenario.txt"
+    data = "中文".encode("utf-16-le")
+    source.write_bytes(data)
+    assert load_source_path(source).text == data.decode("gb18030")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\xff\xfeA",  # Truncated UTF-16 code unit.
+        b"\xfe\xff\xd8\x00",  # Unpaired UTF-16 surrogate.
+        b"\xef\xbb\xbf\xff",  # Invalid UTF-8 after its explicit BOM.
+        b"\xff",  # Invalid in every supported encoding.
+        b"\x81\x30\x81",  # Truncated GB18030 four-byte sequence.
+        b"\x00a\x00",  # Odd length cannot be BOM-less UTF-16.
+        b"ab\x00cd",  # An embedded NUL is not an encoding signal.
+        b"\xff\xfe\x00\x00A\x00\x00\x00",  # UTF-32 is unsupported.
+        b"A\x00B\x00\x00\xd8",  # BOM-less malformed UTF-16 must not fall back.
+        b"\x01\x00A\x00B\x00",  # Aligned ASCII cannot hide binary controls.
+        b"\x00\x01\x00A\x00B",  # The same binary guard applies to big endian.
+        b"ab\x00\xffcd\x00\xfe",  # Embedded NULs without ASCII code units.
+        b"A\x00B\x00\x00C\x00D",  # Both endian candidates are equally plausible.
+        b"\x7f\x00A\x00B\x00",  # DEL remains a binary control.
+        b"\x00\x85\x00A\x00B",  # C1 controls are rejected in big endian too.
+        b"A\x00\x00\x01",  # One letter plus an opposite-lane NUL is ambiguous.
+        b"\x00A\x01\x00",  # The same ambiguity guard applies to big endian.
+        b"A\x00\x00\xd8",  # One ASCII signal cannot hide an unpaired surrogate.
+        b"\x00A\xd8\x00",  # Big-endian surrogate decoding must also be strict.
+        b"\x01\x00A\x00",  # A single aligned letter cannot hide binary controls.
+        b"\x00\x85\x00A",  # Nor may a single letter hide a C1 control.
+        b"\xfd\xffA\x00",  # A literal replacement character is not valid text.
+        b"\xff\xfd\x00A",  # Reject replacement characters in either endian.
+    ],
+)
+def test_text_source_rejects_malformed_encoding(tmp_path: Path, data: bytes) -> None:
+    source = tmp_path / "scenario.txt"
+    source.write_bytes(data)
+    with pytest.raises(InputError) as caught:
+        load_source_path(source)
+    assert caught.value.code == "UNSUPPORTED_ENCODING"
+
+
 def test_long_markdown_extension_for_a_file_or_its_preview_text(tmp_path: Path) -> None:
     source = tmp_path / "intro.MARKDOWN"
     source.write_text("# 调查开始", encoding="utf-8")
