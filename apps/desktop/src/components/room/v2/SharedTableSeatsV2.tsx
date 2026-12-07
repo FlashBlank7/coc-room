@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { SHARED_TABLE_SEAT_LIMIT, isRetiredCharacter, readChargenExtension, type ChargenPreviewMessage, type CharacterBriefingV1, type PublicChargenPreviewDto, type AssetDescriptorV1, type Coc7Character, type RoomEventProposalV2, type RoomWorldStateV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
+import { readCharacterDraftCheckpoint, discardCharacterDraftCheckpoint, type CharacterDraftScope } from "../../../data/character-draft-storage";
+import type { CharacterAiRequestOptions } from "../../characters/HostCharacterRequests";
 import { getRepository, type PersonalCharacterV2 } from "../../../data/repository";
 import { useAppStore } from "../../../store/app-store";
 import { auditCharacterCreation, currentCharacterBriefing } from "../../../lib/character-creation-guidance";
 import { archivePersonalSessionEntry, assertTableSeatUnchanged, libraryCardForTable, characterAssignmentConditions } from "../../../lib/table-seating";
 import { cloneAsFreshInvestigator } from "../../../lib/rules/chargen-rules-engine";
 import { LiveChargenSpectatorModal } from "../../characters/wizard/LiveChargenSpectatorModal";
+import { discardTransientCharacterDraft, readTransientCharacterDraft } from "../../characters/wizard/wizard-session";
 import { TitleBadgesBar } from "../../characters/badges/TitleBadgesBar";
 import { sessionCanKeep } from "./table-authority-ui";
 import { Button } from "../../ui/Button";
@@ -23,7 +26,7 @@ export interface TableSeatingPropsV2 {
   world: RoomWorldStateV2;
   participants: readonly SeatV2[];
   disabled?: boolean;
-  requestCharacterDraft?: (prompt: string, playerName: string) => Promise<Coc7Character>;
+  requestCharacterDraft?: (prompt: string, playerName: string, options?: CharacterAiRequestOptions) => Promise<Coc7Character>;
   aiDraftStage?: string;
   resolveAsset?: ResolveRoomAssetV2;
 }
@@ -55,6 +58,9 @@ export function SharedTableSeatsV2({ session, world, participants, disabled, res
   const latestWorld = useRef(world); latestWorld.current = world;
   const positions = [...world.tableSeats.values()];
   const selected = selectedId ? world.tableSeats.get(selectedId) : undefined;
+  const draftScope: CharacterDraftScope | undefined = selected && world.roomId ? { kind: "room", roomId: world.roomId, seatId: session.localSeat.seatId, tableSeatId: selected.tableSeatId, seatEpoch: world.seatEpochs?.get(selected.tableSeatId) ?? 0 } : undefined;
+  const recovered = draftScope ? readCharacterDraftCheckpoint(draftScope) : undefined;
+  const savedDraft = (draftScope && readTransientCharacterDraft(draftScope)) ?? (recovered?.status === "ok" ? recovered.draft : undefined);
   const canKeep = sessionCanKeep(session);
   const canManageTable = session.isHost || canKeep;
   const briefing = currentCharacterBriefing(world);
@@ -227,7 +233,8 @@ export function SharedTableSeatsV2({ session, world, participants, disabled, res
       {canManage && (mine || ai) && <SeatAppearanceEditor session={session} seat={selected} disabled={blocked} resolveAsset={resolveAsset} />}
       {canManage && investigator && <>
         {issues.length > 0 && <p className="mt-2 text-xs text-amber-300">车卡待调整：{issues[0]}{issues.length > 1 ? `（共 ${issues.length} 项）` : ""}</p>}
-        <div className="mt-3 flex flex-wrap gap-2"><Button variant={character ? "secondary" : "primary"} disabled={blocked} onClick={() => useAppStore.getState().openTableCharacter(world.roomId!, selected.tableSeatId)}>{character ? "查看并修改角色卡" : ai ? "详细车卡" : "🎲 现场车卡"}</Button></div>
+        <div className="mt-3 flex flex-wrap gap-2"><Button variant={character ? "secondary" : "primary"} disabled={blocked} onClick={() => useAppStore.getState().openTableCharacter(world.roomId!, selected.tableSeatId)}>{savedDraft ? savedDraft.wizardSession?.entry !== "full" && savedDraft.wizardSession ? `继续车卡（第 ${Math.min(8, savedDraft.wizardSession.step + 1)} 步）` : "继续编辑草稿" : character ? "查看并修改角色卡" : ai ? "详细车卡" : "🎲 现场车卡"}</Button></div>
+        {savedDraft && draftScope && <Button variant="ghost" disabled={blocked} onClick={() => { if (window.confirm("确定放弃当前这份车卡草稿？")) { if (!discardTransientCharacterDraft(draftScope)) discardCharacterDraftCheckpoint(draftScope); setNotice("已放弃这份草稿。"); } }}>放弃草稿</Button>}
         <SharedLibraryPicker cards={cards} seat={selected} briefing={briefing} disabled={blocked} onPlace={record => void run(selected.tableSeatId, () => placeLibraryCard(selected, record))} onClone={record => void run("clone", () => cloneLibraryCard(record))} />
         {character && <Button variant="ghost" className="mt-2 text-xs" disabled={blocked} onClick={() => void run(selected.tableSeatId, () => assign(selected, null))}>从座位取下角色卡</Button>}
       </>}

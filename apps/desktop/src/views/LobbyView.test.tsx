@@ -32,11 +32,13 @@ const modernRoom: RoomRecord = {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [room], relayUrl: "http://127.0.0.1:8787", connectionPhase: "idle" });
 });
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [], connectionPhase: "idle" });
 });
@@ -64,8 +66,9 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
-    fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续本机联调并进入" }));
 
     expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("会离开当前连接"));
     expect(fetchMock).not.toHaveBeenCalled();
@@ -121,9 +124,12 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.change(screen.getByLabelText("房间名"), { target: { value: "周五夜谈" } });
-    fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
+    expect(screen.getByRole("note", { name: "本机回环地址提示" }).textContent).toContain("异地朋友无法");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "继续本机联调并进入" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
     const [createdRoom, nickname] = onConnect.mock.calls[0]!;
@@ -145,18 +151,7 @@ describe("LobbyView saved rooms", () => {
     const pendingRoomModule = { moduleId: "module-ready", revision: 3, title: "见世之蝶" };
     const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string) => undefined);
     useAppStore.setState({ pendingRoomModule });
-    const hostToken = "h".repeat(43);
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const request = JSON.parse(String(init?.body)) as { hostPeerId: string };
-      return new Response(JSON.stringify({
-        protocolVersion: 1,
-        roomId: "created-for-module-1234",
-        hostPeerId: request.hostPeerId,
-        hostToken,
-        joinToken: `${request.hostPeerId}.${"j".repeat(43)}`,
-        websocketUrl: "ws://127.0.0.1:8787/v1/rooms/created-for-module-1234/ws",
-      }), { status: 201, headers: { "Content-Type": "application/json" } });
-    });
+    const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
@@ -166,7 +161,9 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    expect(onConnect).toHaveBeenCalledWith(expect.anything(), "守秘人", { initializeTable: true });
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ relayUrl: "local://table", inviteToken: "", joinToken: undefined }), "守秘人", { initializeTable: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(useAppStore.getState().pendingRoomModule).toEqual(pendingRoomModule);
   });
 
@@ -185,17 +182,55 @@ describe("LobbyView saved rooms", () => {
     expect(useAppStore.getState().activeView).toBe("modules");
   });
 
-  it("turns a room creation failure into a safe retry instead of a network error dump", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
-    render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
+  it.each([
+    { response: () => new Response("limited", { status: 429 }), message: "HTTP 429" },
+    { response: () => new Response("unavailable", { status: 503 }), message: "HTTP 503" },
+    { response: () => { throw new TypeError("Failed to fetch"); }, message: "无法连接房间信令服务器" },
+  ])("offers an explicit local fallback after $message, without creating it automatically", async ({ response, message }) => {
+    const fetchMock = vi.fn(async () => response());
+    const onConnect = vi.fn(async () => undefined);
+    useAppStore.setState({ relayUrl: "https://relay.example.test" });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
 
-    expect(await screen.findByText(/请检查网络后再试一次/)).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(message);
+    expect(alert.textContent).toContain("https://relay.example.test/v1/rooms");
+    expect(onConnect).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "创建房间并进入" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByText("查看技术信息").closest("details")?.open).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "先在本机开桌" }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ relayUrl: "local://table" }), "守秘人", { initializeTable: true }));
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("restores the selected mode, room name, nickname and unsent invitation after a settings detour", () => {
+    const first = render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
+    fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: "朋友的邀请，尚未提交" } });
+    fireEvent.click(screen.getByRole("button", { name: "返回选择" }));
+    fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
+    fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "林蝶" } });
+    fireEvent.change(screen.getByLabelText("房间名"), { target: { value: "周五的雾港" } });
+    fireEvent.click(screen.getByRole("button", { name: "去设置填写公网中继地址" }));
+    expect(useAppStore.getState().activeView).toBe("settings");
+    first.unmount();
+
+    useAppStore.setState({ activeView: "lobby", relayUrl: "https://relay.example.test" });
+    render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "联机开桌（邀请朋友）" }).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("房间名").value).toBe("周五的雾港");
+    expect(screen.getByLabelText<HTMLInputElement>("你的称呼").value).toBe("林蝶");
+    expect(screen.queryByRole("note", { name: "本机回环地址提示" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "返回选择" }));
+    fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("房间邀请").value).toBe("朋友的邀请，尚未提交");
   });
 
   it("joins from an invitation as a new player without receiving the host credential", async () => {
@@ -221,8 +256,9 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    const [joinedRoom, nickname] = onConnect.mock.calls[0]!;
+    const [joinedRoom, nickname, connectOptions] = onConnect.mock.calls[0]! as unknown as [RoomRecord, string, { seatSecret?: string } | undefined];
     expect(nickname).toBe("调查员");
+    expect(connectOptions).toEqual({ seatSecret: "x".repeat(48) });
     expect(joinedRoom).toMatchObject({
       id: "joined-room-id-12345",
       name: "雾港来信",
@@ -405,7 +441,8 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    const [rejoinedRoom] = onConnect.mock.calls[0]!;
+    const [rejoinedRoom, , rejoinOptions] = onConnect.mock.calls[0]! as unknown as [RoomRecord, string, { seatSecret?: string } | undefined];
+    expect(rejoinOptions).toEqual({ seatSecret: "y".repeat(48) });
     expect(rejoinedRoom).toMatchObject({
       id: priorRecord.id,
       localRole: "player",

@@ -1,10 +1,16 @@
 import type { ParticipantV1 } from "@coc-room/protocol";
 
 import { RoomTransport, type ConnectionPath, type RoomWireMessage } from "../network/RoomTransport";
+import { createRelayRoom as reserveRelayRoom } from "./room-relay";
+import { isLoopbackRelayUrl, validateRelayOrigin } from "./relay-url";
+
+const PROBE_TIMEOUT_MS = 10_000;
 
 export type NetworkDiagnosticMode = "direct" | "relay";
 
 export interface NetworkDiagnosticResult {
+  testedRelayUrl: string;
+  isLoopback: boolean;
   mode: NetworkDiagnosticMode;
   hostPath: ConnectionPath;
   playerPath: ConnectionPath;
@@ -26,6 +32,7 @@ export async function runNetworkDiagnostic(
   mode: NetworkDiagnosticMode,
 ): Promise<NetworkDiagnosticResult> {
   const startedAt = performance.now();
+  const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
   const host: ParticipantV1 = {
     peerId: `diagnostic-host-${crypto.randomUUID()}`,
     displayName: "诊断房主",
@@ -36,7 +43,8 @@ export async function runNetworkDiagnostic(
     displayName: "诊断玩家",
     role: "player",
   };
-  const created = await createRelayRoom(relayOrigin, host.peerId);
+  const testedRelayUrl = diagnosticOrigin(relayOrigin);
+  const created = await createRelayRoom(testedRelayUrl, host.peerId, signal);
   const forceRelay = mode === "relay";
   const hostTransport = new RoomTransport({
     roomId: created.roomId,
@@ -79,20 +87,21 @@ export async function runNetworkDiagnostic(
   playerTransport.onWireMessage = (_peerId, message) => playerMessages.push(message);
 
   try {
-    await hostTransport.start();
-    await playerTransport.start();
+    await probeStep(signal, () => hostTransport.start(), "诊断房主连接超时");
+    await probeStep(signal, () => playerTransport.start(), "诊断玩家连接超时");
     await waitUntil(
+      signal,
       () => hostSawPlayer && playerSawHost,
       errors,
       "双方未能在中继节点会合",
     );
     await waitUntil(
+      signal,
       () => mode === "relay"
         ? hostPath === "relay"
         : hostPath === "direct" && playerPath === "direct",
       errors,
       mode === "relay" ? "未进入强制中继路径" : "WebRTC DataChannel 未能建立",
-      mode === "direct" ? 15_000 : 5_000,
     );
 
     const request: RoomWireMessage = {
@@ -124,6 +133,7 @@ export async function runNetworkDiagnostic(
     if (!playerTransport.sendToHost(request)) throw new Error("玩家到房主的测试消息发送失败");
     if (!hostTransport.sendToPeer(player.peerId, largeEvent)) throw new Error("房主到玩家的测试消息发送失败");
     await waitUntil(
+      signal,
       () => hostMessages.length === 1 && playerMessages.length === 1,
       errors,
       "测试消息未在期限内送达",
@@ -136,6 +146,7 @@ export async function runNetworkDiagnostic(
     }
 
     return {
+      testedRelayUrl, isLoopback: isLoopbackRelayUrl(testedRelayUrl),
       mode,
       hostPath,
       playerPath: mode === "relay" && playerPath === "connecting" ? "relay" : playerPath,
@@ -148,28 +159,45 @@ export async function runNetworkDiagnostic(
   }
 }
 
-export async function createRelayRoom(origin: string, hostPeerId: string): Promise<CreatedRelayRoom> {
-  const normalized = origin.replace(/\/$/u, "").replace(/^ws:/u, "http:").replace(/^wss:/u, "https:");
-  const response = await fetch(`${normalized}/v1/rooms`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ hostPeerId }),
+export async function createRelayRoom(origin: string, hostPeerId: string, signal = AbortSignal.timeout(PROBE_TIMEOUT_MS)): Promise<CreatedRelayRoom> {
+  return probeStep(signal, () => reserveRelayRoom(diagnosticOrigin(origin), hostPeerId, signal), "创建诊断房间超时");
+}
+
+function diagnosticOrigin(origin: string): string {
+  return validateRelayOrigin(origin.trim().replace(/^ws:/iu, "http:").replace(/^wss:/iu, "https:"));
+}
+
+async function probeStep<T>(signal: AbortSignal, run: () => Promise<T>, timeoutMessage: string): Promise<T> {
+  if (signal.aborted) throw new Error(timeoutMessage);
+  let onAbort: () => void = () => {};
+  const deadline = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error(timeoutMessage));
+    signal.addEventListener("abort", onAbort, { once: true });
   });
-  if (!response.ok) throw new Error(`创建诊断房间失败（HTTP ${response.status}）`);
-  return await response.json() as CreatedRelayRoom;
+  try {
+    return await Promise.race([run(), deadline]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 async function waitUntil(
+  signal: AbortSignal,
   predicate: () => boolean,
   errors: string[],
   timeoutMessage: string,
-  timeoutMs = 8_000,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (errors.length > 0) throw new Error(errors.join("\n"));
-    if (predicate()) return;
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 25));
+  let poll: ReturnType<typeof globalThis.setInterval> | undefined;
+  try {
+    await probeStep(signal, () => new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (errors.length) reject(new Error(errors.join("\n")));
+        else if (predicate()) resolve();
+      };
+      poll = globalThis.setInterval(check, 25);
+      check();
+    }), timeoutMessage);
+  } finally {
+    globalThis.clearInterval(poll);
   }
-  throw new Error(`${timeoutMessage}${errors.length > 0 ? `：${errors.join("；")}` : ""}`);
 }

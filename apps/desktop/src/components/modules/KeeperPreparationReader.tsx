@@ -5,17 +5,24 @@ import { Button } from "../ui/Button";
 import { LegacyKeeperGuideContent } from "./LegacyKeeperGuideContent";
 import { publicClueVariantKey } from "../../lib/clue-discovery";
 import { hasCompleteScenePublications, publicEntityVariantKey } from "../../lib/scene-publications";
+import { moduleGuideNoteDraftKey, type ModuleGuideNoteDraft } from "../../data/module-draft-storage";
 
-export function GuideNote({ note, sourceText, modulePackage, onChange }: { note: KeeperGuideNoteV1; sourceText?: string; modulePackage?: ModulePackageV1; onChange?: (note: KeeperGuideNoteV1) => void }) {
-  const [editing, setEditing] = useState(false);
+export function GuideNote({ note, sourceText, modulePackage, onChange, draft, onDraftChange, disabled = false }: { note: KeeperGuideNoteV1; sourceText?: string; modulePackage?: ModulePackageV1; onChange?: (note: KeeperGuideNoteV1) => void; draft?: ModuleGuideNoteDraft; onDraftChange?: (draft?: ModuleGuideNoteDraft) => void; disabled?: boolean }) {
+  const [editing, setEditing] = useState(Boolean(draft));
   const [text, setText] = useState(note.text);
   const [kind, setKind] = useState(note.kind);
+  const value = draft?.text ?? text;
+  const valueKind = draft?.kind === "source" || draft?.kind === "advice" || draft?.kind === "uncertain" ? draft.kind : kind;
+  const updateDraft = (nextText: string, nextKind: KeeperGuideNoteV1["kind"]) => {
+    setText(nextText); setKind(nextKind);
+    onDraftChange?.({ text: nextText, kind: nextKind, updatedAt: new Date().toISOString() });
+  };
   const hasOriginal = Boolean(sourceText && modulePackage?.sourceDocuments.length === 1);
   const quoteMismatch = note.kind === "source" && (!note.sources.length || (hasOriginal && note.sources.some((quote) => quote.sourceId !== modulePackage!.sourceDocuments[0]!.id || !sourceText!.includes(quote.excerpt))));
   const label = quoteMismatch ? "待核对" : note.kind === "source" ? "原文依据" : note.kind === "advice" ? "主持建议" : "待核对";
   return <article className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
     <div className="flex items-center gap-2"><h3 className="font-semibold text-zinc-100">{note.title}</h3><span className={`shrink-0 rounded px-2 py-0.5 text-[11px] ${note.kind === "uncertain" ? "bg-amber-950 text-amber-200" : "bg-zinc-800 text-zinc-400"}`}>{label}</span></div>
-    {editing ? <div className="mt-3 grid gap-2"><textarea aria-label={`修改：${note.title}`} className="min-h-32 rounded border border-zinc-700 bg-zinc-950 p-3 text-sm leading-6" value={text} maxLength={8_000} onChange={(event) => setText(event.target.value)} /><label className="text-xs text-zinc-400">内容性质 <select aria-label={`内容性质：${note.title}`} className="rounded bg-zinc-900 p-2" value={kind} onChange={(event) => setKind(event.target.value as KeeperGuideNoteV1["kind"])}><option value="source" disabled={!note.sources.length}>原文依据</option><option value="advice">主持建议</option><option value="uncertain">待核对</option></select></label><div className="flex gap-2"><Button disabled={!text.trim()} onClick={() => { onChange?.({ ...note, text: text.trim(), kind }); setEditing(false); }}>保留修正</Button><Button variant="ghost" onClick={() => setEditing(false)}>取消</Button></div></div> : <><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-zinc-300">{note.text}</p>{onChange && <button className="mt-2 text-xs text-brass" onClick={() => { setText(note.text); setKind(note.kind); setEditing(true); }}>修改这条参考</button>}</>}
+    {editing ? <fieldset disabled={disabled} className="mt-3 grid gap-2"><textarea aria-label={`修改：${note.title}`} className="min-h-32 rounded border border-zinc-700 bg-zinc-950 p-3 text-sm leading-6" value={value} maxLength={8_000} onChange={(event) => updateDraft(event.target.value, valueKind)} /><label className="text-xs text-zinc-400">内容性质 <select aria-label={`内容性质：${note.title}`} className="rounded bg-zinc-900 p-2" value={valueKind} onChange={(event) => updateDraft(value, event.target.value as KeeperGuideNoteV1["kind"])}><option value="source" disabled={!note.sources.length}>原文依据</option><option value="advice">主持建议</option><option value="uncertain">待核对</option></select></label><div className="flex gap-2"><Button disabled={disabled || !value.trim()} onClick={() => { if (disabled) return; onChange?.({ ...note, text: value.trim(), kind: valueKind }); onDraftChange?.(); setEditing(false); }}>保留修正</Button><Button variant="ghost" onClick={() => { onDraftChange?.(); setEditing(false); }}>取消</Button></div></fieldset> : <><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-zinc-300">{note.text}</p>{onChange && <button disabled={disabled} className="mt-2 text-xs text-brass" onClick={() => { updateDraft(note.text, note.kind); setEditing(true); }}>修改这条参考</button>}</>}
     {quoteMismatch && <p className="mt-2 text-xs text-amber-300">这条参考缺少引文，或引文与本机原文不符，请核对后再使用。</p>}
     {note.sources.length > 0 && <details className="mt-3 text-xs text-zinc-400"><summary className="cursor-pointer text-brass">展开原文依据（{note.sources.length} 处）</summary>
       <p className="mt-2">{hasOriginal ? "可对照本机原文核对引文；AI 对它的解释仍可能需要修正。" : "以下引文随模组包提供，当前未附完整原文，尚未在此处复核。"}</p>
@@ -59,16 +66,19 @@ function WorkflowStatus({ modulePackage, sourceText, busy }: { modulePackage: Mo
   </section>;
 }
 
-export function KeeperPreparationReader({ modulePackage, sourceText = "", busy = false, error, onGenerate, onStop, onApplyOpening, onApplyClue, onChangeNote }: {
+export function KeeperPreparationReader({ modulePackage, sourceText = "", busy = false, disabled = false, error, onGenerate, onStop, onApplyOpening, onApplyClue, onChangeNote, noteDrafts, onNoteDraftChange }: {
   modulePackage: ModulePackageV1;
   sourceText?: string;
   busy?: boolean;
+  disabled?: boolean;
   error?: string;
   onGenerate?: () => void;
   onStop?: () => void;
   onApplyOpening?: (sceneId: string, text: string) => void;
   onApplyClue?: (clueId: string, text: string) => void;
   onChangeNote?: (original: KeeperGuideNoteV1, next: KeeperGuideNoteV1) => void;
+  noteDrafts?: Record<string, ModuleGuideNoteDraft>;
+  onNoteDraftChange?: (key: string, draft?: ModuleGuideNoteDraft) => void;
 }) {
   const [section, setSection] = useState<"start" | "cast" | "scenes" | "trail">("start");
   const [sceneId, setSceneId] = useState(modulePackage.scenes[0]?.id ?? "");
@@ -80,7 +90,12 @@ export function KeeperPreparationReader({ modulePackage, sourceText = "", busy =
   const selected = preparation?.scenes.find((scene) => scene.sceneId === sceneId) ?? preparation?.scenes[0];
   const selectedModuleScene = modulePackage.scenes.find((scene) => scene.id === selected?.sceneId);
   const publicClues = preparation?.publicClues?.filter((clue) => selectedModuleScene?.clueIds.includes(clue.clueId)) ?? [];
-  const renderNote = (note: KeeperGuideNoteV1, key: string | number) => <GuideNote key={key} note={note} modulePackage={modulePackage} sourceText={sourceText} onChange={!busy && onChangeNote ? (next) => onChangeNote(note, next) : undefined} />;
+  const renderNote = (note: KeeperGuideNoteV1, noteId: string | number, scope = "global") => {
+    const key = moduleGuideNoteDraftKey(modulePackage.moduleId, modulePackage.revision, scope, String(noteId));
+    return <GuideNote key={key} note={note} modulePackage={modulePackage} sourceText={sourceText} draft={noteDrafts?.[key]} disabled={busy || disabled}
+      onDraftChange={onNoteDraftChange ? (draft) => onNoteDraftChange(key, draft) : undefined}
+      onChange={onChangeNote ? (next) => { if (!busy && !disabled) onChangeNote(note, next); } : undefined} />;
+  };
   return <section aria-label="第一次带这个模组" className="mb-6 grid gap-4 rounded-xl border border-brass/40 bg-brass/5 p-5">
     <header><p className="text-xs text-brass">KP 备团引导 · 仅你可见</p><h2 className="mt-2 font-serif text-2xl">第一次带《{modulePackage.metadata.title}》，从这里开始</h2><p className="mt-2 text-sm leading-6 text-zinc-400">先理解真相和调查途径，再准备人物与第一幕。每条建议都标明依据；需要时就地展开原文。</p></header>
     {guide?.workflow && <WorkflowStatus modulePackage={modulePackage} sourceText={sourceText} busy={busy} />}
@@ -92,24 +107,24 @@ export function KeeperPreparationReader({ modulePackage, sourceText = "", busy =
       <p>{guide ? "这份资料有旧版运行指引，但还没有带出处的初次主持引导。可以先读下方内容，再补全人物扮演与逐场建议。" : "场景、人物和线索已经整理好，尚缺少解释它们如何组成故事的主持引导。"}</p>
       {!sourceText && <p className="text-xs text-amber-200">这份成品没有保留完整原文。补全时只使用已有资料与引文，无法确认的内容会标成“待核对”。</p>}
     </div>}
-    {onGenerate && <Button variant="secondary" disabled={busy} onClick={onGenerate}>{busy ? "正在整理主持引导…" : preparation ? remainingScenes > 0 ? `继续整理余下 ${remainingScenes} 幕` : remainingCast > 0 ? `继续整理余下 ${remainingCast} 位人物` : remainingPublications > 0 ? `补全 ${remainingPublications} 幕登场资料` : "重新整理主持引导" : "补全初次主持引导"}</Button>}
+    {onGenerate && <Button variant="secondary" disabled={busy || disabled} onClick={onGenerate}>{busy ? "正在整理主持引导…" : preparation ? remainingScenes > 0 ? `继续整理余下 ${remainingScenes} 幕` : remainingCast > 0 ? `继续整理余下 ${remainingCast} 位人物` : remainingPublications > 0 ? `补全 ${remainingPublications} 幕登场资料` : "重新整理主持引导" : "补全初次主持引导"}</Button>}
     {busy && onStop && <Button variant="ghost" onClick={onStop}>停止整理，保留已有资料</Button>}
     {preparation ? <>
       <nav aria-label="主持引导章节" className="flex flex-wrap gap-2">{([ ["start", "先读这页"], ["cast", "人物怎么演"], ["scenes", "每一幕怎么带"], ["trail", "调查途径与结局"] ] as const).map(([id, label]) => <Button key={id} variant={section === id ? "primary" : "ghost"} aria-pressed={section === id} onClick={() => setSection(id)}>{label}</Button>)}</nav>
-      {section === "start" && <div className="grid gap-3">{renderNote(preparation.truth, "truth")}{renderNote(preparation.hook, "hook")}<h3 className="mt-2 font-semibold">开场前必须掌握</h3>{preparation.essentials.map(renderNote)}<h3 className="mt-2 font-semibold">玩家车卡前需要知道什么</h3>{renderNote(preparation.playerBriefing, "brief")}<p className="text-xs text-zinc-400">这是给你的备团参考，尚未发给玩家。</p></div>}
-      {section === "cast" && <div className="grid gap-5">{preparation.cast.length ? preparation.cast.map((npc) => <section key={npc.npcId} className="grid gap-2"><h3 className="font-serif text-xl text-brass">{modulePackage.npcs.find((item) => item.id === npc.npcId)?.name ?? "人物"}</h3>{npc.notes.map(renderNote)}</section>) : <p className="text-sm text-zinc-400">这份引导没有单列关键人物。可在下方人物资料中查看，或补充原文后重新整理。</p>}</div>}
+      {section === "start" && <div className="grid gap-3">{renderNote(preparation.truth, "truth")}{renderNote(preparation.hook, "hook")}<h3 className="mt-2 font-semibold">开场前必须掌握</h3>{preparation.essentials.map((note, index) => renderNote(note, `essential:${index}`))}<h3 className="mt-2 font-semibold">玩家车卡前需要知道什么</h3>{renderNote(preparation.playerBriefing, "brief")}<p className="text-xs text-zinc-400">这是给你的备团参考，尚未发给玩家。</p></div>}
+      {section === "cast" && <div className="grid gap-5">{preparation.cast.length ? preparation.cast.map((npc) => <section key={npc.npcId} className="grid gap-2"><h3 className="font-serif text-xl text-brass">{modulePackage.npcs.find((item) => item.id === npc.npcId)?.name ?? "人物"}</h3>{npc.notes.map((note, index) => renderNote(note, `note:${index}`, `cast:${npc.npcId}`))}</section>) : <p className="text-sm text-zinc-400">这份引导没有单列关键人物。可在下方人物资料中查看，或补充原文后重新整理。</p>}</div>}
       {section === "scenes" && <div className="grid gap-3">
         <label className="grid gap-2 text-sm">准备哪一幕<select aria-label="主持引导场景" className="rounded border border-zinc-700 bg-zinc-950 p-2" value={selected?.sceneId ?? ""} onChange={(event) => setSceneId(event.target.value)}>{preparation.scenes.map((scene) => <option key={scene.sceneId} value={scene.sceneId}>{modulePackage.scenes.find((item) => item.id === scene.sceneId)?.name ?? scene.sceneId}</option>)}</select></label>
-        {selected ? <>{renderNote(selected.purpose, "purpose")}
-          {selected.openingDraft && <section className="rounded-lg border border-emerald-900/50 bg-emerald-950/15 p-4"><h3 className="font-semibold text-emerald-200">开场怎么说 · 待确认草稿</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-zinc-200">{selected.openingDraft}</p>{onApplyOpening && <Button className="mt-3" variant="secondary" disabled={busy} onClick={() => onApplyOpening(selected.sceneId, selected.openingDraft)}>采用为这一幕的玩家开场</Button>}<p className="mt-2 text-xs text-zinc-400">采用只修改备团资料；进入房间后再确认公开。</p></section>}
-          {selected.publicEntities?.length ? <section aria-label="本幕人物与地点介绍" className="grid gap-3"><h3 className="font-semibold">人物与地点此时怎么介绍</h3>{selected.publicEntities.map((entry) => <article key={publicEntityVariantKey(entry)} className="grid gap-2 rounded border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{(entry.kind === "npc" ? modulePackage.npcs : modulePackage.locations).find((entity) => entity.id === entry.entityId)?.name}</h4>{renderNote(entry.when, publicEntityVariantKey(entry))}{entry.name && <p className="text-sm">玩家此时知道的称呼：{entry.name}</p>}<p className="whitespace-pre-wrap text-sm leading-7">{entry.text || "此时暂不向玩家介绍。"}</p><p className="text-xs text-zinc-400">仅供本幕使用；现场可修改后公开，登场条件不会发给玩家。</p></article>)}</section> : null}
-          <h3 className="mt-2 font-semibold">玩家可能怎么查</h3>{selected.actions.map((action, index) => <section key={index} className="grid gap-2"><p className="text-sm text-brass">玩家：{action.intent}</p>{renderNote(action.response, index)}</section>)}
-          <h3 className="mt-2 font-semibold">信息会把调查带向哪里</h3>{selected.exits.map(renderNote)}
-          {publicClues.length > 0 && <section className="grid gap-3" aria-label="本场发现的公开草稿"><h3 className="font-semibold">发现后怎么告诉玩家</h3>{publicClues.map((clue) => <section key={publicClueVariantKey(clue)} className="grid gap-2 rounded-lg border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{modulePackage.clues.find((item) => item.id === clue.clueId)?.name}</h4>{renderNote(clue.when, `when:${clue.clueId}`)}<p className="whitespace-pre-wrap text-sm leading-7">{clue.text}</p><p className="text-xs text-zinc-400">以上为公开文案草稿。只在满足发现条件后交给玩家；采用不会立即公开。</p>{publicClues.filter((item) => item.clueId === clue.clueId).length > 1 && <p className="text-xs text-amber-200">同一线索有不同发现版本，请按本次调查经过采用；采用会替换这条线索当前的公开文案。</p>}{onApplyClue && <Button variant="secondary" disabled={busy} onClick={() => onApplyClue(clue.clueId, clue.text)}>采用这条线索的公开文案</Button>}</section>)}</section>}
-          <h3 className="mt-2 font-semibold">容易卡住或误读的地方</h3>{selected.pitfalls.map(renderNote)}
+        {selected ? <>{renderNote(selected.purpose, "purpose", selected.sceneId)}
+          {selected.openingDraft && <section className="rounded-lg border border-emerald-900/50 bg-emerald-950/15 p-4"><h3 className="font-semibold text-emerald-200">开场怎么说 · 待确认草稿</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-zinc-200">{selected.openingDraft}</p>{onApplyOpening && <Button className="mt-3" variant="secondary" disabled={busy || disabled} onClick={() => onApplyOpening(selected.sceneId, selected.openingDraft)}>采用为这一幕的玩家开场</Button>}<p className="mt-2 text-xs text-zinc-400">采用只修改备团资料；进入房间后再确认公开。</p></section>}
+          {selected.publicEntities?.length ? <section aria-label="本幕人物与地点介绍" className="grid gap-3"><h3 className="font-semibold">人物与地点此时怎么介绍</h3>{selected.publicEntities.map((entry) => <article key={publicEntityVariantKey(entry)} className="grid gap-2 rounded border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{(entry.kind === "npc" ? modulePackage.npcs : modulePackage.locations).find((entity) => entity.id === entry.entityId)?.name}</h4>{renderNote(entry.when, `entity:${publicEntityVariantKey(entry)}`, selected.sceneId)}{entry.name && <p className="text-sm">玩家此时知道的称呼：{entry.name}</p>}<p className="whitespace-pre-wrap text-sm leading-7">{entry.text || "此时暂不向玩家介绍。"}</p><p className="text-xs text-zinc-400">仅供本幕使用；现场可修改后公开，登场条件不会发给玩家。</p></article>)}</section> : null}
+          <h3 className="mt-2 font-semibold">玩家可能怎么查</h3>{selected.actions.map((action, index) => <section key={index} className="grid gap-2"><p className="text-sm text-brass">玩家：{action.intent}</p>{renderNote(action.response, `action:${index}`, selected.sceneId)}</section>)}
+          <h3 className="mt-2 font-semibold">信息会把调查带向哪里</h3>{selected.exits.map((note, index) => renderNote(note, `exit:${index}`, selected.sceneId))}
+          {publicClues.length > 0 && <section className="grid gap-3" aria-label="本场发现的公开草稿"><h3 className="font-semibold">发现后怎么告诉玩家</h3>{publicClues.map((clue) => <section key={publicClueVariantKey(clue)} className="grid gap-2 rounded-lg border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{modulePackage.clues.find((item) => item.id === clue.clueId)?.name}</h4>{renderNote(clue.when, `clue:${publicClueVariantKey(clue)}`, selected.sceneId)}<p className="whitespace-pre-wrap text-sm leading-7">{clue.text}</p><p className="text-xs text-zinc-400">以上为公开文案草稿。只在满足发现条件后交给玩家；采用不会立即公开。</p>{publicClues.filter((item) => item.clueId === clue.clueId).length > 1 && <p className="text-xs text-amber-200">同一线索有不同发现版本，请按本次调查经过采用；采用会替换这条线索当前的公开文案。</p>}{onApplyClue && <Button variant="secondary" disabled={busy || disabled} onClick={() => onApplyClue(clue.clueId, clue.text)}>采用这条线索的公开文案</Button>}</section>)}</section>}
+          <h3 className="mt-2 font-semibold">容易卡住或误读的地方</h3>{selected.pitfalls.map((note, index) => renderNote(note, `pitfall:${index}`, selected.sceneId))}
         </> : <p className="text-sm text-zinc-400">这份引导没有逐场建议，可从下方场景资料开始。</p>}
       </div>}
-      {section === "trail" && <div className="grid gap-3"><h3 className="font-semibold">调查的各条途径</h3>{preparation.scenes.map((scene) => <section key={scene.sceneId} className="grid gap-2"><h4 className="text-brass">{modulePackage.scenes.find((item) => item.id === scene.sceneId)?.name}</h4>{scene.exits.map(renderNote)}</section>)}<h3 className="mt-2 font-semibold">时间和条件如何推动事件</h3>{preparation.timeline.map(renderNote)}<h3 className="mt-2 font-semibold">结局由哪些条件决定</h3>{preparation.endings.map(renderNote)}</div>}
+      {section === "trail" && <div className="grid gap-3"><h3 className="font-semibold">调查的各条途径</h3>{preparation.scenes.map((scene) => <section key={scene.sceneId} className="grid gap-2"><h4 className="text-brass">{modulePackage.scenes.find((item) => item.id === scene.sceneId)?.name}</h4>{scene.exits.map((note, index) => renderNote(note, `exit:${index}`, scene.sceneId))}</section>)}<h3 className="mt-2 font-semibold">时间和条件如何推动事件</h3>{preparation.timeline.map((note, index) => renderNote(note, `timeline:${index}`))}<h3 className="mt-2 font-semibold">结局由哪些条件决定</h3>{preparation.endings.map((note, index) => renderNote(note, `ending:${index}`))}</div>}
     </> : guide ? <LegacyKeeperGuideContent guide={guide} modulePackage={modulePackage} /> : <div className="grid gap-2"><h3 className="font-semibold">目前已知的故事概况</h3><p className="whitespace-pre-wrap text-sm leading-7 text-zinc-300">{modulePackage.overview || modulePackage.metadata.summary || "原资料尚未提供概况，需要补全主持引导。"}</p></div>}
   </section>;
 }

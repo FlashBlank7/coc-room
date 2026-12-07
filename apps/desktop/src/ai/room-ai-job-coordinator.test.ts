@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Coc7Character, SeatV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import type { RoomWireMessage } from "../network/RoomTransport";
+import { ActionError } from "../lib/action-error";
+import type { ScopedAiCompletionRequest } from "./scoped-character-completion";
+import { TauriCharacterDraftExecutor } from "./tauri-character-draft-executor";
 import {
   RoomAiJobCoordinator,
   type CharacterDraftExecutionRequest,
@@ -26,9 +29,252 @@ const playerSeat: SeatV2 = {
 
 afterEach(() => {
   vi.useRealTimers();
+  Reflect.deleteProperty(globalThis, "__TAURI_INTERNALS__");
 });
 
 describe("RoomAiJobCoordinator", () => {
+  it("reports approval, queue and execution phases and clears approval on acceptance", async () => {
+    vi.useFakeTimers();
+    const session = fakeSession(false, playerSeat);
+    const onPhase = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "", timeoutMs: 1_000 });
+    const request = coordinator.requestCharacterDraft("记者", "Alice", { onPhase });
+    const rejection = expect(request).rejects.toThrow("角色草稿请求超时");
+    const sent = vi.mocked(session.sendAiJobRequest).mock.calls[0]![0];
+    const update = (status: AiJobStatus["status"], result?: unknown) => coordinator.handleWireMessage(hostSeat,
+      { kind: "ai.job.status", jobId: sent.jobId, status, message: "progress", result });
+    update("queued", { pendingApproval: true });
+    update("queued");
+    update("running");
+    expect(onPhase.mock.calls.map(([phase]) => phase)).toEqual(["awaiting_approval", "queued", "running"]);
+    await vi.advanceTimersByTimeAsync(6_001);
+    await rejection;
+    coordinator.shutdown();
+  });
+
+  it("cancels held approvals only for their owner and tombstones cancel-before-request races", async () => {
+    const session = fakeSession(true, hostSeat);
+    const executeCharacterDraft = vi.fn();
+    const onHostStatus = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, executor: { executeCharacterDraft }, provider: "codex", model: "", onHostStatus });
+    const jobId = "00000000-0000-4000-8000-000000000201";
+    coordinator.handleWireMessage(playerSeat, draftRequest(jobId));
+    coordinator.handleWireMessage({ ...playerSeat, seatId: "rival-seat-0001" }, { kind: "ai.job.cancel", jobId });
+    expect(coordinator.listPendingApprovals()).toHaveLength(1);
+    coordinator.handleWireMessage(playerSeat, { kind: "ai.job.cancel", jobId });
+    expect(coordinator.listPendingApprovals()).toHaveLength(0);
+    expect(onHostStatus.mock.calls.at(-1)?.[1]).toMatchObject({ status: "cancelled" });
+    expect(coordinator.approveRequest(jobId)).toBe(false);
+    const overtaken = "00000000-0000-4000-8000-000000000202";
+    coordinator.handleWireMessage(playerSeat, { kind: "ai.job.cancel", jobId: overtaken });
+    coordinator.handleWireMessage(playerSeat, draftRequest(overtaken));
+    expect(coordinator.listPendingApprovals()).toHaveLength(0);
+    expect(executeCharacterDraft).not.toHaveBeenCalled();
+    coordinator.shutdown();
+  });
+
+  it("flushes offline cancellation before replay and rejects stop with a typed error", async () => {
+    const actions: string[] = [];
+    let online = false;
+    const session = fakeSession(false, playerSeat, {
+      sendAiJobRequest: vi.fn(() => { actions.push("request"); }),
+      sendAiJobCancel: vi.fn(() => { actions.push("cancel"); if (!online) throw new Error("offline"); }),
+    });
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "" });
+    const controller = new AbortController();
+    const first = coordinator.requestCharacterDraft("记者", "Alice", { signal: controller.signal });
+    const rejection = expect(first).rejects.toMatchObject({ kind: "cancelled", name: "ActionError" });
+    controller.abort();
+    await rejection;
+    const second = coordinator.requestCharacterDraft("医生", "Alice");
+    online = true;
+    actions.splice(0);
+    coordinator.resendPendingRequests();
+    expect(actions).toEqual(["cancel", "request"]);
+    coordinator.shutdown();
+    await expect(second).rejects.toThrow("关闭");
+  });
+
+  it("stops queued and running work without accepting executor completion after cancellation", async () => {
+    const session = fakeSession(true, hostSeat);
+    const completed: Array<(result: unknown) => void> = [];
+    const signals: AbortSignal[] = [];
+    const executeCharacterDraft = vi.fn((_request, signal?: AbortSignal) => {
+      signals.push(signal!);
+      return new Promise<unknown>(resolve => completed.push(resolve));
+    });
+    const statuses: AiJobStatus[] = [];
+    vi.mocked(session.sendAiJobStatusToSeat).mockImplementation((_seat, value) => { statuses.push(value); return true; });
+    const coordinator = new RoomAiJobCoordinator({ session, executor: { executeCharacterDraft }, provider: "codex", model: "", maxConcurrent: 1 });
+    const first = "00000000-0000-4000-8000-000000000211";
+    const second = "00000000-0000-4000-8000-000000000212";
+    for (const jobId of [first, second]) {
+      coordinator.handleWireMessage(playerSeat, draftRequest(jobId));
+      coordinator.approveRequest(jobId);
+    }
+    expect(executeCharacterDraft).toHaveBeenCalledTimes(1);
+    for (const jobId of [second, first]) coordinator.handleWireMessage(playerSeat, { kind: "ai.job.cancel", jobId });
+    expect(signals[0]!.aborted).toBe(true);
+    completed[0]!(character(playerSeat.seatId, "Alice"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(executeCharacterDraft).toHaveBeenCalledTimes(1);
+    expect(statuses.filter(value => value.status === "completed")).toHaveLength(0);
+    coordinator.shutdown();
+  });
+
+  it("replays sent cancellations until a terminal host receipt and discards stopped results", async () => {
+    const actions: string[] = [];
+    const session = fakeSession(false, playerSeat, {
+      sendAiJobRequest: vi.fn(() => { actions.push("request"); }),
+      // Local send succeeds, but the first frame is lost before host receipt.
+      sendAiJobCancel: vi.fn(() => { actions.push("cancel"); }),
+    });
+    const onClientStatus = vi.fn(); const onLateCharacterDraft = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "", onClientStatus, onLateCharacterDraft });
+    const controller = new AbortController();
+    const stopped = coordinator.requestCharacterDraft("记者", "Alice", { signal: controller.signal });
+    const rejection = expect(stopped).rejects.toMatchObject({ kind: "cancelled" });
+    const cancelled = vi.mocked(session.sendAiJobRequest).mock.calls[0]![0];
+    controller.abort(); await rejection;
+    const active = coordinator.requestCharacterDraft("医生", "Alice");
+    actions.splice(0);
+    coordinator.resendPendingRequests();
+    expect(actions).toEqual(["cancel", "request"]);
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: cancelled.jobId, status: "running", message: "running" });
+    actions.splice(0);
+    coordinator.resendPendingRequests();
+    expect(actions).toEqual(["cancel", "request"]);
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: cancelled.jobId, status: "completed", message: "done",
+      result: { character: character(playerSeat.seatId, "Alice") } });
+    actions.splice(0);
+    coordinator.resendPendingRequests();
+    expect(actions).toEqual(["request"]);
+    expect(onClientStatus).not.toHaveBeenCalled();
+    expect(onLateCharacterDraft).not.toHaveBeenCalled();
+    coordinator.shutdown();
+    await expect(active).rejects.toThrow("关闭");
+  });
+
+  it("recovers only the newest eight validated late full drafts and ignores stale seat context", async () => {
+    vi.useFakeTimers();
+    const session = fakeSession(false, playerSeat);
+    const recovered = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "", timeoutMs: 1_000, onLateCharacterDraft: recovered });
+    const requests = Array.from({ length: 9 }, () => coordinator.requestCharacterDraft("记者", "Alice").catch(() => undefined));
+    const sent = vi.mocked(session.sendAiJobRequest).mock.calls.map(([request]) => request);
+    await vi.advanceTimersByTimeAsync(6_001);
+    await Promise.all(requests);
+    for (const request of sent) coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: request.jobId,
+      status: "completed", message: "done", result: { character: character(playerSeat.seatId, "Alice") } });
+    expect(recovered).toHaveBeenCalledTimes(8);
+    expect(recovered.mock.calls[0]![0].jobId).toBe(sent[1]!.jobId);
+    const pending = coordinator.requestCharacterDraft("医生", "Alice").catch(() => undefined);
+    const stale = vi.mocked(session.sendAiJobRequest).mock.calls.at(-1)![0];
+    await vi.advanceTimersByTimeAsync(6_001); await pending;
+    Object.assign(session, { localSeat: { ...playerSeat, seatId: "replacement-seat" } });
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: stale.jobId, status: "completed", message: "done",
+      result: { character: character(playerSeat.seatId, "Alice") } });
+    expect(recovered).toHaveBeenCalledTimes(8);
+    coordinator.shutdown();
+  });
+
+  it("recovers scoped and assist candidates with bindings, and lets stop after timeout discard recovery", async () => {
+    vi.useFakeTimers();
+    const session = fakeSession(false, playerSeat);
+    const scoped = vi.fn(); const assist = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "", timeoutMs: 1_000,
+      onLateScopedCompletion: scoped, onLateCharacterAssist: assist });
+    const scope: ScopedAiCompletionRequest = { draftId: "draft-recovery", baselineRevision: 4, prompt: "记者",
+      mask: { identity: true, characteristics: true, occupationAndSkills: false, weaponsAndGear: false, backstory: false } };
+    let mounted = true;
+    const first = coordinator.requestCharacterDraft("", "Alice", { request: scope, currentBinding: () => mounted ? scope : undefined }).catch(() => undefined);
+    const controller = new AbortController();
+    const second = coordinator.requestCharacterAssist({ action: "backstory-field", actionInput: { field: "traits", currentValue: "谨慎" } },
+      "Alice", { draftId: "draft-assist", baselineRevision: 2, signal: controller.signal }).catch(() => undefined);
+    await Promise.resolve();
+    const sent = vi.mocked(session.sendAiJobRequest).mock.calls.map(([request]) => request);
+    expect(sent).toHaveLength(2);
+    mounted = false;
+    await vi.advanceTimersByTimeAsync(6_001); await first; await second;
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[0]!.jobId, status: "completed", message: "done",
+      result: { character: character(playerSeat.seatId, "Alice"), binding: { draftId: scope.draftId, baselineRevision: scope.baselineRevision, mask: scope.mask } } });
+    expect(scoped).toHaveBeenCalledWith(expect.objectContaining({ draftId: "draft-recovery", baselineRevision: 4, mask: scope.mask }));
+    controller.abort();
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[1]!.jobId, status: "completed", message: "done", result: { candidate: "可靠而谨慎" } });
+    expect(assist).not.toHaveBeenCalled();
+    coordinator.shutdown();
+  });
+
+  it("bounds an executor that ignores abort and distinguishes execution timeout from stop", async () => {
+    vi.useFakeTimers();
+    const coordinator = new RoomAiJobCoordinator({ session: fakeSession(true, hostSeat), provider: "codex", model: "", timeoutMs: 1_000,
+      executor: { executeCharacterDraft: () => new Promise(() => undefined) } });
+    const result = coordinator.requestCharacterDraft("记者", "KP");
+    const failure = expect(result).rejects.toMatchObject({ kind: "ai_provider_error", message: "角色草稿执行超时" });
+    await vi.advanceTimersByTimeAsync(1_001);
+    await failure;
+    coordinator.shutdown();
+  });
+
+  it("validates late scoped bindings and assist results before recovery, including late phases", async () => {
+    vi.useFakeTimers();
+    const session = fakeSession(false, playerSeat);
+    const scoped = vi.fn(); const assist = vi.fn(); const onPhase = vi.fn();
+    const coordinator = new RoomAiJobCoordinator({ session, provider: "codex", model: "", timeoutMs: 1_000,
+      onLateScopedCompletion: scoped, onLateCharacterAssist: assist });
+    const scope: ScopedAiCompletionRequest = { draftId: "draft-bound", baselineRevision: 7, prompt: "记者",
+      mask: { identity: true, characteristics: true, occupationAndSkills: false, weaponsAndGear: false, backstory: false } };
+    const requests = [
+      coordinator.requestCharacterDraft("", "Alice", { request: scope, currentBinding: () => scope }).catch(() => undefined),
+      coordinator.requestCharacterAssist({ action: "backstory-field", actionInput: { field: "traits" } }, "Alice",
+        { draftId: "draft-assist", baselineRevision: 3, onPhase }).catch(() => undefined),
+      coordinator.requestCharacterAssist({ action: "backstory-field", actionInput: { field: "traits" } }, "Alice").catch(() => undefined),
+    ];
+    const sent = vi.mocked(session.sendAiJobRequest).mock.calls.map(([request]) => request);
+    await vi.advanceTimersByTimeAsync(6_001); await Promise.all(requests);
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[0]!.jobId, status: "completed", message: "done",
+      result: { character: character(playerSeat.seatId, "Alice"), binding: { ...scope, draftId: "other-draft" } } });
+    expect(scoped).not.toHaveBeenCalled();
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[1]!.jobId, status: "running", message: "running" });
+    expect(onPhase).toHaveBeenLastCalledWith("running");
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[1]!.jobId, status: "completed", message: "done", result: { candidate: "谨慎可靠" } });
+    expect(assist).toHaveBeenCalledWith(expect.objectContaining({ jobId: sent[1]!.jobId, draftId: "draft-assist", baselineRevision: 3,
+      action: "backstory-field", actionInput: { field: "traits" }, result: { candidate: "谨慎可靠" } }));
+    coordinator.handleWireMessage(hostSeat, { kind: "ai.job.status", jobId: sent[2]!.jobId, status: "completed", message: "done", result: { candidate: "" } });
+    expect(assist).toHaveBeenCalledTimes(1);
+    coordinator.shutdown();
+  });
+
+  it("never starts an executor when a running phase listener stops synchronously", async () => {
+    const controller = new AbortController();
+    const executeCharacterDraft = vi.fn(async () => character(hostSeat.seatId, "KP"));
+    const coordinator = new RoomAiJobCoordinator({ session: fakeSession(true, hostSeat), provider: "codex", model: "",
+      executor: { executeCharacterDraft } });
+    const request = coordinator.requestCharacterDraft("记者", "KP", { signal: controller.signal,
+      onPhase: phase => { if (phase === "running") controller.abort(); } });
+    await expect(request).rejects.toMatchObject({ kind: "cancelled" });
+    expect(executeCharacterDraft).not.toHaveBeenCalled();
+    coordinator.shutdown();
+  });
+
+  it("aborts web execution immediately and native cancellation uses the original request id", async () => {
+    const runWeb = vi.fn(() => new Promise<unknown[]>(() => undefined));
+    const executor = new TauriCharacterDraftExecutor(vi.fn(), runWeb);
+    const input: CharacterDraftExecutionRequest = { jobId: "00000000-0000-4000-8000-000000000231", task: "character-draft",
+      provider: "codex", model: "", prompt: "记者", playerName: "Alice", ownerSeatId: playerSeat.seatId };
+    const controller = new AbortController();
+    const operation = executor.executeCharacterDraft(input, controller.signal);
+    controller.abort();
+    await expect(operation).rejects.toBeInstanceOf(ActionError);
+    Object.defineProperty(globalThis, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    const native = vi.fn(() => new Promise<unknown>(() => undefined));
+    const nativeExecutor = new TauriCharacterDraftExecutor(native);
+    const nativeController = new AbortController();
+    const nativeOperation = nativeExecutor.executeCharacterDraft(input, nativeController.signal);
+    nativeController.abort();
+    await expect(nativeOperation).rejects.toMatchObject({ kind: "cancelled" });
+    expect(native).toHaveBeenCalledWith("cancel_character_draft", { requestId: input.jobId });
+  });
   it("keeps a player result transient and resolves only after a host status", async () => {
     let sent: AiJobRequest | undefined;
     const session = fakeSession(false, playerSeat, {

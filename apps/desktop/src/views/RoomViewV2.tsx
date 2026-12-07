@@ -16,6 +16,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSS
 import { ArrowDown, Check, Clapperboard, Copy, Dices, Download, FileText, FolderKanban, ImagePlus, Loader2, LogOut, Map, MoreHorizontal, Music, Play, Plus, RefreshCw, Send, Sparkles, Square, UserRound, UsersRound, Volume2, VolumeX, Wrench, X } from "lucide-react";
 import {
   extractModuleV2Blueprint,
+  chatEventReferenceV2Schema,
   isKeeperV2,
   exportEventsV2ToHtml,
   exportEventsV2ToMarkdown,
@@ -123,6 +124,8 @@ import { RoomConnectionDetails } from "../components/room/v2/RoomConnectionDetai
 import { SessionSettlementModal } from "../components/room/v2/SessionSettlementModal";
 import { moduleEndingSanRewardFormula, sessionSettlementId } from "../ai/keeper-settlement";
 import { moduleSourceTierSchema } from "../lib/rules/official-modules";
+import { classifyActionError, formatRoomBannerError } from "../lib/action-error";
+import { isLoopbackRelayUrl } from "../lib/relay-url";
 
 export interface RoomViewV2Props {
   requestCharacterDraft?: (prompt: string, playerName: string) => Promise<Coc7Character>;
@@ -212,6 +215,75 @@ const ALL_AI_GENTLE_BANNER_MESSAGES = {
   withHumanKeeper: "当前还没有真人调查员入座。AI 调查员定位为缺人补位的“工具人队友”，缺少真人玩家拍板时容易在细节上发散拖沓；建议至少有一位真人调查员带队推进，或由 KP 主动收束节奏。",
 };
 
+type ChatDraft = { storageKey: string; message: string; references: ChatEventReferenceV2[] };
+const CHAT_DRAFT_CHANGED = "coc-room:chat-draft-changed";
+
+function readChatDraft(storageKey: string): ChatDraft {
+  const empty: ChatDraft = { storageKey, message: "", references: [] };
+  try {
+    const raw = globalThis.sessionStorage?.getItem(storageKey);
+    if (!raw) return empty;
+    const value = JSON.parse(raw);
+    if (value.version !== 1 || typeof value.message !== "string" || !Array.isArray(value.references)) return empty;
+    const references = value.references.flatMap((reference: unknown) => {
+      const parsed = chatEventReferenceV2Schema.safeParse(reference);
+      return parsed.success ? [parsed.data] : [];
+    }).slice(0, 8);
+    return { storageKey, message: value.message, references };
+  } catch {
+    return empty;
+  }
+}
+
+function useChatDraft(storageKey: string) {
+  const [stored, setStored] = useState(() => readChatDraft(storageKey));
+  const draft = stored.storageKey === storageKey ? stored : readChatDraft(storageKey);
+  const latest = useRef(draft);
+  const mounted = useRef(false);
+  latest.current = draft;
+  useEffect(() => {
+    mounted.current = true;
+    setStored(current => current.storageKey === storageKey ? current : readChatDraft(storageKey));
+    const receiveDraft = (event: Event) => {
+      const next = (event as CustomEvent<ChatDraft>).detail;
+      if (next?.storageKey !== storageKey) return;
+      latest.current = next;
+      setStored(next);
+    };
+    window.addEventListener(CHAT_DRAFT_CHANGED, receiveDraft);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener(CHAT_DRAFT_CHANGED, receiveDraft);
+    };
+  }, [storageKey]);
+  const update = (change: (current: ChatDraft) => ChatDraft) => {
+    // A confirmation from a previous room/seat may finish after navigation.
+    // A remounted composer may also have newer text for that same identity.
+    const stillActive = mounted.current && latest.current.storageKey === storageKey;
+    const current = stillActive ? latest.current : readChatDraft(storageKey);
+    const next = change(current);
+    try {
+      if (!next.message && !next.references.length) globalThis.sessionStorage?.removeItem(storageKey);
+      else globalThis.sessionStorage?.setItem(storageKey, JSON.stringify({ version: 1, message: next.message, references: next.references }));
+    } catch {
+      // Storage can be unavailable; keep the live composer usable.
+    }
+    if (stillActive) {
+      latest.current = next;
+      setStored(next);
+    } else {
+      window.dispatchEvent(new CustomEvent(CHAT_DRAFT_CHANGED, { detail: next }));
+    }
+  };
+  const setMessage = (value: React.SetStateAction<string>) => update(current => ({
+    ...current, message: typeof value === "function" ? value(current.message) : value,
+  }));
+  const setReferences = (value: React.SetStateAction<ChatEventReferenceV2[]>) => update(current => ({
+    ...current, references: typeof value === "function" ? value(current.references) : value,
+  }));
+  return { message: draft.message, references: draft.references, setMessage, setReferences, update };
+}
+
 export function RoomViewV2({
   room,
   session,
@@ -245,6 +317,7 @@ export function RoomViewV2({
   const characterAi = useContext(CharacterAiRequestsContext);
   const [directCheckPreset, setDirectCheckPreset] = useState<DirectCheckPreset>();
   const setActiveView = useAppStore((state) => state.setActiveView);
+  const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
   // Keep the original storage key so existing players do not see old clues as
   // new again. It now covers every public case-file item, not just clues.
   const caseFileSeenStorageKey = `coc-room:v2:seen-public-clue:${room.id}:${session?.localSeat.seatId ?? room.localSeatId ?? room.localPeerId}`;
@@ -330,15 +403,14 @@ export function RoomViewV2({
   const [boardExpanded, setBoardExpanded] = useState(false);
   const [selectedBoardItemId, setSelectedBoardItemId] = useState<string>();
   const [caseFileBoardId, setCaseFileBoardId] = useState<string>();
-  const [message, setMessage] = useState("");
+  const chatDraftKey = `coc-room:v2:chat-draft:${encodeURIComponent(room.id)}:${encodeURIComponent(session?.localSeat.seatId ?? room.localSeatId ?? room.localPeerId)}`;
+  const { message, references: messageReferences, setMessage, setReferences: setMessageReferences, update: updateChatDraft } = useChatDraft(chatDraftKey);
   useEffect(() => {
     const input = messageInputRef.current;
     if (!input) return;
     input.style.height = "auto";
     input.style.height = `${Math.min(160, Math.max(44, input.scrollHeight))}px`;
   }, [message]);
-  const [messageReferences, setMessageReferences] = useState<ChatEventReferenceV2[]>([]);
-  useEffect(() => setMessageReferences([]), [room.id]);
   const tableComposerRef = useRef<TableCheckComposerHandle>(null);
   const [checkPreset, setCheckPreset] = useState<TableCheckPreset>();
   const [attachedCheck, setAttachedCheck] = useState(false);
@@ -761,8 +833,7 @@ export function RoomViewV2({
       return undefined;
     }
   })();
-  const roomRelayIsLoopback = roomRelayHost !== undefined
-    && ["127.0.0.1", "localhost", "[::1]", "::1"].includes(roomRelayHost.replace(/:d+$/u, ""));
+  const roomRelayIsLoopback = isLoopbackRelayUrl(room.relayUrl);
   const speakAsEntity = speakAsEntityId ? world.entities.get(speakAsEntityId) : undefined;
   const speakAsNpc = speakAsEntity?.kind === "npc" ? speakAsEntity : undefined;
 
@@ -898,7 +969,7 @@ export function RoomViewV2({
       await operation();
       setConnectionError(undefined);
     } catch (error) {
-      setConnectionError(error instanceof Error ? error.message : String(error));
+      setConnectionError(classifyActionError(error).userMessage);
     }
   };
 
@@ -943,6 +1014,7 @@ export function RoomViewV2({
   });
 
   const sendChat = () => run(async () => {
+    const sentMessage = message;
     const draft = message.trim();
     const value = draft || (messageReferences.length ? `引用：${messageReferences.map(reference => resolvePublicEventReference(reference, views)?.title ?? "公开内容").join("、")}` : "");
     if (messageFlight.current || !session || commandsDisabled) return;
@@ -962,8 +1034,11 @@ export function RoomViewV2({
             : {}),
         },
       });
-      setMessage(current => current.trim() === draft ? "" : current);
-      setMessageReferences([]);
+      updateChatDraft(current => ({
+        ...current,
+        message: current.message === sentMessage ? "" : current.message,
+        references: current.references.filter(reference => !messageReferences.some(sent => sent.eventId === reference.eventId)),
+      }));
     } finally {
       messageFlight.current = false;
     }
@@ -1930,7 +2005,7 @@ export function RoomViewV2({
         {roomDialog === "board" && board && <RoomTaskDialog title={board.name} wide onClose={() => setRoomDialog(undefined)}>{boardWorkspace}</RoomTaskDialog>}
         {sharedRoom && session?.isHost && roomDialog === "invite" && <RoomTaskDialog title="邀请朋友" onClose={() => setRoomDialog(undefined)}>{networkControls ?? invitationControls}</RoomTaskDialog>}
         {sharedRoom && session?.isHost && roomDialog === "module" && <RoomTaskDialog title="本桌模组" onClose={() => setRoomDialog(undefined)}><TableModulePicker session={session} world={world} disabled={commandsDisabled} onApplied={() => setRoomDialog(undefined)}/></RoomTaskDialog>}
-        {sharedRoom && aiControls && roomDialog === "ai" && <RoomTaskDialog title="AI 席位设置" onClose={() => setRoomDialog(undefined)}>{aiControls}</RoomTaskDialog>}
+        {aiControls && roomDialog === "ai" && <RoomTaskDialog title="AI 席位设置" onClose={() => setRoomDialog(undefined)}>{aiControls}</RoomTaskDialog>}
         {sharedRoom && session && (session.isHost || sessionCanKeep(session)) && roomDialog === "parties" && <RoomTaskDialog title="分头调查" onClose={() => setRoomDialog(undefined)}><InvestigationPartiesV2 session={session} world={world} disabled={commandsDisabled}/></RoomTaskDialog>}
         {!readOnly && session && roomDialog === "currentCheck" && <RoomTaskDialog title="当前行动" onClose={() => setRoomDialog(undefined)}>
           <CheckNegotiationV2 world={world} session={session} readOnly={readOnly} waitingForKeeperOutcome={playerWaitingForKeeperOutcome} onError={setConnectionError}/>
@@ -2022,10 +2097,10 @@ export function RoomViewV2({
                 {session?.isHost && <button className={roomMenuItem} onClick={() => openRoomTask("invite")}><UsersRound size={16}/>邀请朋友</button>}
                 {session?.isHost && <button className={roomMenuItem} onClick={() => openRoomTask("module")}><FolderKanban size={16}/>本桌模组</button>}
                 <button className={roomMenuItem} onClick={() => openRoomTask("rollSettings")}><Dices size={16}/>检定演出设置</button>
-                {aiControls && <button className={roomMenuItem} onClick={() => openRoomTask("ai")}><Sparkles size={16}/>AI 席位设置</button>}
                 {(session?.isHost || sessionCanKeep(session)) && <button className={roomMenuItem} onClick={() => openRoomTask("parties")}><Map size={16}/>分头调查</button>}
                 <hr className="border-zinc-800"/>
               </>}
+              {aiControls && <button className={roomMenuItem} onClick={() => openRoomTask("ai")}><Sparkles size={16}/>AI 席位设置</button>}
               {canOpenSettlement && <button type="button" className={roomMenuItem} onClick={() => openSettlement()}>🏅 结团清算</button>}
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "md" ? "正在准备…" : "导出文字记录"}</button>
               <button type="button" disabled={exportState.status === "working"} onClick={() => void exportTranscript("html")} className="flex items-center rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60"><Download className="mr-2 h-4 w-4" />{exportState.status === "working" && exportState.format === "html" ? "正在准备…" : "导出网页记录"}</button>
@@ -2055,6 +2130,12 @@ export function RoomViewV2({
           })}
           {!world.tableSeats.size && playerSeats.map(seat=><span key={seat.seatId} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm">{seat.displayName}</span>)}
         </div>}
+        {sharedRoom && !readOnly && session?.isHost && room.relayUrl === "local://table" && pendingRoomModule
+          && (world.activeModule?.moduleId !== pendingRoomModule.moduleId || world.activeModule.revision !== pendingRoomModule.revision)
+          && <section role="status" aria-label="已选模组待用于本桌" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-brass/25 bg-brass/5 px-4 py-2 text-xs text-zinc-300 sm:px-5">
+            <p className="min-w-0 break-words">已选择《{pendingRoomModule.title}》第 {pendingRoomModule.revision} 版，确认后即可用于本桌。</p>
+            <Button variant="secondary" onClick={() => openRoomTask("module")}>选择本桌模组</Button>
+          </section>}
         <nav aria-label="现场视图" className="flex shrink-0 overflow-x-auto whitespace-nowrap border-b border-zinc-800 bg-zinc-950/40 px-1 sm:px-5">
           {([
             ["scene", "现场", Clapperboard, roomActionCount],
@@ -2410,7 +2491,7 @@ export function RoomViewV2({
                     <button type="button" aria-label={`为${entity.name}起草回应`} title="AI 起草回应" disabled={commandsDisabled || Boolean(npcDraftBusyEntityId)} className="rounded-lg p-2.5 text-brass hover:bg-zinc-800 disabled:opacity-40" onClick={() => {requestNpcDraft(entity);closeComposerActions();}}><Sparkles className="h-4 w-4" /></button>
                   </div>)}
                 </div>}
-                {sharedRoom && aiControls && <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm text-zinc-200 hover:bg-zinc-800" onClick={() => {closeComposerActions();openRoomTask("ai");}}><Sparkles className="h-4 w-4 text-brass" />AI 席位设置</button>}
+                {aiControls && <button type="button" className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm text-zinc-200 hover:bg-zinc-800" onClick={() => {closeComposerActions();openRoomTask("ai");}}><Sparkles className="h-4 w-4 text-brass" />AI 席位设置</button>}
               </div>
             </details>}
             <div className="min-w-0 flex-1">
@@ -3128,7 +3209,7 @@ function V2EventCard({
 }
 
 function RoomErrorNoticeV2({ error, onDismiss }: { error: string; onDismiss(): void }) {
-  const readable = humanRoomError(error);
+  const readable = formatRoomBannerError(error);
   return <div role="alert" className="flex items-start justify-between gap-3 border-b border-amber-900 bg-amber-950/30 px-5 py-3 text-xs text-amber-200">
     <div>
       <p>{readable}</p>
@@ -3136,14 +3217,6 @@ function RoomErrorNoticeV2({ error, onDismiss }: { error: string; onDismiss(): v
     </div>
     <button type="button" className="shrink-0 rounded p-1 hover:bg-amber-900/40" aria-label="关闭错误提示" onClick={onDismiss}><X className="h-3.5 w-3.5" /></button>
   </div>;
-}
-
-function humanRoomError(error: string): string {
-  if (/revision|conflict|CONFLICT/i.test(error)) return "有人刚刚修改了这项内容。请重新打开后再试。";
-  if (/forbidden|unauthori[sz]ed|authentication|FORBIDDEN/i.test(error)) return "当前身份不能完成这项操作。请确认已经用自己的邀请重新加入房间。";
-  if (/relay|websocket|network|fetch|ice|timeout|timed out/i.test(error)) return "房间连接暂时不稳定，这次操作没有发出。请稍等片刻再试。";
-  if (/[㐀-鿿]/u.test(error)) return error;
-  return "刚才的操作没有完成。已经保存的记录不会受到影响，请稍后再试。";
 }
 
 function eventBody(

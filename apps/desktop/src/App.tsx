@@ -20,7 +20,7 @@ import { getRepository, type RoomRecord } from "./data/repository";
 import type { RoomSession } from "./network/RoomSession";
 import type { RoomSessionV2, V2AuthenticationState } from "./network/RoomSessionV2";
 import type { ConnectionPath } from "./network/RoomTransport";
-import { useAppStore, type AppView } from "./store/app-store";
+import { LATE_APPROVED_QUEUE_LIMIT, useAppStore, type AppView } from "./store/app-store";
 import { LobbyView } from "./views/LobbyView";
 import { cn } from "./lib/cn";
 import { isRoomHostAvailable } from "./lib/room-availability";
@@ -28,13 +28,15 @@ import { hasManagedAssetStore, managedAssetStoreKind, resolveManagedAssetUrl } f
 import { SynchronizedAudioRuntime, type AudioSyncStatus } from "./lib/audio-sync";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import type { RoomAssetCoordinator } from "./network/RoomAssetCoordinator";
-import type { LocalCharacterExecutionRequest, RoomAiJobCoordinator, ScopedRoomDraftOptions } from "./ai/room-ai-job-coordinator";
-import { CharacterAiRequestsContext, HostCharacterRequests, type HostCharacterDraftRequest } from "./components/characters/HostCharacterRequests";
+import type { LocalCharacterExecutionRequest, RoomAiJobCoordinator } from "./ai/room-ai-job-coordinator";
+import { CharacterAiRequestsContext, HostCharacterRequests, type CharacterAiRequestOptions, type HostCharacterDraftRequest } from "./components/characters/HostCharacterRequests";
 import type { SoloRoomRuntime } from "./network/solo-session";
 import type { SoloKeeperEngine } from "./ai/solo-keeper-engine";
 import { SoloKeeperControls } from "./components/SoloKeeperControls";
 import { useTableAi } from "./components/useTableAi";
 import { createRelayRoom, localTableUrl } from "./lib/room-relay";
+import { ActionError, classifyActionError } from "./lib/action-error";
+import { isLoopbackRelayUrl } from "./lib/relay-url";
 
 // The lobby is the only unconditional first screen. Preparation, character
 // management, settings, and both room generations are fetched when the user
@@ -102,6 +104,8 @@ export function App() {
   const activeView = useAppStore((state) => state.activeView);
   const setActiveView = useAppStore((state) => state.setActiveView);
   const currentRoom = useAppStore((state) => state.currentRoom);
+  const previousRoom = useAppStore(state => state.previousRoom);
+  const lateAssist = useAppStore(state => state.lateApprovedCharacterAssist);
   const connectionPhase = useAppStore((state) => state.connectionPhase);
   const participants = useAppStore((state) => state.participants);
   const paths = useAppStore((state) => state.paths);
@@ -119,6 +123,8 @@ export function App() {
   const [worldV2, setWorldV2] = useState<RoomWorldStateV2>(() => createRoomWorldStateV2());
   const tableAi = useTableAi(sessionV2, worldV2);
   const [enablingNetwork, setEnablingNetwork] = useState(false);
+  const [failedLoopbackOrigin, setFailedLoopbackOrigin] = useState<string>();
+  const localCharacterRuns = useRef(new Set<AbortController>());
   const gameRole = worldV2.sharedTable
     ? worldV2.members.get(currentRoom?.localSeatId ?? "")?.gameRole ?? "unassigned"
     : currentRoom?.localRole === "host" ? "keeper" : "investigator";
@@ -143,11 +149,22 @@ export function App() {
   const soloHostAssetsRef = useRef<RoomAssetCoordinator>();
   const [soloEngine, setSoloEngine] = useState<SoloKeeperEngine>();
   const connectionAttemptIdRef = useRef(0);
+  const previousNickname = useRef<string>();
   const pendingConnectionAttemptRef = useRef<PendingConnectionAttempt>();
-  const [requestCharacterDraft, setRequestCharacterDraft] = useState<RoomAiJobCoordinator["requestCharacterDraft"]>();
+  const [requestCharacterDraft, setRequestCharacterDraft] = useState<(prompt: string, playerName: string, options?: CharacterAiRequestOptions) => Promise<Coc7Character>>();
   const [hostCharacterRequests, setHostCharacterRequests] = useState<HostCharacterDraftRequest[]>([]);
   const [aiDraftStage, setAiDraftStage] = useState<string>();
-  const [lateApprovedDraft, setLateApprovedDraft] = useState<Coc7Character>();
+  const [lateApprovedDraftQueue, setLateApprovedDraftQueue] = useState<Coc7Character[]>([]);
+  const lateApprovedDraftJobs = useRef(new WeakMap<Coc7Character, string>());
+  const lateApprovedDraft = lateApprovedDraftQueue[0];
+  const enqueueLateApprovedDraft = (character: Coc7Character, jobId?: string) => {
+    const jobs = lateApprovedDraftJobs.current;
+    if (jobId) jobs.set(character, jobId);
+    setLateApprovedDraftQueue(queue => {
+      if (jobId && queue.some(candidate => jobs.get(candidate) === jobId)) return queue;
+      return [...queue, character].slice(-LATE_APPROVED_QUEUE_LIMIT);
+    });
+  };
   const [resolveRoomAsset, setResolveRoomAsset] = useState<((asset: AssetDescriptorV1) => Promise<string>)>();
   // Ambience audio survives main-nav switches: the runtime lives with the
   // session here, not with the room view that unmounts on every tab change.
@@ -242,6 +259,7 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      for (const run of localCharacterRuns.current) run.abort();
       disposePendingConnectionAttempt(pendingConnectionAttemptRef.current);
       pendingConnectionAttemptRef.current = undefined;
       const liveSession = sessionRef.current;
@@ -271,6 +289,7 @@ export function App() {
   }
 
   const stopLiveRuntime = () => {
+    for (const run of localCharacterRuns.current) run.abort();
     const liveSession = sessionRef.current;
     const liveSessionV2 = sessionV2Ref.current;
     const liveAiCoordinator = aiCoordinatorRef.current;
@@ -295,7 +314,10 @@ export function App() {
     setRequestCharacterDraft(undefined);
     setHostCharacterRequests([]);
     setAiDraftStage(undefined);
-    setLateApprovedDraft(undefined);
+    setLateApprovedDraftQueue([]);
+    lateApprovedDraftJobs.current = new WeakMap();
+    useAppStore.getState().clearLateApprovedCandidates();
+    setFailedLoopbackOrigin(undefined);
     setResolveRoomAsset(undefined);
     setSession(undefined);
     setSessionV2(undefined);
@@ -306,7 +328,10 @@ export function App() {
     setRelayIngress(undefined);
   };
 
-  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable: boolean }) => {
+  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string }) => {
+    const state = useAppStore.getState();
+    if (state.currentRoom || !state.previousRoom) previousNickname.current = sessionV2Ref.current?.localSeat?.displayName ?? nickname;
+    state.setPreviousRoom(state.currentRoom ?? state.previousRoom ?? state.rooms.find(saved => saved.id === room.id) ?? state.rooms[0]);
     const attempt: PendingConnectionAttempt = {
       id: connectionAttemptIdRef.current + 1,
       disposed: false,
@@ -350,7 +375,8 @@ export function App() {
               peerId: room.localPeerId, displayName: nickname, role: "host",
             }, room.hostPeerId)
           : undefined;
-        const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl, repository, transport: localTransport });
+        const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl,
+          repository, transport: localTransport, seatSecret: options?.seatSecret });
         attempt.session = next;
         let active = false;
         const settings = useAppStore.getState();
@@ -367,20 +393,27 @@ export function App() {
           onClientStatus: (status) => {
             if (!active || sessionV2Ref.current !== next) return;
             setAiDraftStage(status.message);
-            if (status.status === "completed") {
-              try {
-                const record = status.result as Record<string, unknown> | undefined;
-                setLateApprovedDraft(coc7CharacterSchema.parse(record?.character));
-              } catch {
-                // Malformed late payloads keep only the stage message.
-              }
+            if (status.status === "completed" && status.result && typeof status.result === "object"
+              && "character" in status.result && !("binding" in status.result)) {
+              const candidate = coc7CharacterSchema.safeParse(status.result.character);
+              if (candidate.success) enqueueLateApprovedDraft(candidate.data, status.jobId);
             }
+          },
+          onLateCharacterDraft: result => {
+            if (active && sessionV2Ref.current === next) enqueueLateApprovedDraft(result.character, result.jobId);
+          },
+          onLateScopedCompletion: result => {
+            if (active && sessionV2Ref.current === next) useAppStore.getState().setLateApprovedScopedDraft(result);
+          },
+          onLateCharacterAssist: result => {
+            if (active && sessionV2Ref.current === next) useAppStore.getState().setLateApprovedCharacterAssist(result);
           },
         });
         attempt.aiCoordinator = aiCoordinator;
         next.onUnhandledWireMessage = (fromSeat, message) => {
           aiCoordinator.handleWireMessage(fromSeat, message);
         };
+        next.onAiJobCancel = (fromSeat, message) => aiCoordinator.handleWireMessage(fromSeat, message);
         next.onSeatAuthenticated = (seatId) => {
           aiCoordinator.flushOutbox(seatId);
         };
@@ -449,7 +482,7 @@ export function App() {
         const finishSetup = options?.initializeTable || room.relayUrl === localTableUrl
           || (next.isHost && await repository.getSetting(setupKey) === "pending");
         if (soloRuntime) await soloRuntime.start();
-        else await next.start();
+        else await next.start({ waitForAuthentication: true });
         assertAttemptOwner();
         if (finishSetup) {
           await next.initializeSharedTable();
@@ -517,10 +550,10 @@ export function App() {
         setSoloEngine(nextSoloEngine);
         active = true;
         if (next.isHost) setHostCharacterRequests(aiCoordinator.listPendingApprovals());
-        if (!soloRuntime) setRequestCharacterDraft(() => (prompt: string, playerName: string, scoped?: ScopedRoomDraftOptions) => {
+        if (!soloRuntime) setRequestCharacterDraft(() => (prompt: string, playerName: string, options?: CharacterAiRequestOptions) => {
           setAiDraftStage(undefined);
-          return aiCoordinator.requestCharacterDraft(prompt, playerName, scoped)
-            .finally(() => setAiDraftStage(undefined));
+          return aiCoordinator.requestCharacterDraft(prompt, playerName, options)
+            .finally(() => { if (sessionV2Ref.current === next) setAiDraftStage(undefined); });
         });
         if (coordinator) setResolveRoomAsset(() => (asset: AssetDescriptorV1) => coordinator.resolve(asset));
         setViewsV2(latestViews);
@@ -603,8 +636,8 @@ export function App() {
       setAuthenticationV2("waiting");
       setIsViewingLocalRecord(false);
       leaveRoomState();
-      const message = error instanceof Error ? error.message : String(error);
-      useAppStore.getState().setConnectionError(message);
+      const failure = classifyActionError(error);
+      useAppStore.getState().setConnectionError(failure.userMessage);
       if (repository) {
         try {
           const refreshedRooms = await repository.listRooms();
@@ -616,12 +649,12 @@ export function App() {
         }
       }
       if (connectionAttemptIdRef.current !== attempt.id) throw new SupersededConnectionAttemptError();
-      throw error;
+      throw failure;
     }
   };
 
   const openLocalRecord = async (room: RoomRecord) => {
-    connectionAttemptIdRef.current += 1;
+    const attemptId = ++connectionAttemptIdRef.current;
     const pendingAttempt = pendingConnectionAttemptRef.current;
     pendingConnectionAttemptRef.current = undefined;
     disposePendingConnectionAttempt(pendingAttempt);
@@ -632,6 +665,7 @@ export function App() {
       ? (await import("./data/solo-scoped-repository")).createSoloScopedRepository(repository, room.id, "player")
       : repository;
     const storedViews = isV2 ? await recordRepository.listEventViewsV2(room.id) : [];
+    if (connectionAttemptIdRef.current !== attemptId) return;
     const localViewsV2 = room.localSeatId
       ? projectRoomViewsForSeatV2(storedViews, { seatId: room.localSeatId, role: room.localRole })
       : storedViews;
@@ -655,12 +689,45 @@ export function App() {
     stopLiveRuntime();
     clearSessionPresentation();
     setIsViewingLocalRecord(false);
+    useAppStore.getState().setPreviousRoom(undefined);
     leaveRoomState();
+  };
+
+  const returnToPreviousRoom = async () => {
+    if (!previousRoom) return;
+    const nickname = previousNickname.current || useAppStore.getState().lobbyDraft?.nickname?.trim() || "房间成员";
+    try { await connect(previousRoom, nickname); }
+    catch { /* connect publishes the failure for the recovery banner. */ }
+  };
+
+  const runLocalCharacterAi = async (request: LocalCharacterExecutionRequest, options?: CharacterAiRequestOptions) => {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const cancelled = () => new ActionError("cancelled", "操作已取消。");
+    if (options?.signal?.aborted) throw cancelled();
+    options?.signal?.addEventListener("abort", abort, { once: true });
+    localCharacterRuns.current.add(controller);
+    try {
+      options?.onPhase?.("queued");
+      if (controller.signal.aborted) throw cancelled();
+      options?.onPhase?.("running");
+      const result = await executeWithLocalSettings(request, controller.signal);
+      if (controller.signal.aborted) throw cancelled();
+      return result;
+    } finally {
+      localCharacterRuns.current.delete(controller);
+      options?.signal?.removeEventListener("abort", abort);
+    }
+  };
+  const requestLocalCharacterDraft = async (prompt: string, playerName: string, options?: CharacterAiRequestOptions) => {
+    const raw = await runLocalCharacterAi({ jobId: crypto.randomUUID(), task: "character-draft", playerName,
+      ownerSeatId: sessionV2?.localSeat.seatId ?? "local-investigator", prompt }, options);
+    return coc7CharacterSchema.parse(raw && typeof raw === "object" && "character" in raw ? raw.character : raw);
   };
 
   const relayDegraded = Boolean(connectionPhase === "live" && currentRoom && !isViewingLocalRecord && !relayConnected);
   const characterAi: NonNullable<ContextType<typeof CharacterAiRequestsContext>> = {
-    async complete(input, baseline, currentBinding) {
+    async complete(input, baseline, currentBinding, options) {
       const [{ scopedAiCompletionRequestSchema, isScopedAiCompletionCurrent, mergeScopedAiCandidate,
         extractRoomPublicScenarioContext, StaleScopedAiCompletionError }, { currentCharacterBriefing }, { WEAPON_PACK_ID, weaponCatalog }] = await Promise.all([
         import("./ai/scoped-character-completion"), import("./lib/character-creation-guidance"), import("./lib/rules/weapon-catalog"),
@@ -682,32 +749,32 @@ export function App() {
       if (sessionV2 && !soloRuntimeRef.current) {
         const coordinator = aiCoordinatorRef.current;
         if (!coordinator) throw new Error("房间 AI 尚未连接");
-        character = await coordinator.requestCharacterDraft(request.prompt, baseline.playerName, { request, currentBinding, ...locked });
+        character = await coordinator.requestCharacterDraft(request.prompt, baseline.playerName, { request, currentBinding, ...locked }, options);
       } else {
-        const raw = await executeWithLocalSettings({
+        const raw = await runLocalCharacterAi({
           jobId: crypto.randomUUID(), task: "character-draft", playerName: baseline.playerName, ownerSeatId: baseline.ownerPeerId,
           prompt: request.prompt, completionScope: request.mask, randomMode: !request.prompt.trim() || request.randomMode === true,
           eraHint: request.eraHint, roomScenarioPublicContext: extractRoomPublicScenarioContext({
             activeModule: world?.activeModule, publishedBriefing: briefing,
           }), ...locked,
-        }, new AbortController().signal);
+        }, options);
         character = coc7CharacterSchema.parse(raw && typeof raw === "object" && "character" in raw ? raw.character : raw);
       }
       if (sessionV2Ref.current !== sessionV2) throw new StaleScopedAiCompletionError();
       return mergeScopedAiCandidate(baseline, character, request.mask, { request, currentBinding: currentBinding(), briefing });
     },
-    async assist(action) {
+    async assist(action, options) {
       const seat = sessionV2?.localSeat;
       if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
       if (sessionV2 && !soloRuntimeRef.current) {
         const coordinator = aiCoordinatorRef.current;
         if (!coordinator) throw new Error("房间 AI 尚未连接");
-        return coordinator.requestCharacterAssist(action, sessionV2.localSeat.displayName);
+        return coordinator.requestCharacterAssist(action, sessionV2.localSeat.displayName, options);
       }
-      const result = await executeWithLocalSettings({
+      const result = await runLocalCharacterAi({
         jobId: crypto.randomUUID(), task: "character-draft", prompt: "", playerName: seat?.displayName || "调查员",
         ownerSeatId: seat?.seatId || "local-investigator", ...action,
-      }, new AbortController().signal);
+      }, options);
       if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
       return result;
     },
@@ -771,6 +838,18 @@ export function App() {
         </div>
       </aside>
       <main className="flex min-w-0 flex-1 flex-col pb-16 md:pb-0">
+        {activeView === "lobby" && connectionPhase === "idle" && previousRoom && connectionError && (
+          <div role="alert" className="flex items-center gap-3 px-4 py-2 text-sm text-amber-200">
+            <span>{connectionError}</span>
+            <button type="button" className="shrink-0 underline" onClick={returnToPreviousRoom}>回到刚才的房间</button>
+          </div>
+        )}
+        {lateAssist && <section aria-label="迟到的 AI 候选" className="px-4 py-2 text-sm">
+          <details><summary>此前申请的{lateAssist.action === "session-titles" ? "团名" : "角色"}候选已生成</summary>
+            <p className="whitespace-pre-wrap">{("titles" in lateAssist.result ? lateAssist.result.titles : [lateAssist.result.candidate]).join("\n")}</p>
+          </details>
+          <button type="button" className="underline" onClick={() => useAppStore.getState().setLateApprovedCharacterAssist(undefined)}>收起候选</button>
+        </section>}
         {sessionV2?.isHost && !isViewingLocalRecord && hostCharacterRequests.length > 0 &&
           <div className="max-h-[45vh] shrink-0 overflow-y-auto p-2">
             <HostCharacterRequests requests={hostCharacterRequests}
@@ -791,6 +870,7 @@ export function App() {
           {activeView === "room" && currentRoom && (currentRoom.protocolVersion ?? 1) === 2
             ? <div className="flex h-full min-h-0 flex-col">
               {soloEngine && <SoloKeeperControls engine={soloEngine} />}
+              {tableAi.engine && tableAi.turnStatus !== "idle" && <SoloKeeperControls shared engine={tableAi.engine} />}
               {!isViewingLocalRecord && sessionV2?.isHost && !worldV2.sharedTable && currentRoom.relayUrl !== "local://solo" &&
                 <div className="flex flex-wrap items-center gap-3 px-4 py-1 text-sm text-zinc-400">
                   此房间使用旧版座位。<button type="button" className="text-brass underline" onClick={async () => {
@@ -799,33 +879,46 @@ export function App() {
                   }}>启用席位分工</button><span>启用后，成员各自选择 KP 或调查员。</span>
                 </div>}
               {tableAi.failure && <p role="alert" className="px-4 py-1 text-sm text-red-300">{tableAi.failure}
-                <button className="ml-3 underline" onClick={tableAi.retry}>重新连接 AI</button></p>}
+                <button className="ml-3 underline" onClick={tableAi.retry}>{tableAi.engine ? "重试本回合" : "重新连接 AI"}</button></p>}
               {tableAi.needsModule && <p className="px-4 py-1 text-sm text-brass">在房间菜单的「本桌模组」中选择剧本，AI KP 就能主持。</p>}
 
               <div className="min-h-0 flex-1"><RoomViewV2
-                aiControls={tableAi.engine ? <SoloKeeperControls shared engine={tableAi.engine} /> : undefined}
+                aiControls={tableAi.engine && tableAi.turnStatus === "idle" ? <SoloKeeperControls shared engine={tableAi.engine} /> : undefined}
                 networkControls={currentRoom.relayUrl === localTableUrl && sessionV2 ? <div className="flex items-center gap-3 px-4 py-1 text-sm text-zinc-400">
                 当前在本机开桌。<button type="button" disabled={enablingNetwork} className="text-brass underline"
                   onClick={async () => {
                     const current = sessionV2;
+                    const origin = useAppStore.getState().relayUrl;
+                    let owner = connectionAttemptIdRef.current;
+                    setFailedLoopbackOrigin(undefined);
                     setEnablingNetwork(true);
                     try {
-                      const relay = await createRelayRoom(useAppStore.getState().relayUrl, currentRoom.localPeerId);
+                      const relay = await createRelayRoom(origin, currentRoom.localPeerId);
                       if (sessionV2Ref.current !== current) return;
                       const replacement = connectionAttemptIdRef.current + 1;
+                      owner = replacement;
                       try {
                         await connect({ ...currentRoom, relayUrl: relay.websocketUrl, inviteToken: relay.hostToken,
                           joinToken: relay.joinToken }, current.localSeat.displayName);
                       } catch (error) {
                         if (connectionAttemptIdRef.current !== replacement) return;
+                        owner = replacement + 1;
                         await connect(currentRoom, current.localSeat.displayName);
                         throw error;
                       }
-                    } catch (error) { setConnectionError(error instanceof Error ? error.message : String(error)); }
+                    } catch (error) {
+                      if (connectionAttemptIdRef.current !== owner) return;
+                      const failure = classifyActionError(error, { url: origin });
+                      if (isLoopbackRelayUrl(origin)) {
+                        setFailedLoopbackOrigin(origin);
+                        setConnectionError(failure.userMessage + " " + new URL(origin).host + " 是本机开发地址。朋友在其他电脑使用此地址时只会连接到自己的电脑。");
+                      } else setConnectionError(failure.userMessage);
+                    }
                     finally { setEnablingNetwork(false); }
                   }}>{enablingNetwork ? "正在连接…" : "启用联机，邀请朋友"}</button>
+                  {failedLoopbackOrigin && <button type="button" className="text-brass underline" onClick={() => setActiveView("settings")}>去设置填写公网中继地址</button>}
               </div> : undefined}
-                requestCharacterDraft={requestCharacterDraft}
+                requestCharacterDraft={requestCharacterDraft ?? (soloRuntimeRef.current ? requestLocalCharacterDraft : undefined)}
                 aiDraftStage={aiDraftStage}
                 room={currentRoom}
                 session={sessionV2}
@@ -852,10 +945,10 @@ export function App() {
           {activeView === "characters" && <CharactersView
             session={sessionV2 ?? session}
             worldV2={worldV2}
-            requestCharacterDraft={requestCharacterDraft}
+            requestCharacterDraft={requestCharacterDraft ?? (!currentRoom || soloRuntimeRef.current ? requestLocalCharacterDraft : undefined)}
             aiDraftStage={aiDraftStage}
             lateApprovedDraft={lateApprovedDraft}
-            onConsumeLateApprovedDraft={() => setLateApprovedDraft(undefined)}
+            onConsumeLateApprovedDraft={() => setLateApprovedDraftQueue(queue => queue.slice(1))}
           />}
           {activeView === "modules" && canPrepare && <ModulesView session={sessionV2 ?? session} />}
           {activeView === "settings" && <SettingsView />}

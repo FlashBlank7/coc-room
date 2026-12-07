@@ -1,6 +1,6 @@
 {
   "name": "coc-room",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "Local-first CoC 7e peer-to-peer tabletop room",
   "license": "MIT",

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, win32 } from "node:path";
 import type { Plugin } from "vite";
 import { z } from "zod";
+import keeperTurnContract from "../src/ai/keeper-turn-contract.json";
 import { listWorkspaceModulePackages, readWorkspaceModulePackage, WorkspaceModulePackageError } from "./workspace-module-packages";
 
 import {
@@ -760,69 +761,115 @@ export function validateKeeperGuideRequest(raw: unknown): {
 }
 
 export function validateKeeperTurnRequest(raw: unknown): { id: string; provider: BridgeProvider; model: string; context: string } {
+  validateKeeperContract(raw, keeperTurnContract);
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "provider", "model", "context"]);
-  const context = requireBoundedText(value.context, 1, 4_000_000, "主持上下文");
+  const context = value.context as string;
   let decoded: unknown;
   try { decoded = JSON.parse(context); } catch { throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持上下文无效"); }
-  const data = requireRecord(decoded);
-  assertExactKeys(data, ["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"]);
-  requireRecord(data.module); requireRecord(data.world); requireRecord(data.trigger);
-  if (!Array.isArray(data.recentPublicEvents)) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持事件无效");
-  if (data.keeperInputMode !== undefined && data.keeperInputMode !== "compact" && data.keeperInputMode !== "economy") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持输入模式无效");
-  if (data.retrieval !== undefined) {
-    const retrieval = requireRecord(data.retrieval);
-    const lists = ["selectedSceneIds", "catalog", "evidence", "warnings", "record"];
-    assertExactKeys(retrieval, ["version", "mode", "visibility", "omittedRecentEvents", "hybridContext", ...lists]);
-    if (retrieval.version !== 1 || retrieval.mode !== "scene-retrieval" || retrieval.visibility !== "keeper-only"
-      || lists.some(key => !Array.isArray(retrieval[key])) || typeof retrieval.omittedRecentEvents !== "number"
-      || !Number.isSafeInteger(retrieval.omittedRecentEvents) || retrieval.omittedRecentEvents < 0) {
-      throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持场景检索资料无效");
-    }
-    if (retrieval.hybridContext !== undefined) validateKeeperHybridContext(retrieval.hybridContext);
-  }
-  if (data.tableRole !== undefined) {
-    const role = requireRecord(data.tableRole);
-    const identityFields = ["roomId", "tableSeatId", "assignmentId", "agentId"];
-    assertExactKeys(role, ["seatId", "displayName", "mode", ...identityFields]);
-    for (const key of identityFields) {
-      if (role[key] !== undefined) requireBoundedText(role[key], 1, 500, "AI 身份");
-    }
-    requireBoundedText(role.seatId, 1, 120, "AI 席位");
-    requireBoundedText(role.displayName, 1, 80, "AI 名称");
-    if (role.mode !== "multiplayer") throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "AI 席位模式无效");
-  }
-  if (data.originalSourceText !== undefined) requireBoundedText(data.originalSourceText, 0, 120_000, "模组原文");
-  if (data.sourceCoverage !== undefined && (typeof data.sourceCoverage !== "string" || !["structured-only", "full-original", "original-excerpt"].includes(data.sourceCoverage))) throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "原文覆盖范围无效");
-  if (data.correction !== undefined) {
-    const correction = requireRecord(data.correction);
-    assertExactKeys(correction, ["reason", "previousOutput"]);
-    requireBoundedText(correction.reason, 1, 2000, "回合修正原因");
-    if (correction.previousOutput !== undefined) requireRecord(correction.previousOutput);
-  }
-  return { id: validateFixedAiRequestId(value.id), provider: validateProvider(value.provider), model: validateModel(value.model), context };
+  validateKeeperContract(decoded, keeperTurnContract.properties.context.contentSchema);
+  return { id: value.id as string, provider: value.provider as BridgeProvider, model: value.model as string, context };
 }
 
-/** Match the sidecar's desktop-only V2 lookup metadata, never a full blueprint. */
-function validateKeeperHybridContext(raw: unknown): void {
-  const value = requireRecord(raw);
-  assertExactKeys(value, ["version", "blueprintKey", "query"]);
-  if (value.version !== 1 || typeof value.blueprintKey !== "string" || !/^[0-9a-f]{32}$/u.test(value.blueprintKey)) {
-    throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持混合检索资料无效");
+type KeeperSchema = boolean | {
+  $ref?: string; type?: string | string[]; const?: unknown; enum?: unknown[];
+  allOf?: KeeperSchema[]; anyOf?: KeeperSchema[]; oneOf?: KeeperSchema[]; not?: KeeperSchema;
+  properties?: Record<string, KeeperSchema>; required?: string[];
+  additionalProperties?: KeeperSchema; unevaluatedProperties?: boolean;
+  items?: KeeperSchema; prefixItems?: KeeperSchema[]; minItems?: number; maxItems?: number;
+  minLength?: number; maxLength?: number; pattern?: string; format?: string;
+  minimum?: number; maximum?: number;
+};
+
+function equalJsonValues(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((item, index) => equalJsonValues(item, right[index]));
   }
-  const query = requireRecord(value.query);
-  const references = ["activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"];
-  assertExactKeys(query, ["queryText", "activeSceneId", ...references]);
-  requireBoundedText(query.queryText, 0, 120_000, "主持检索文本");
-  if (query.activeSceneId !== undefined) requireBoundedText(query.activeSceneId, 1, 500, "主持检索场景");
-  for (const key of references) {
-    if (query[key] === undefined) continue;
-    const refs = query[key];
-    if (!Array.isArray(refs) || refs.length > 1_000) {
-      throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持检索引用无效");
+  const a = isPlainRecord(left);
+  const b = isPlainRecord(right);
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every(key => Object.hasOwn(b, key) && equalJsonValues(a[key], b[key]));
+}
+
+/** Evaluate the vocabulary used by the shared contract, including $ref siblings
+ * and allOf property annotations required by unevaluatedProperties. Bounds and
+ * field lists live exclusively in the JSON contract. */
+function validateKeeperContract(value: unknown, schema: KeeperSchema): Set<string> {
+  const invalid = (): never => { throw new BridgeHttpError(400, "INVALID_BRIDGE_REQUEST", "主持请求未通过结构校验"); };
+  if (schema === false) return invalid();
+  if (schema === true) return new Set();
+  const evaluated = new Set<string>();
+  const merge = (keys: Set<string>) => { for (const key of keys) evaluated.add(key); };
+  if (schema.$ref) {
+    let target: unknown = keeperTurnContract;
+    if (!schema.$ref.startsWith("#/")) invalid();
+    for (const key of schema.$ref.slice(2).split("/")) target = (target as Record<string, unknown>)[key.replaceAll("~1", "/").replaceAll("~0", "~")];
+    if (target === undefined) invalid();
+    merge(validateKeeperContract(value, target as KeeperSchema));
+  }
+  for (const part of schema.allOf ?? []) merge(validateKeeperContract(value, part));
+  for (const keyword of ["anyOf", "oneOf"] as const) {
+    const branches = schema[keyword];
+    if (!branches) continue;
+    let matches = 0;
+    for (const part of branches) {
+      try {
+        merge(validateKeeperContract(value, part));
+        matches++;
+      } catch (error) {
+        if (!(error instanceof BridgeHttpError)) throw error;
+      }
     }
-    for (const ref of refs) requireBoundedText(ref, 1, 500, "主持检索引用");
+    if (matches === 0 || (keyword === "oneOf" && matches !== 1)) invalid();
   }
+  if (schema.not !== undefined) {
+    let matched = true;
+    try { validateKeeperContract(value, schema.not); } catch (error) { if (!(error instanceof BridgeHttpError)) throw error; matched = false; }
+    if (matched) invalid();
+  }
+  if (Object.hasOwn(schema, "const") && !equalJsonValues(value, schema.const)) invalid();
+  if (schema.enum && !schema.enum.some(option => equalJsonValues(value, option))) invalid();
+  const record = typeof value === "object" && value !== null && !Array.isArray(value);
+  if (schema.type) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    const actual = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+    if (!types.includes(actual) && !(types.includes("integer") && Number.isSafeInteger(value))) invalid();
+  }
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if ((schema.minLength !== undefined && length < schema.minLength) || (schema.maxLength !== undefined && length > schema.maxLength)
+      || (schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(value))
+      || (schema.format === "uuid" && !z.string().uuid().safeParse(value).success)) invalid();
+  }
+  if (typeof value === "number" && (!Number.isFinite(value) || (schema.minimum !== undefined && value < schema.minimum) || (schema.maximum !== undefined && value > schema.maximum))) invalid();
+  if (Array.isArray(value)) {
+    if ((schema.minItems !== undefined && value.length < schema.minItems) || (schema.maxItems !== undefined && value.length > schema.maxItems)) invalid();
+    if (schema.prefixItems || schema.items !== undefined) {
+      for (let index = 0; index < value.length; index++) {
+        const itemSchema = schema.prefixItems?.[index] ?? schema.items;
+        if (itemSchema !== undefined) validateKeeperContract(value[index], itemSchema);
+      }
+    }
+  }
+  if (record) {
+    const data = value as Record<string, unknown>;
+    for (const key of schema.required ?? []) if (!Object.hasOwn(data, key)) invalid();
+    for (const [key, item] of Object.entries(data)) {
+      if (Object.hasOwn(schema.properties ?? {}, key)) {
+        validateKeeperContract(item, schema.properties![key]!);
+        evaluated.add(key);
+      } else if (schema.additionalProperties !== undefined) {
+        if (schema.additionalProperties === false) throw new BridgeHttpError(400, "UNEXPECTED_FIELD", "主持请求含有未允许的字段");
+        validateKeeperContract(item, schema.additionalProperties);
+        evaluated.add(key);
+      }
+    }
+    if (schema.unevaluatedProperties === false && Object.keys(data).some(key => !evaluated.has(key))) throw new BridgeHttpError(400, "UNEXPECTED_FIELD", "主持请求含有未允许的字段");
+  }
+  return evaluated;
 }
 
 export function validateNpcReplyRequest(raw: unknown): {
@@ -1051,6 +1098,38 @@ export function hasExactlyOneTerminalMessage(messages: Record<string, unknown>[]
   return terminals.length === 1 && last === terminals[0];
 }
 
+// Match the keeper provider's diagnostic vocabulary. Arbitrary provider prose
+// can echo private module text, so this must stay in sync with the browser bridge filter.
+const safeKeeperDiagnostics = new Set([
+  "AI service unavailable", "Service unavailable", "AI provider unavailable", "Connection refused", "Request timed out",
+  "keeper turn task validation failed", "keeper turn generation failed",
+  "AI 主持回合失败，当前游戏进度已保留", "未找到本机 Codex CLI", "本机 Codex CLI 版本不兼容", "请先完成 Codex 登录",
+  "请先在桌面设置中保存 DeepSeek Key", "本地 AI 任务已达到固定时间上限", "已有本地 AI 任务正在运行",
+  "无法访问 Windows Credential Manager", "尚未保存 DeepSeek API Key", "AI 文本任务超时，已终止执行器",
+  "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展",
+  "Windows Credential Manager 中没有 DeepSeek API Key", "未找到 Codex CLI", "Codex CLI 版本不兼容", "请先运行 codex login", "本地 AI 桥执行失败",
+]);
+const keeperDiagnosticWords = new Set((
+  "a access after again ai an api at auth authentication authorization busy by cancelled cli codex code configuration configured connect connection " +
+  "credential credentials deepseek denied dns endpoint error exceeded expired failed failure fetch forbidden found from gateway generation http https " +
+  "has in incompatible insufficient internal invalid is json key keeper limit limited log login many mismatch missing model network no not of on out " +
+  "permission permissions please provider proxy quota rate reached refused rejected request requested requests required reset resource response " +
+  "retry returned run running schema seconds server service session sidecar sign status task temporarily the timed timeout to token too turn " +
+  "unable unavailable unauthorized unconfigured unknown unprocessable unsupported upstream validation was with"
+).split(" "));
+
+/** Returns only a single-line diagnosis, without credential/path attachments. */
+function sanitizeKeeperTurnDiagnostic(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 500 || /[\p{C}\p{Zl}\p{Zp}]/u.test(value)) return;
+  const message = value.trim();
+  if (safeKeeperDiagnostics.has(message)) return message;
+  const prefix = message.split(/(?:["'=\x60/\\]|[a-z]:[/\\]|(?:https?|file):\/\/|\b(?:bearer\s+|sk-|(?:api[-_ ]?key|token|password|secret)\s*[:=]))/iu, 1)[0]!;
+  const summary = prefix === message ? message : prefix.replace(/[\s:,(.-]+$/u, "");
+  const words = summary.toLowerCase().split(/[\s:;,().-]+/u).filter(Boolean);
+  if (words.length && words.every(word => keeperDiagnosticWords.has(word) || /^(?:[1-5]\d{2}|\d{1,5}(?:ms|s))$/u.test(word))
+    && /\b(?:auth\w*|busy|denied|error|exceeded|expired|fail\w*|forbidden|incompatible|invalid|limit\w*|missing|not found|quota|refused|required|reset|timed out|timeout|unavail\w*|unauthorized|unsupported|HTTP [1-5]\d{2})\b/iu.test(summary)) return summary;
+}
+
 export function sanitizeSidecarMessage(
   message: Record<string, unknown>,
   action: unknown,
@@ -1066,7 +1145,8 @@ export function sanitizeSidecarMessage(
     : action === "generate_npc_stats_draft"
       ? "NPC 属性草稿生成失败，未修改人物"
       : action === "generate_keeper_turn"
-        ? "AI 主持回合失败，当前游戏进度已保留"
+        ? sanitizeKeeperTurnDiagnostic(rawError?.message) ?? sanitizeKeeperTurnDiagnostic(message.message)
+          ?? "AI 主持回合失败，当前游戏进度已保留"
       : action === "generate_keeper_guide"
         ? "主持引导生成失败，已整理资料仍保留"
       : "NPC 回复生成失败，未发布替代内容";

@@ -1,15 +1,22 @@
 import { createContext } from "react";
 import type { Coc7Character } from "@coc-room/protocol";
 import type {
-  CharacterAssistExecutor, ScopedAiCompletionBinding, ScopedAiCompletionRequest, ScopedAiMergeResult,
+  CharacterAssistAction, ScopedAiCompletionBinding, ScopedAiCompletionRequest, ScopedAiMergeResult,
 } from "../../ai/scoped-character-completion";
 import { Button } from "../ui/Button";
+
+export interface CharacterAiRequestOptions {
+  signal?: AbortSignal;
+  onPhase?: (phase: "awaiting_approval" | "queued" | "running") => void;
+  draftId?: string;
+  baselineRevision?: number;
+}
 
 /** Shared by the draft editor and settlement dialog, including in the personal library. */
 export const CharacterAiRequestsContext = createContext<{
   complete(request: ScopedAiCompletionRequest, baseline: Coc7Character,
-    currentBinding: () => ScopedAiCompletionBinding | undefined): Promise<ScopedAiMergeResult>;
-  assist: CharacterAssistExecutor;
+    currentBinding: () => ScopedAiCompletionBinding | undefined, options?: CharacterAiRequestOptions): Promise<ScopedAiMergeResult>;
+  assist(request: CharacterAssistAction, options?: CharacterAiRequestOptions): Promise<unknown>;
 } | undefined>(undefined);
 
 export interface HostCharacterDraftRequest {

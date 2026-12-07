@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { getRepository } from "../data/repository";
+import { ActionError } from "../lib/action-error";
 import { characterAssistActionSchema, parseCharacterAssistResult } from "./scoped-character-completion";
 import { generateBrowserDeepSeekCharacterAssist, generateBrowserDeepSeekCharacterDraft } from "./browser-deepseek-character-draft";
 import type {
@@ -26,9 +27,17 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
 
   async executeCharacterDraft(
     input: CharacterDraftExecutionRequest,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<unknown> {
+    if (signal.aborted) throw abortReason(signal);
+    return raceAbort(this.runDraft(input, signal), signal);
+  }
+
+  private async runDraft(
+    input: CharacterDraftExecutionRequest,
     signal: AbortSignal,
   ): Promise<unknown> {
-    if (signal.aborted) throw signal.reason ?? new Error("角色草稿已取消");
+    if (signal.aborted) throw abortReason(signal);
     if (input.action !== undefined || input.actionInput !== undefined) characterAssistActionSchema.parse({ action: input.action, actionInput: input.actionInput });
 
     // Explicit construction is the trust boundary from an untrusted player job.
@@ -50,6 +59,7 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
       // site has no local bridge, and even the dev bridge holds no key.
       if (input.provider === "deepseek") {
         const apiKey = (await (await getRepository()).getSetting("deepseekApiKey"))?.trim();
+        if (signal.aborted) throw abortReason(signal);
         if (apiKey) {
           const browserRequest = { ...input, apiKey, signal };
           if (input.action && input.actionInput) {
@@ -71,19 +81,19 @@ export class TauriCharacterDraftExecutor implements RoomAiDraftExecutor {
 
     const { id, ...fields } = request;
     const nativeRequest = { id, action: "generate_character_draft", ...fields };
-    const operation = this.invokeNative("run_character_draft", { request: nativeRequest });
     const cancel = () => {
-      void this.invokeNative("cancel_character_draft", { requestId: input.jobId }).catch(() => undefined);
+      void this.invokeNative("cancel_character_draft", { requestId: nativeRequest.id }).catch(() => undefined);
     };
     signal.addEventListener("abort", cancel, { once: true });
     try {
+      const operation = this.invokeNative("run_character_draft", { request: nativeRequest });
       return extractCharacterDraft(await raceAbort(operation, signal), input.action);
     } finally {
       signal.removeEventListener("abort", cancel);
     }
   }
 
-  async executeCharacterAssist(input: CharacterDraftExecutionRequest, signal: AbortSignal): Promise<unknown> {
+  async executeCharacterAssist(input: CharacterDraftExecutionRequest, signal?: AbortSignal): Promise<unknown> {
     if (!input.action) throw new Error("角色辅助请求缺少操作类型");
     return this.executeCharacterDraft(input, signal);
   }
@@ -128,12 +138,22 @@ function characterDraftErrorMessage(code: unknown): string {
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason ?? new Error("角色草稿已取消"));
+  if (signal.aborted) {
+    void promise.catch(() => undefined);
+    return Promise.reject(abortReason(signal));
+  }
   return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason ?? new Error("角色草稿已取消"));
+    const abort = () => { signal.removeEventListener("abort", abort); reject(abortReason(signal)); };
     signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    promise.then(value => { signal.removeEventListener("abort", abort); resolve(value); },
+      error => { signal.removeEventListener("abort", abort); reject(error); });
   });
+}
+
+function abortReason(signal: AbortSignal): ActionError {
+  if (signal.reason instanceof ActionError && signal.reason.kind === "cancelled") return signal.reason;
+  const detail = signal.reason instanceof Error && signal.reason.name !== "AbortError" ? signal.reason.message : "角色草稿已取消";
+  return new ActionError("cancelled", detail);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

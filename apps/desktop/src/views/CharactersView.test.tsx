@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createRoomWorldStateV2,
@@ -10,6 +10,7 @@ import {
   type RoomEventV1,
 } from "@coc-room/protocol";
 import { getRepository, type RoomRecord } from "../data/repository";
+import { readCharacterDraftCheckpoint } from "../data/character-draft-storage";
 import { deriveCoc7Stats } from "../lib/character-derivation";
 import { createCoccharPackage, parseCoccharPackage } from "../lib/cocchar-package";
 import type { RoomSession } from "../network/RoomSession";
@@ -58,6 +59,91 @@ afterEach(async () => {
 });
 
 describe("CharactersView permissions and editing", () => {
+  it("previews a matching approved completion before explicitly applying it to the live draft", async () => {
+    useAppStore.setState({ currentRoom: undefined });
+    render(<CharactersView />);
+    fireEvent.click(screen.getByRole("button", { name: "新建我的角色" }));
+    await waitFor(() => expect(readCharacterDraftCheckpoint({ kind: "personal" }).status).toBe("ok"));
+    const checkpoint = readCharacterDraftCheckpoint({ kind: "personal" });
+    if (checkpoint.status !== "ok" || !checkpoint.draft.wizardSession) throw new Error("Expected current wizard binding");
+    const { character, wizardSession } = checkpoint.draft;
+    const mask = wizardSession.aiDraftState.scopeMask;
+    act(() => useAppStore.getState().setLateApprovedScopedDraft({
+      jobId: "matching-live-draft", draftId: wizardSession.draftId, baselineRevision: wizardSession.editRevision, mask,
+      request: { draftId: wizardSession.draftId, baselineRevision: wizardSession.editRevision, mask, prompt: "" },
+      character: { ...character, name: "审批后的调查员", background: { ...character.background,
+        ideologyAndBeliefs: "追查真相", significantPeople: "家人", treasuredPossessions: "旧钢笔" } },
+    }));
+    const originalName = screen.getByLabelText<HTMLInputElement>("姓名").value;
+    fireEvent.click(screen.getByRole("button", { name: "采用这份补全候选" }));
+    expect(screen.getByRole("region", { name: "AI 补全前后对比" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("姓名").value).toBe(originalName);
+    expect(useAppStore.getState().lateApprovedScopedDraftQueue).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "应用所选变更" }));
+    expect(screen.getByLabelText<HTMLInputElement>("姓名").value).toBe("审批后的调查员");
+    expect(await (await getRepository()).listPersonalCharactersV2()).toEqual([]);
+  });
+
+  it.each(["direct", "wizard"])("shows late scoped and read-only assist queues in the %s entry", async entry => {
+    useAppStore.setState({ currentRoom: undefined });
+    render(<CharactersView />);
+    fireEvent.click(screen.getByRole("button", { name: entry === "wizard" ? "新建调查员" : "新建我的角色" }));
+    const mask = { identity: true, characteristics: false, occupationAndSkills: false, weaponsAndGear: false, backstory: false };
+    const character = createCharacter("late-character", "local-owner", "Late candidate", "Late owner");
+    act(() => {
+      for (const [index, name] of ["队首补全候选", "第二份补全候选"].entries()) useAppStore.getState().setLateApprovedScopedDraft({
+        jobId: `view-late-${index}`, draftId: "old-draft", baselineRevision: 1, mask,
+        request: { draftId: "old-draft", baselineRevision: 1, mask, prompt: "" }, character: { ...character, name },
+      });
+      useAppStore.getState().setLateApprovedCharacterAssist({ jobId: "assist-first", action: "backstory-field",
+        actionInput: { field: "significantPeople" }, result: { candidate: "只供审阅的背景" } });
+      useAppStore.getState().setLateApprovedCharacterAssist({ jobId: "assist-second", action: "session-titles",
+        actionInput: { moduleTitle: "测试模组", publicEnding: "调查完成", publicFacts: [], characterName: "调查员", occupation: "记者", publicHighlights: [] },
+        result: { titles: ["第一称号", "第二称号", "第三称号"] } });
+    });
+    const scopedNotice = screen.getByLabelText("刚审批完成的局部 AI 补全");
+    expect(scopedNotice.textContent).toContain("队首补全候选");
+    expect(screen.queryByText("第二份补全候选")).toBeNull();
+    fireEvent.click(within(scopedNotice).getByRole("button", { name: "采用这份补全候选" }));
+    expect(screen.getByRole("alert").textContent).toContain("角色草稿或补全范围已经变化");
+    expect(useAppStore.getState().lateApprovedScopedDraftQueue).toHaveLength(2);
+    fireEvent.click(within(scopedNotice).getByRole("button", { name: "忽略" }));
+    expect(scopedNotice.textContent).toContain("第二份补全候选");
+    fireEvent.click(within(scopedNotice).getByRole("button", { name: "忽略" }));
+    expect(screen.queryByLabelText("刚审批完成的局部 AI 补全")).toBeNull();
+    let assistNotice = screen.getByLabelText("刚审批完成的角色辅助候选");
+    fireEvent.click(within(assistNotice).getByText("查看候选"));
+    expect(assistNotice.textContent).toContain("只供审阅的背景");
+    fireEvent.click(within(assistNotice).getByRole("button", { name: "忽略" }));
+    assistNotice = screen.getByLabelText("刚审批完成的角色辅助候选");
+    expect(assistNotice.textContent).toContain("第一称号");
+    fireEvent.click(within(assistNotice).getByRole("button", { name: "忽略" }));
+    expect(screen.queryByLabelText("刚审批完成的角色辅助候选")).toBeNull();
+    expect(await (await getRepository()).listPersonalCharactersV2()).toEqual([]);
+  });
+
+  it("keeps a partial full-sheet edit across sidebar remounts without replacing the valid checkpoint", async () => {
+    useAppStore.setState({ currentRoom: undefined });
+    const first = render(<CharactersView />);
+    fireEvent.click(screen.getByRole("button", { name: "新建我的角色" }));
+    fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "未填完的调查员" } });
+    await waitFor(() => expect(window.sessionStorage.length).toBe(1));
+    const key = window.sessionStorage.key(0)!;
+    const original = window.sessionStorage.getItem(key);
+    fireEvent.change(screen.getByLabelText(/^年龄/, { selector: 'input[type="number"]' }), { target: { value: "" } });
+    expect(window.sessionStorage.getItem(key)).toBe(original);
+    first.unmount();
+
+    render(<CharactersView />);
+    expect(screen.getByText(/这份编辑暂存在当前页面的内存中/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑草稿" }));
+    const age = screen.getByLabelText<HTMLInputElement>(/^年龄/, { selector: 'input[type="number"]' });
+    expect(age.value).toBe("0");
+    expect(screen.getByLabelText<HTMLInputElement>("姓名").value).toBe("未填完的调查员");
+    fireEvent.change(age, { target: { value: "28" } });
+    await waitFor(() => expect(readStoredCharacterDraft(key).character.age).toBe(28));
+  });
+
   it("shows one human next step instead of presenting the whole sheet as equally urgent", () => {
     const { session } = createSession("player", "player-local", "Alice");
     render(<CharactersView session={session} />);
@@ -295,7 +381,7 @@ describe("CharactersView permissions and editing", () => {
     expect((screen.getByLabelText("姓名") as HTMLInputElement).disabled).toBe(true);
     expect(submit).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("未完成的林蝶");
     expect((screen.getByLabelText("仅自己可见") as HTMLTextAreaElement).value).toBe("这段恢复内容绝不能进入房间事件");
     expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(0);
@@ -339,7 +425,7 @@ describe("CharactersView permissions and editing", () => {
 
     render(<CharactersView session={session} />);
     expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("离线角色草稿");
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("离线角色草稿");
     expect(screen.queryByRole("button", { name: /带入.*房间|更新当前房间角色卡/ })).toBeNull();
 
@@ -501,7 +587,7 @@ describe("CharactersView permissions and editing", () => {
     visit.unmount();
     render(<CharactersView session={session} />);
     expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("不能因拒绝而丢失");
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("仅自己可见") as HTMLTextAreaElement).value).toBe("拒绝后仍可恢复");
     expect(useAppStore.getState().activeView).toBe("characters");
   });
@@ -518,6 +604,7 @@ describe("CharactersView permissions and editing", () => {
     render(<CharactersView session={session} />);
     expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("尚未保存的临时名字");
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("正式角色名");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "放弃草稿" }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("正式角色名");
     expect(window.sessionStorage.length).toBe(0);
@@ -542,12 +629,13 @@ describe("CharactersView permissions and editing", () => {
     });
     useAppStore.setState({ events: [characterEvent(latest, 2)] });
     render(<CharactersView session={session} />);
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
 
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("尚未同步的旧草稿");
     expect(screen.getByLabelText("角色草稿版本冲突").textContent).toContain("已经在草稿保存后更新");
     expect((screen.getByRole("button", { name: "更新并回到现场" }) as HTMLButtonElement).disabled).toBe(true);
 
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "改用房间最新版" }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("房间里的最新版");
     expect(screen.queryByLabelText("角色草稿版本冲突")).toBeNull();
@@ -555,7 +643,7 @@ describe("CharactersView permissions and editing", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: "更新并回到现场" }) as HTMLButtonElement).disabled).toBe(false));
   });
 
-  it("discards invalid and oversized recovery values without touching the formal library", async () => {
+  it("preserves invalid and oversized recovery values without touching the formal library", async () => {
     const { session } = createSession("player", "player-local", "Alice");
     const seed = render(<CharactersView session={session} />);
     fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "用于取得隔离键的草稿" } });
@@ -566,13 +654,13 @@ describe("CharactersView permissions and editing", () => {
     window.sessionStorage.setItem(key, "{not-json");
     const invalidVisit = render(<CharactersView session={session} />);
     expect(screen.queryByLabelText("发现未保存的角色草稿")).toBeNull();
-    expect(window.sessionStorage.getItem(key)).toBeNull();
+    expect(window.sessionStorage.getItem(key)).toBe("{not-json");
     invalidVisit.unmount();
 
     window.sessionStorage.setItem(key, "x".repeat(512 * 1024 + 1));
     render(<CharactersView session={session} />);
     expect(screen.queryByLabelText("发现未保存的角色草稿")).toBeNull();
-    expect(window.sessionStorage.getItem(key)).toBeNull();
+    expect(window.sessionStorage.getItem(key)).toBe("x".repeat(512 * 1024 + 1));
     expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(0);
   });
 
@@ -596,6 +684,7 @@ describe("CharactersView permissions and editing", () => {
     render(<CharactersView session={session} />);
     expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("只属于 Alice 席位");
     expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(0);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "放弃草稿" }));
     expect(window.sessionStorage.getItem(originalKey)).toBeNull();
     expect(screen.queryByLabelText("发现未保存的角色草稿")).toBeNull();
@@ -627,7 +716,7 @@ describe("CharactersView permissions and editing", () => {
       view.rerender(<CharactersView session={firstSession} />);
     });
     await waitFor(() => expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("A 房间尚未保存"));
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("A 房间尚未保存");
     expect(findStoredCharacterDraft("room:mounted-room-b:seat:mounted-bob")?.character.name).toBe("B 房间尚未保存");
   });
@@ -658,7 +747,7 @@ describe("CharactersView permissions and editing", () => {
       view.rerender(<CharactersView session={aliceSession} />);
     });
     await waitFor(() => expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("只属于 Alice 的草稿"));
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("只属于 Alice 的草稿");
     expect(findStoredCharacterDraft("room:shared-mounted-room:seat:seat-bob")?.character.name).toBe("只属于 Bob 的草稿");
   });
@@ -754,7 +843,7 @@ describe("CharactersView permissions and editing", () => {
 
     render(<CharactersView session={session} />);
     expect(screen.getByLabelText("发现未保存的角色草稿").textContent).toContain("KP 尚未保存的修正");
-    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("KP 尚未保存的修正");
 
@@ -809,24 +898,19 @@ describe("CharactersView permissions and editing", () => {
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("另一位调查员");
   });
 
-  it("blocks in-app navigation and browser close while a character has unsaved changes", () => {
+  it("suspends in-app navigation with the private draft intact and warns before browser close", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { session } = createSession("player", "player-local", "Alice");
     render(<CharactersView session={session} />);
-
     fireEvent.click(screen.getByText("只给自己看的笔记"));
     fireEvent.change(screen.getByLabelText("仅自己可见"), { target: { value: "只改了私人笔记，也不能静默丢失" } });
     useAppStore.getState().setActiveView("room");
-
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(useAppStore.getState().activeView).toBe("characters");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(useAppStore.getState().activeView).toBe("room");
+    expect(JSON.parse(window.sessionStorage.getItem(window.sessionStorage.key(0)!)!).privateNotes).toBe("只改了私人笔记，也不能静默丢失");
     const beforeUnload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(beforeUnload);
     expect(beforeUnload.defaultPrevented).toBe(true);
-
-    confirm.mockReturnValue(true);
-    useAppStore.getState().setActiveView("room");
-    expect(useAppStore.getState().activeView).toBe("room");
   });
 
   it("keeps local saving separate from bringing a character into the room", async () => {
@@ -1079,7 +1163,7 @@ function findStoredCharacterDraft(scope: string): StoredCharacterDraft | undefin
     const key = window.sessionStorage.key(index);
     if (!key) continue;
     const stored = readStoredCharacterDraft(key);
-    if (stored?.scope === scope) return stored;
+    if (stored?.scope === scope || stored?.scope.startsWith(`${scope}:tableSeat:`)) return stored;
   }
   return undefined;
 }

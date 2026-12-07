@@ -1,6 +1,6 @@
 {
   "name": "@coc-room/china-gateway",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "Reverse proxy gateway so testers who cannot reach workers.dev can play via an Azure URL",
   "engines": {

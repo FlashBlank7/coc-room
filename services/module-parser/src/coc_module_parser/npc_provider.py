@@ -4,7 +4,6 @@ import json
 import math
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from copy import deepcopy
@@ -22,6 +21,7 @@ from .client import (
     TruncatedResponseError,
     _codex_environment,
     _strictify_codex_schema,
+    resolve_codex_executable,
 )
 from .models import NPCV1, StrictModel
 from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV, TableAiMeasurement, identity_metadata
@@ -592,42 +592,7 @@ class CodexNpcReplyProvider:
     _ready: bool = field(default=False, init=False, repr=False)
 
     def _resolve_executable(self) -> str:
-        candidate = Path(self.executable)
-        if candidate.is_absolute():
-            if candidate.is_file():
-                return str(candidate)
-            raise ProviderResponseError(
-                "Codex CLI executable was not found",
-                retryable=False,
-                code="CODEX_NOT_FOUND",
-            )
-        resolved = shutil.which(self.executable)
-        if resolved:
-            return resolved
-        if os.name == "nt" and self.executable.casefold() in {"codex", "codex.exe"}:
-            user_profile = os.environ.get("USERPROFILE")
-            if user_profile:
-                roots = [
-                    Path(user_profile) / ".vscode" / "extensions",
-                    Path(user_profile) / ".vscode-insiders" / "extensions",
-                ]
-                discovered = [
-                    path
-                    for root in roots
-                    for path in root.glob(
-                        "openai.chatgpt-*-win32-x64/bin/windows-x86_64/codex.exe"
-                    )
-                    if path.is_file()
-                ]
-                if discovered:
-                    return str(max(discovered, key=lambda path: path.stat().st_mtime_ns))
-        if self.runner is not None:
-            return self.executable
-        raise ProviderResponseError(
-            "Codex CLI is not installed or is not available on PATH; install Codex and run `codex login`",
-            retryable=False,
-            code="CODEX_NOT_FOUND",
-        )
+        return resolve_codex_executable(self.executable, runner=self.runner)
 
     def _command(
         self,

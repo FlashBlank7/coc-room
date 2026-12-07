@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import ctypes
 import importlib
+import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -104,6 +104,16 @@ ALLOWED_REQUEST_FIELDS_BY_ACTION = {
     },
 }
 CREATE_NO_WINDOW = 0x08000000
+
+# Import the stdlib-only helper by file, because importing the parser package
+# executes its __init__ and would break bridge_status when dependencies are absent.
+_discovery_spec = importlib.util.spec_from_file_location(
+    "coc_room_bridge_codex_discovery",
+    Path(__file__).resolve().parents[1] / "src" / "coc_module_parser" / "codex_discovery.py",
+)
+assert _discovery_spec is not None and _discovery_spec.loader is not None
+_codex_discovery = importlib.util.module_from_spec(_discovery_spec)
+_discovery_spec.loader.exec_module(_codex_discovery)
 
 
 class CredentialError(RuntimeError):
@@ -225,24 +235,7 @@ def has_deepseek_credential() -> bool:
 
 
 def find_codex_executable() -> Path | None:
-    direct = shutil.which("codex")
-    if direct:
-        return Path(direct).resolve()
-    if sys.platform != "win32":
-        return None
-    profile = os.environ.get("USERPROFILE")
-    if not profile:
-        return None
-    candidates: list[Path] = []
-    for relative_root in (".vscode/extensions", ".vscode-insiders/extensions"):
-        extension_root = Path(profile, relative_root)
-        if not extension_root.is_dir():
-            continue
-        for extension in extension_root.glob("openai.chatgpt-*-win32-x64"):
-            candidate = extension / "bin" / "windows-x86_64" / "codex.exe"
-            if candidate.is_file():
-                candidates.append(candidate)
-    return max(candidates, key=lambda path: path.stat().st_mtime).resolve() if candidates else None
+    return _codex_discovery.find_codex_executable()
 
 
 def codex_probe_environment() -> dict[str, str]:

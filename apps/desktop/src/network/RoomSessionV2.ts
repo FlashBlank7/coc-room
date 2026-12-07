@@ -8,6 +8,7 @@ import {
   assertSharedTableCanOpenV2,
   projectRoomEventV2,
   roomCommandV2Schema,
+  peerMessageSchema,
   roomEventViewV2Schema,
   roomInvitationPayloadV2Schema,
   tableSeatCharacterAssignedEventV2Schema,
@@ -43,7 +44,9 @@ import {
   randomSeatCredential,
   registerHostSeatVerifier,
   verifySeatProof,
+  saveLocalSeatSecret,
 } from "../lib/seat-credentials";
+import { ActionError } from "../lib/action-error";
 import { RoomTransport, type ConnectionPath, type RoomWireMessage } from "./RoomTransport";
 import { SceneChangeDeliveryWindow } from "./SceneChangeDeliveryWindow";
 import { relayChannelId } from "../lib/room-relay";
@@ -61,6 +64,10 @@ const AUTH_CHALLENGE_TTL_MS = 30_000;
 const ASSET_UPLOAD_LEASE_TTL_MS = 120_000;
 const SYNC_PAGE_TIMEOUT_MS = 5_000;
 const MAX_SYNC_PAGE_RETRIES = 3;
+// Authentication can outlive a stopped session. Serialize replacements across
+// sessions sharing the same repository so an old attempt cannot roll back a
+// newer authenticated join while finalizing its room and vault writes.
+const guestRoomPersistence = new WeakMap<LocalRepository, Map<string, Promise<void>>>();
 type ModulePregenClaim = NonNullable<Extract<RoomEventV2, { type: "chat.message" }>["payload"]["pregenClaim"]>;
 
 interface RoomTransportV2Like {
@@ -86,6 +93,8 @@ export interface RoomSessionV2Options {
   /** Deterministic test seam; production omits this and uses secure randomness. */
   rng?: RandomIntSource;
   syncPageTimeoutMs?: number;
+  /** Candidate invitation credential, kept out of durable storage until proof succeeds. */
+  seatSecret?: string;
 }
 
 export interface RoomSessionV2AssetAdapter {
@@ -172,6 +181,9 @@ export class RoomSessionV2 {
   private commandQueue: Promise<void> = Promise.resolve();
   private readonly keeperModuleRequests = new Map<string, { resolve: (module: StoredModule | undefined) => void; reject: (error: Error) => void; timer: ReturnType<typeof globalThis.setTimeout>; offer: boolean }>();
   private authenticationState: V2AuthenticationState;
+  private stagedSeatSecret?: string;
+  private authenticatingResult?: Promise<void>;
+  private authenticationGeneration = 0;
   private assetTransfers?: AssetTransferManager;
   private readonly uploadLeases = new Map<string, { expiresAt: number; descriptors: Map<string, string | undefined> }>();
   private readonly pendingUploadTransfers = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
@@ -211,6 +223,8 @@ export class RoomSessionV2 {
   /** Host only: a seat completed (or re-completed) authentication. */
   onSeatAuthenticated?: (seatId: string) => void;
   onSeatCredentialRotated?: (seatId: string) => void;
+  /** The coordinator checks job ownership against this authenticated seat. */
+  onAiJobCancel?: (fromSeat: SeatV2, message: Extract<RoomWireMessage, { kind: "ai.job.cancel" }>) => void;
   onError?: (message: string) => void;
 
   constructor(options: RoomSessionV2Options) {
@@ -220,6 +234,7 @@ export class RoomSessionV2 {
     this.repository = options.repository;
     this.clock = options.clock ?? (() => new Date());
     this.rng = options.rng;
+    this.stagedSeatSecret = options.seatSecret;
     this.syncPageTimeoutMs = options.syncPageTimeoutMs ?? SYNC_PAGE_TIMEOUT_MS;
     if (!Number.isInteger(this.syncPageTimeoutMs) || this.syncPageTimeoutMs < 10 || this.syncPageTimeoutMs > 60_000) {
       throw new RangeError("同步页超时必须在 10 到 60000 毫秒之间");
@@ -443,10 +458,10 @@ export class RoomSessionV2 {
     return operation;
   }
 
-  async start(): Promise<void> {
+  async start(options: { waitForAuthentication?: boolean } = {}): Promise<void> {
     if (this.stopped && !this.isHost) this.authenticationState = "waiting";
     this.stopped = false;
-    await this.repository.saveRoom(this.room);
+    if (this.isHost) await this.repository.saveRoom(this.room);
     const storedViews = await this.repository.listEventViewsV2(this.room.id);
     for (const view of storedViews) this.replica.apply(view);
 
@@ -474,6 +489,7 @@ export class RoomSessionV2 {
     this.emitProjection();
     this.setAuthenticationState(this.authenticationState);
     await this.transport.start();
+    if (options.waitForAuthentication) await this.waitForAuthentication();
   }
 
   /** Local authority owners release their exclusive lock only after persistence drains. */
@@ -481,6 +497,9 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    this.authenticationGeneration += 1;
+    this.stagedSeatSecret = undefined;
+    this.authenticatingResult = undefined;
     this.resetChargenPreviews();
     this.chargenConnections.clear();
     for (const pending of this.keeperModuleRequests.values()) { globalThis.clearTimeout(pending.timer); pending.reject(new Error("房间连接已关闭")); }
@@ -509,7 +528,7 @@ export class RoomSessionV2 {
     }
     for (const [commandId, pending] of this.pendingCommandConfirmations) {
       globalThis.clearTimeout(pending.timer);
-      pending.reject(new RoomCommandRejectedError("房间连接已关闭", "PAUSED"));
+      pending.reject(new ActionError("ack_timeout", "命令已发送后房间连接关闭，尚未收到确认", { commandId, committedUnknown: true }));
       this.pendingCommandConfirmations.delete(commandId);
     }
     for (const pending of this.assetReadinessWaiters) {
@@ -619,7 +638,7 @@ export class RoomSessionV2 {
   }
 
   async submit(proposal: RoomEventProposalV2, commandId = globalThis.crypto.randomUUID()): Promise<string> {
-    if (!this.isAuthenticated) throw new Error("席位认证完成前不能发送房间内容");
+    this.requireCommandConnection(commandId, "席位认证完成前不能发送房间内容");
     proposal = this.proposalForHost(proposal);
     const command = createRoomCommandV2(
       this.room.id,
@@ -631,10 +650,7 @@ export class RoomSessionV2 {
     if (!this.isHost) this.createUploadLease(command);
     if (this.isHost) {
       await this.enqueueCommand(command, this.localSeat);
-    } else if (!this.transport.sendToHost({ kind: "v2.command", command })) {
-      this.uploadLeases.delete(commandId);
-      throw new Error("房主当前离线，房间已暂停");
-    }
+    } else this.sendCommandToHost(command);
     return commandId;
   }
 
@@ -648,8 +664,8 @@ export class RoomSessionV2 {
     commandId = globalThis.crypto.randomUUID(),
     timeoutMs = 30_000,
   ): Promise<string> {
-    if (!this.isHost && !this.isAuthenticated) await this.waitForAuthentication();
-    if (!this.isAuthenticated) throw new Error("席位认证完成前不能发送房间内容");
+    if (!this.isAuthenticated) await this.waitForCommandAuthentication(commandId);
+    this.requireCommandConnection(commandId);
     if (this.isHost) {
       await this.submit(proposal, commandId);
       return commandId;
@@ -699,7 +715,8 @@ export class RoomSessionV2 {
     commandId = globalThis.crypto.randomUUID(), timeoutMs = 30_000,
   ): Promise<string> {
     if (this.isHost) return this.rollDice(payload, audience, commandId);
-    if (!this.isAuthenticated) await this.waitForAuthentication();
+    if (!this.isAuthenticated) await this.waitForCommandAuthentication(commandId);
+    this.requireCommandConnection(commandId);
     const command = roomCommandV2Schema.parse({ protocolVersion: 2, roomId: this.room.id, commandId, sender: this.localSeat, sentAt: this.clock().toISOString(), type: "dice.roll", audience, payload });
     return this.awaitCommandAck(command, timeoutMs);
   }
@@ -713,18 +730,18 @@ export class RoomSessionV2 {
       const timer = globalThis.setTimeout(() => {
         this.pendingCommandConfirmations.delete(commandId);
         this.uploadLeases.delete(commandId);
-        reject(new RoomCommandRejectedError("等待房主确认超时", "PAUSED"));
+        reject(new ActionError("ack_timeout", "等待房主确认超时", { commandId, committedUnknown: true }));
       }, timeoutMs);
       this.pendingCommandConfirmations.set(commandId, {
         resolve: () => resolve(commandId),
         reject,
         timer,
       });
-      if (!this.transport.sendToHost({ kind: "v2.command", command })) {
+      try { this.sendCommandToHost(command); } catch (error) {
         globalThis.clearTimeout(timer);
         this.pendingCommandConfirmations.delete(commandId);
         this.uploadLeases.delete(commandId);
-        reject(new RoomCommandRejectedError("房主当前离线，房间已暂停", "PAUSED"));
+        reject(error);
       }
     });
   }
@@ -734,7 +751,7 @@ export class RoomSessionV2 {
     audience: AudienceV2 = { kind: "room" },
     commandId = globalThis.crypto.randomUUID(),
   ): Promise<string> {
-    if (!this.isAuthenticated) throw new Error("席位认证完成前不能掷骰");
+    this.requireCommandConnection(commandId, "席位认证完成前不能掷骰");
     const command = roomCommandV2Schema.parse({
       protocolVersion: 2,
       roomId: this.room.id,
@@ -746,10 +763,40 @@ export class RoomSessionV2 {
       payload,
     });
     if (this.isHost) await this.enqueueCommand(command, this.localSeat);
-    else if (!this.transport.sendToHost({ kind: "v2.command", command })) {
-      throw new Error("房主当前离线，房间已暂停");
-    }
+    else this.sendCommandToHost(command);
     return commandId;
+  }
+
+  private requireCommandConnection(commandId: string, detail = "房间连接未就绪，命令未发送"): void {
+    if (this.stopped || !this.isAuthenticated) throw new ActionError("offline", this.stopped ? "房间连接已关闭，命令未发送" : detail, { commandId, committedUnknown: false });
+  }
+
+  private async waitForCommandAuthentication(commandId: string): Promise<void> {
+    if (!this.stopped && !this.isAuthenticated) {
+      try { await this.waitForAuthentication(); } catch (error) {
+        throw new ActionError("offline", error instanceof Error ? error.message : "席位认证未完成，命令未发送", { commandId, committedUnknown: false });
+      }
+    }
+    this.requireCommandConnection(commandId);
+  }
+
+  private sendCommandToHost(command: RoomCommandV2): void {
+    const { commandId } = command;
+    this.requireCommandConnection(commandId);
+    let sent: boolean;
+    try { sent = this.transport.sendToHost({ kind: "v2.command", command }); } catch (error) {
+      this.uploadLeases.delete(commandId);
+      if (error instanceof DOMException && error.name === "InvalidStateError") {
+        throw new ActionError("offline", "房间连接已关闭，命令未发送", { commandId, committedUnknown: false });
+      }
+      // Transport callbacks can throw after the frame was queued. A thrown
+      // send cannot prove that the host never received this command.
+      throw new ActionError("ack_timeout", "发送命令时连接异常，尚未收到房主确认", { commandId, committedUnknown: true });
+    }
+    if (!sent) {
+      this.uploadLeases.delete(commandId);
+      throw new ActionError("offline", "房主当前离线，命令未发送", { commandId, committedUnknown: false });
+    }
   }
 
   sendPreview(preview: Omit<Extract<RoomWireMessage, { kind: "board.preview" }>, "kind">): boolean {
@@ -771,6 +818,14 @@ export class RoomSessionV2 {
     if (this.isHost) throw new Error("房主的本地 AI 请求应直接交给房主任务代理");
     if (!this.isAuthenticated) throw new Error("席位认证完成前不能请求 AI 草稿");
     if (!this.transport.sendToHost(message)) throw new Error("房主当前离线，无法处理 AI 草稿");
+  }
+
+  sendAiJobCancel(message: Extract<RoomWireMessage, { kind: "ai.job.cancel" }>): void {
+    if (this.isHost) throw new Error("房主的本地 AI 取消应直接交给房主任务代理");
+    if (this.stopped || !this.isAuthenticated) throw new Error("席位认证完成前不能取消 AI 草稿");
+    const parsed = peerMessageSchema.parse(message);
+    if (parsed.kind !== "ai.job.cancel") throw new Error("AI 取消消息无效");
+    if (!this.transport.sendToHost(parsed)) throw new ActionError("offline", "房主当前离线，无法取消 AI 草稿", { committedUnknown: false });
   }
 
   /** Sends a job status/result only to the authenticated requesting seat. */
@@ -917,6 +972,8 @@ export class RoomSessionV2 {
 
   private resetPlayerAuthentication(state: "waiting" | "failed" = "waiting"): void {
     if (this.isHost || this.stopped) return;
+    this.authenticationGeneration += 1;
+    this.authenticatingResult = undefined;
     this.resetChargenPreviews();
     this.activeSyncRequest = undefined;
     if (this.repairTimer !== undefined) globalThis.clearTimeout(this.repairTimer);
@@ -925,7 +982,7 @@ export class RoomSessionV2 {
     const rejection = state === "failed" ? "席位认证已失效，房间已暂停" : "房主连接中断，房间已暂停";
     for (const [commandId, pending] of this.pendingCommandConfirmations) {
       globalThis.clearTimeout(pending.timer);
-      pending.reject(new RoomCommandRejectedError(rejection, "PAUSED"));
+      pending.reject(new ActionError("ack_timeout", rejection, { commandId, committedUnknown: true }));
       this.pendingCommandConfirmations.delete(commandId);
     }
     if (this.authenticationState !== state) this.setAuthenticationState(state);
@@ -1014,8 +1071,12 @@ export class RoomSessionV2 {
   ): Promise<void> {
     if (message.seatId !== this.localSeat.seatId || this.isAuthenticated) return;
     this.setAuthenticationState("challenged");
+    const generation = this.authenticationGeneration;
     try {
-      const proof = await computeSeatProof(this.room.id, this.localSeat.seatId, message.nonce);
+      const proof = this.stagedSeatSecret === undefined
+        ? await computeSeatProof(this.room.id, this.localSeat.seatId, message.nonce)
+        : await computeStagedSeatProof(this.stagedSeatSecret, this.room.id, this.localSeat.seatId, message.nonce);
+      if (this.stopped || this.authenticationState !== "challenged" || generation !== this.authenticationGeneration) return;
       this.transport.sendToHost({
         kind: "v2.auth.proof",
         protocolVersion: 2,
@@ -1024,6 +1085,7 @@ export class RoomSessionV2 {
         proof,
       });
     } catch (error) {
+      if (this.stopped || generation !== this.authenticationGeneration) return;
       this.setAuthenticationState("failed");
       this.reportError(error);
     }
@@ -1088,7 +1150,7 @@ export class RoomSessionV2 {
     try { await operation; } catch (error) { this.sendAuthenticationFailure(peerId); throw error; }
   }
 
-  private handleAuthResult(message: Extract<RoomWireMessage, { kind: "v2.auth.result" }>): void {
+  private async handleAuthResult(message: Extract<RoomWireMessage, { kind: "v2.auth.result" }>): Promise<void> {
     if (this.isAuthenticated) {
       // A failed result on a live seat is the host revoking it (invitation
       // rotated or seat disabled); a duplicate success stays ignored.
@@ -1098,17 +1160,69 @@ export class RoomSessionV2 {
       return;
     }
     if (!message.ok || !message.seat || message.seat.seatId !== this.localSeat.seatId) {
-      this.setAuthenticationState("failed");
+      this.resetPlayerAuthentication("failed");
       this.onError?.(message.message ?? "席位认证失败；邀请可能已轮换或失效");
       return;
     }
-    const capability = chargenPreviewCapabilitySchema.safeParse(message.seat.extensions[CHARGEN_PREVIEW_CAPABILITY]);
-    this.hostChargenConnectionId = capability.success ? capability.data.connectionId : undefined;
-    this.hostChargenClockOffsetMs = capability.success && capability.data.serverTime
-      ? Date.parse(capability.data.serverTime) - this.clock().getTime() : 0;
-    this.setAuthenticationState("authenticated");
-    this.requestSync();
-    this.emitPresence();
+    if (this.authenticatingResult) return this.authenticatingResult;
+    const generation = this.authenticationGeneration;
+    const stagedSecret = this.stagedSeatSecret;
+    // The caller retains the room object, so it can change while a write is
+    // pending. Both the write and its ownership check must use this snapshot.
+    const candidate = structuredClone(this.room);
+    const canFinish = () => !this.stopped && this.authenticationState !== "failed" && generation === this.authenticationGeneration;
+    const persist = async () => {
+      if (!canFinish()) return;
+      // A candidate invitation must never overwrite an authority record on the
+      // same machine. App also guards this before constructing the session.
+      const saved = (await this.repository.listRooms()).find(room => room.id === candidate.id);
+      const existing = saved === undefined ? undefined : structuredClone(saved);
+      if (existing?.localRole === "host") throw new Error("本机已保存该房间的房主身份，不能用玩家邀请覆盖");
+      if (!canFinish()) return;
+      // Normalize metadata retained/defaulted by the repository so the
+      // ownership check compares against the actual persisted row shape.
+      const replacement = {
+        ...candidate,
+        createdAt: existing?.createdAt ?? candidate.createdAt,
+        // Tentative authentication cannot advance a saved event cursor: the
+        // max-only upsert would make that advance impossible to roll back.
+        lastSeq: existing?.lastSeq ?? candidate.lastSeq,
+        seatCredentialVersion: candidate.seatCredentialVersion ?? 1,
+      };
+      const restoreOwnedRow = async () => {
+        const current = (await this.repository.listRooms()).find(room => room.id === candidate.id);
+        if (current && sameRoomRecord(current, replacement)) {
+          if (existing) await this.repository.saveRoom(existing);
+          else await this.repository.deleteRoom(candidate.id);
+        }
+      };
+      try {
+        // Save the room first for every join, including a new credential key.
+        // A revoked/stopped attempt during this await must never reach the vault.
+        await this.repository.saveRoom(replacement);
+        if (!canFinish()) { await restoreOwnedRow(); return; }
+        if (stagedSecret !== undefined) await saveLocalSeatSecret(candidate.id, this.localSeat.seatId, stagedSecret);
+      } catch (error) {
+        // A rejected persistence promise can have applied its write already.
+        await restoreOwnedRow();
+        throw error;
+      }
+      if (!canFinish()) { await restoreOwnedRow(); return; }
+      this.stagedSeatSecret = undefined;
+      const capability = chargenPreviewCapabilitySchema.safeParse(message.seat!.extensions[CHARGEN_PREVIEW_CAPABILITY]);
+      this.hostChargenConnectionId = capability.success ? capability.data.connectionId : undefined;
+      this.hostChargenClockOffsetMs = capability.success && capability.data.serverTime
+        ? Date.parse(capability.data.serverTime) - this.clock().getTime() : 0;
+      this.setAuthenticationState("authenticated");
+      this.requestSync();
+      this.emitPresence();
+    };
+    const operation = serializeGuestRoomPersistence(this.repository, candidate.id, persist).catch(error => {
+      if (generation === this.authenticationGeneration && !this.stopped) this.setAuthenticationState("failed");
+      throw error;
+    }).finally(() => { if (this.authenticatingResult === operation) this.authenticatingResult = undefined; });
+    this.authenticatingResult = operation;
+    return operation;
   }
 
   private sendAuthenticationFailure(peerId: string): void {
@@ -1126,6 +1240,9 @@ export class RoomSessionV2 {
       return;
     }
     switch (message.kind) {
+      case "ai.job.cancel":
+        if (peerMessageSchema.safeParse(message).success) this.onAiJobCancel?.(seat, message);
+        return;
       case "v2.keeper.module.request":
       case "v2.keeper.module.offer": {
         try {
@@ -1963,7 +2080,8 @@ export class RoomSessionV2 {
    * Authentication normally completes within seconds of joining; editor
    * actions wait for it instead of greeting the player with an instant error.
    */
-  private waitForAuthentication(timeoutMs = 15_000): Promise<void> {
+  waitForAuthentication(timeoutMs = 15_000): Promise<void> {
+    if (this.stopped) return Promise.reject(new Error("房间连接已关闭"));
     if (this.isAuthenticated) return Promise.resolve();
     if (this.authenticationState === "failed") {
       return Promise.reject(new Error("席位认证失败：邀请可能已被换新，请向 KP 索取新邀请串"));
@@ -2016,6 +2134,22 @@ export class RoomSessionV2 {
   }
 }
 
+function serializeGuestRoomPersistence(repository: LocalRepository, roomId: string, operation: () => Promise<void>): Promise<void> {
+  let queue = guestRoomPersistence.get(repository);
+  if (!queue) { queue = new Map(); guestRoomPersistence.set(repository, queue); }
+  const previous = queue.get(roomId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(operation).finally(() => {
+    if (queue.get(roomId) === next) queue.delete(roomId);
+  });
+  queue.set(roomId, next);
+  return next;
+}
+
+function sameRoomRecord(left: RoomRecord, right: RoomRecord): boolean {
+  const canonical = (room: RoomRecord) => JSON.stringify(Object.entries(room).filter(([, value]) => value !== undefined).sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey)));
+  return canonical(left) === canonical(right);
+}
+
 export function paginateRoomEventViewsV2(
   views: readonly RoomEventViewV2[],
   maxEvents = MAX_SYNC_PAGE_EVENTS,
@@ -2045,6 +2179,30 @@ export function paginateRoomEventViewsV2(
   }
   if (current.length > 0) pages.push(current);
   return pages;
+}
+
+/** Same wire proof as seat-credentials.ts, without replacing an existing vault
+ * credential merely to try a newly pasted invitation. */
+async function computeStagedSeatProof(secret: string, roomId: string, seatId: string, nonce: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const sign = async (bytes: Uint8Array, data: Uint8Array) => {
+    const key = await globalThis.crypto.subtle.importKey("raw", new Uint8Array(bytes).buffer, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, new Uint8Array(data).buffer));
+  };
+  const verifier = await sign(encoder.encode(secret), encoder.encode("coc-room:seat-verifier:v1\0"));
+  const fields = [roomId, seatId, nonce].map(value => {
+    const bytes = encoder.encode(value);
+    if (bytes.byteLength > 0xffff) throw new Error("席位认证字段过长");
+    const prefixed = new Uint8Array(bytes.byteLength + 2);
+    new DataView(prefixed.buffer).setUint16(0, bytes.byteLength, false);
+    prefixed.set(bytes, 2);
+    return prefixed;
+  });
+  const parts = [encoder.encode("coc-room:seat-proof:v1\0"), ...fields];
+  const data = new Uint8Array(parts.reduce((size, bytes) => size + bytes.byteLength, 0));
+  let offset = 0;
+  for (const bytes of parts) { data.set(bytes, offset); offset += bytes.byteLength; }
+  return Array.from(await sign(verifier, data), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function syncPageEnvelopeBytes(views: readonly RoomEventViewV2[]): number {

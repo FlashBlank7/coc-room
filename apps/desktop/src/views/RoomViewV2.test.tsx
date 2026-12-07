@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,10 @@ import { getRepository, type RoomRecord } from "../data/repository";
 import { downloadTextInBrowser } from "../lib/browser-download";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import { useAppStore } from "../store/app-store";
+import { SoloKeeperControls } from "../components/SoloKeeperControls";
+import type { SoloKeeperEngine, SoloKeeperSnapshot } from "../ai/solo-keeper-engine";
+import { ActionError } from "../lib/action-error";
+import { ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
 import { RoomViewV2 as RoomViewV2Implementation, type RoomViewV2Props } from "./RoomViewV2";
 
 function RoomViewV2(props: RoomViewV2Props) {
@@ -53,7 +57,243 @@ afterEach(() => {
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   Reflect.deleteProperty(globalThis, "indexedDB");
   Reflect.deleteProperty(URL, "createObjectURL");
-  useAppStore.setState({ activeView: "lobby" });
+  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined });
+});
+
+describe("RoomViewV2 session chat drafts", () => {
+  function propsFor(id = "room-chat-draft", seatId = "seat-player") {
+    const room = roomRecord(id, "player");
+    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
+    const session = { isHost: false, submitConfirmed, localSeat: { seatId, role: "player", displayName: "调查员" } } as unknown as RoomSessionV2;
+    return { room, session, world: createRoomWorldStateV2(id), views: recordSearchViews(id), seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
+  }
+  const reference = { kind: "clue", eventId: "00000000-0000-4000-8000-000000000003" };
+  const storageKey = (roomId: string, seatId = "seat-player") => `coc-room:v2:chat-draft:${roomId}:${seatId}`;
+  function attachReference() {
+    fireEvent.drop(screen.getByLabelText("现场发言"), { dataTransfer: {
+      types: [ROOM_EVENT_REFERENCE_MIME], getData: (type: string) => type === ROOM_EVENT_REFERENCE_MIME ? JSON.stringify(reference) : "",
+    } });
+  }
+
+  it("restores text and public references after changing room tabs and remounting", () => {
+    const props = propsFor();
+    const first = render(<RoomViewV2 {...props} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "我想检查票根。" } });
+    attachReference();
+    fireEvent.click(screen.getByRole("button", { name: "记录" }));
+    fireEvent.click(screen.getByRole("button", { name: "调查案卷" }));
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("我想检查票根。");
+    expect(within(screen.getByLabelText("发言引用")).getByRole("button", { name: "移除引用：染血票根" })).toBeTruthy();
+    first.unmount();
+
+    render(<RoomViewV2 {...props} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("我想检查票根。");
+    expect(screen.getByLabelText("发言引用")).toBeTruthy();
+    expect(JSON.parse(sessionStorage.getItem(storageKey(props.room.id))!).references).toEqual([reference]);
+  });
+
+  it("isolates drafts when room or local seat changes on the mounted view", () => {
+    const first = propsFor();
+    const second = propsFor(first.room.id, "seat-other");
+    const otherRoom = propsFor("room-other");
+    const view = render(<RoomViewV2 {...first} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "属于第一位调查员" } });
+    attachReference();
+    view.rerender(<RoomViewV2 {...second} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByLabelText("发言引用")).toBeNull();
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "属于另一席位" } });
+    view.rerender(<RoomViewV2 {...otherRoom} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("");
+    view.rerender(<RoomViewV2 {...first} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("属于第一位调查员");
+    expect(screen.getByLabelText("发言引用")).toBeTruthy();
+    view.rerender(<RoomViewV2 {...second} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("属于另一席位");
+  });
+
+  it("preserves failed sends and only clears the confirmed text and references", async () => {
+    const props = propsFor();
+    const submit = vi.mocked(props.session.submitConfirmed).mockRejectedValueOnce(new ActionError("ack_timeout", "ack timeout"));
+    render(<RoomViewV2 {...props} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "检查票根" } });
+    attachReference();
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(props.setConnectionError).toHaveBeenCalledWith(expect.stringContaining("结果待对账")));
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("检查票根");
+    expect(JSON.parse(sessionStorage.getItem(storageKey(props.room.id))!).references).toEqual([reference]);
+
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe(""));
+    expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ payload: { message: "检查票根", format: "plain", references: [reference] } }));
+    expect(screen.queryByLabelText("发言引用")).toBeNull();
+    expect(sessionStorage.getItem(storageKey(props.room.id))).toBeNull();
+  });
+
+  it("keeps new edits and references entered while a send is awaiting confirmation", async () => {
+    const props = propsFor();
+    let confirm!: (value: string) => void;
+    vi.mocked(props.session.submitConfirmed).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    render(<RoomViewV2 {...props} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "已经发送的句子" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(props.session.submitConfirmed).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "下一句还没发送" } });
+    attachReference();
+    await act(async () => confirm("confirmed"));
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("下一句还没发送");
+    expect(screen.getByLabelText("发言引用")).toBeTruthy();
+  });
+
+  it("applies late confirmation only to the original room and identity", async () => {
+    const first = propsFor();
+    const second = propsFor(first.room.id, "seat-other");
+    let confirm!: (value: string) => void;
+    vi.mocked(first.session.submitConfirmed).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    const view = render(<RoomViewV2 {...first} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "原席位的发言" } });
+    attachReference();
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(first.session.submitConfirmed).toHaveBeenCalledOnce());
+    view.rerender(<RoomViewV2 {...second} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "新席位的草稿" } });
+    await act(async () => confirm("confirmed"));
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("新席位的草稿");
+    expect(sessionStorage.getItem(storageKey(first.room.id))).toBeNull();
+    view.rerender(<RoomViewV2 {...first} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByLabelText("发言引用")).toBeNull();
+  });
+
+  it.each(["", "切回现场后写的新句子"])("reconciles a late confirmation with an already remounted composer (%j)", async (nextMessage) => {
+    const props = propsFor();
+    let confirm!: (value: string) => void;
+    vi.mocked(props.session.submitConfirmed).mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    const first = render(<RoomViewV2 {...props} />);
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "此前提交，等待确认" } });
+    attachReference();
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(props.session.submitConfirmed).toHaveBeenCalledOnce());
+    first.unmount();
+
+    const second = render(<RoomViewV2 {...props} />);
+    const composer = screen.getByLabelText<HTMLTextAreaElement>("现场发言");
+    expect(composer.value).toBe("此前提交，等待确认");
+    if (nextMessage) fireEvent.change(composer, { target: { value: nextMessage } });
+    await act(async () => confirm("confirmed"));
+    expect(composer.value).toBe(nextMessage);
+    expect(screen.queryByLabelText("发言引用")).toBeNull();
+    second.unmount();
+
+    render(<RoomViewV2 {...props} />);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("现场发言").value).toBe(nextMessage);
+  });
+
+  it("ignores malformed saved data and stays usable when storage is unavailable", () => {
+    const props = propsFor();
+    sessionStorage.setItem(storageKey(props.room.id), "{broken");
+    const view = render(<RoomViewV2 {...props} />);
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("");
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage blocked"); });
+    fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "仍然能输入" } });
+    expect((screen.getByLabelText("现场发言") as HTMLTextAreaElement).value).toBe("仍然能输入");
+    write.mockRestore();
+    view.unmount();
+  });
+});
+
+describe("SoloKeeperControls action choices", () => {
+  function engineFor(status: SoloKeeperSnapshot["status"], pendingCount = 0, error?: string) {
+    return {
+      snapshot: { status, pendingCount, completedCount: 0, error }, subscribe: () => () => {},
+      continue: vi.fn().mockResolvedValue(undefined), pause: vi.fn().mockResolvedValue(undefined),
+      resume: vi.fn().mockResolvedValue(undefined), cancel: vi.fn().mockResolvedValue(undefined),
+    } satisfies Pick<SoloKeeperEngine, "snapshot" | "subscribe" | "continue" | "pause" | "resume" | "cancel">;
+  }
+
+  it.each(["thinking", "applying", "error"] as const)("allows stopping %s even with no queued count", async status => {
+    const engine = engineFor(status);
+    render(<SoloKeeperControls engine={engine} shared />);
+    fireEvent.click(screen.getByRole("button", { name: "停止并清空队列" }));
+    await waitFor(() => expect(engine.cancel).toHaveBeenCalledOnce());
+  });
+
+  it("separates error retry, pause, and resume", async () => {
+    const engine = engineFor("error", 0, "AI service unavailable: failed to fetch");
+    const view = render(<SoloKeeperControls engine={engine} />);
+    expect(screen.getByRole("alert").textContent).toContain("AI 操作失败");
+    fireEvent.click(screen.getByRole("button", { name: "重试本回合" }));
+    await waitFor(() => expect(engine.continue).toHaveBeenCalledOnce());
+    expect(engine.resume).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "暂停主持" }));
+    expect(engine.pause).toHaveBeenCalledOnce();
+    view.rerender(<SoloKeeperControls engine={{ ...engine, snapshot: { ...engine.snapshot, status: "paused", pendingCount: 1 } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "恢复主持" }));
+    expect(engine.resume).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "停止并清空队列" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重试本回合" })).toBeNull();
+  });
+
+  it("uses the shared acknowledgement uncertainty message for rejected controls", async () => {
+    const engine = engineFor("idle");
+    engine.continue.mockRejectedValueOnce(new ActionError("ack_timeout", "ack timeout"));
+    render(<SoloKeeperControls engine={engine} />);
+    expect(screen.queryByRole("button", { name: "停止并清空队列" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "请 KP 继续" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("结果待对账");
+    expect(screen.getByRole("alert").textContent).not.toContain("没有发出");
+  });
+});
+
+describe("RoomViewV2 room recovery entry points", () => {
+  function hostProps(sharedTable = false) {
+    const room = { ...roomRecord("room-recovery", "host"), relayUrl: "local://table" };
+    const session = { isHost: true, canKeep: true, submitConfirmed: vi.fn(), localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
+    return { room, session, world: { ...createRoomWorldStateV2(room.id), sharedTable }, views: [], seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
+  }
+
+  it.each([false, true])("keeps supplied AI controls reachable from the room menu (shared=%s)", shared => {
+    render(<RoomViewV2 {...hostProps(shared)} aiControls={<button>测试 AI 控制</button>} />);
+    fireEvent.click(screen.getByLabelText("房间菜单"));
+    fireEvent.click(within(screen.getByLabelText("房间菜单").closest("details")!).getByRole("button", { name: "AI 席位设置" }));
+    expect(within(screen.getByRole("dialog", { name: "AI 席位设置" })).getByRole("button", { name: "测试 AI 控制" })).toBeTruthy();
+  });
+
+  it.each([
+    { error: "AI service unavailable: failed to fetch", message: "AI 操作失败" },
+    { error: "等待房主确认超时", message: "结果待对账" },
+  ])("shows the correct category for $error", ({ error, message }) => {
+    render(<RoomViewV2 {...hostProps()} connectionError={error} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(message);
+    expect(alert.textContent).not.toContain("没有发出");
+    expect(alert.textContent).not.toContain("房间连接暂时不稳定");
+  });
+
+  it.each(["http://localhost:8787", "http://127.0.0.2:8787", "http://[::1]:8787"])("recognizes a loopback relay including a port: %s", relayUrl => {
+    const props = hostProps(true);
+    render(<RoomViewV2 {...props} room={{ ...props.room, relayUrl }} />);
+    fireEvent.click(screen.getByLabelText("房间菜单"));
+    fireEvent.click(screen.getByRole("button", { name: "邀请朋友" }));
+    expect(screen.getByText(/本机中继（/).textContent).toContain(new URL(relayUrl).host);
+  });
+
+  it("takes a local host's preselected module to explicit confirmation", async () => {
+    const modulePackage = { ...openingModuleFixture(), moduleId: "module-pending-local" };
+    await (await getRepository()).saveModule({ package: modulePackage, sourceText: "本地 KP 原文" });
+    useAppStore.setState({ pendingRoomModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title } });
+    const props = hostProps(true);
+    const view = render(<RoomViewV2 {...props} />);
+    const notice = screen.getByRole("status", { name: "已选模组待用于本桌" });
+    fireEvent.click(within(notice).getByRole("button", { name: "选择本桌模组" }));
+    const dialog = screen.getByRole("dialog", { name: "本桌模组" });
+    await waitFor(() => expect((within(dialog).getByLabelText("本桌模组") as HTMLSelectElement).value).toBe(`${modulePackage.moduleId}:${modulePackage.revision}`));
+    expect(props.session.submitConfirmed).not.toHaveBeenCalled();
+    expect(useAppStore.getState().pendingRoomModule?.moduleId).toBe(modulePackage.moduleId);
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title } }} />);
+    expect(screen.queryByRole("status", { name: "已选模组待用于本桌" })).toBeNull();
+  });
 });
 
 describe("RoomViewV2 all-AI gentle banner", () => {
@@ -233,7 +473,8 @@ describe("RoomViewV2 board creation", () => {
     render(<RoomViewV2 room={room} session={session} views={[]} world={createRoomWorldStateV2(room.id)} seats={[]} paths={{}} authenticationState="authenticated" connectionError="relay websocket timeout" setConnectionError={setConnectionError} onLeave={vi.fn()} />);
 
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("房间连接暂时不稳定，这次操作没有发出");
+    expect(alert.textContent).toContain("无法连接房间信令服务器");
+    expect(alert.textContent).not.toContain("没有发出");
     expect((screen.getByText("查看失败原因").closest("details") as HTMLDetailsElement).open).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "关闭错误提示" }));
     expect(setConnectionError).toHaveBeenCalledWith(undefined);

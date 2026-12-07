@@ -1,20 +1,21 @@
+#[cfg(unix)]
+use crate::module_parse::{UnixSidecarChild as CommandChild, UnixSidecarProcess};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
+    collections::{HashMap, VecDeque},
+    path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::Duration,
 };
 use tauri::State;
-use tauri_plugin_shell::{
-    process::{CommandChild, CommandEvent},
-    ShellExt,
-};
+#[cfg(not(unix))]
+use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 use tokio::time::{timeout_at, Instant};
 use zeroize::Zeroizing;
 
@@ -49,34 +50,91 @@ const MAX_MESSAGES: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 100_000;
 const MAX_CHARACTER_PROMPT_CHARS: usize = 100_000;
 const MAX_CHARACTER_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TEXT_AI_HISTORY_IDS: usize = 256;
 
 #[derive(Default)]
 pub(crate) struct NpcReplyExecutionState {
-    active: AtomicUsize,
-    cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    jobs: Mutex<TextAiJobs>,
+}
+
+#[derive(Default)]
+struct TextAiJobs {
+    active: HashMap<String, TextAiJob>,
+    history: HashMap<String, TextAiOutcome>,
+    history_order: VecDeque<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextAiOutcome {
+    Cancelled,
+    Finished,
+}
+
+struct TextAiJob {
+    cancellation: Arc<AtomicBool>,
+    bound: bool,
+    #[cfg(unix)]
+    process: Option<Arc<UnixSidecarProcess>>,
+    #[cfg(target_os = "windows")]
+    process_job: Option<Arc<Mutex<NpcParserJobObject>>>,
+}
+
+impl TextAiJobs {
+    fn record_outcome(&mut self, request_id: &str, outcome: TextAiOutcome) {
+        if self
+            .history
+            .insert(request_id.to_string(), outcome)
+            .is_none()
+        {
+            self.history_order.push_back(request_id.to_string());
+        }
+        while self.history_order.len() > MAX_TEXT_AI_HISTORY_IDS {
+            // Active cancellation intents must survive unrelated early cancels.
+            let Some(index) = self
+                .history_order
+                .iter()
+                .position(|id| !self.active.contains_key(id))
+            else {
+                break;
+            };
+            let id = self.history_order.remove(index).unwrap();
+            self.history.remove(&id);
+        }
+    }
 }
 
 impl NpcReplyExecutionState {
     fn acquire(&self, request_id: &str) -> Result<NpcReplyPermit<'_>, String> {
-        let previous = self.active.fetch_add(1, Ordering::AcqRel);
-        if previous >= MAX_CONCURRENT_NPC_REPLIES {
-            self.active.fetch_sub(1, Ordering::AcqRel);
+        let mut jobs = self
+            .jobs
+            .lock()
+            .map_err(|_| "NPC 回复取消状态不可用".to_string())?;
+        if jobs.history.get(request_id) == Some(&TextAiOutcome::Cancelled) {
+            return Err("AI 文本任务已取消".to_string());
+        }
+        if jobs.active.len() >= MAX_CONCURRENT_NPC_REPLIES {
             return Err("NPC 自动回复并发已达到上限".to_string());
         }
         let cancellation = Arc::new(AtomicBool::new(false));
-        let mut cancellations = match self.cancellations.lock() {
-            Ok(cancellations) => cancellations,
-            Err(_) => {
-                self.active.fetch_sub(1, Ordering::AcqRel);
-                return Err("NPC 回复取消状态不可用".to_string());
-            }
-        };
-        if cancellations.contains_key(request_id) {
-            self.active.fetch_sub(1, Ordering::AcqRel);
+        if jobs.active.contains_key(request_id) {
             return Err("NPC 回复任务 ID 已在运行".to_string());
         }
-        cancellations.insert(request_id.to_string(), Arc::clone(&cancellation));
-        drop(cancellations);
+        // An explicit new run may reuse a completed ID. Until then, its history
+        // entry makes a late keyed cancel return not_found.
+        jobs.history.remove(request_id);
+        jobs.history_order.retain(|id| id != request_id);
+        jobs.active.insert(
+            request_id.to_string(),
+            TextAiJob {
+                cancellation: Arc::clone(&cancellation),
+                bound: false,
+                #[cfg(unix)]
+                process: None,
+                #[cfg(target_os = "windows")]
+                process_job: None,
+            },
+        );
+        drop(jobs);
         Ok(NpcReplyPermit {
             request_id: request_id.to_string(),
             cancellation,
@@ -95,14 +153,100 @@ impl NpcReplyPermit<'_> {
     fn cancelled(&self) -> bool {
         self.cancellation.load(Ordering::Acquire)
     }
+
+    fn with_registration<T>(
+        &self,
+        register: impl FnOnce(&mut TextAiJob) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut jobs = self
+            .state
+            .jobs
+            .lock()
+            .map_err(|_| "NPC 回复取消状态不可用".to_string())?;
+        let job = jobs
+            .active
+            .get_mut(&self.request_id)
+            .filter(|job| Arc::ptr_eq(&job.cancellation, &self.cancellation))
+            .ok_or_else(|| "AI 文本任务已结束".to_string())?;
+        if job.cancellation.load(Ordering::Acquire) {
+            return Err("AI 文本任务已取消".to_string());
+        }
+        register(job)
+    }
+
+    fn spawn<T>(
+        &self,
+        spawn: impl FnOnce() -> Result<(T, CommandChild), String>,
+    ) -> Result<(T, NpcSidecarChildGuard), String> {
+        // Cancellation cannot observe a spawned child before its Job Object and
+        // registry entry are ready to terminate the complete process tree.
+        self.with_registration(|job| {
+            let (receiver, child) = spawn()?;
+            let child = NpcSidecarChildGuard::new(child)?;
+            #[cfg(unix)]
+            {
+                job.process = Some(Arc::clone(&child.process));
+            }
+            #[cfg(target_os = "windows")]
+            {
+                job.process_job = Some(Arc::clone(&child.job));
+            }
+            job.bound = true;
+            Ok((receiver, child))
+        })
+    }
+
+    #[cfg(all(test, target_os = "windows"))]
+    fn bind_process_job(&self, process_job: Arc<Mutex<NpcParserJobObject>>) -> Result<(), String> {
+        self.with_registration(|job| {
+            job.process_job = Some(process_job);
+            job.bound = true;
+            Ok(())
+        })
+    }
+
+    fn finish<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        let mut jobs = self
+            .state
+            .jobs
+            .lock()
+            .map_err(|_| "NPC 回复取消状态不可用".to_string())?;
+        self.unregister(&mut jobs);
+        if self.cancelled() {
+            Err("AI 文本任务已取消".to_string())
+        } else {
+            result
+        }
+    }
+
+    fn unregister(&self, jobs: &mut TextAiJobs) {
+        if jobs
+            .active
+            .get(&self.request_id)
+            .is_some_and(|job| Arc::ptr_eq(&job.cancellation, &self.cancellation))
+        {
+            jobs.active.remove(&self.request_id);
+            // Settlement is newer than an early cancel. Keep the latest finished
+            // runs in history without refreshing repeated keyed cancel requests.
+            jobs.history.remove(&self.request_id);
+            jobs.history_order.retain(|id| id != &self.request_id);
+            jobs.record_outcome(
+                &self.request_id,
+                if self.cancelled() {
+                    TextAiOutcome::Cancelled
+                } else {
+                    TextAiOutcome::Finished
+                },
+            );
+        }
+    }
 }
 
 impl Drop for NpcReplyPermit<'_> {
     fn drop(&mut self) {
-        if let Ok(mut cancellations) = self.state.cancellations.lock() {
-            cancellations.remove(&self.request_id);
+        if let Ok(mut jobs) = self.state.jobs.lock() {
+            self.unregister(&mut jobs);
         }
-        self.state.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -310,11 +454,26 @@ struct SidecarNpcStatsDraftRequest<'a> {
     api_key: Option<&'a str>,
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TextAiCancelResult {
+    status: TextAiCancelStatus,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TextAiCancelStatus {
+    Recorded,
+    Cancelled,
+    #[serde(rename = "not_found")]
+    NotFound,
+}
+
 #[tauri::command]
 pub(crate) fn cancel_npc_reply(
     execution: State<'_, NpcReplyExecutionState>,
     request_id: String,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     cancel_text_ai_job(&execution, &request_id)
 }
 
@@ -322,7 +481,7 @@ pub(crate) fn cancel_npc_reply(
 pub(crate) fn cancel_character_draft(
     execution: State<'_, NpcReplyExecutionState>,
     request_id: String,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     cancel_text_ai_job(&execution, &request_id)
 }
 
@@ -330,26 +489,47 @@ pub(crate) fn cancel_character_draft(
 pub(crate) fn cancel_npc_stats_draft(
     execution: State<'_, NpcReplyExecutionState>,
     request_id: String,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     cancel_text_ai_job(&execution, &request_id)
 }
 
 fn cancel_text_ai_job(
     execution: &NpcReplyExecutionState,
     request_id: &str,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     validate_request_id(request_id)?;
-    let cancellation = execution
-        .cancellations
+    let mut jobs = execution
+        .jobs
         .lock()
-        .map_err(|_| "NPC 回复取消状态不可用".to_string())?
-        .get(request_id)
-        .cloned();
-    let Some(cancellation) = cancellation else {
-        return Ok(false);
+        .map_err(|_| "NPC 回复取消状态不可用".to_string())?;
+    if jobs.history.get(request_id) == Some(&TextAiOutcome::Finished) {
+        return Ok(TextAiCancelResult {
+            status: TextAiCancelStatus::NotFound,
+        });
+    }
+    jobs.record_outcome(request_id, TextAiOutcome::Cancelled);
+    let status = if let Some(job) = jobs.active.get(request_id) {
+        job.cancellation.store(true, Ordering::Release);
+        #[cfg(unix)]
+        if let Some(process) = &job.process {
+            process.terminate();
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(process_job) = &job.process_job {
+            process_job
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .terminate();
+        }
+        if job.bound {
+            TextAiCancelStatus::Cancelled
+        } else {
+            TextAiCancelStatus::Recorded
+        }
+    } else {
+        TextAiCancelStatus::Recorded
     };
-    cancellation.store(true, Ordering::Release);
-    Ok(true)
+    Ok(TextAiCancelResult { status })
 }
 
 #[tauri::command]
@@ -360,137 +540,142 @@ pub(crate) async fn run_npc_reply(
 ) -> Result<Vec<Value>, String> {
     validate_request(&request)?;
     let permit = execution.acquire(&request.id)?;
-    let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
+    let result = async {
+        let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
 
-    let codex_executable =
-        if request.provider == "codex" {
-            Some(find_codex_executable().ok_or_else(|| {
-                "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展".to_string()
-            })?)
+        let sidecar = app
+            .shell()
+            .sidecar("module-parser")
+            .map_err(|_| "无法加载 NPC 回复 sidecar".to_string())?
+            .set_raw_out(true);
+        let (sidecar, codex_executable) =
+            crate::codex_discovery::configure_shell_sidecar(&app, sidecar)?;
+        require_codex_for_provider(&request.provider, codex_executable.is_some())?;
+        let codex_executable_text = codex_executable
+            .as_deref()
+            .map(path_to_string)
+            .transpose()?;
+        let api_key = if request.provider == "deepseek" {
+            Some(Zeroizing::new(
+                Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                    .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                    .get_password()
+                    .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+            ))
         } else {
             None
         };
-    let codex_executable_text = codex_executable
-        .as_deref()
-        .map(path_to_string)
-        .transpose()?;
-    let api_key = if request.provider == "deepseek" {
-        Some(Zeroizing::new(
-            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    } else {
-        None
-    };
 
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&SidecarNpcReplyRequest {
-            id: &request.id,
-            action: "generate_npc_reply",
-            provider: &request.provider,
-            model: &request.model,
-            npc_card: &request.npc_card,
-            pins: &request.pins,
-            messages: &request.messages,
-            api_key: api_key.as_deref().map(String::as_str),
-            codex_executable: codex_executable_text.as_deref(),
-        })
-        .map_err(|_| "无法序列化 NPC 回复请求".to_string())?,
-    );
-    if serialized.len() > MAX_NPC_REPLY_REQUEST_BYTES {
-        return Err("NPC 回复请求超过安全上限".to_string());
-    }
-    if permit.cancelled() {
-        return Err("NPC 回复已取消".to_string());
-    }
-
-    let sidecar = app
-        .shell()
-        .sidecar("module-parser")
-        .map_err(|_| "无法加载 NPC 回复 sidecar".to_string())?
-        .set_raw_out(true);
-    let (mut receiver, child) = sidecar
-        .spawn()
-        .map_err(|_| "无法启动 NPC 回复 sidecar".to_string())?;
-    let mut child = NpcSidecarChildGuard::new(child)?;
-    let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
-    stdin_payload.extend_from_slice(serialized.as_bytes());
-    stdin_payload.push(b'\n');
-    #[cfg(target_os = "windows")]
-    child
-        .write_with_deadline(
-            stdin_payload,
-            deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
-        )
-        .await?;
-    #[cfg(not(target_os = "windows"))]
-    child.write(stdin_payload.as_slice())?;
-    drop(serialized);
-    drop(api_key);
-
-    let mut stdout = Vec::new();
-    let mut stdout_cursor = 0;
-    let mut messages = Vec::new();
-    let mut stderr_bytes = 0usize;
-    loop {
+        let serialized = Zeroizing::new(
+            serde_json::to_string(&SidecarNpcReplyRequest {
+                id: &request.id,
+                action: "generate_npc_reply",
+                provider: &request.provider,
+                model: &request.model,
+                npc_card: &request.npc_card,
+                pins: &request.pins,
+                messages: &request.messages,
+                api_key: api_key.as_deref().map(String::as_str),
+                codex_executable: codex_executable_text.as_deref(),
+            })
+            .map_err(|_| "无法序列化 NPC 回复请求".to_string())?,
+        );
+        if serialized.len() > MAX_NPC_REPLY_REQUEST_BYTES {
+            return Err("NPC 回复请求超过安全上限".to_string());
+        }
         if permit.cancelled() {
             return Err("NPC 回复已取消".to_string());
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err("NPC 回复超时，已终止执行器".to_string());
-        }
-        let poll_deadline = deadline.min(now + CANCEL_POLL_INTERVAL);
-        let event = match timeout_at(poll_deadline, receiver.recv()).await {
-            Ok(Some(event)) => event,
-            Ok(None) => return Err("NPC 回复 sidecar 通信异常".to_string()),
-            Err(_) => continue,
-        };
-        match event {
-            CommandEvent::Stdout(bytes) => {
-                append_bytes_bounded(&mut stdout, &bytes, MAX_NPC_REPLY_STDOUT_BYTES)?;
-                for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
-                    validate_sidecar_message(&message, &request.id)?;
-                    messages.push(message);
-                }
-            }
-            CommandEvent::Stderr(bytes) => {
-                stderr_bytes = stderr_bytes
-                    .checked_add(bytes.len())
-                    .filter(|size| *size <= MAX_NPC_REPLY_STDERR_BYTES)
-                    .ok_or_else(|| "NPC 回复 sidecar 错误输出超过安全上限".to_string())?;
-            }
-            CommandEvent::Error(_) => return Err("NPC 回复 sidecar 通信异常".to_string()),
-            CommandEvent::Terminated(status) => {
-                child.disarm();
-                if status.code != Some(0) {
-                    return Err(if stderr_bytes == 0 {
-                        "NPC 回复 sidecar 异常退出"
-                    } else {
-                        "NPC 回复 sidecar 异常退出（stderr 已脱敏）"
-                    }
-                    .to_string());
-                }
-                break;
-            }
-            _ => return Err("NPC 回复 sidecar 返回了未知事件".to_string()),
-        }
-    }
 
-    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
-        validate_sidecar_message(&message, &request.id)?;
-        messages.push(message);
+        let (mut receiver, mut child) = permit.spawn(|| {
+            #[cfg(unix)]
+            return CommandChild::spawn(sidecar)
+                .map_err(|_| "无法启动 NPC 回复 sidecar".to_string());
+            #[cfg(not(unix))]
+            sidecar
+                .spawn()
+                .map_err(|_| "无法启动 NPC 回复 sidecar".to_string())
+        })?;
+        let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
+        stdin_payload.extend_from_slice(serialized.as_bytes());
+        stdin_payload.push(b'\n');
+        if permit.cancelled() {
+            return Err("NPC 回复已取消".to_string());
+        }
+        child
+            .write_with_deadline(
+                stdin_payload,
+                deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
+                &permit,
+            )
+            .await?;
+        drop(serialized);
+        drop(api_key);
+
+        let mut stdout = Vec::new();
+        let mut stdout_cursor = 0;
+        let mut messages = Vec::new();
+        let mut stderr_bytes = 0usize;
+        loop {
+            if permit.cancelled() {
+                return Err("NPC 回复已取消".to_string());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err("NPC 回复超时，已终止执行器".to_string());
+            }
+            let poll_deadline = deadline.min(now + CANCEL_POLL_INTERVAL);
+            let event = match timeout_at(poll_deadline, receiver.recv()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err("NPC 回复 sidecar 通信异常".to_string()),
+                Err(_) => continue,
+            };
+            match event {
+                CommandEvent::Stdout(bytes) => {
+                    append_bytes_bounded(&mut stdout, &bytes, MAX_NPC_REPLY_STDOUT_BYTES)?;
+                    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
+                        validate_sidecar_message(&message, &request.id)?;
+                        messages.push(message);
+                    }
+                }
+                CommandEvent::Stderr(bytes) => {
+                    stderr_bytes = stderr_bytes
+                        .checked_add(bytes.len())
+                        .filter(|size| *size <= MAX_NPC_REPLY_STDERR_BYTES)
+                        .ok_or_else(|| "NPC 回复 sidecar 错误输出超过安全上限".to_string())?;
+                }
+                CommandEvent::Error(_) => return Err("NPC 回复 sidecar 通信异常".to_string()),
+                CommandEvent::Terminated(status) => {
+                    child.disarm();
+                    if status.code != Some(0) {
+                        return Err(if stderr_bytes == 0 {
+                            "NPC 回复 sidecar 异常退出"
+                        } else {
+                            "NPC 回复 sidecar 异常退出（stderr 已脱敏）"
+                        }
+                        .to_string());
+                    }
+                    break;
+                }
+                _ => return Err("NPC 回复 sidecar 返回了未知事件".to_string()),
+            }
+        }
+
+        for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
+            validate_sidecar_message(&message, &request.id)?;
+            messages.push(message);
+        }
+        if messages.len() != 1 {
+            return Err("NPC 回复 sidecar 必须返回且只返回一个结果".to_string());
+        }
+        let message_type = messages[0].get("type").and_then(Value::as_str);
+        if !matches!(message_type, Some("result" | "error")) {
+            return Err("NPC 回复 sidecar 返回了非法消息类型".to_string());
+        }
+        Ok(messages)
     }
-    if messages.len() != 1 {
-        return Err("NPC 回复 sidecar 必须返回且只返回一个结果".to_string());
-    }
-    let message_type = messages[0].get("type").and_then(Value::as_str);
-    if !matches!(message_type, Some("result" | "error")) {
-        return Err("NPC 回复 sidecar 返回了非法消息类型".to_string());
-    }
-    Ok(messages)
+    .await;
+    permit.finish(result)
 }
 
 #[tauri::command]
@@ -501,141 +686,145 @@ pub(crate) async fn run_character_draft(
 ) -> Result<Vec<Value>, String> {
     validate_character_draft_request(&request)?;
     let permit = execution.acquire(&request.id)?;
-    let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
-    // The path is never serialized into the closed character task. Python's
-    // dedicated executor resolves the same installed CLI again; this early
-    // host check provides a deterministic capability error before spawning.
-    let _codex_executable =
-        if request.provider == "codex" {
-            Some(find_codex_executable().ok_or_else(|| {
-                "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展".to_string()
-            })?)
+    let result = async {
+        let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
+        // The discovered CLI is supplied through the child environment, never through
+        // the webview's closed character task schema.
+        let sidecar = app
+            .shell()
+            .sidecar("module-parser")
+            .map_err(|_| "无法加载角色草稿 sidecar".to_string())?
+            .set_raw_out(true);
+        let (sidecar, codex_executable) =
+            crate::codex_discovery::configure_shell_sidecar(&app, sidecar)?;
+        require_codex_for_provider(&request.provider, codex_executable.is_some())?;
+        let api_key = if request.provider == "deepseek" {
+            Some(Zeroizing::new(
+                Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                    .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                    .get_password()
+                    .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+            ))
         } else {
             None
         };
-    let api_key = if request.provider == "deepseek" {
-        Some(Zeroizing::new(
-            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    } else {
-        None
-    };
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&SidecarCharacterDraftRequest {
-            id: &request.id,
-            action: "generate_character_draft",
-            provider: &request.provider,
-            model: &request.model,
-            prompt: &request.prompt,
-            player_name: &request.player_name,
-            owner_seat_id: &request.owner_seat_id,
-            completion_scope: request.completion_scope.as_ref(),
-            locked_characteristics: request.locked_characteristics.as_ref(),
-            random_mode: request.random_mode,
-            era_hint: request.era_hint.as_deref(),
-            room_scenario_public_context: request.room_scenario_public_context.as_ref(),
-            gender: request.gender.as_deref(),
-            weapon_ids: request.weapon_ids.as_ref(),
-            task_action: request.task_action.as_deref(),
-            action_input: request.action_input.as_ref(),
-            api_key: api_key.as_deref().map(String::as_str),
-        })
-        .map_err(|_| "无法序列化角色草稿请求".to_string())?,
-    );
-    if serialized.len() > MAX_CHARACTER_REQUEST_BYTES {
-        return Err("角色草稿请求超过安全上限".to_string());
-    }
-    if permit.cancelled() {
-        return Err("角色草稿已取消".to_string());
-    }
-
-    let sidecar = app
-        .shell()
-        .sidecar("module-parser")
-        .map_err(|_| "无法加载角色草稿 sidecar".to_string())?
-        .set_raw_out(true);
-    let (mut receiver, child) = sidecar
-        .spawn()
-        .map_err(|_| "无法启动角色草稿 sidecar".to_string())?;
-    let mut child = NpcSidecarChildGuard::new(child)?;
-    let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
-    stdin_payload.extend_from_slice(serialized.as_bytes());
-    stdin_payload.push(b'\n');
-    #[cfg(target_os = "windows")]
-    child
-        .write_with_deadline(
-            stdin_payload,
-            deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
-        )
-        .await?;
-    #[cfg(not(target_os = "windows"))]
-    child.write(stdin_payload.as_slice())?;
-    drop(serialized);
-    drop(api_key);
-
-    let mut stdout = Vec::new();
-    let mut stdout_cursor = 0;
-    let mut messages = Vec::new();
-    let mut stderr_bytes = 0usize;
-    loop {
+        let serialized = Zeroizing::new(
+            serde_json::to_string(&SidecarCharacterDraftRequest {
+                id: &request.id,
+                action: "generate_character_draft",
+                provider: &request.provider,
+                model: &request.model,
+                prompt: &request.prompt,
+                player_name: &request.player_name,
+                owner_seat_id: &request.owner_seat_id,
+                completion_scope: request.completion_scope.as_ref(),
+                locked_characteristics: request.locked_characteristics.as_ref(),
+                random_mode: request.random_mode,
+                era_hint: request.era_hint.as_deref(),
+                room_scenario_public_context: request.room_scenario_public_context.as_ref(),
+                gender: request.gender.as_deref(),
+                weapon_ids: request.weapon_ids.as_ref(),
+                task_action: request.task_action.as_deref(),
+                action_input: request.action_input.as_ref(),
+                api_key: api_key.as_deref().map(String::as_str),
+            })
+            .map_err(|_| "无法序列化角色草稿请求".to_string())?,
+        );
+        if serialized.len() > MAX_CHARACTER_REQUEST_BYTES {
+            return Err("角色草稿请求超过安全上限".to_string());
+        }
         if permit.cancelled() {
             return Err("角色草稿已取消".to_string());
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err("角色草稿超时，已终止执行器".to_string());
+
+        let (mut receiver, mut child) = permit.spawn(|| {
+            #[cfg(unix)]
+            return CommandChild::spawn(sidecar)
+                .map_err(|_| "无法启动角色草稿 sidecar".to_string());
+            #[cfg(not(unix))]
+            sidecar
+                .spawn()
+                .map_err(|_| "无法启动角色草稿 sidecar".to_string())
+        })?;
+        let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
+        stdin_payload.extend_from_slice(serialized.as_bytes());
+        stdin_payload.push(b'\n');
+        if permit.cancelled() {
+            return Err("角色草稿已取消".to_string());
         }
-        let poll_deadline = deadline.min(now + CANCEL_POLL_INTERVAL);
-        let event = match timeout_at(poll_deadline, receiver.recv()).await {
-            Ok(Some(event)) => event,
-            Ok(None) => return Err("角色草稿 sidecar 通信异常".to_string()),
-            Err(_) => continue,
-        };
-        match event {
-            CommandEvent::Stdout(bytes) => {
-                append_bytes_bounded(&mut stdout, &bytes, MAX_NPC_REPLY_STDOUT_BYTES)?;
-                for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
-                    validate_sidecar_message(&message, &request.id)?;
-                    messages.push(message);
-                }
+        child
+            .write_with_deadline(
+                stdin_payload,
+                deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
+                &permit,
+            )
+            .await?;
+        drop(serialized);
+        drop(api_key);
+
+        let mut stdout = Vec::new();
+        let mut stdout_cursor = 0;
+        let mut messages = Vec::new();
+        let mut stderr_bytes = 0usize;
+        loop {
+            if permit.cancelled() {
+                return Err("角色草稿已取消".to_string());
             }
-            CommandEvent::Stderr(bytes) => {
-                stderr_bytes = stderr_bytes
-                    .checked_add(bytes.len())
-                    .filter(|size| *size <= MAX_NPC_REPLY_STDERR_BYTES)
-                    .ok_or_else(|| "角色草稿 sidecar 错误输出超过安全上限".to_string())?;
+            let now = Instant::now();
+            if now >= deadline {
+                return Err("角色草稿超时，已终止执行器".to_string());
             }
-            CommandEvent::Error(_) => return Err("角色草稿 sidecar 通信异常".to_string()),
-            CommandEvent::Terminated(status) => {
-                child.disarm();
-                if status.code != Some(0) {
-                    return Err(if stderr_bytes == 0 {
-                        "角色草稿 sidecar 异常退出"
-                    } else {
-                        "角色草稿 sidecar 异常退出（stderr 已脱敏）"
+            let poll_deadline = deadline.min(now + CANCEL_POLL_INTERVAL);
+            let event = match timeout_at(poll_deadline, receiver.recv()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err("角色草稿 sidecar 通信异常".to_string()),
+                Err(_) => continue,
+            };
+            match event {
+                CommandEvent::Stdout(bytes) => {
+                    append_bytes_bounded(&mut stdout, &bytes, MAX_NPC_REPLY_STDOUT_BYTES)?;
+                    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
+                        validate_sidecar_message(&message, &request.id)?;
+                        messages.push(message);
                     }
-                    .to_string());
                 }
-                break;
+                CommandEvent::Stderr(bytes) => {
+                    stderr_bytes = stderr_bytes
+                        .checked_add(bytes.len())
+                        .filter(|size| *size <= MAX_NPC_REPLY_STDERR_BYTES)
+                        .ok_or_else(|| "角色草稿 sidecar 错误输出超过安全上限".to_string())?;
+                }
+                CommandEvent::Error(_) => return Err("角色草稿 sidecar 通信异常".to_string()),
+                CommandEvent::Terminated(status) => {
+                    child.disarm();
+                    if status.code != Some(0) {
+                        return Err(if stderr_bytes == 0 {
+                            "角色草稿 sidecar 异常退出"
+                        } else {
+                            "角色草稿 sidecar 异常退出（stderr 已脱敏）"
+                        }
+                        .to_string());
+                    }
+                    break;
+                }
+                _ => return Err("角色草稿 sidecar 返回了未知事件".to_string()),
             }
-            _ => return Err("角色草稿 sidecar 返回了未知事件".to_string()),
         }
+        for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
+            validate_sidecar_message(&message, &request.id)?;
+            messages.push(message);
+        }
+        if messages.len() != 1 {
+            return Err("角色草稿 sidecar 必须返回且只返回一个结果".to_string());
+        }
+        let message_type = messages[0].get("type").and_then(Value::as_str);
+        if !matches!(message_type, Some("result" | "error")) {
+            return Err("角色草稿 sidecar 返回了非法消息类型".to_string());
+        }
+        Ok(messages)
     }
-    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
-        validate_sidecar_message(&message, &request.id)?;
-        messages.push(message);
-    }
-    if messages.len() != 1 {
-        return Err("角色草稿 sidecar 必须返回且只返回一个结果".to_string());
-    }
-    let message_type = messages[0].get("type").and_then(Value::as_str);
-    if !matches!(message_type, Some("result" | "error")) {
-        return Err("角色草稿 sidecar 返回了非法消息类型".to_string());
-    }
-    Ok(messages)
+    .await;
+    permit.finish(result)
 }
 
 #[tauri::command]
@@ -646,49 +835,52 @@ pub(crate) async fn run_npc_stats_draft(
 ) -> Result<Vec<Value>, String> {
     validate_npc_stats_draft_request(&request)?;
     let permit = execution.acquire(&request.id)?;
-    let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
-    // The fixed sidecar task resolves Codex itself. No executable path, file path,
-    // room state, or arbitrary provider setting is accepted from the webview.
-    let _codex_executable =
-        if request.provider == "codex" {
-            Some(find_codex_executable().ok_or_else(|| {
-                "未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展".to_string()
-            })?)
+    let result = async {
+        let deadline = Instant::now() + NPC_REPLY_TIMEOUT;
+        let api_key = if request.provider == "deepseek" {
+            Some(Zeroizing::new(
+                Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                    .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                    .get_password()
+                    .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+            ))
         } else {
             None
         };
-    let api_key = if request.provider == "deepseek" {
-        Some(Zeroizing::new(
-            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    } else {
-        None
-    };
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&SidecarNpcStatsDraftRequest {
-            id: &request.id,
-            action: "generate_npc_stats_draft",
-            provider: &request.provider,
-            model: &request.model,
-            npc_id: &request.npc_id,
-            name: &request.name,
-            description: &request.description,
-            guidance: &request.guidance,
-            api_key: api_key.as_deref().map(String::as_str),
-        })
-        .map_err(|_| "无法序列化 NPC 属性草稿请求".to_string())?,
-    );
-    drop(api_key);
-    run_text_preparation_sidecar(app, &request.id, permit, serialized, deadline).await
+        let serialized = Zeroizing::new(
+            serde_json::to_string(&SidecarNpcStatsDraftRequest {
+                id: &request.id,
+                action: "generate_npc_stats_draft",
+                provider: &request.provider,
+                model: &request.model,
+                npc_id: &request.npc_id,
+                name: &request.name,
+                description: &request.description,
+                guidance: &request.guidance,
+                api_key: api_key.as_deref().map(String::as_str),
+            })
+            .map_err(|_| "无法序列化 NPC 属性草稿请求".to_string())?,
+        );
+        drop(api_key);
+        run_text_preparation_sidecar(
+            app,
+            &request.id,
+            &request.provider,
+            &permit,
+            serialized,
+            deadline,
+        )
+        .await
+    }
+    .await;
+    permit.finish(result)
 }
 
 async fn run_text_preparation_sidecar(
     app: tauri::AppHandle,
     request_id: &str,
-    permit: NpcReplyPermit<'_>,
+    provider: &str,
+    permit: &NpcReplyPermit<'_>,
     serialized: Zeroizing<String>,
     deadline: Instant,
 ) -> Result<Vec<Value>, String> {
@@ -704,22 +896,31 @@ async fn run_text_preparation_sidecar(
         .sidecar("module-parser")
         .map_err(|_| "无法加载 AI 文本任务 sidecar".to_string())?
         .set_raw_out(true);
-    let (mut receiver, child) = sidecar
-        .spawn()
-        .map_err(|_| "无法启动 AI 文本任务 sidecar".to_string())?;
-    let mut child = NpcSidecarChildGuard::new(child)?;
+    let (sidecar, codex_executable) =
+        crate::codex_discovery::configure_shell_sidecar(&app, sidecar)?;
+    require_codex_for_provider(provider, codex_executable.is_some())?;
+    let (mut receiver, mut child) = permit.spawn(|| {
+        #[cfg(unix)]
+        return CommandChild::spawn(sidecar)
+            .map_err(|_| "无法启动 AI 文本任务 sidecar".to_string());
+        #[cfg(not(unix))]
+        sidecar
+            .spawn()
+            .map_err(|_| "无法启动 AI 文本任务 sidecar".to_string())
+    })?;
     let mut stdin_payload = Zeroizing::new(Vec::with_capacity(serialized.len() + 1));
     stdin_payload.extend_from_slice(serialized.as_bytes());
     stdin_payload.push(b'\n');
-    #[cfg(target_os = "windows")]
+    if permit.cancelled() {
+        return Err("AI 文本任务已取消".to_string());
+    }
     child
         .write_with_deadline(
             stdin_payload,
             deadline.min(Instant::now() + SIDECAR_STDIN_TIMEOUT),
+            permit,
         )
         .await?;
-    #[cfg(not(target_os = "windows"))]
-    child.write(stdin_payload.as_slice())?;
     drop(serialized);
 
     let mut stdout = Vec::new();
@@ -828,46 +1029,50 @@ pub(crate) async fn run_keeper_guide(
 ) -> Result<Vec<Value>, String> {
     validate_keeper_guide_request(&request)?;
     let permit = execution.acquire(&request.id)?;
-    let api_key = if request.provider == "deepseek" {
-        Some(Zeroizing::new(
-            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    } else {
-        None
-    };
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&SidecarKeeperGuideRequest {
-            id: &request.id,
-            action: "generate_keeper_guide",
-            provider: &request.provider,
-            model: &request.model,
-            digest: &request.digest,
-            api_key: api_key.as_deref().map(String::as_str),
-        })
-        .map_err(|_| "无法序列化备团引导请求".to_string())?,
-    );
-    drop(api_key);
-    run_text_preparation_sidecar(
-        app,
-        &request.id,
-        permit,
-        serialized,
-        Instant::now() + NPC_REPLY_TIMEOUT,
-    )
-    .await
+    let result = async {
+        let api_key = if request.provider == "deepseek" {
+            Some(Zeroizing::new(
+                Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                    .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                    .get_password()
+                    .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+            ))
+        } else {
+            None
+        };
+        let serialized = Zeroizing::new(
+            serde_json::to_string(&SidecarKeeperGuideRequest {
+                id: &request.id,
+                action: "generate_keeper_guide",
+                provider: &request.provider,
+                model: &request.model,
+                digest: &request.digest,
+                api_key: api_key.as_deref().map(String::as_str),
+            })
+            .map_err(|_| "无法序列化备团引导请求".to_string())?,
+        );
+        drop(api_key);
+        run_text_preparation_sidecar(
+            app,
+            &request.id,
+            &request.provider,
+            &permit,
+            serialized,
+            Instant::now() + NPC_REPLY_TIMEOUT,
+        )
+        .await
+    }
+    .await;
+    permit.finish(result)
 }
 
 #[tauri::command]
 pub(crate) fn cancel_keeper_guide(
     execution: State<'_, NpcReplyExecutionState>,
     request_id: String,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     cancel_text_ai_job(&execution, &request_id)
 }
-
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -888,166 +1093,259 @@ struct SidecarKeeperTurnRequest<'a> {
     api_key: Option<&'a str>,
 }
 
-fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), String> {
-    validate_request_id(&request.id)?;
-    if !matches!(request.provider.as_str(), "codex" | "deepseek") {
-        return Err("不支持的AI 主持回合提供者".to_string());
-    }
-    if request.model.len() > 100
-        || !request
-            .model
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
-    {
-        return Err("AI 主持回合模型名称无效".to_string());
-    }
-    validate_text(&request.context, 1, 4_000_000, "主持上下文")?;
-    let context: Value = serde_json::from_str(&request.context).map_err(|_| "主持上下文不是 JSON".to_string())?;
-    let object = context.as_object().ok_or_else(|| "主持上下文无效".to_string())?;
-    if object.keys().any(|key| !["module", "world", "recentPublicEvents", "trigger", "originalSourceText", "sourceCoverage", "correction", "tableRole", "retrieval", "keeperInputMode"].contains(&key.as_str())) || !["module", "world", "trigger"].iter().all(|key| object.get(*key).is_some_and(Value::is_object)) || !object.get("recentPublicEvents").is_some_and(Value::is_array) {
-        return Err("主持上下文结构无效".to_string());
-    }
-    if object.get("keeperInputMode").is_some_and(|mode| !matches!(mode.as_str(), Some("compact" | "economy"))) {
-        return Err("主持输入模式无效".to_string());
-    }
-    if let Some(value) = object.get("retrieval") {
-        let retrieval = value
-            .as_object()
-            .ok_or_else(|| "主持场景检索资料无效".to_string())?;
-        let lists = [
-            "selectedSceneIds",
-            "catalog",
-            "evidence",
-            "warnings",
-            "record",
-        ];
-        if retrieval.keys().any(|key| {
-            ![
-                "version",
-                "mode",
-                "visibility",
-                "omittedRecentEvents",
-                "selectedSceneIds",
-                "catalog",
-                "evidence",
-                "warnings",
-                "record",
-                "hybridContext",
-            ]
-            .contains(&key.as_str())
-        }) || retrieval.get("version").and_then(Value::as_u64) != Some(1)
-            || retrieval.get("mode").and_then(Value::as_str) != Some("scene-retrieval")
-            || retrieval.get("visibility").and_then(Value::as_str) != Some("keeper-only")
-            || !retrieval
-                .get("omittedRecentEvents")
-                .and_then(Value::as_u64)
-                .is_some_and(|count| count <= 9_007_199_254_740_991)
-            || lists
-                .iter()
-                .any(|key| !retrieval.get(*key).is_some_and(Value::is_array))
-        {
-            return Err("主持场景检索资料无效".to_string());
-        }
-        if let Some(hybrid) = retrieval.get("hybridContext") {
-            validate_keeper_hybrid_context(hybrid)?;
-        }
-    }
-    if let Some(role) = object.get("tableRole") {
-        let role = role.as_object().ok_or_else(|| "AI 席位无效".to_string())?;
-        let identity_fields = ["roomId", "tableSeatId", "assignmentId", "agentId"];
-        if role.keys().any(|key| !["seatId", "displayName", "mode"].contains(&key.as_str()) && !identity_fields.contains(&key.as_str()))
-            || role.get("mode").and_then(Value::as_str) != Some("multiplayer") {
-            return Err("AI 席位模式无效".to_string());
-        }
-        for key in identity_fields {
-            if let Some(value) = role.get(key) {
-                validate_text(value.as_str().ok_or_else(|| "AI 身份无效".to_string())?, 1, 500, "AI 身份")?;
+// Validate the serialized native request with the shared wire artifact. This
+// evaluator supports only this checked schema vocabulary; unsupported assertions
+// reject the contract instead of silently weakening request validation.
+fn keeper_turn_contract() -> Result<&'static Value, String> {
+    static CONTRACT: std::sync::OnceLock<Result<Value, String>> = std::sync::OnceLock::new();
+    CONTRACT
+        .get_or_init(|| {
+            let schema: Value =
+                serde_json::from_str(include_str!("../../src/ai/keeper-turn-contract.json"))
+                    .map_err(|_| "主持回合合约不是 JSON".to_string())?;
+            if !keeper_schema_supported(&schema) {
+                return Err("主持回合合约含不支持的约束".to_string());
             }
-        }
-        validate_text(role.get("seatId").and_then(Value::as_str).ok_or_else(|| "AI 席位无效".to_string())?, 1, 120, "AI 席位")?;
-        validate_text(role.get("displayName").and_then(Value::as_str).ok_or_else(|| "AI 名称无效".to_string())?, 1, 80, "AI 名称")?;
-    }
-    if let Some(text) = object.get("originalSourceText") {
-        validate_text(text.as_str().ok_or_else(|| "模组原文无效".to_string())?, 0, 120_000, "模组原文")?;
-    }
-    if let Some(coverage) = object.get("sourceCoverage") {
-        if !matches!(coverage.as_str(), Some("structured-only" | "full-original" | "original-excerpt")) {
-            return Err("原文覆盖范围无效".to_string());
-        }
-    }
-    if let Some(correction) = object.get("correction") {
-        let correction = correction.as_object().ok_or_else(|| "回合修正无效".to_string())?;
-        if correction.keys().any(|key| !["reason", "previousOutput"].contains(&key.as_str())) {
-            return Err("回合修正含未知字段".to_string());
-        }
-        validate_text(correction.get("reason").and_then(Value::as_str).ok_or_else(|| "回合修正原因无效".to_string())?, 1, 2000, "回合修正原因")?;
-        if correction.get("previousOutput").is_some_and(|value| !value.is_object()) {
-            return Err("上次回合输出无效".to_string());
-        }
-    }
-    Ok(())
+            Ok(schema)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
-// The V2 selector serializes only its local lookup marker and bounded query.
-// Preserve it verbatim for every provider turn without accepting a blueprint,
-// provider controls or arbitrary extra fields through this metadata surface.
-fn validate_keeper_hybrid_context(value: &Value) -> Result<(), String> {
-    let invalid = || "主持混合检索资料无效".to_string();
-    let hybrid = value.as_object().ok_or_else(invalid)?;
-    if hybrid.len() != 3
-        || hybrid.get("version").and_then(Value::as_u64) != Some(1)
-        || !hybrid
-            .get("blueprintKey")
-            .and_then(Value::as_str)
-            .is_some_and(|key| {
-                key.len() == 32
-                    && key
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
+fn keeper_schema_supported(schema: &Value) -> bool {
+    if schema.is_boolean() {
+        return true;
+    }
+    let Some(object) = schema.as_object() else {
+        return false;
+    };
+    object.iter().all(|(key, value)| match key.as_str() {
+        "$schema" | "title" | "description" | "$ref" | "type" | "const" | "enum" | "required"
+        | "minLength" | "maxLength" | "minimum" | "maximum" | "minItems" | "maxItems" => true,
+        "format" => value.as_str() == Some("uuid"),
+        "pattern" => value.as_str().is_some_and(keeper_pattern_supported),
+        "$defs" | "properties" => value
+            .as_object()
+            .is_some_and(|map| map.values().all(keeper_schema_supported)),
+        "additionalProperties" | "unevaluatedProperties" | "items" | "not" | "contentSchema" => {
+            keeper_schema_supported(value)
+        }
+        "allOf" | "oneOf" | "anyOf" | "prefixItems" => value
+            .as_array()
+            .is_some_and(|list| list.iter().all(keeper_schema_supported)),
+        "contentMediaType" => value.as_str() == Some("application/json"),
+        _ => false,
+    })
+}
+
+fn keeper_pattern_supported(pattern: &str) -> bool {
+    matches!(pattern, "\\S" | "\0" | "[^a-zA-Z0-9._-]" | "^[0-9a-f]{32}$"
+        | "^[0-9]{1,2}[dD][0-9]{1,3}$"
+        | "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$")
+}
+
+fn keeper_pattern_matches(pattern: &str, text: &str) -> bool {
+    match pattern {
+        // JSON Schema patterns use ECMAScript whitespace, which differs from
+        // Rust's Unicode White_Space for U+0085 and U+FEFF.
+        "\\S" => text.chars().any(|c| !matches!(c,
+            '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}'
+            | '\u{205f}' | '\u{3000}' | '\u{feff}')),
+        "\0" => text.contains('\0'),
+        "[^a-zA-Z0-9._-]" => text.chars().any(|c| !c.is_ascii_alphanumeric() && !"._-".contains(c)),
+        "^[0-9a-f]{32}$" => text.len() == 32 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "^[0-9]{1,2}[dD][0-9]{1,3}$" => {
+            let parts: Vec<_> = text.split(['d', 'D']).collect();
+            parts.len() == 2 && (1..=2).contains(&parts[0].len()) && (1..=3).contains(&parts[1].len())
+                && parts.iter().all(|part| part.bytes().all(|b| b.is_ascii_digit()))
+        }
+        "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$" => {
+            validate_request_id(text).is_ok() && (b'1'..=b'8').contains(&text.as_bytes()[14])
+                && b"89aAbB".contains(&text.as_bytes()[19])
+        }
+        _ => false,
+    }
+}
+
+fn keeper_type_matches(value: &Value, kind: &str) -> bool {
+    match kind {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "null" => value.is_null(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64() || value.is_u64(),
+        _ => false,
+    }
+}
+
+// Returns evaluated object keys so unevaluatedProperties closes operation unions
+// without rejecting their shared allOf hearing fields.
+fn keeper_schema_keys(root: &Value, schema: &Value, value: &Value) -> Option<Vec<String>> {
+    if let Some(allowed) = schema.as_bool() {
+        return allowed.then(Vec::new);
+    }
+    let mut evaluated = Vec::new();
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        evaluated.extend(keeper_schema_keys(
+            root,
+            root.pointer(reference.strip_prefix('#')?)?,
+            value,
+        )?);
+    }
+    if let Some(kind) = schema.get("type") {
+        let valid = match kind {
+            Value::String(kind) => keeper_type_matches(value, kind),
+            Value::Array(kinds) => kinds.iter().any(|kind| {
+                kind.as_str()
+                    .is_some_and(|kind| keeper_type_matches(value, kind))
+            }),
+            _ => false,
+        };
+        if !valid {
+            return None;
+        }
+    }
+    if schema
+        .get("const")
+        .is_some_and(|constant| value != constant)
+        || schema
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|choices| !choices.contains(value))
     {
-        return Err(invalid());
+        return None;
     }
-    let query = hybrid
-        .get("query")
-        .and_then(Value::as_object)
-        .ok_or_else(invalid)?;
-    let references = ["activeLocationRefs", "coLocatedNpcIds", "heldItemRefs"];
-    if query.keys().any(|key| {
-        !["queryText", "activeSceneId"].contains(&key.as_str())
-            && !references.contains(&key.as_str())
-    }) {
-        return Err(invalid());
-    }
-    validate_text(
-        query
-            .get("queryText")
-            .and_then(Value::as_str)
-            .ok_or_else(invalid)?,
-        0,
-        120_000,
-        "主持检索查询",
-    )?;
-    if let Some(scene) = query.get("activeSceneId") {
-        validate_text(scene.as_str().ok_or_else(invalid)?, 1, 500, "主持检索场景")?;
-    }
-    for field in references {
-        if let Some(refs) = query.get(field) {
-            let refs = refs.as_array().ok_or_else(invalid)?;
-            if refs.len() > 1_000 {
-                return Err(invalid());
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+        if let Some(branches) = schema.get(keyword).and_then(Value::as_array) {
+            let matches: Vec<_> = branches
+                .iter()
+                .filter_map(|branch| keeper_schema_keys(root, branch, value))
+                .collect();
+            if (keyword == "allOf" && matches.len() != branches.len())
+                || (keyword == "oneOf" && matches.len() != 1)
+                || (keyword == "anyOf" && matches.is_empty())
+            {
+                return None;
             }
-            for reference in refs {
-                validate_text(
-                    reference.as_str().ok_or_else(invalid)?,
-                    1,
-                    500,
-                    "主持检索引用",
-                )?;
+            evaluated.extend(matches.into_iter().flatten());
+        }
+    }
+    if schema
+        .get("not")
+        .is_some_and(|forbidden| keeper_schema_keys(root, forbidden, value).is_some())
+    {
+        return None;
+    }
+    if let Some(text) = value.as_str() {
+        let length = text.chars().count() as u64;
+        if schema
+            .get("minLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| length < min)
+            || schema
+                .get("maxLength")
+                .and_then(Value::as_u64)
+                .is_some_and(|max| length > max)
+            || schema
+                .get("pattern")
+                .and_then(Value::as_str)
+                .is_some_and(|pattern| !keeper_pattern_matches(pattern, text))
+            || schema
+                .get("format")
+                .is_some_and(|_| validate_request_id(text).is_err())
+        {
+            return None;
+        }
+        if let Some(content) = schema.get("contentSchema") {
+            let parsed: Value = serde_json::from_str(text).ok()?;
+            keeper_schema_keys(root, content, &parsed)?;
+        }
+    }
+    if let Some(number) = value.as_f64() {
+        if schema
+            .get("minimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|min| number < min)
+            || schema
+                .get("maximum")
+                .and_then(Value::as_f64)
+                .is_some_and(|max| number > max)
+        {
+            return None;
+        }
+    }
+    if let Some(list) = value.as_array() {
+        let length = list.len() as u64;
+        if schema
+            .get("minItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| length < min)
+            || schema
+                .get("maxItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|max| length > max)
+        {
+            return None;
+        }
+        let prefix = schema.get("prefixItems").and_then(Value::as_array);
+        for (index, item) in list.iter().enumerate() {
+            if let Some(item_schema) = prefix
+                .and_then(|prefix| prefix.get(index))
+                .or_else(|| schema.get("items"))
+            {
+                keeper_schema_keys(root, item_schema, item)?;
             }
         }
     }
-    Ok(())
+    if let Some(object) = value.as_object() {
+        if schema
+            .get("required")
+            .and_then(Value::as_array)
+            .is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| key.as_str().is_none_or(|key| !object.contains_key(key)))
+            })
+        {
+            return None;
+        }
+        let properties = schema.get("properties").and_then(Value::as_object);
+        for (key, item) in object {
+            if let Some(property) = properties.and_then(|properties| properties.get(key)) {
+                keeper_schema_keys(root, property, item)?;
+                evaluated.push(key.clone());
+            } else if let Some(additional) = schema.get("additionalProperties") {
+                keeper_schema_keys(root, additional, item)?;
+                evaluated.push(key.clone());
+            }
+        }
+        if schema.get("unevaluatedProperties") == Some(&Value::Bool(false))
+            && object.keys().any(|key| !evaluated.contains(key))
+        {
+            return None;
+        }
+    }
+    Some(evaluated)
+}
+
+fn validate_keeper_turn_request(request: &KeeperTurnRequest) -> Result<(), String> {
+    let schema = keeper_turn_contract()?;
+    let envelope = serde_json::json!({
+        "id": request.id, "provider": request.provider,
+        "model": request.model, "context": request.context,
+    });
+    keeper_schema_keys(schema, schema, &envelope)
+        .map(|_| ())
+        .ok_or_else(|| "主持上下文不符合回合合约".to_string())
+}
+
+#[cfg(test)]
+fn validate_keeper_hybrid_context(value: &Value) -> Result<(), String> {
+    let schema = keeper_turn_contract()?;
+    keeper_schema_keys(schema, &schema["$defs"]["hybridContext"], value)
+        .map(|_| ())
+        .ok_or_else(|| "主持混合检索资料无效".to_string())
 }
 
 #[tauri::command]
@@ -1058,43 +1356,48 @@ pub(crate) async fn run_keeper_turn(
 ) -> Result<Vec<Value>, String> {
     validate_keeper_turn_request(&request)?;
     let permit = execution.acquire(&request.id)?;
-    let api_key = if request.provider == "deepseek" {
-        Some(Zeroizing::new(
-            Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-                .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
-                .get_password()
-                .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
-        ))
-    } else {
-        None
-    };
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&SidecarKeeperTurnRequest {
-            id: &request.id,
-            action: "generate_keeper_turn",
-            provider: &request.provider,
-            model: &request.model,
-            context: &request.context,
-            api_key: api_key.as_deref().map(String::as_str),
-        })
-        .map_err(|_| "无法序列化AI 主持回合请求".to_string())?,
-    );
-    drop(api_key);
-    run_text_preparation_sidecar(
-        app,
-        &request.id,
-        permit,
-        serialized,
-        Instant::now() + NPC_REPLY_TIMEOUT,
-    )
-    .await
+    let result = async {
+        let api_key = if request.provider == "deepseek" {
+            Some(Zeroizing::new(
+                Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+                    .map_err(|_| "无法访问 Windows Credential Manager".to_string())?
+                    .get_password()
+                    .map_err(|_| "尚未保存 DeepSeek API Key".to_string())?,
+            ))
+        } else {
+            None
+        };
+        let serialized = Zeroizing::new(
+            serde_json::to_string(&SidecarKeeperTurnRequest {
+                id: &request.id,
+                action: "generate_keeper_turn",
+                provider: &request.provider,
+                model: &request.model,
+                context: &request.context,
+                api_key: api_key.as_deref().map(String::as_str),
+            })
+            .map_err(|_| "无法序列化AI 主持回合请求".to_string())?,
+        );
+        drop(api_key);
+        run_text_preparation_sidecar(
+            app,
+            &request.id,
+            &request.provider,
+            &permit,
+            serialized,
+            Instant::now() + NPC_REPLY_TIMEOUT,
+        )
+        .await
+    }
+    .await;
+    permit.finish(result)
 }
 
 #[tauri::command]
 pub(crate) fn cancel_keeper_turn(
     execution: State<'_, NpcReplyExecutionState>,
     request_id: String,
-) -> Result<bool, String> {
+) -> Result<TextAiCancelResult, String> {
     cancel_text_ai_job(&execution, &request_id)
 }
 
@@ -1388,49 +1691,11 @@ fn validate_optional_text(value: Option<&str>, maximum: usize, label: &str) -> R
     Ok(())
 }
 
-fn find_codex_executable() -> Option<PathBuf> {
-    if let Some(path_value) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path_value) {
-            #[cfg(target_os = "windows")]
-            let candidate = directory.join("codex.exe");
-            #[cfg(not(target_os = "windows"))]
-            let candidate = directory.join("codex");
-            if candidate.is_file() {
-                if let Ok(canonical) = candidate.canonicalize() {
-                    return Some(canonical);
-                }
-            }
-        }
+fn require_codex_for_provider(provider: &str, available: bool) -> Result<(), String> {
+    if provider == "codex" && !available {
+        return Err("未找到 Codex CLI；请先安装 Codex 或 OpenAI VS Code 扩展".to_string());
     }
-    #[cfg(target_os = "windows")]
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        let mut candidates = Vec::new();
-        for extension_root in [".vscode/extensions", ".vscode-insiders/extensions"] {
-            let root = PathBuf::from(&profile).join(extension_root);
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if !name.starts_with("openai.chatgpt-") || !name.ends_with("-win32-x64") {
-                    continue;
-                }
-                let candidate = entry.path().join("bin/windows-x86_64/codex.exe");
-                if candidate.is_file() {
-                    candidates.push(candidate);
-                }
-            }
-        }
-        candidates.sort_by_key(|path| {
-            path.metadata()
-                .and_then(|metadata| metadata.modified())
-                .ok()
-        });
-        if let Some(candidate) = candidates.pop() {
-            return candidate.canonicalize().ok();
-        }
-    }
-    None
+    Ok(())
 }
 
 fn path_to_string(path: &Path) -> Result<String, String> {
@@ -1547,8 +1812,10 @@ impl NpcParserJobObject {
 
 struct NpcSidecarChildGuard {
     child: Option<CommandChild>,
+    #[cfg(unix)]
+    process: Arc<UnixSidecarProcess>,
     #[cfg(target_os = "windows")]
-    job: NpcParserJobObject,
+    job: Arc<Mutex<NpcParserJobObject>>,
 }
 
 impl NpcSidecarChildGuard {
@@ -1564,20 +1831,27 @@ impl NpcSidecarChildGuard {
             };
             Ok(Self {
                 child: Some(child),
-                job,
+                job: Arc::new(Mutex::new(job)),
             })
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                process: Arc::clone(&child.process),
+                child: Some(child),
+            })
+        }
+        #[cfg(not(any(target_os = "windows", unix)))]
         {
             Ok(Self { child: Some(child) })
         }
     }
 
-    #[cfg(target_os = "windows")]
     async fn write_with_deadline(
         &mut self,
         payload: Zeroizing<Vec<u8>>,
         deadline: Instant,
+        permit: &NpcReplyPermit<'_>,
     ) -> Result<(), String> {
         let child = self
             .child
@@ -1588,34 +1862,32 @@ impl NpcSidecarChildGuard {
             let result = child
                 .write(payload.as_slice())
                 .map_err(|_| "无法写入 NPC 回复请求".to_string());
-            (child, result)
+            drop(child); // The sidecar accepts exactly one stdin request.
+            result
         });
-        match timeout_at(deadline, &mut writer).await {
-            Ok(Ok((child, result))) => {
-                self.child = Some(child);
-                result
+        loop {
+            if permit.cancelled() {
+                self.kill();
+                return Err("AI 文本任务已取消".into());
             }
-            Ok(Err(_)) => {
-                self.job.terminate();
-                Err("NPC 回复写入任务异常".to_string())
-            }
-            Err(_) => {
-                self.job.terminate();
-                if let Ok((child, _)) = writer.await {
-                    self.child = Some(child);
+            match timeout_at(
+                deadline.min(Instant::now() + CANCEL_POLL_INTERVAL),
+                &mut writer,
+            )
+            .await
+            {
+                Ok(Ok(result)) => return result,
+                Ok(Err(_)) => {
+                    self.kill();
+                    return Err("NPC 回复写入任务异常".into());
                 }
-                Err("NPC 回复请求写入超时".to_string())
+                Err(_) if Instant::now() >= deadline => {
+                    self.kill();
+                    return Err("NPC 回复请求写入超时".into());
+                }
+                Err(_) => {}
             }
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn write(&mut self, payload: &[u8]) -> Result<(), String> {
-        self.child
-            .as_mut()
-            .ok_or_else(|| "NPC 回复 sidecar 不可用".to_string())?
-            .write(payload)
-            .map_err(|_| "无法写入 NPC 回复请求".to_string())
     }
 
     fn disarm(&mut self) {
@@ -1623,8 +1895,13 @@ impl NpcSidecarChildGuard {
     }
 
     fn kill(&mut self) {
+        #[cfg(unix)]
+        self.process.terminate();
         #[cfg(target_os = "windows")]
-        self.job.terminate();
+        self.job
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .terminate();
         if let Some(child) = self.child.take() {
             let _ = child.kill();
         }
@@ -1640,6 +1917,481 @@ impl Drop for NpcSidecarChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cancellation_id(index: usize) -> String {
+        format!("00000000-0000-0000-0000-{index:012x}")
+    }
+
+    #[test]
+    fn cancellation_before_registration_is_recorded_and_blocks_spawn() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        assert_eq!(
+            serde_json::to_value(cancel_text_ai_job(&execution, &id).unwrap()).unwrap(),
+            serde_json::json!({"status":"recorded"})
+        );
+        assert!(execution.acquire(&id).is_err());
+        assert!(execution.jobs.lock().unwrap().active.is_empty());
+    }
+
+    #[test]
+    fn cancellation_after_acquire_before_binding_is_recorded_and_blocks_spawn() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        assert_eq!(
+            cancel_text_ai_job(&execution, &id).unwrap().status,
+            TextAiCancelStatus::Recorded
+        );
+        assert!(permit
+            .with_registration(|_| -> Result<(), String> { panic!("cancelled task spawned") })
+            .is_err());
+        drop(permit);
+        assert!(execution.acquire(&id).is_err());
+        assert!(execution.jobs.lock().unwrap().active.is_empty());
+    }
+
+    #[test]
+    fn cancellation_and_registration_race_never_loses_intent() {
+        for index in 0..64 {
+            let execution = Arc::new(NpcReplyExecutionState::default());
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let id = cancellation_id(index);
+            let canceller = {
+                let execution = Arc::clone(&execution);
+                let barrier = Arc::clone(&barrier);
+                let id = id.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    cancel_text_ai_job(&execution, &id).unwrap();
+                })
+            };
+            barrier.wait();
+            let acquired = execution.acquire(&id);
+            canceller.join().unwrap();
+            if let Ok(permit) = acquired {
+                assert!(permit.cancelled());
+                assert!(permit
+                    .with_registration(|_| -> Result<(), String> {
+                        panic!("cancelled task spawned")
+                    })
+                    .is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_tombstones_are_bounded_and_duplicates_do_not_evict() {
+        let execution = NpcReplyExecutionState::default();
+        for index in 0..MAX_TEXT_AI_HISTORY_IDS {
+            cancel_text_ai_job(&execution, &cancellation_id(index)).unwrap();
+        }
+        for _ in 0..MAX_TEXT_AI_HISTORY_IDS {
+            cancel_text_ai_job(&execution, &cancellation_id(0)).unwrap();
+        }
+        assert!(execution.acquire(&cancellation_id(0)).is_err());
+        cancel_text_ai_job(&execution, &cancellation_id(MAX_TEXT_AI_HISTORY_IDS)).unwrap();
+        let jobs = execution.jobs.lock().unwrap();
+        assert_eq!(jobs.history.len(), MAX_TEXT_AI_HISTORY_IDS);
+        assert_eq!(jobs.history_order.len(), MAX_TEXT_AI_HISTORY_IDS);
+        assert!(!jobs.history.contains_key(&cancellation_id(0)));
+        drop(jobs);
+        assert!(execution.acquire(&cancellation_id(0)).is_ok());
+    }
+
+    #[test]
+    fn invalid_cancellation_id_cannot_change_registry() {
+        let execution = NpcReplyExecutionState::default();
+        assert!(cancel_text_ai_job(&execution, &"x".repeat(100_000)).is_err());
+        assert!(execution.jobs.lock().unwrap().history.is_empty());
+    }
+
+    #[test]
+    fn registration_holds_the_registry_lock_until_binding_is_complete() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        let (start_tx, start_rx) = std::sync::mpsc::channel();
+        let (attempt_tx, attempt_rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let execution_ref = &execution;
+            let id_ref = &id;
+            let canceller = scope.spawn(move || {
+                start_rx.recv().unwrap();
+                // The complete spawn/guard/binding callback is one critical section.
+                assert!(execution_ref.jobs.try_lock().is_err());
+                attempt_tx.send(()).unwrap();
+                cancel_text_ai_job(execution_ref, id_ref).unwrap().status
+            });
+            permit
+                .with_registration(|job| {
+                    start_tx.send(()).unwrap();
+                    attempt_rx.recv().unwrap();
+                    assert!(!job.cancellation.load(Ordering::Acquire));
+                    job.bound = true;
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(canceller.join().unwrap(), TextAiCancelStatus::Cancelled);
+        });
+        assert_eq!(permit.finish(Ok(())), Err("AI 文本任务已取消".to_string()));
+    }
+
+    #[test]
+    fn cancellation_winning_completion_overrides_success_and_sidecar_errors() {
+        for result in [
+            Ok(()),
+            Err("sidecar exited nonzero".to_string()),
+            Err("stdin failed".to_string()),
+        ] {
+            let execution = NpcReplyExecutionState::default();
+            let id = cancellation_id(1);
+            let permit = execution.acquire(&id).unwrap();
+            std::thread::scope(|scope| {
+                let canceller = scope.spawn(|| cancel_text_ai_job(&execution, &id).unwrap());
+                canceller.join().unwrap();
+                assert_eq!(permit.finish(result), Err("AI 文本任务已取消".to_string()));
+            });
+            assert!(execution.jobs.lock().unwrap().active.is_empty());
+            assert!(execution.acquire(&id).is_err());
+        }
+    }
+
+    #[test]
+    fn completion_winning_cancellation_unregisters_before_not_found() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        std::thread::scope(|scope| {
+            let completion = scope.spawn(|| permit.finish(Ok("result")));
+            assert_eq!(completion.join().unwrap(), Ok("result"));
+            assert_eq!(
+                serde_json::to_value(cancel_text_ai_job(&execution, &id).unwrap()).unwrap(),
+                serde_json::json!({"status":"not_found"})
+            );
+        });
+        assert!(!permit.cancelled());
+        assert!(execution.jobs.lock().unwrap().active.is_empty());
+    }
+
+    #[test]
+    fn active_cancellation_survives_bounded_history_eviction() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(0);
+        let permit = execution.acquire(&id).unwrap();
+        cancel_text_ai_job(&execution, &id).unwrap();
+        for index in 1..=MAX_TEXT_AI_HISTORY_IDS * 2 {
+            cancel_text_ai_job(&execution, &cancellation_id(index)).unwrap();
+        }
+        let jobs = execution.jobs.lock().unwrap();
+        assert_eq!(jobs.history.len(), MAX_TEXT_AI_HISTORY_IDS);
+        assert!(jobs.history.get(&id) == Some(&TextAiOutcome::Cancelled));
+        drop(jobs);
+        assert!(permit.finish(Ok(())).is_err());
+        assert!(execution.acquire(&id).is_err());
+    }
+
+    #[test]
+    fn stale_permit_drop_preserves_a_reused_request_id() {
+        for result in [Ok(()), Err("ordinary sidecar failure".to_string())] {
+            let execution = NpcReplyExecutionState::default();
+            let id = cancellation_id(0);
+            let old = execution.acquire(&id).unwrap();
+            assert_eq!(old.finish(result.clone()), result);
+            assert_eq!(
+                cancel_text_ai_job(&execution, &id).unwrap().status,
+                TextAiCancelStatus::NotFound
+            );
+            let current = execution.acquire(&id).unwrap();
+            drop(old);
+            let jobs = execution.jobs.lock().unwrap();
+            assert!(Arc::ptr_eq(
+                &jobs.active.get(&id).unwrap().cancellation,
+                &current.cancellation
+            ));
+            assert!(!jobs.history.contains_key(&id));
+            assert!(!jobs.history_order.contains(&id));
+            drop(jobs);
+            assert!(execution.acquire(&id).is_err());
+            cancel_text_ai_job(&execution, &id).unwrap();
+            assert!(current.finish(Ok(())).is_err());
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn empty_process_job() -> Arc<Mutex<NpcParserJobObject>> {
+        // SAFETY: the new non-null handle is immediately placed in OwnedHandle.
+        let job = unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            assert!(!handle.is_null());
+            NpcParserJobObject {
+                handle: Some(OwnedHandle::from_raw_handle(handle)),
+            }
+        };
+        Arc::new(Mutex::new(job))
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cancellation_before_job_binding_never_registers_the_job() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        let job = empty_process_job();
+        assert_eq!(
+            cancel_text_ai_job(&execution, &id).unwrap().status,
+            TextAiCancelStatus::Recorded
+        );
+        assert!(permit.bind_process_job(Arc::clone(&job)).is_err());
+        assert!(job.lock().unwrap().handle.is_some());
+        assert_eq!(
+            cancel_text_ai_job(&execution, &id).unwrap().status,
+            TextAiCancelStatus::Recorded
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cancellation_after_job_binding_terminates_without_waiting_for_output() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        let job = empty_process_job();
+        permit.bind_process_job(Arc::clone(&job)).unwrap();
+        assert_eq!(
+            cancel_text_ai_job(&execution, &id).unwrap().status,
+            TextAiCancelStatus::Cancelled
+        );
+        assert!(permit.cancelled());
+        assert!(job.lock().unwrap().handle.is_none());
+    }
+
+    #[test]
+    fn blocked_stdin_child_fixture() {
+        if std::env::var_os("COC_ROOM_TEXT_AI_BLOCKED_STDIN_FIXTURE").is_some() {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_text_ai_registered_cancellation_interrupts_blocked_stdin() {
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        let (mut receiver, mut child) = permit
+            .spawn(|| {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command
+                    .args([
+                        "--exact",
+                        "npc_reply::tests::blocked_stdin_child_fixture",
+                        "--nocapture",
+                    ])
+                    .env("COC_ROOM_TEXT_AI_BLOCKED_STDIN_FIXTURE", "1")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                CommandChild::spawn_std(command)
+            })
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                assert_eq!(
+                    cancel_text_ai_job(&execution, &id).unwrap().status,
+                    TextAiCancelStatus::Cancelled
+                );
+            });
+            runtime.block_on(async {
+                assert!(child
+                    .write_with_deadline(
+                        Zeroizing::new(vec![0; 8 * 1024 * 1024]),
+                        Instant::now() + Duration::from_secs(10),
+                        &permit
+                    )
+                    .await
+                    .is_err());
+                loop {
+                    match tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                    {
+                        CommandEvent::Terminated(_) => break,
+                        CommandEvent::Error(error) => panic!("{error}"),
+                        _ => {}
+                    }
+                }
+            });
+        });
+        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(permit.finish(Ok(())).is_err());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cancellation_terminates_a_text_ai_process_with_blocked_stdin() {
+        use std::{io::Write, os::windows::process::CommandExt, process::Stdio};
+        let mut process = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "npc_reply::tests::blocked_stdin_child_fixture",
+                "--nocapture",
+            ])
+            .env("COC_ROOM_TEXT_AI_BLOCKED_STDIN_FIXTURE", "1")
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let job = match NpcParserJobObject::assign(process.id()) {
+            Ok(job) => Arc::new(Mutex::new(job)),
+            Err(error) => {
+                let _ = process.kill();
+                panic!("{error}");
+            }
+        };
+        let execution = NpcReplyExecutionState::default();
+        let id = cancellation_id(1);
+        let permit = execution.acquire(&id).unwrap();
+        permit.bind_process_job(Arc::clone(&job)).unwrap();
+        let mut stdin = process.stdin.take().unwrap();
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let result = stdin.write_all(&vec![b'x'; 8 * 1024 * 1024]);
+            let _ = finished_tx.send(result);
+        });
+        assert!(matches!(
+            finished_rx.recv_timeout(Duration::from_millis(100)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            cancel_text_ai_job(&execution, &id).unwrap().status,
+            TextAiCancelStatus::Cancelled
+        );
+        assert!(finished_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        writer.join().unwrap();
+        assert!(!process.wait().unwrap().success());
+    }
+
+    #[test]
+    fn keeper_contract_closes_catalog_entries_and_actual_compact_tables() {
+        let schema = keeper_turn_contract().unwrap();
+        let catalog = &schema["$defs"]["retrieval"]["properties"]["catalog"];
+        let entry = serde_json::json!({"kind":"scene","id":"one","name":"Door","summary":"Locked"});
+        assert!(keeper_schema_keys(schema, catalog, &serde_json::json!([entry.clone()])).is_some());
+        for invalid in [
+            Value::Null,
+            serde_json::json!(true),
+            serde_json::json!("scene"),
+            serde_json::json!({"kind":"scene","id":"one"}),
+            serde_json::json!({"kind":"scene","id":"one","name":null}),
+            serde_json::json!({"kind":"scene","id":"one","name":"Door","summary":null}),
+            serde_json::json!({"kind":"scene","id":"one","name":"Door","api_key":"secret"}),
+        ] {
+            assert!(keeper_schema_keys(schema, catalog, &serde_json::json!([invalid])).is_none());
+        }
+        for packed in [
+            serde_json::json!([{"columns":["kind","id","name"],"rows":[["scene","one","Door"]]}]),
+            serde_json::json!([{"columns":["kind","id","name","summary"],"rows":[["scene","one","Door",null],["scene","two","Hall","Dark"]]}]),
+        ] {
+            assert!(keeper_schema_keys(schema, catalog, &packed).is_some());
+            let typed_catalog = &schema["$defs"]["SoloKeeperTurnRequest"]["properties"]["context"]
+                ["properties"]["retrieval"]["properties"]["catalog"];
+            assert!(keeper_schema_keys(schema, typed_catalog, &packed).is_none());
+        }
+        for invalid in [
+            serde_json::json!([{"columns":["kind","id","name"],"rows":[["scene","one",null]]}]),
+            serde_json::json!([{"columns":["kind","id","name"],"rows":[["scene","one","Door","extra"]]}]),
+            serde_json::json!([{"columns":["kind","id","name","summary"],"rows":[["scene","one","Door"]]}]),
+            serde_json::json!([{"columns":["kind","id","name","summary"],"rows":[["scene","one","Door",7]]}]),
+            serde_json::json!([{"columns":["kind","id","api_key"],"rows":[["scene","one","secret"]]}]),
+            serde_json::json!([{"columns":["kind","id","name"],"rows":[]}]),
+            serde_json::json!([{"columns":["kind","id","name"],"rows":[["scene","one","Door"]],"command":"run"}]),
+        ] {
+            assert!(keeper_schema_keys(schema, catalog, &invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn keeper_contract_validates_nonempty_previous_output_and_nested_operations() {
+        let schema = keeper_turn_contract().unwrap();
+        let correction = &schema["$defs"]["correction"];
+        for output in [
+            serde_json::json!({"narration":"Door opens.","operations":[]}),
+            serde_json::json!({"narration":"","operations":[{"kind":"fact","text":"Door opens.","heardBy":["seat-one"],"hearingBasis":{"eventId":"00000000-0000-4000-8000-000000000008","quote":"Open it."}}]}),
+        ] {
+            let value = serde_json::json!({"reason":"Repair operation.","previousOutput":output});
+            assert!(keeper_schema_keys(schema, correction, &value).is_some());
+        }
+        for output in [
+            serde_json::json!({}),
+            serde_json::json!({"narration":" \t\n","operations":[]}),
+            serde_json::json!({"narration":"Door opens.","operations":[],"command":"run"}),
+            serde_json::json!({"narration":"Door opens.","operations":[{"kind":"fact","text":"   "}]}),
+            serde_json::json!({"narration":"Door opens.","operations":[{"kind":"fact","text":"Open.","command":"run"}]}),
+            serde_json::json!({"narration":"Door opens.","operations":[{"kind":"fact","text":"Open.","hearingBasis":{"eventId":"bad","quote":"Open."}}]}),
+            serde_json::json!({"narration":"Door opens.","operations":[],"next":{"kind":"seat","tableSeatId":"one","quote":"Move?","command":"run"}}),
+            serde_json::json!({"narration":"Door opens.","operations":[{"kind":"check","characterId":"one","skill":"Spot Hidden","difficulty":"impossible","reason":"Look."}]}),
+        ] {
+            let value = serde_json::json!({"reason":"Repair operation.","previousOutput":output});
+            assert!(keeper_schema_keys(schema, correction, &value).is_none());
+        }
+        let max = schema["$defs"]["correction"]["properties"]["previousOutput"]["properties"]
+            ["operations"]["maxItems"]
+            .as_u64()
+            .unwrap() as usize;
+        for (count, accepted) in [(max, true), (max + 1, false)] {
+            let value = serde_json::json!({"reason":"Repair operation.","previousOutput":{"narration":"","operations":vec![serde_json::json!({"kind":"npcRoll","authorizationId":"roll"});count]}});
+            assert_eq!(
+                keeper_schema_keys(schema, correction, &value).is_some(),
+                accepted
+            );
+        }
+        assert!(!keeper_schema_supported(
+            &serde_json::json!({"pattern":"unsupported"})
+        ));
+        assert!(!keeper_schema_supported(
+            &serde_json::json!({"unsupported":true})
+        ));
+        assert!(!keeper_pattern_matches("\\S", "\u{feff}"));
+        assert!(keeper_pattern_matches("\\S", "\u{0085}"));
+    }
+
+    #[test]
+    fn keeper_contract_uses_artifact_required_fields_limits_and_unicode_lengths() {
+        let schema = keeper_turn_contract().unwrap();
+        let mut model = schema["$defs"]["model"].clone();
+        model["maxLength"] = serde_json::json!(2);
+        assert!(keeper_schema_keys(schema, &model, &serde_json::json!("ab")).is_some());
+        assert!(keeper_schema_keys(schema, &model, &serde_json::json!("abc")).is_none());
+        let text = serde_json::json!({"type":"string","maxLength":2});
+        assert!(keeper_schema_keys(schema, &text, &serde_json::json!("🦋🦋")).is_some());
+        assert!(keeper_schema_keys(schema, &text, &serde_json::json!("🦋🦋🦋")).is_none());
+        let required = serde_json::json!({"type":"object","additionalProperties":false,"required":["derived"],"properties":{"derived":{"type":"string"}}});
+        assert!(
+            keeper_schema_keys(schema, &required, &serde_json::json!({"derived":"yes"})).is_some()
+        );
+        assert!(keeper_schema_keys(schema, &required, &serde_json::json!({})).is_none());
+        assert!(keeper_schema_keys(
+            schema,
+            &required,
+            &serde_json::json!({"derived":"yes","extra":1})
+        )
+        .is_none());
+    }
 
     #[test]
     fn keeper_v2_turns_forward_hybrid_and_weapon_state_without_loss() {
@@ -1666,8 +2418,7 @@ mod tests {
                     context["keeperInputMode"] = serde_json::json!(mode);
                 }
                 if turn == 2 {
-                    context["correction"] =
-                        serde_json::json!({"reason":"使用当前武器绑定", "previousOutput":{}});
+                    context["correction"] = serde_json::json!({"reason":"使用当前武器绑定", "previousOutput":{"narration":"门外传来脚步声。", "operations":[]}});
                 }
                 let request: KeeperTurnRequest = serde_json::from_value(serde_json::json!({
                     "id":"00000000-0000-4000-8000-000000000008", "provider":"codex", "model":"", "context":context.to_string()
@@ -1787,7 +2538,17 @@ mod tests {
             request.context = compact.to_string();
             assert!(validate_keeper_turn_request(&request).is_ok());
         }
-        for invalid in [Value::Null, serde_json::json!(""), serde_json::json!("standard"), serde_json::json!("Compact"), serde_json::json!("compact "), serde_json::json!(1), serde_json::json!(true), serde_json::json!(["compact"]), serde_json::json!({})] {
+        for invalid in [
+            Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("standard"),
+            serde_json::json!("Compact"),
+            serde_json::json!("compact "),
+            serde_json::json!(1),
+            serde_json::json!(true),
+            serde_json::json!(["compact"]),
+            serde_json::json!({}),
+        ] {
             let mut candidate = context.clone();
             candidate["keeperInputMode"] = invalid;
             request.context = candidate.to_string();
@@ -1832,7 +2593,10 @@ mod tests {
             ("omittedRecentEvents", serde_json::json!(-1)),
             ("omittedRecentEvents", serde_json::json!(true)),
             ("omittedRecentEvents", serde_json::json!(0.5)),
-            ("omittedRecentEvents", serde_json::json!(9_007_199_254_740_992u64)),
+            (
+                "omittedRecentEvents",
+                serde_json::json!(9_007_199_254_740_992u64),
+            ),
             ("hybridContext", Value::Null),
         ] {
             let mut test = scene.clone();
@@ -1843,7 +2607,14 @@ mod tests {
         multiplayer.context = scene.to_string();
         multiplayer.context = multiplayer.context.replace("multiplayer", "investigator");
         assert!(validate_keeper_turn_request(&multiplayer).is_err());
-        for field in ["command", "source_path", "api_key", "tools", "action", "base_url"] {
+        for field in [
+            "command",
+            "source_path",
+            "api_key",
+            "tools",
+            "action",
+            "base_url",
+        ] {
             let mut candidate = valid.clone();
             candidate[field] = serde_json::json!("forbidden");
             assert!(serde_json::from_value::<KeeperTurnRequest>(candidate).is_err());

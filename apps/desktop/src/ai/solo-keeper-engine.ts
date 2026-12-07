@@ -33,6 +33,7 @@ import {
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
 import { buildKeeperSceneContext } from "./keeper-scene-context";
 import { queryHybridModuleGraphRag } from "./module-retrieval/hybrid-graph-rag";
+import { hauntingLocationTerms, usesHauntingLocationTerms } from "./module-retrieval/module-aliases";
 import { selectNpcRollAuthorizations } from "./keeper-npc-opposition";
 import { tableLocation, witnessedEvents } from "./table-handoff";
 import { keeperRewardRules, keeperRewardReceipts, keeperManualRewardNotices, manualRewardNoticeProposal, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
@@ -384,32 +385,6 @@ export function buildSoloKeeperTurnRequest(
   };
 }
 
-// The published Haunting package has English V2 anchors. These table terms
-// supply search synonyms only when the corresponding scene exists in the blueprint.
-const keeperLocationTerms: readonly (readonly [RegExp, readonly string[]])[] = [
-  [/科比特(?:老)?宅(?:的)?(?:隔壁|附近)|(?:去|问|访)邻居/u, ["Asking Around the Neighborhood"]],
-  [/市政档案(?:处|馆)?|地契登记/u, ["Hall of Records"]],
-  [/波士顿环球报|环球报(?:社)?/u, ["The Boston Globe"]],
-  [/科比特(?:老)?宅(?:的)?(?:正门|外观|门外|门口)|^科比特(?:老)?宅$/u, ["Approaching Corbitt House"]],
-  [/一楼|底楼|首层/u, ["Exploring the Ground Floor"]],
-  [/二楼|楼上/u, ["Exploring the Upper Floor"]],
-  [/地下室|地窖/u, ["Descending to the Basement", "The Floating Knife", "Entering Room 4"]],
-];
-
-function usesHauntingLocationTerms(module: ModulePackageV1, blueprint: NonNullable<ReturnType<typeof extractModuleV2Blueprint>>): boolean {
-  const identity = [
-    module.moduleId.replace(/[-_./]+/gu, " "), module.metadata.title,
-    blueprint.moduleId.replace(/[-_./]+/gu, " "), blueprint.metadata.title,
-  ];
-  const named = [...blueprint.scenes.map(scene => scene.name),
-    ...blueprint.locations.flatMap(location => [location.trueName, location.safePublicName, ...location.aliases]),
-    ...blueprint.npcs.flatMap(npc => [npc.trueName, npc.safePublicAlias, ...npc.aliases])];
-  const landmarks = [/\bcorbitt\s+house\b|科比特(?:老)?宅/iu, /\bwalter\s+corbitt\b|沃尔特[·・\s]*科比特/iu,
-    /\bmacario\b|马卡里奥/iu, /\bboston\s+globe\b|波士顿环球报/iu, /\bchapel\s+of\s+contemplation\b/iu];
-  return identity.some(value => /^(?:the\s+haunting(?:\s*[:：·—\-（(].*(?:corbitt|科比特|quickstart|quick-start).*)?|鬼屋|corbitt\s+house|科比特)$/iu.test(value.normalize("NFKC").trim()))
-    && landmarks.filter(pattern => named.some(name => pattern.test(name.normalize("NFKC")))).length >= 2;
-}
-
 function keeperSceneContext(
   module: ModulePackageV1, sourceText: string | undefined, world: RoomWorldStateV2,
   events: readonly RoomEventV2[], trigger: SoloKeeperTrigger,
@@ -431,7 +406,7 @@ function keeperSceneContext(
         : !world.sharedTable && event.sender.role === "player")) declarations.set(event.sender.seatId, event.payload.message);
   }
   const fold = (value: string) => value.normalize("NFKC").trim().toLowerCase();
-  const locationTerms = usesHauntingLocationTerms(module, blueprint) ? keeperLocationTerms : [];
+  const locationTerms = usesHauntingLocationTerms(module, blueprint) ? hauntingLocationTerms : [];
   const targets = new Set([...blueprint.scenes.map(scene => scene.name),
     ...blueprint.locations.flatMap(location => [location.trueName, location.safePublicName, ...location.aliases])]);
   const translated = (text: string) => new Set(locationTerms.flatMap(([pattern, names]) => pattern.test(text) ? names.filter(name => targets.has(name)) : []));
@@ -978,6 +953,13 @@ function movementStatement(message: string, quote: string, location: string): st
 
 const conditionalMovement = /(?:[?？]|吗|行不行|好不好|可不可以|能不能|要不要|去不去|是否|谁去|怎么去|哪儿|哪里|未必|不一定|假装|如果|要是|万一|不去|不进|不離開|不离开|别去|不要去|还没|尚未|假如|能否|誰去|怎麼去|有人去|想让|让你|让他|让她|叫你|叫他|叫她|建议|提议|邀请|或者|抑或|要么|或去|是.+还是|等.+再|(?:嗎|么|麼|呢)$|\b(?:if|unless|won't|wouldn't|not going|don't go)\b)/iu;
 const deferredMovement = /(?:先放|放一放|缓一缓|暂缓|再说|改天|明天|晚点|以后|回头|下次|算了)/u;
+// A negative must govern a motion predicate; 不/没/别/未 inside an adverb
+// such as 毫不犹豫 or 特别快 does not negate the departure.
+const negatedMovement = /(?:不|没|沒|未|勿|莫|非)(?:是|曾|有|再|要|会|會|能|愿意|願意|愿|願|想|准备|準備|打算|决定|決定|立刻|马上|馬上|直接|先|快|快步|赶紧|趕緊)*(?:去|往|到|进|進|入|回|走|跑|冲|衝|奔|前往|赶往|趕往|出发|出發|动身|動身|起身|返回|进入|進入|抵达|抵達)/u;
+// Modal refusals govern the rest of their clause, including free-form modifiers
+// such as 独自 or 小心翼翼地. Adverbs like 毫不犹豫 and 没命 stay affirmative.
+const modalNegatedMovement = /(?:不会|不會|不能|不想|不打算|没打算|沒打算|未曾|并未|並未|没有|沒有|不要|不用|不必|不准备|不準備|没准备|沒準備)[^，,：:；;。！？.!?\n]*(?:去|往|到|进|進|入|回|走|跑|冲|衝|奔|前往|赶往|趕往|出发|出發|动身|動身|起身|返回|进入|進入|抵达|抵達)/u;
+const prohibitiveMovement = /^(?:也|先|就|这就|這就|现在|現在|暂时|暫時|暂且|暫且|还是|還是|决定|決定|准备|準備|千万|千萬)*(?:别|別)/u;
 const explicitStay = /(?:^|[^不别没未])(?:原地|留下(?!的)|留守|留在这|待在这|先不动|暂不动|不动了?|不走了?|先不去|暂不去|不去了?)|等一等|先等等|停下|算了|(?:^|[。！？.!?；;，,\n])\s*(?:我?(?:还是|先|决定|就|这就)*(?:等你|等等|慢着|且慢|先别|别去)|我(?:还是|先)?(?:留在|留这|留這|待在|呆在)|我(?:还是|先)?留(?=[，,。！？.!?；;\s]|$))/u;
 
 function affirmativeMovement(statement: string, destination: string): boolean {
@@ -992,11 +974,24 @@ function affirmativeMovement(statement: string, destination: string): boolean {
   const clause = prefix.split(/[，,：:；;]/u).at(-1)!.trim();
   if (/^i\s+(?:(?:am|will|now|just)\s+)*(?:go(?:ing)?|head(?:ing)?|walk(?:ing)?|return(?:ing)?)\s+(?:to|towards?|into|back to)\s*$/iu.test(clause)) return true;
   if (/看着|看著|看见|看見|目送|听说|聽說|想知道|希望|我想/u.test(prefix)) return false;
-  const subject = /^(?:我们|我們|我|自己)/u.exec(clause);
-  // A speaker may omit the repeated subject after their own action or "走，".
-  if (!subject && !/(?:^|[，,：:；;])(?:我[^，,：:；;]*|走)[，,；;]/u.test(prefix)) return false;
+  const subject = /^(?:我们|我們|咱们|咱們|我|自己)/u.exec(clause);
   const action = clause.slice(subject?.[0].length ?? 0).trim();
-  return /^(?:还是(?:决定|先|直接|快|赶紧)?)?(?:也|先|就|这就|這就|现在|現在|立刻|马上|馬上|准备|準備|决定|決定|动身|動身|起身|然后|然後|接着|接著|一起|跟你|沿街|照这地址|照這地址)*(?:去|往|到|进|進|回|前往|赶往|趕往|出发去|出發去|走向|走到|走进|走進|回到|返回|进入|進入|抵达|抵達)$/u.test(action);
+  // An own-seat declaration can use natural motion verbs and modifiers rather
+  // than one closed phrase list. Requests, refusals and someone else's action
+  // still cannot authorize a move. Bare motion ("去市政厅查档案") is an action.
+  if (negatedMovement.test(action) || modalNegatedMovement.test(action) || prohibitiveMovement.test(action)
+    || /让|讓|叫|请|請|派|命令|要求|安排|拜托|拜託|建议|建議|提议|提議|邀请|邀請/u.test(action)) return false;
+  // Looking, speaking or thinking toward a place does not move the speaker.
+  // A final locomotion predicate can still follow that earlier activity.
+  const locomotion = /(?:走|跑|冲|衝|奔|迈|邁|爬|游|飞|飛|移动|移動)(?:向|往|到|去|进|進|入|回)?$|(?:前往|赶往|趕往|出发去|出發去|返回|进入|進入|抵达|抵達)$/u;
+  if (/(?:看|望|瞥|瞪|瞄|瞧|面|朝|指)向|(?:看|望|瞧|说|說|提|谈|談|聊|讲|講|念|读|讀|写|寫|想)到|说起|說起|讨论|討論|^想/u.test(action)
+    && !locomotion.test(action)) return false;
+  if (/^(?:(?:正|先|直接|独自|獨自|一起|快步|慢慢)地?)*(?:朝|向)$/u.test(action)) {
+    const afterDestination = statement.slice(index + destination.length).trimStart();
+    return /^(?:快步|慢慢|径直|徑直)?(?:走|跑|奔|冲|衝)(?:去|来|來|过去|過去)/u.test(afterDestination);
+  }
+  if (!subject && !/^(?:也|先|就|这就|這就|现在|現在|立刻|马上|馬上|直接|一起|接着|接著)*(?:去|往|到|进|進|回|走|跑|冲|衝|奔|前往|赶往|趕往|出发|出發|动身|動身|起身|返回|进入|進入|抵达|抵達)/u.test(action)) return false;
+  return /(?:去|往|到|进|進|入|回|抵达|抵達)$/u.test(action) || locomotion.test(action);
 }
 
 /** An explicit short destination can refer to a unique occupied location, with

@@ -5,6 +5,7 @@ import base64
 import math
 import re
 import stat
+import struct
 import warnings as python_warnings
 from dataclasses import dataclass, replace
 from io import BytesIO
@@ -267,18 +268,73 @@ def _validate_static_image_attachment(
 
 
 def _decode_text(data: bytes) -> str:
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16")
+    def decode(encoding: str) -> str:
+        text = data.decode(encoding, errors="strict")
+        if "\x00" in text:
+            raise UnicodeDecodeError(encoding, data, 0, len(data), "unexpected NUL in text")
+        return text
+
+    # An explicit BOM commits to that encoding: corrupt Unicode must not be
+    # reinterpreted as a legacy encoding after a decoding failure.
     try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return decode("utf-16")
+        if data.startswith(b"\xef\xbb\xbf"):
+            return decode("utf-8-sig")
+
+        if b"\x00" in data:
+            # Require actual ASCII/NUL interleaving, without a density threshold:
+            # CJK-heavy documents may contain only a few spaces or line breaks.
+            if len(data) % 2 == 0 and len(data) >= 2:
+                candidates: list[tuple[tuple[int, int], str]] = []
+                for encoding, unit_format in (("utf-16-le", "<H"), ("utf-16-be", ">H")):
+                    try:
+                        text = decode(encoding)
+                    except UnicodeDecodeError:
+                        continue
+                    if any(
+                        (char < " " and char not in "\t\r\n")
+                        or "\x7f" <= char <= "\x9f"
+                        or char == "\ufffd"
+                        for char in text
+                    ):
+                        continue
+                    ascii_count = sum(
+                        " " <= char <= "~" or char in "\t\r\n" for char in text
+                    )
+                    line_breaks = text.count("\r") + text.count("\n")
+                    structural_ascii = sum(
+                        char == "\t" or (" " <= char <= "~" and not char.isalpha())
+                        for char in text
+                    )
+                    if ascii_count < 2 and not (line_breaks or structural_ascii):
+                        # Strict decoding already paired the surrogates. Only
+                        # a BMP code unit with a zero low byte (e.g. 一)
+                        # counts against the lone ASCII endian signal.
+                        if not ascii_count or any(
+                            (unit & 0xFF) == 0 and not 0xD800 <= unit <= 0xDFFF
+                            for (unit,) in struct.iter_unpack(unit_format, data)
+                        ):
+                            continue
+                    candidates.append(((line_breaks, structural_ascii), text))
+                # A CJK code unit such as 一 (U+4E00) becomes an ASCII letter
+                # in the wrong endian. Prefer line/word structure over those
+                # incidental letters and reject equally plausible candidates.
+                candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+                if candidates and (
+                    len(candidates) == 1 or candidates[0][0] != candidates[1][0]
+                ):
+                    return candidates[0][1]
+            raise UnicodeDecodeError("utf-16", data, 0, len(data), "ambiguous NUL bytes")
         try:
-            return data.decode("gb18030")
-        except UnicodeDecodeError as exc:
-            raise InputError(
-                "text files must use UTF-8, UTF-16, or GB18030 encoding",
-                code="UNSUPPORTED_ENCODING",
-            ) from exc
+            return decode("utf-8")
+        except UnicodeDecodeError:
+            return decode("gb18030")
+    except UnicodeDecodeError as exc:
+        raise InputError(
+            "text files must use UTF-8, UTF-16, or GB18030 encoding",
+            code="UNSUPPORTED_ENCODING",
+        ) from exc
 
 
 def _heading_level(paragraph: Paragraph) -> int | None:
