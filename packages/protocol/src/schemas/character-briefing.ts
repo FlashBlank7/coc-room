@@ -33,6 +33,8 @@ const characterBriefingFieldsSchema = z.object({
   enforceLimits: z.boolean().optional(),
   /** Omitted means zero rerolls; -1 means unlimited. */
   allowAttributeRerolls: z.number().int().min(-1).max(10).optional(),
+  /** Full-set rerolls are separate from individual attribute rerolls; -1 means unlimited. */
+  allowFullSetRerolls: z.number().int().min(-1).max(10).optional(),
   /** Omitted means swapping is disabled. */
   allowAttributeSwap: z.boolean().optional(),
   recommendedSkills: z.array(z.string().trim().min(1).max(120)).max(40),
@@ -47,6 +49,11 @@ export const characterBriefingSchema = characterBriefingFieldsSchema.superRefine
   for (const message of validateHouseRuleConsistency(rules)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["characteristicMin"], message });
 });
 export type CharacterBriefingV1 = z.infer<typeof characterBriefingSchema>;
+
+/** Unconfigured tables allow one full-set reroll. Explicit legacy limits, including zero, remain binding. */
+export function resolveFullSetRerollLimit(briefing?: Pick<Partial<CharacterBriefingV1>, "allowFullSetRerolls" | "allowAttributeRerolls">): number {
+  return briefing?.allowFullSetRerolls ?? briefing?.allowAttributeRerolls ?? 1;
+}
 
 /** Resolve UI/rules defaults without adding any fields to an archived briefing. */
 export function resolveCharacterBriefingHouseRules(rules?: Partial<CharacterBriefingV1>) {

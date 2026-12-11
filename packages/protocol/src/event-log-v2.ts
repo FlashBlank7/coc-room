@@ -37,6 +37,8 @@ export interface HostEventSequencerV2Options {
   readonly createEventId?: () => string;
   readonly clock?: () => Date;
   readonly rng?: RandomIntSource;
+  /** Trusted host-local credential store; never supplied by a command body. */
+  readonly isSeatCredentialDisabled?: (seatId: string) => boolean;
 }
 
 export interface CommitEventV2Result {
@@ -51,6 +53,7 @@ export class HostEventSequencerV2 {
   private readonly createEventId: () => string;
   private readonly clock: () => Date;
   private readonly rng?: RandomIntSource;
+  private readonly isSeatCredentialDisabled?: (seatId: string) => boolean;
   private readonly bySequence = new Map<number, RoomEventV2>();
   private readonly byId = new Map<string, RoomEventV2>();
   private readonly byCommandId = new Map<string, RoomEventV2>();
@@ -63,6 +66,7 @@ export class HostEventSequencerV2 {
     this.createEventId = options.createEventId ?? createUuid;
     this.clock = options.clock ?? (() => new Date());
     this.rng = options.rng;
+    this.isSeatCredentialDisabled = options.isSeatCredentialDisabled;
     this.state = createRoomWorldStateV2(roomId);
     for (const candidate of [...(options.initialEvents ?? [])].sort((a, b) => a.sequence - b.sequence)) {
       const event = roomEventV2Schema.parse(candidate);
@@ -114,6 +118,7 @@ export class HostEventSequencerV2 {
       ...proposal,
     });
     authorizeEvent(preview, this.state);
+    this.validateSeatRemoval(preview);
     this.validateChatReferences(preview);
     reduceRoomWorldStateV2(this.state, preview);
     return { duplicate: preview.type === "scene.focused" && preview.payload.sceneEntityId === this.state.activeSceneEntityId };
@@ -148,6 +153,7 @@ export class HostEventSequencerV2 {
       ...proposal,
     });
     authorizeEvent(event, this.state);
+    this.validateSeatRemoval(event);
     this.validateChatReferences(event);
     if (event.type === "scene.focused" && isKeeperV2(sender) && event.payload.sceneEntityId === this.state.activeSceneEntityId) {
       reduceRoomWorldStateV2(this.state, event); // still validate audience and target
@@ -172,6 +178,7 @@ export class HostEventSequencerV2 {
         ?? (isKeeperV2(sender) ? command.audience : { kind: "room" }),
       payload: {
         result, reason: payload.reason,
+        ...(payload.chargenMeta ? { chargenMeta: payload.chargenMeta } : {}),
         ...(payload.tableCheckId ? { tableCheckId: payload.tableCheckId } : {}),
         ...(payload.checkRequestId ? { checkRequestId: payload.checkRequestId } : {}),
         ...(payload.npcAuthorizationId ? { npcAuthorizationId: payload.npcAuthorizationId } : {}),
@@ -202,6 +209,15 @@ export class HostEventSequencerV2 {
 
   findById(eventId: string): RoomEventV2 | undefined {
     return this.byId.get(eventId);
+  }
+
+  private validateSeatRemoval(event: RoomEventV2): void {
+    if (event.type !== "table.seat.removed") return;
+    const seat = this.state.tableSeats.get(event.payload.tableSeatId);
+    if (seat?.occupantSeatId && seat.occupantKind !== "ai"
+      && this.isSeatCredentialDisabled?.(seat.occupantSeatId) !== true) {
+      throw new Error("Disable the human member's invitation credentials before removing their seat");
+    }
   }
 
   private validateChatReferences(event: RoomEventV2): void {
@@ -346,6 +362,9 @@ function normalizeProposal(
     }
     return { ...proposal, payload: { action: { ...action, lottery, overflowLottery } } };
   }
+  if (state.sharedTable && sender.gameRole === "unassigned" && proposal.type === "chat.message" && proposal.audience.kind !== "room") {
+    throw new Error("Unassigned members may only send public chat");
+  }
   if (isKeeperV2(sender)) return proposal;
   const defaultAudience: AudienceV2 = state.defaultVisibility === "public"
     ? { kind: "room" }
@@ -429,10 +448,18 @@ function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
     const artifact = state.artifacts.get(event.payload.target.artifactId);
     if (artifact && isHumanKeeperWorkbenchArtifactV2(artifact)) throw new Error("Scene workbench notes cannot be published");
   }
-  if (event.type === "module.switched" && event.sender.role === "host") return;
+  if ((event.type === "module.switched" || event.type === "module.unmounted") && event.sender.role === "host") return;
+  if (event.type === "table.seat.removed") {
+    if (event.sender.role !== "host") throw new Error("Only the transport authority may remove a seat");
+    return;
+  }
   if (event.sender.role === "host" && (event.type === "table.seat.released" || event.type === "table.seat.character.assigned")) return;
   if (["table.opened", "table.member.joined", "table.member.updated", "table.seat.ai.assigned", "table.seat.updated", "table.seat.image.updated"].includes(event.type)) return; // reducer validates identity and capabilities
-  if (state.sharedTable && event.sender.gameRole === "unassigned") throw new Error("请先选择 KP 或调查员身份");
+  if (state.sharedTable && event.sender.gameRole === "unassigned") {
+    if (event.type === "chat.message" && event.audience.kind === "room" && !event.payload.persona
+      && !event.payload.pregenClaim && !event.payload.whisperTo?.length && state.members.has(event.sender.seatId)) return;
+    throw new Error("请先选择 KP 或调查员身份");
+  }
 
   if (isKeeperV2(event.sender)) return;
   if (!isAudienceMemberV2(event.audience, event.sender)) {

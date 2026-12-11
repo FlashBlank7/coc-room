@@ -8,15 +8,29 @@ import { requireCompleteScenePublications, scenePublicationGuideKey } from "../.
 /** Add missing scene copy in place, without rewriting the imported module or any public history. */
 export function useScenePublications(modulePackage: ModulePackageV1, setText: (key: string, text: string) => void) {
   const [runningSceneId, setRunningSceneId] = useState<string>();
+  const [startedAt, setStartedAt] = useState<number>();
   const [error, setError] = useState("");
   const abort = useRef<AbortController>();
   useEffect(() => () => { abort.current?.abort(); }, [modulePackage.moduleId, modulePackage.revision]);
+  const stop = () => {
+    const active = abort.current;
+    abort.current = undefined;
+    setRunningSceneId(undefined);
+    setStartedAt(undefined);
+    active?.abort();
+  };
   const generate = async (sceneId: string) => {
     if (abort.current) return;
     const scene = modulePackage.scenes.find((item) => item.id === sceneId);
     if (!scene) return;
     const controller = new AbortController(); abort.current = controller;
-    setRunningSceneId(sceneId); setError("");
+    setRunningSceneId(sceneId); setStartedAt(Date.now()); setError("");
+    const timer = window.setTimeout(() => {
+      if (abort.current === controller) {
+        controller.abort();
+        setError("整理超时（已超过 90 秒），已自动停止。你可以直接先向玩家呈现场景，不必等待 AI 整理。");
+      }
+    }, 90_000);
     try {
       const settings = useAppStore.getState();
       const stored = await (await getRepository()).getModule(modulePackage.moduleId, modulePackage.revision);
@@ -31,8 +45,9 @@ export function useScenePublications(modulePackage: ModulePackageV1, setText: (k
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (abort.current === controller) { abort.current = undefined; setRunningSceneId(undefined); }
+      window.clearTimeout(timer);
+      if (abort.current === controller) { abort.current = undefined; setRunningSceneId(undefined); setStartedAt(undefined); }
     }
   };
-  return { runningSceneId, error, generate, stop: () => abort.current?.abort() };
+  return { runningSceneId, startedAt, error, generate, stop };
 }

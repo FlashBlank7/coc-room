@@ -1,16 +1,25 @@
 // @vitest-environment jsdom
 
+import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createRoomWorldStateV2,
   coc7CharacterSchema,
+  type RoomEventViewV2,
+  type TableSeatV2,
   type Coc7Character,
   type ParticipantV1,
   type RoomEventV1,
 } from "@coc-room/protocol";
 import { getRepository, type RoomRecord } from "../data/repository";
 import { readCharacterDraftCheckpoint } from "../data/character-draft-storage";
+import { mergeScopedAiCandidate } from "../ai/scoped-character-completion";
+import { CharacterAiRequestsContext } from "../components/characters/HostCharacterRequests";
+import type { ScopedAiCompletionPanelProps } from "../components/characters/wizard/ScopedAiCompletionPanel";
+import { AiInvestigatorSeatPanel } from "../components/room/v2/AiInvestigatorSeatPanel";
+import { SeatMediaTile } from "../components/room/v2/SeatMediaV2";
+import { resolveVintagePortraitForSeat } from "../assets/seat-portraits";
 import { deriveCoc7Stats } from "../lib/character-derivation";
 import { createCoccharPackage, parseCoccharPackage } from "../lib/cocchar-package";
 import type { RoomSession } from "../network/RoomSession";
@@ -30,6 +39,7 @@ vi.mock("../lib/codex-image-executor", async (importOriginal) => {
       generateDraft: imageMocks.generateDraft,
       cancel: vi.fn(),
       probeCapabilities: vi.fn(),
+      capabilities: async () => ({ installed: false, compatible: false, authenticated: false, imageGeneration: false }),
     },
   };
 });
@@ -953,6 +963,99 @@ describe("CharactersView permissions and editing", () => {
 });
 
 describe("CharactersView AI draft review", () => {
+  it("offers the published briefing on the direct sidebar sheet even when no module has been selected", async () => {
+    const v2Room: RoomRecord = {
+      ...createRoom("player", "general-briefing-player"), id: "general-briefing-room", protocolVersion: 2,
+      localSeatId: "general-briefing-seat", hostSeatId: "general-briefing-host", seatCredentialVersion: 1,
+    };
+    useAppStore.setState({ currentRoom: v2Room, characterTableTarget: undefined });
+    const session = new RoomSessionV2({ room: v2Room, displayName: "Alice", repository: {} as never, transport: {} as never });
+    vi.spyOn(session, "isAuthenticated", "get").mockReturnValue(true);
+    const world = { ...createRoomWorldStateV2(v2Room.id), characterBriefing: {
+      text: "先到咖啡馆集合。", recommendedSkills: [], keeperNotes: "PRIVATE_BRIEFING_ONLY",
+    } };
+    const complete = vi.fn<NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>>(async () => {
+      throw new Error("结束测试请求");
+    });
+    render(<CharacterAiRequestsContext.Provider value={{ complete, assist: vi.fn(async () => ({})) }}>
+      <CharactersView session={session} worldV2={world} />
+    </CharacterAiRequestsContext.Provider>);
+    fireEvent.click(screen.getByRole("button", { name: "新建我的角色" }));
+    fireEvent.click(screen.getByText("AI 自动 / 补全车卡"));
+    const panel = within(screen.getByRole("region", { name: "AI 自动与补全车卡" }));
+    expect(panel.getByText(/先到咖啡馆集合/)).toBeTruthy();
+    fireEvent.click(panel.getByRole("button", { name: "生成补全候选" }));
+    expect(complete.mock.calls[0]?.[0].roomScenarioPublicContext).toEqual({ briefingText: "先到咖啡馆集合。" });
+    await screen.findByText("结束测试请求");
+  });
+
+  it("uses public room context from the sidebar wizard and automatically resumes its exact in-flight draft", async () => {
+    const v2Room: RoomRecord = {
+      ...createRoom("player", "sidebar-player"), id: "sidebar-context-job-room", protocolVersion: 2,
+      localSeatId: "sidebar-player-seat", hostSeatId: "sidebar-host-seat", seatCredentialVersion: 1,
+    };
+    useAppStore.setState({ currentRoom: v2Room, characterTableTarget: undefined, activeView: "characters" });
+    const session = new RoomSessionV2({ room: v2Room, displayName: "Alice", repository: {} as never, transport: {} as never });
+    vi.spyOn(session, "isAuthenticated", "get").mockReturnValue(true);
+    const activeModule = { moduleId: "sidebar-theatre", revision: 7, title: "旧剧院", era: "1920s",
+      publicIntro: "剧院重新开门。", summary: "PRIVATE_MODULE_SUMMARY", keeperNotes: "PRIVATE_KEEPER_NOTES",
+      metadata: { publicIntro: "剧院重新开门。", keeperPreparation: "PRIVATE_KEEPER_PREPARATION" } };
+    const characterBriefing = { moduleId: "sidebar-theatre", moduleRevision: 7, published: true,
+      text: "本团公开背景：受邀调查停演事故。", recommendedSkills: ["侦查"], allowAttributeRerolls: 0,
+      keeperNotes: "PRIVATE_BRIEFING_NOTES" };
+    const world = { ...createRoomWorldStateV2(v2Room.id), sharedTable: true as const, activeModule, characterBriefing };
+    vi.spyOn(session, "world", "get").mockReturnValue(world);
+    const generation = createDeferred<void>();
+    const complete = vi.fn<NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>>(async (request, baseline, currentBinding) => {
+      await generation.promise;
+      return mergeScopedAiCandidate(baseline, { identity: { name: "侧栏完成的调查员" } }, request.mask, { request, currentBinding: currentBinding() });
+    });
+    const provider = { complete, assist: vi.fn(async () => ({})) };
+    const renderCharacters = () => <CharacterAiRequestsContext.Provider value={provider}>
+      <CharactersView session={session} worldV2={world} />
+    </CharacterAiRequestsContext.Provider>;
+    const first = render(renderCharacters());
+    fireEvent.click(screen.getByRole("button", { name: "新建调查员" }));
+    fireEvent.click(screen.getByRole("button", { name: /AI 自动 \/ 补全车卡/ }));
+    expect(useAppStore.getState().characterTableTarget).toBeUndefined();
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "结合当前房间模组与本团公开背景" }).checked).toBe(true);
+    expect(screen.getByRole("complementary", { name: "本团时空背景与车卡指引" })).toHaveTextContent("本团公开背景：受邀调查停演事故。");
+    fireEvent.change(screen.getByLabelText("AI 车卡提示词"), { target: { value: "保留侧栏生成的谨慎记者构想" } });
+    fireEvent.change(screen.getByLabelText("AI 车卡性别"), { target: { value: "女性" } });
+    for (const name of [/职业与技能分配/, /随身武器与物品/, /背景与心爱之物/]) fireEvent.click(screen.getByRole("checkbox", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "生成补全候选" }));
+    expect(complete).toHaveBeenCalledOnce();
+    const [request, , currentBinding, options] = complete.mock.calls[0]!;
+    expect(request.roomScenarioPublicContext).toEqual({ moduleId: "sidebar-theatre", moduleRevision: "7", moduleTitle: "旧剧院",
+      era: "1920s", publicIntro: "剧院重新开门。", briefingText: "本团公开背景：受邀调查停演事故。" });
+    expect(JSON.stringify(request)).not.toContain("PRIVATE_");
+    expect(request.mask).toEqual({ identity: true, characteristics: false, occupationAndSkills: false, weaponsAndGear: false, backstory: false });
+    act(() => { options?.onPhase?.("queued"); });
+    expect(screen.getByText("房主已同意，正在排队...")).toBeTruthy();
+    const scope = { kind: "room" as const, roomId: v2Room.id, seatId: v2Room.localSeatId!, tableSeatId: "unbound", seatEpoch: 0 };
+    await waitFor(() => {
+      const saved = readCharacterDraftCheckpoint(scope);
+      expect(saved.status).toBe("ok");
+      expect(saved.draft?.wizardSession).toMatchObject({ draftId: request.draftId, editRevision: request.baselineRevision,
+        method: "ai", aiDraftState: { prompt: "保留侧栏生成的谨慎记者构想", gender: "女性", randomMode: false, scopeMask: request.mask } });
+    });
+    first.unmount();
+    expect(options?.signal?.aborted).toBe(false);
+    expect(currentBinding()).toMatchObject({ draftId: request.draftId, baselineRevision: request.baselineRevision });
+    act(() => { options?.onPhase?.("running"); });
+    render(renderCharacters());
+    expect(await screen.findByText("AI 正在生成调查员候选...")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /继续车卡|继续编辑草稿/ })).toBeNull();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("AI 车卡提示词").value).toBe("保留侧栏生成的谨慎记者构想");
+    expect(screen.getByLabelText<HTMLInputElement>("AI 车卡性别").value).toBe("女性");
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /职业与技能分配/ }).checked).toBe(false);
+    expect(complete).toHaveBeenCalledOnce();
+    await act(async () => { generation.resolve(); });
+    expect(await screen.findByRole("region", { name: "AI 补全前后对比" })).toBeTruthy();
+    expect(screen.getByText("侧栏完成的调查员")).toBeTruthy();
+    expect(readCharacterDraftCheckpoint(scope).draft?.wizardSession?.draftId).toBe(request.draftId);
+  });
+
   it("gives the KP approve and reject actions for a pending AI usage request", () => {
     const hostRoom: RoomRecord = {
       ...createRoom("host", "host-local"),
@@ -1263,6 +1366,149 @@ async function clearPersonalCharacterLibrary(): Promise<void> {
     await repository.deletePersonalCharacterV2(record.characterId);
   }
 }
+
+it("updates the library workbench from a general briefing to a mounted revision without changing a manual draft", () => {
+  const room = { ...playerRoom, protocolVersion: 2 as const, localSeatId: "reactive-seat", hostSeatId: "host-seat" };
+  useAppStore.setState({ currentRoom: room });
+  const session = new RoomSessionV2({ room, displayName: "调查员", repository: {} as never, transport: {} as never });
+  vi.spyOn(session, "isAuthenticated", "get").mockReturnValue(true);
+  const base = createRoomWorldStateV2(room.id);
+  const first = { ...base, characterBriefing: { text: "未挂模组时的码头约定", recommendedSkills: [] } };
+  const view = render(<CharactersView session={session} worldV2={first} />);
+  const banner = () => screen.getByRole("complementary", { name: "本团时空背景与车卡指引" });
+  expect(banner()).toHaveTextContent("未挂模组时的码头约定");
+  fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "手写的角色名" } });
+  const activeModule = { moduleId: "reactive-module", revision: 2, title: "海港怪谈", era: "1920s", publicIntro: "寒潮正在逼近。" };
+  const brief = { text: "新航班在凌晨到港。", recommendedSkills: [], moduleId: activeModule.moduleId, moduleRevision: 2 };
+  view.rerender(<CharactersView session={session} worldV2={{ ...base, activeModule, characterBriefing: brief }} />);
+  expect(banner()).toHaveTextContent("《海港怪谈》 · 1920s");
+  expect(banner()).toHaveTextContent("寒潮正在逼近。");
+  expect(banner()).toHaveTextContent("新航班在凌晨到港。");
+  expect(banner()).not.toHaveTextContent("未挂模组时的码头约定");
+  expect(screen.getByLabelText("姓名")).toHaveValue("手写的角色名");
+  view.rerender(<CharactersView session={session} worldV2={{ ...base, activeModule: { ...activeModule, revision: 3 }, characterBriefing: brief }} />);
+  expect(banner()).not.toHaveTextContent("新航班在凌晨到港。");
+  expect(screen.getByLabelText("姓名")).toHaveValue("手写的角色名");
+});
+
+function aiSeatFixture(existing?: Coc7Character) {
+  const room = { ...createRoom("host", "ai-local"), protocolVersion: 2 as const, localSeatId: "ai-host", hostSeatId: "ai-host" };
+  const session = new RoomSessionV2({ room, displayName: "KP", repository: {} as never, transport: {} as never });
+  const tableSeat: TableSeatV2 = { tableSeatId: "ai-investigator-seat", keeperSeatId: "ai-host", name: "补位",
+    ...(existing ? { characterId: existing.id, occupantKind: "ai", occupantSeatId: "ai:ai-investigator-seat", gameRole: "investigator",
+      aiAssignmentId: crypto.randomUUID() } as const : { occupantKind: "empty" } as const) };
+  const world = { ...createRoomWorldStateV2(room.id), sharedTable: true,
+    characterBriefing: { text: "普罗维登斯正在停电。", recommendedSkills: [] },
+    tableSeats: new Map([[tableSeat.tableSeatId, tableSeat]]), seatEpochs: new Map([[tableSeat.tableSeatId, 7]]),
+    latestCharacters: new Map(existing ? [[existing.id, existing]] : []), characterRevisions: new Map(existing ? [[existing.id, 9]] : []),
+  };
+  const views: RoomEventViewV2[] = [];
+  vi.spyOn(session, "isAuthenticated", "get").mockReturnValue(true);
+  vi.spyOn(session, "world", "get").mockReturnValue(world);
+  vi.spyOn(session, "projectForSeat").mockImplementation(() => ({ world, views }));
+  const submit = vi.spyOn(session, "submitConfirmed").mockImplementation(async (proposal, commandId = crypto.randomUUID()) => {
+    if (proposal.type === "table.seat.ai.assigned") {
+      const eventId = crypto.randomUUID();
+      world.tableSeats.set(tableSeat.tableSeatId, { ...tableSeat, name: proposal.payload.displayName,
+        occupantKind: "ai", occupantSeatId: "ai:ai-investigator-seat", gameRole: "investigator", aiAssignmentId: eventId });
+      world.seatEpochs.set(tableSeat.tableSeatId, 8);
+      views.push({ view: "full", event: { ...proposal, protocolVersion: 2, eventId, roomId: room.id,
+        sender: session.localSeat, causedByCommandId: commandId, sequence: 8, occurredAt: new Date().toISOString() } });
+    }
+    return commandId;
+  });
+  const onSeated = vi.fn();
+  const onPickFromLibrary = vi.fn();
+  const draw = (complete: NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>) =>
+    <CharacterAiRequestsContext.Provider value={{ complete, assist: async () => ({}) }}>
+      <AiInvestigatorSeatPanel roomSession={session} tableSeat={tableSeat}
+        seatedInvestigators={[{ displayName: "汤姆", occupation: "退伍军人", topSkills: ["斗殴", "射击"] }]}
+        onSeated={onSeated} onPickFromLibrary={onPickFromLibrary} onClose={() => {}} />
+    </CharacterAiRequestsContext.Provider>;
+  return { draw, world, tableSeat, submit, onSeated, onPickFromLibrary };
+}
+
+const aiResult = (character: Coc7Character) => ({
+  character, preview: character, diff: [], ruleAdjustments: [], suggestions: [], unknownWeaponIds: [],
+});
+const makeAiCharacter = () => ({ ...createReadyCharacter("generated", "ai-host", "伊芙琳", "AI 调查员"), occupation: "法医" });
+
+it("suggests complementary occupations, prefers live room context, and saves the AI card before seating", async () => {
+  const fixture = aiSeatFixture();
+  const complete = vi.fn<NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>>().mockResolvedValue(aiResult(makeAiCharacter()));
+  render(fixture.draw(complete));
+  expect(screen.getByRole("button", { name: "法医" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "报社记者" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "古籍学者" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /从已有角色库指派/ }));
+  expect(fixture.onPickFromLibrary).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: /结合本团背景生成并入座/ }));
+  expect(complete.mock.calls[0]![0]).toMatchObject({ randomMode: true,
+    roomScenarioPublicContext: { briefingText: "普罗维登斯正在停电。" }, prompt: expect.stringContaining("汤姆 · 退伍军人 · 斗殴、射击") });
+  await waitFor(() => expect(fixture.onSeated).toHaveBeenCalledOnce());
+  expect(fixture.submit.mock.calls.map(([event]) => event.type)).toEqual(["table.seat.ai.assigned", "table.seat.character.assigned"]);
+  expect(fixture.submit.mock.calls[1]![0]).toMatchObject({ payload: {
+    tableSeatId: fixture.tableSeat.tableSeatId, expectedSeatEpoch: 8, expectedCharacterRevision: 0,
+    character: { name: "伊芙琳", occupation: "法医", ownerPeerId: "ai:ai-investigator-seat" },
+  } });
+  const [saved] = await (await getRepository()).listPersonalCharactersV2();
+  expect(saved?.character).toMatchObject({ name: "伊芙琳", occupation: "法医" });
+});
+
+it.each(["cancelled", "changed seat", "changed scenario"])("does not save or seat a late AI result when %s", async condition => {
+  const fixture = aiSeatFixture();
+  const result = createDeferred<ReturnType<typeof aiResult>>();
+  const complete = vi.fn<NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>>().mockReturnValue(result.promise);
+  render(fixture.draw(complete));
+  fireEvent.click(screen.getByRole("button", { name: /结合本团背景生成并入座/ }));
+  expect(screen.getByRole("status")).toHaveTextContent("已用 0 秒");
+  if (condition === "cancelled") {
+    fireEvent.click(screen.getByRole("button", { name: "停止生成" }));
+    expect(complete.mock.calls[0]![3]?.signal?.aborted).toBe(true);
+  } else if (condition === "changed seat") fixture.world.seatEpochs.set(fixture.tableSeat.tableSeatId, 10);
+  else fixture.world.characterBriefing = { text: "换成新的背景", recommendedSkills: [] };
+  await act(async () => result.resolve(aiResult(makeAiCharacter())));
+  expect(fixture.submit).not.toHaveBeenCalled();
+  expect(fixture.onSeated).not.toHaveBeenCalled();
+  expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(0);
+});
+
+it("retains the seated AI card until the replacement candidate is explicitly accepted", async () => {
+  const current = { ...makeAiCharacter(), id: "ai-current", name: "桌上的原卡" };
+  const fixture = aiSeatFixture(current);
+  const complete = vi.fn<NonNullable<ScopedAiCompletionPanelProps["requestCompletion"]>>().mockResolvedValue(aiResult(makeAiCharacter()));
+  render(fixture.draw(complete));
+  expect(screen.getByRole("button", { name: /一键绘制专属头像/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: /换一个构想/ }));
+  const confirm = await screen.findByRole("button", { name: "确认换卡并入座" });
+  expect(fixture.submit).not.toHaveBeenCalled();
+  expect(screen.getByText(/当前席位的角色仍在桌上/)).toBeVisible();
+  fireEvent.click(confirm);
+  await waitFor(() => expect(fixture.onSeated).toHaveBeenCalledOnce());
+  expect(fixture.submit.mock.calls[0]![0]).toMatchObject({ type: "table.seat.character.assigned", payload: {
+    expectedCharacterId: current.id, expectedCharacterRevision: 9, expectedSeatEpoch: 7,
+  } });
+});
+
+it("bundles nine distinct occupation SVGs and falls back to the matching seat illustration", () => {
+  const mappings = { "私家侦探": "detective", 法医: "doctor", 报社记者: "journalist", 古籍学者: "scholar",
+    巡警: "police", 神秘学家: "occultist", 探险家: "explorer", 艺术家: "artist", "": "traveler" };
+  const uris = Object.entries(mappings).map(([occupation, id]) => {
+    const portrait = resolveVintagePortraitForSeat({ occupation, occupantKind: "ai" });
+    expect(portrait.id).toBe(id);
+    expect(portrait.dataUri).toMatch(/^data:image\/svg\+xml;utf8,/);
+    const svg = new DOMParser().parseFromString(decodeURIComponent(portrait.dataUri.split(",")[1]!), "image/svg+xml");
+    expect(svg.documentElement.tagName).toBe("svg");
+    expect(svg.querySelector("parsererror")).toBeNull();
+    return portrait.dataUri;
+  });
+  expect(new Set(uris).size).toBe(9);
+  const seat: TableSeatV2 = { tableSeatId: "gallery-ai", keeperSeatId: "keeper", name: "AI", occupantSeatId: "ai:gallery-ai", occupantKind: "ai" };
+  render(<SeatMediaTile seat={seat} displayName="AI" occupation="法医" />);
+  expect(screen.getByRole("img", { name: /年代肖像 · 医生/ })).toHaveAttribute("src",
+    resolveVintagePortraitForSeat({ occupation: "法医", occupantKind: "ai", seed: seat.tableSeatId }).dataUri);
+  expect(screen.queryByText("A")).toBeNull();
+});
 
 function derivedValue(label: string): string {
   return screen.getByText(label).parentElement?.textContent ?? "";

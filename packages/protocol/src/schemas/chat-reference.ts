@@ -21,6 +21,7 @@ export function chatReferenceKindForEventV2(event: RoomEventV2): ChatEventRefere
     case "check.requested": case "check.authorized": case "check.closed": case "check.outcome.described": return "check";
     case "character.updated": return "character";
     case "table.seat.character.assigned": return event.payload.character ? "character" : "status";
+    case "table.seat.removed": case "module.unmounted": return "status";
     case "table.seat.updated": case "table.seat.claimed": case "table.seat.released": case "table.seat.image.updated": case "module.switched": case "room.settings.updated": return "status";
     case "clue.claimed": case "clue.unclaimed": return "clue";
     case "scene.focused": return "scene";

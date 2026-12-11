@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { AssetDescriptorV1, Coc7Character, TableSeatV2 } from "@coc-room/protocol";
-import { Camera, Image as ImageIcon, UserRound } from "lucide-react";
+import { Camera, Image as ImageIcon } from "lucide-react";
+import { resolveVintagePortraitForSeat } from "../../../assets/seat-portraits";
 import { importManagedImageFile } from "../../../lib/asset-store";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { useResolvedArtifactAssetV2, type ResolveRoomAssetV2 } from "./ArtifactAttachmentViewerV2";
@@ -20,11 +21,15 @@ function PictureLayer({ picture, resolveAsset, className }: {
 }
 
 const colors = ["#274354", "#36473e", "#594331", "#393e59", "#523a40", "#2e4847"];
-export function SeatMediaTile({ seat, character, displayName, mine, resolveAsset }: {
+export function SeatMediaTile({ seat, character, displayName, mine, resolveAsset, occupation, occupantKind }: {
   seat: TableSeatV2; character?: Coc7Character; displayName: string; mine?: boolean; resolveAsset?: ResolveRoomAssetV2;
+  occupation?: string; occupantKind?: "human" | "ai" | "empty";
 }) {
-  const empty = !seat.occupantSeatId;
-  const initial = Array.from((character?.name || displayName).trim())[0] || "·";
+  const kind = occupantKind ?? seat.occupantKind ?? (seat.occupantSeatId ? "human" : "empty");
+  const empty = kind === "empty";
+  const vintage = !empty && resolveVintagePortraitForSeat({
+    occupation: occupation ?? character?.occupation, role: seat.gameRole, occupantKind: kind, seed: seat.tableSeatId,
+  });
   const color = Array.from(seat.tableSeatId).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % colors.length;
   const background = seat.cover ? {asset:seat.cover, alt:displayName+"的封面"}
     : seat.portrait ? {asset:seat.portrait, alt:displayName+"的角色立绘"}
@@ -34,11 +39,12 @@ export function SeatMediaTile({ seat, character, displayName, mine, resolveAsset
   return <span className="absolute inset-0 isolate overflow-hidden" style={{
     background: empty ? "#1b2024" : `linear-gradient(125deg, ${colors[color]} 0%, #181b20 100%)`,
   }}>
-    {!empty && <span aria-hidden="true" className="absolute inset-x-0 top-1 select-none text-center font-serif text-[3.6rem] leading-[1.3] text-white/30">{initial}</span>}
+    {vintage && <img className="absolute inset-0 h-full w-full object-cover object-[50%_37%]" src={vintage.dataUri}
+      alt={background ? "" : `${displayName}的年代肖像 · ${vintage.label}`} draggable={false}/>}
     {background && <PictureLayer key={background.asset.assetId} picture={background} resolveAsset={resolveAsset} className="absolute inset-0 h-full w-full object-cover object-[50%_35%]"/>}
     <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/95 via-black/65 to-transparent"/>
     {!empty && <span className={`absolute bottom-2 left-2 z-10 grid size-8 place-items-center overflow-hidden rounded-full border text-white shadow-sm ${mine ? "border-brass" : "border-white/60"}`} style={{backgroundColor:colors[color]}}>
-      <UserRound aria-hidden="true" size={16}/>
+      {vintage && <img alt="" src={vintage.dataUri} className="h-full w-full object-cover" draggable={false}/>}
       {badge && <PictureLayer key={badge.asset.assetId} picture={badge} resolveAsset={resolveAsset} className="absolute inset-0 h-full w-full object-cover"/>}
     </span>}
   </span>;

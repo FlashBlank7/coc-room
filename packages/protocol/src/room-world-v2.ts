@@ -48,6 +48,7 @@ export type NpcSessionMessageV2 = Extract<RoomEventV2, { type: "npc.session.mess
 };
 export type ActiveAudioCueV2 = Extract<RoomEventV2, { type: "audio.cued" }>["payload"];
 export type ActiveModuleV2 = Extract<RoomEventV2, { type: "module.switched" }>["payload"];
+export type ActiveModuleSelectionV2 = Pick<ActiveModuleV2, "moduleId" | "revision" | "title" | "era" | "publicIntro">;
 export type CheckRequestV2 = Extract<RoomEventV2, { type: "check.requested" }>["payload"] & {
   readonly requestEventId?: string;
   readonly requestedSequence?: number;
@@ -105,6 +106,8 @@ export interface RoomWorldStateV2 {
   /** A room starts one session. Selecting a different module starts another. */
   readonly sessionId?: string;
   readonly tableSeats: ReadonlyMap<string, TableSeatV2>;
+  /** Removed chair IDs are never reused, including by member auto-seating. */
+  readonly removedTableSeatIds: ReadonlySet<string>;
   readonly sharedTable: boolean;
   readonly members: ReadonlyMap<string, TableMemberV2>;
   readonly checkRequests: ReadonlyMap<string, CheckRequestV2>;
@@ -119,6 +122,8 @@ export interface RoomWorldStateV2 {
   readonly activeModule?: Readonly<ActiveModuleV2>;
   readonly defaultVisibility: "public" | "secret";
   readonly characterBriefing?: CharacterBriefingV1;
+  /** Replayed public table text beneath the current module intro; never a wire field. */
+  readonly unscopedCharacterBriefingText?: string;
   /** Effective audiences include monotonic `audience.expanded` updates. */
   readonly eventAudiences: ReadonlyMap<string, AudienceV2>;
   /** Content target for each snapshot event, used to replay durable expansions. */
@@ -143,6 +148,7 @@ export function createRoomWorldStateV2(roomId?: string): RoomWorldStateV2 {
     seatEpochs: new Map(),
     sessionId: roomId,
     tableSeats: new Map(),
+    removedTableSeatIds: new Set(),
     sharedTable: false,
     members: new Map(),
     checkRequests: new Map(),
@@ -229,6 +235,7 @@ function reduceParsedRoomEventV2(
     seatEpochs: new Map(candidateState.seatEpochs),
     sessionId: candidateState.sessionId ?? event.roomId,
     tableSeats: new Map(candidateState.tableSeats),
+    removedTableSeatIds: new Set(candidateState.removedTableSeatIds),
     sharedTable: candidateState.sharedTable,
     members: new Map(candidateState.members),
     checkRequests: new Map(candidateState.checkRequests),
@@ -244,6 +251,9 @@ function reduceParsedRoomEventV2(
     activeModule: candidateState.activeModule,
     defaultVisibility: candidateState.defaultVisibility,
     characterBriefing: candidateState.characterBriefing,
+    unscopedCharacterBriefingText: candidateState.unscopedCharacterBriefingText
+      ?? (candidateState.characterBriefing?.moduleId === undefined && candidateState.characterBriefing?.moduleRevision === undefined
+        ? candidateState.characterBriefing?.text : undefined),
     eventAudiences: new Map(candidateState.eventAudiences),
     eventAudienceTargets: new Map(candidateState.eventAudienceTargets),
   };
@@ -263,10 +273,21 @@ function reduceParsedRoomEventV2(
       if (state.members.has(event.payload.seatId)) throw new Error("Member already joined");
       if (event.payload.gameRole !== "unassigned") throw new Error("Members choose their own gameplay role");
       const occupied = [...state.tableSeats.values()].find(seat => seat.occupantSeatId === event.payload.seatId);
-      const vacant = occupied ?? [...state.tableSeats.values()].find(seat => !seat.occupantSeatId);
+      const preferred = event.payload.preferredTableSeatId ? state.tableSeats.get(event.payload.preferredTableSeatId) : undefined;
+      const vacant = occupied ?? (preferred && !preferred.occupantSeatId ? preferred : undefined)
+        ?? (event.payload.createNewSeat ? undefined : [...state.tableSeats.values()].find(seat => !seat.occupantSeatId));
       if (!vacant && state.tableSeats.size >= SHARED_TABLE_SEAT_LIMIT) throw new Error(`房间最多支持 ${SHARED_TABLE_SEAT_LIMIT} 个席位（包含 KP）`);
-      state.members.set(event.payload.seatId, event.payload);
-      const tableSeatId = vacant?.tableSeatId ?? `human:${event.payload.seatId}`;
+      const { preferredTableSeatId: _preferred, createNewSeat: _create, ...member } = event.payload;
+      state.members.set(event.payload.seatId, member);
+      let tableSeatId = vacant?.tableSeatId ?? `human:${event.payload.seatId}`.slice(0, 128);
+      if (!vacant) {
+        let suffix = 1;
+        const base = tableSeatId;
+        while (state.tableSeats.has(tableSeatId) || state.removedTableSeatIds.has(tableSeatId)) {
+          const ending = `:${suffix++}`;
+          tableSeatId = base.slice(0, 128 - ending.length) + ending;
+        }
+      }
       if (vacant && !occupied) transferTableCharacter(state, vacant, event.payload.seatId, event.occurredAt, event.payload.displayName);
       state.tableSeats.set(tableSeatId, {
         ...(occupied ? vacant : vacant && withoutSeatMedia(vacant)),
@@ -389,10 +410,35 @@ function reduceParsedRoomEventV2(
     case "table.seat.updated": {
       requirePublicTableEvent(event);
       if (!isKeeperV2(event.sender) && event.sender.role !== "host") throw new Error("只有 KP 或房间创建者可以设置桌上座位");
+      if (state.removedTableSeatIds.has(event.payload.tableSeatId)) {
+        if (options.replay) break;
+        throw new Error("A removed seat cannot be recreated");
+      }
       const previous = state.tableSeats.get(event.payload.tableSeatId);
       const limit = state.sharedTable ? SHARED_TABLE_SEAT_LIMIT : LEGACY_TABLE_SEAT_LIMIT;
       if (!previous && state.tableSeats.size >= limit) throw new Error(state.sharedTable ? `房间最多支持 ${limit} 个席位（包含 KP）` : `房间最多放置 ${limit} 个玩家座位`);
       state.tableSeats.set(event.payload.tableSeatId, { ...previous, ...event.payload, keeperSeatId: event.sender.seatId });
+      break;
+    }
+    case "table.seat.removed": {
+      requirePublicTableEvent(event);
+      if (event.sender.role !== "host") throw new Error("Only the transport authority may remove a seat");
+      if (event.payload.removedBySeatId !== undefined && event.payload.removedBySeatId !== event.sender.seatId) throw new Error("Seat removal actor does not match the authority");
+      const seat = requireTableSeat(state, event.payload.tableSeatId);
+      if (seat.occupantSeatId === event.sender.seatId) throw new Error("You cannot remove your own occupied seat");
+      if (event.payload.expectedEpoch !== undefined && event.payload.expectedEpoch !== (state.seatEpochs.get(seat.tableSeatId) ?? 0)) throw new Error("seat epoch conflict");
+      cancelRemovedSeatChecks(state, seat, event);
+      transferTableCharacter(state, seat, event.sender.seatId, event.occurredAt);
+      state.tableSeats.delete(seat.tableSeatId);
+      state.removedTableSeatIds.add(seat.tableSeatId);
+      state.seatEpochs.set(seat.tableSeatId, event.sequence);
+      if (seat.characterId) state.characterRevisions.set(seat.characterId, event.sequence);
+      if (seat.occupantSeatId) {
+        const locationsBySeat = new Map(state.tableStory.viewpoint.locationsBySeat);
+        locationsBySeat.delete(seat.occupantSeatId);
+        state.tableStory = { ...state.tableStory, viewpoint: { ...state.tableStory.viewpoint, locationsBySeat } };
+        state.members.delete(seat.occupantSeatId);
+      }
       break;
     }
     case "table.seat.claimed": {
@@ -738,11 +784,18 @@ function reduceParsedRoomEventV2(
     case "module.switched":
       if (event.payload.pregenDirectory && event.audience.kind !== "room") throw new Error("预设卡公开目录必须让全房间可见");
       if (state.activeModule?.moduleId !== event.payload.moduleId) state.sessionId = event.eventId;
-      if (state.activeModule && (state.activeModule.moduleId !== event.payload.moduleId || state.activeModule.revision !== event.payload.revision)
-        && (state.characterBriefing?.moduleId !== event.payload.moduleId || state.characterBriefing.moduleRevision !== event.payload.revision)) {
-        state.characterBriefing = undefined;
+      if (state.characterBriefing
+        && ((state.characterBriefing.moduleId !== undefined && state.characterBriefing.moduleId !== event.payload.moduleId)
+          || (state.characterBriefing.moduleRevision !== undefined && state.characterBriefing.moduleRevision !== event.payload.revision))) {
+        clearModuleCharacterBriefing(state);
       }
       state.activeModule = event.payload;
+      break;
+    case "module.unmounted":
+      requirePublicTableEvent(event);
+      if (event.sender.role !== "host" && !isKeeperV2(event.sender)) throw new Error("Only a keeper or creator may unmount a module");
+      state.activeModule = undefined;
+      if (state.characterBriefing?.moduleId !== undefined || state.characterBriefing?.moduleRevision !== undefined) clearModuleCharacterBriefing(state);
       break;
     case "room.settings.updated":
       if (event.payload.characterBriefing && !options.replay) {
@@ -751,7 +804,12 @@ function reduceParsedRoomEventV2(
       }
       if (!isKeeperV2(event.sender)) throw new Error("only the host may change room settings");
       if (event.payload.characterBriefing && event.audience.kind !== "room") throw new Error("character briefing must be public");
-      if (event.payload.characterBriefing) state.characterBriefing = event.payload.characterBriefing;
+      if (event.payload.characterBriefing) {
+        state.characterBriefing = event.payload.characterBriefing;
+        if (state.characterBriefing.moduleId === undefined && state.characterBriefing.moduleRevision === undefined) {
+          state.unscopedCharacterBriefingText = state.characterBriefing.text;
+        }
+      }
       state.defaultVisibility = event.payload.defaultVisibility;
       break;
     case "artifact.upserted":
@@ -1007,6 +1065,7 @@ interface MutableRoomWorldStateV2 {
   seatEpochs: Map<string, number>;
   sessionId: string;
   tableSeats: Map<string, TableSeatV2>;
+  removedTableSeatIds: Set<string>;
   sharedTable: boolean;
   members: Map<string, TableMemberV2>;
   checkRequests: Map<string, CheckRequestV2>;
@@ -1020,12 +1079,22 @@ interface MutableRoomWorldStateV2 {
   activeModule?: ActiveModuleV2;
   defaultVisibility: "public" | "secret";
   characterBriefing?: CharacterBriefingV1;
+  unscopedCharacterBriefingText?: string;
   eventAudiences: Map<string, AudienceV2>;
   eventAudienceTargets: Map<string, AudienceTargetV2>;
 }
 
 function requirePublicTableEvent(event: RoomEventV2): void {
   if (event.audience.kind !== "room") throw new Error("桌上座位变更必须让全房间可见");
+}
+
+function clearModuleCharacterBriefing(state: MutableRoomWorldStateV2): void {
+  if (!state.characterBriefing) return;
+  const { moduleId: _moduleId, moduleRevision: _moduleRevision, text: _text, ...rules } = state.characterBriefing;
+  // A module intro scopes its text, not the table's numeric/boolean house rules.
+  const hasRules = rules.recommendedSkills.length > 0 || Object.keys(rules).some(key => key !== "recommendedSkills");
+  state.characterBriefing = state.unscopedCharacterBriefingText !== undefined || hasRules
+    ? { ...rules, text: state.unscopedCharacterBriefingText ?? "" } : undefined;
 }
 
 function activeInvestigatorSeat(seat?: TableSeatV2): boolean {
@@ -1104,6 +1173,35 @@ function requireCharacterNotAwaitingRoll(state: MutableRoomWorldStateV2, charact
     && !state.checkClosures.has(request.requestId) && !state.checkAuthorizations.get(request.requestId)?.resolvedByEventId)) {
     throw new Error("这张角色卡还有未完成的检定，请先完成或取消检定再调整座位");
   }
+}
+
+function cancelRemovedSeatChecks(state: MutableRoomWorldStateV2, seat: TableSeatV2, event: Extract<RoomEventV2, { type: "table.seat.removed" }>): void {
+  if (!seat.occupantSeatId || seat.occupantKind === "ai") return;
+  const belongsToSeat = (seatId: string, characterId: string) => (seat.occupantSeatId !== undefined && seatId === seat.occupantSeatId)
+    || (seat.characterId !== undefined && characterId === seat.characterId);
+  // Removal cannot wait for an evicted participant. Use the normal cancellation
+  // transition so an unrelated queued check can start, retaining all roll history.
+  for (const check of state.tableChecks.checks.values()) {
+    if (check.phase === "complete" || check.phase === "cancelled" || !check.participants.some(participant => belongsToSeat(participant.seatId, participant.characterId))) continue;
+    state.tableChecks = applyCheckTableAction(state.tableChecks, { kind: "checkTable.cancel", id: check.id }, {
+      seatId: event.sender.seatId, role: "host", occurredAt: event.occurredAt, world: state,
+    });
+  }
+  const cancelledRequests = new Set<string>();
+  // A public removal derives closures only for requests present in this replay.
+  // Redacted private requests remain absent from another participant's projection.
+  for (const request of state.checkRequests.values()) {
+    const belongsToHuman = request.characterId === seat.characterId
+      || state.latestCharacters.get(request.characterId)?.ownerPeerId === seat.occupantSeatId;
+    if (!belongsToHuman || state.checkClosures.has(request.requestId)
+      || state.checkAuthorizations.get(request.requestId)?.resolvedByEventId !== undefined) continue;
+    state.checkClosures.set(request.requestId, {
+      requestId: request.requestId, outcome: "cancelled", note: "座位已被移除，取消未完成的检定",
+      closedBySeatId: event.sender.seatId, closedByRole: event.sender.role, closedAt: event.occurredAt,
+    });
+    cancelledRequests.add(request.requestId);
+  }
+  if (cancelledRequests.size) state.tableChecks = { ...state.tableChecks, inbox: state.tableChecks.inbox.filter(id => !cancelledRequests.has(id)) };
 }
 
 function transferTableCharacter(state: MutableRoomWorldStateV2, seat: TableSeatV2, ownerSeatId: string, updatedAt: string, playerName?: string): void {
@@ -1760,6 +1858,7 @@ function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
     seatEpochs: state.seatEpochs,
     sessionId: state.sessionId,
     tableSeats: new Map(state.tableSeats),
+    removedTableSeatIds: new Set(state.removedTableSeatIds),
     sharedTable: state.sharedTable,
     members: new Map(state.members),
     checkRequests: new Map(state.checkRequests),
@@ -1777,6 +1876,7 @@ function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
     ...(state.activeModule === undefined ? {} : { activeModule: { ...state.activeModule } }),
     defaultVisibility: state.defaultVisibility,
     ...(state.characterBriefing === undefined ? {} : { characterBriefing: { ...state.characterBriefing, recommendedSkills: [...state.characterBriefing.recommendedSkills] } }),
+    ...(state.unscopedCharacterBriefingText === undefined ? {} : { unscopedCharacterBriefingText: state.unscopedCharacterBriefingText }),
     eventAudiences: new Map(state.eventAudiences),
     eventAudienceTargets: new Map(state.eventAudienceTargets),
   };

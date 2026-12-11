@@ -487,11 +487,18 @@ export const systemNoticeEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+export const chargenRollMetaV2Schema = z.object({
+  rollSetNumber: z.number().int().positive(),
+  characteristic: z.string().trim().min(1).max(120),
+}).strict();
+export type ChargenRollMetaV2 = z.infer<typeof chargenRollMetaV2Schema>;
+
 export const diceResultEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("dice.result"),
     payload: z.object({
       result: diceRollResultSchema,
+      chargenMeta: chargenRollMetaV2Schema.optional(),
       characterEffect: characterCheckEffectSchema.optional(),
       reason: z.string().max(500),
       checkRequestId: entityIdSchema.optional(),
@@ -539,7 +546,11 @@ export const tableOpenedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.opened"), payload: z.object({}).strict(),
 }).strict();
 export const tableMemberJoinedEventV2Schema = roomEventV2BaseSchema.extend({
-  type: z.literal("table.member.joined"), payload: tableMemberV2Schema,
+  type: z.literal("table.member.joined"), payload: tableMemberV2Schema.extend({
+    preferredTableSeatId: entityIdSchema.optional(),
+    /** Leave existing vacancies reserved for other pending invitations. */
+    createNewSeat: z.boolean().optional(),
+  }).strict(),
 }).strict();
 export const tableMemberUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.member.updated"), payload: z.object({ seatId: entityIdSchema, gameRole: gameRoleV2Schema }).strict(),
@@ -553,6 +564,14 @@ export const tableSeatAiAssignedEventV2Schema = roomEventV2BaseSchema.extend({
 export const tableSeatUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.updated"),
   payload: z.object({ tableSeatId: entityIdSchema, name: z.string().trim().min(1).max(80) }).strict(),
+}).strict();
+export const tableSeatRemovedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("table.seat.removed"),
+  payload: z.object({
+    tableSeatId: entityIdSchema,
+    expectedEpoch: z.number().int().nonnegative().optional(),
+    removedBySeatId: entityIdSchema.optional(),
+  }).strict(),
 }).strict();
 export const tableSeatClaimedEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.seat.claimed"),
@@ -710,6 +729,11 @@ export const moduleSwitchedEventV2Schema = roomEventV2BaseSchema
     }).strict(),
   })
   .strict();
+
+export const moduleUnmountedEventV2Schema = roomEventV2BaseSchema.extend({
+  type: z.literal("module.unmounted"),
+  payload: z.object({ reason: z.string().max(500).optional() }).strict(),
+}).strict();
 
 export const roomSettingsUpdatedEventV2Schema = roomEventV2BaseSchema
   .extend({
@@ -923,6 +947,7 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
   diceResultEventV2Schema,
   characterUpdatedEventV2Schema,
   tableSeatUpdatedEventV2Schema,
+  tableSeatRemovedEventV2Schema,
   tableSeatClaimedEventV2Schema,
   tableSeatReleasedEventV2Schema,
   tableSeatCharacterAssignedEventV2Schema,
@@ -934,6 +959,7 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
   clueClaimedEventV2Schema,
   clueUnclaimedEventV2Schema,
   moduleSwitchedEventV2Schema,
+  moduleUnmountedEventV2Schema,
   roomSettingsUpdatedEventV2Schema,
   entityUpsertedEventV2Schema,
   sceneFocusedEventV2Schema,
@@ -964,6 +990,7 @@ export const roomEventTypeV2Schema = z.enum([
   "dice.result",
   "character.updated",
   "table.seat.updated",
+  "table.seat.removed",
   "table.seat.claimed",
   "table.seat.released",
   "table.seat.character.assigned",
@@ -975,6 +1002,7 @@ export const roomEventTypeV2Schema = z.enum([
   "clue.claimed",
   "clue.unclaimed",
   "module.switched",
+  "module.unmounted",
   "room.settings.updated",
   "entity.upserted",
   "scene.focused",
@@ -1030,6 +1058,7 @@ export const rollDiceCommandV2Schema = z
     audience: audienceV2Schema,
     payload: z.object({
       expression: z.string().min(1).max(64),
+      chargenMeta: chargenRollMetaV2Schema.optional(),
       reason: z.string().max(500),
       bonusDice: z.number().int().min(0).max(2),
       penaltyDice: z.number().int().min(0).max(2),
@@ -1236,6 +1265,24 @@ export function projectRoomEventV2(
 
 export const toRoomEventViewV2 = projectRoomEventV2;
 
+/** These changes cannot be projected without changing the older peer's world. */
+export function slice1CompatibilityReasonV2(event: RoomEventV2 | RoomEventProposalV2): string | undefined {
+  switch (event.type) {
+    case "table.seat.removed": return "移除座位";
+    case "module.unmounted": return "卸下模组";
+    case "table.member.joined":
+      if (event.payload.preferredTableSeatId !== undefined || event.payload.createNewSeat !== undefined) return "预留座位分配";
+      break;
+    case "room.settings.updated":
+      if (event.payload.characterBriefing?.allowFullSetRerolls !== undefined) return "整组属性重掷房规";
+      break;
+    case "dice.result":
+      if (event.payload.chargenMeta !== undefined) return "车卡骰组记录";
+      break;
+  }
+  return undefined;
+}
+
 /** Lossless transport metadata for strict 4f9cacb readers. It never contains a card or an audience. */
 export const LEGACY_CHARGEN_VIEW_EXTENSION = "coc-room.chargen.legacy-view";
 const legacyChargenBindingSchema = z.object({ skillId: entityIdSchema.optional(), weaponInstanceId: entityIdSchema.optional() }).strict();
@@ -1244,6 +1291,7 @@ const legacyChargenViewMetadataSchema = z.object({
   eventId: eventIdV2Schema,
   eventType: roomEventTypeV2Schema,
   characterEffect: characterCheckEffectSchema.optional(),
+  chargenMeta: chargenRollMetaV2Schema.optional(),
   conditions: z.object(characterWriteConditions).strict().optional(),
   binding: legacyChargenBindingSchema.optional(),
   publicModule: publicModuleFields.optional(),
@@ -1266,7 +1314,7 @@ const legacyChargenViewMetadataSchema = z.object({
   }).strict().optional(),
 }).strict().superRefine((value, context) => {
   const fields = Object.keys(value).filter(key => !["version", "eventId", "eventType"].includes(key));
-  const allowed = value.eventType === "dice.result" ? ["characterEffect", "compound"]
+  const allowed = value.eventType === "dice.result" ? ["characterEffect", "compound", "chargenMeta"]
     : value.eventType === "character.updated" || value.eventType === "table.seat.character.assigned" ? ["conditions"]
       : value.eventType === "check.requested" || value.eventType === "check.authorized" ? ["binding"]
         : value.eventType === "table.action" ? ["participants"]
@@ -1297,6 +1345,7 @@ export function normalizeLegacyChargenViewV2(candidate: RoomEventViewV2): RoomEv
       break;
     case "dice.result":
       if (data.characterEffect) event.payload.characterEffect = data.characterEffect;
+      if (data.chargenMeta) event.payload.chargenMeta = data.chargenMeta;
       if (data.compound && event.payload.result.kind === "standard") {
         event.payload.result = { ...event.payload.result, expression: data.compound.expression, terms: data.compound.terms };
       }
@@ -1347,7 +1396,8 @@ export function encodeLegacyChargenViewV2(candidate: RoomEventViewV2): RoomEvent
       }
       break;
     case "dice.result": {
-      const { characterEffect } = event.payload;
+      const { characterEffect, chargenMeta } = event.payload;
+      if (chargenMeta) { data.chargenMeta = chargenMeta; delete event.payload.chargenMeta; }
       if (characterEffect) { data.characterEffect = characterEffect; delete event.payload.characterEffect; }
       const result = event.payload.result;
       if (result.kind === "standard" && result.terms) {

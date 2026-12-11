@@ -2,15 +2,18 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Coc7Character, SeatV2 } from "@coc-room/protocol";
+import { useContext, type ContextType } from "react";
+import { createRoomWorldStateV2, type Coc7Character, type RoomWorldStateV2, type SeatV2 } from "@coc-room/protocol";
 import type { LocalRepository, RoomRecord } from "./data/repository";
 import { useAppStore } from "./store/app-store";
+import { CharacterAiRequestsContext } from "./components/characters/HostCharacterRequests";
 
 interface MockSessionV2Handle {
   onPresence?: (seats: SeatV2[]) => void;
   onAuthenticationState?: (state: "waiting" | "challenged" | "authenticated" | "failed") => void;
   onRelayStateChange?: (connected: boolean) => void;
   onError?: (message: string) => void;
+  onWorld?: (world: RoomWorldStateV2) => void;
 }
 
 interface MockAiCoordinatorOptions {
@@ -24,6 +27,9 @@ const mocks = vi.hoisted(() => ({
   sessionStop: vi.fn(),
   lastSessionV2: undefined as undefined | MockSessionV2Handle,
   lastAiOptions: undefined as undefined | MockAiCoordinatorOptions,
+  characterAi: undefined as ContextType<typeof CharacterAiRequestsContext>,
+  soloCreate: vi.fn(),
+  executeCharacterDraft: vi.fn(),
   audioRuntimes: [] as Array<{
     dispose: ReturnType<typeof vi.fn>;
     setLocalVolume: ReturnType<typeof vi.fn>;
@@ -54,9 +60,10 @@ vi.mock("./views/RoomViewV2", () => ({
   ),
 }));
 vi.mock("./views/CharactersView", () => ({
-  CharactersView: ({ lateApprovedDraft }: { lateApprovedDraft?: unknown }) => (
-    <div>{lateApprovedDraft ? "存在迟到批准草稿" : "没有迟到批准草稿"}</div>
-  ),
+  CharactersView: ({ lateApprovedDraft }: { lateApprovedDraft?: unknown }) => {
+    mocks.characterAi = useContext(CharacterAiRequestsContext);
+    return <div>{lateApprovedDraft ? "存在迟到批准草稿" : "没有迟到批准草稿"}</div>;
+  },
 }));
 vi.mock("./views/ModulesView", () => ({ ModulesView: () => <div>模组</div> }));
 vi.mock("./views/SettingsView", () => ({ SettingsView: () => <div>设置</div> }));
@@ -129,6 +136,25 @@ vi.mock("./ai/room-ai-job-coordinator", () => ({
   },
 }));
 
+vi.mock("./network/solo-session", () => ({
+  SoloRoomRuntime: { create: mocks.soloCreate },
+}));
+
+vi.mock("./ai/solo-keeper-engine", () => ({
+  SoloKeeperEngine: class {
+    readonly snapshot = { status: "idle", pendingCount: 0 };
+    subscribe() { return () => {}; }
+    async start() {}
+    dispose() {}
+  },
+}));
+
+vi.mock("./ai/tauri-character-draft-executor", () => ({
+  TauriCharacterDraftExecutor: class {
+    executeCharacterDraft = mocks.executeCharacterDraft;
+  },
+}));
+
 import { App } from "./App";
 
 function deferred<T>() {
@@ -174,6 +200,9 @@ beforeEach(() => {
   mocks.sessionStop.mockReset();
   mocks.lastSessionV2 = undefined;
   mocks.lastAiOptions = undefined;
+  mocks.characterAi = undefined;
+  mocks.soloCreate.mockReset();
+  mocks.executeCharacterDraft.mockReset();
   mocks.audioRuntimes.length = 0;
   useAppStore.setState({
     activeView: "lobby",
@@ -285,6 +314,45 @@ function approvedDraftCharacter(): Coc7Character {
 }
 
 describe("App V2 room presentation", () => {
+  it.each([false, true])("sends unscoped public briefing through the local solo completion executor (mounted=%s)", async (mounted) => {
+    const testRoom = { ...room("room-solo-briefing", "本机单人调查"), relayUrl: "local://solo" };
+    const characterBriefing = { text: "本桌是现代都市调查，调查员彼此认识。", recommendedSkills: ["图书馆使用"],
+      characteristicBudget: 480, enforceLimits: true, allowAttributeRerolls: 0, allowFullSetRerolls: 0 };
+    const world = { ...createRoomWorldStateV2(testRoom.id), characterBriefing,
+      ...(mounted ? { activeModule: { moduleId: "module-public", revision: 2, title: "公开模组", publicIntro: "公开导语" } } : {}) };
+    const player: MockSessionV2Handle & { world: RoomWorldStateV2; isHost: boolean; localSeat: SeatV2; stop(): void } = {
+      world, isHost: false, localSeat: { seatId: "seat-player", role: "player", displayName: "玩家", extensions: {} }, stop: vi.fn(),
+    };
+    const repo = { ...repository([testRoom]), getModule: vi.fn(async () => ({ package: {}, sourceText: "私密主持原文" })) };
+    mocks.getRepository.mockResolvedValue(repo);
+    mocks.soloCreate.mockResolvedValue({
+      player, host: {}, hostRepository: repo,
+      metadata: { moduleId: "module-private", moduleRevision: 1, provider: "codex", model: "test-model" },
+      start: async () => { player.onWorld?.(world); }, stop: vi.fn(),
+    });
+    const baseline = approvedDraftCharacter();
+    mocks.executeCharacterDraft.mockResolvedValue({ character: { ...baseline, name: "生成的调查员" } });
+    render(<App />);
+    await screen.findByText("连接测试大厅");
+    await connectLive(testRoom);
+    fireEvent.click(screen.getAllByRole("button", { name: "我的调查员" })[0]!);
+    await screen.findByText("没有迟到批准草稿");
+    const ai = mocks.characterAi;
+    if (!ai) throw new Error("missing App character AI context");
+    const request = { draftId: "solo-draft", baselineRevision: 0, prompt: "补全姓名", mask: {
+      identity: true, characteristics: false, occupationAndSkills: false, weaponsAndGear: false, backstory: false,
+    } };
+    await act(async () => { await ai.complete(request, baseline, () => request); });
+    expect(mocks.soloCreate).toHaveBeenCalledOnce();
+    expect(mocks.executeCharacterDraft).toHaveBeenCalledOnce();
+    expect(mocks.executeCharacterDraft).toHaveBeenCalledWith(expect.objectContaining({
+      task: "character-draft", prompt: request.prompt, completionScope: request.mask,
+      roomScenarioPublicContext: { briefingText: characterBriefing.text,
+        ...(mounted ? { moduleId: "module-public", moduleRevision: "2", moduleTitle: "公开模组", publicIntro: "公开导语" } : {}) },
+    }), expect.any(AbortSignal));
+    expect(JSON.stringify(mocks.executeCharacterDraft.mock.calls[0]![0])).not.toContain("私密主持原文");
+  });
+
   it("keeps the ambience audio runtime alive across main-nav switches and disposes it on leave", async () => {
     const testRoom = room("room-audio", "音频之房");
     mocks.getRepository.mockResolvedValue(repository([testRoom]));

@@ -46,9 +46,15 @@ export const MAX_ASSET_CHUNK_BASE64_CHARS = 4 * Math.ceil(ASSET_CHUNK_BYTES / 3)
 
 /** Advertised inside an existing seat, never in the strict legacy auth envelope. */
 export const CHARGEN_PREVIEW_CAPABILITY = "coc-room.chargen.preview";
+/** Slice 1 event payloads are independent of the ephemeral preview format. */
+export const ROOM_SLICE1_CAPABILITY = "coc-room.room.slice1";
+export const roomSlice1CapabilitySchema = z.object({
+  version: z.literal(1), connectionId: z.string().uuid(),
+}).strict();
 export const CHARGEN_PREVIEW_TTL_MS = 30_000;
 export const chargenPreviewCapabilitySchema = z.object({
-  version: z.literal(1),
+  // Version 1 carried the retired wizard spectator shape; version 2 is dice only.
+  version: z.union([z.literal(1), z.literal(2)]),
   connectionId: z.string().uuid(),
   /** Host clock sample keeps preview expiry independent of player wall-clock skew. */
   serverTime: z.string().datetime({ offset: true }).optional(),

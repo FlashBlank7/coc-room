@@ -334,6 +334,234 @@ describe("RoomTransport delivery paths", () => {
     transport.stop();
   });
 
+  it("switches all live peers and pending sends to the same relay socket, blocking new direct upgrades until disabled", async () => {
+    const transport = createTransport({ relayUrl: "wss://relay.example.test/v1/rooms/room_abcdefghijklmnop/ws" });
+    const secondPeer = { ...remotePlayer, peerId: "player-peer-2222" };
+    const paths = new Map<string, string>();
+    const presence = vi.fn();
+    transport.onPresence = presence;
+    transport.onPathChange = (peerId, path) => paths.set(peerId, path);
+    const socket = await authenticateTransport(transport, [remotePlayer, secondPeer]);
+    await flushAsyncWork();
+    const direct = [...FakeRTCPeerConnection.instances];
+    for (const connection of direct) {
+      for (const channel of connection.channels) channel.open();
+    }
+    expect([...paths.values()]).toEqual(["direct", "direct"]);
+    expect(transport.isForceRelay()).toBe(false);
+
+    const eventChannel = direct[0]!.channels[0]!;
+    eventChannel.bufferedAmount = 1024 * 1024;
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(eventChannel.sent).toEqual([]);
+    const signalCount = sentEnvelopes(socket).filter(({ kind }) => kind === "signal").length;
+    presence.mockClear();
+
+    transport.setForceRelay(true);
+
+    expect(transport.isForceRelay()).toBe(true);
+    expect([...paths.values()]).toEqual(["relay", "relay"]);
+    expect(direct.every((connection) => connection.connectionState === "closed" &&
+      connection.channels.every((channel) => channel.readyState === "closed"))).toBe(true);
+    expect(presence).not.toHaveBeenCalled();
+    const nextMessage = { ...wireMessage, lastSequence: 13 };
+    expect(transport.sendToPeer(remotePlayer.peerId, nextMessage)).toBe(true);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "relay")).toEqual([
+      { kind: "relay", targetPeerId: remotePlayer.peerId, payload: wireMessage },
+      { kind: "relay", targetPeerId: remotePlayer.peerId, payload: nextMessage },
+    ]);
+    expect(FakeWebSocket.instances).toEqual([socket]);
+    expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+
+    const thirdPeer = { ...remotePlayer, peerId: "player-peer-3333" };
+    socket.receive({ kind: "presence", protocolVersion: 1, action: "joined", peer: thirdPeer });
+    const offer = { type: "offer", description: { type: "offer", sdp: "remote-offer" } };
+    socket.receive({ kind: "signal", protocolVersion: 1, fromPeerId: thirdPeer.peerId, data: offer });
+    await flushAsyncWork();
+    expect(paths.get(thirdPeer.peerId)).toBe("relay");
+    expect(FakeRTCPeerConnection.instances).toEqual(direct);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "signal")).toHaveLength(signalCount);
+
+    transport.setForceRelay(false);
+    expect(transport.isForceRelay()).toBe(false);
+    expect(paths.get(remotePlayer.peerId)).toBe("relay");
+    socket.receive({ kind: "presence", protocolVersion: 1, action: "joined", peer: { ...remotePlayer, peerId: "player-peer-4444" } });
+    await flushAsyncWork();
+    expect(FakeRTCPeerConnection.instances).toHaveLength(3);
+    transport.stop();
+  });
+
+  it("retires timed-out ICE even after pending sends have selected relay", async () => {
+    const transport = createTransport({ iceTimeoutMs: 200 });
+    const paths = vi.fn();
+    transport.onPathChange = paths;
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    const lateDataChannel = connection.ondatachannel!;
+    const fallback = vi.spyOn(transport, "fallBackFromDirect");
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(paths).toHaveBeenLastCalledWith(remotePlayer.peerId, "relay");
+
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledWith(remotePlayer.peerId);
+    expect(connection.connectionState).toBe("closed");
+    for (const channel of connection.channels) {
+      expect(channel.readyState).toBe("closed");
+      expect(channel.onopen).toBeNull();
+      expect(channel.onmessage).toBeNull();
+      expect(channel.onbufferedamountlow).toBeNull();
+      channel.open(); // A stale platform event cannot restore the retired link.
+    }
+    const late = new FakeRTCDataChannel("coc-room-events");
+    lateDataChannel({ channel: late });
+    expect(late.readyState).toBe("closed");
+    expect(transport.sendToPeer(remotePlayer.peerId, { ...wireMessage, lastSequence: 13 })).toBe(true);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "relay")).toHaveLength(2);
+    expect(paths).toHaveBeenLastCalledWith(remotePlayer.peerId, "relay");
+    transport.stop();
+  });
+
+  it("keeps a healthy direct connection after the ICE deadline", async () => {
+    const transport = createTransport({ iceTimeoutMs: 200 });
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    connection.channels[0]!.open();
+    const fallback = vi.spyOn(transport, "fallBackFromDirect");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(connection.channels[0]!.sent).toEqual([JSON.stringify(wireMessage)]);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "relay")).toEqual([]);
+    transport.stop();
+  });
+
+  it("demotes an asymmetric open direct path and flushes its queued commands before later relay sends", async () => {
+    const transport = createTransport();
+    const paths = vi.fn();
+    transport.onPathChange = paths;
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    const channel = connection.channels[0]!;
+    channel.open();
+    const staleOpen = channel.onopen!;
+    channel.bufferedAmount = 2 * 1024 * 1024;
+    const first = { ...wireMessage, lastSequence: 41 };
+    const second = { ...wireMessage, lastSequence: 42 };
+    expect(transport.sendToPeer(remotePlayer.peerId, first)).toBe(true);
+
+    // A session can detect that the remote side did not receive this direct
+    // path, even though our local RTC and channel still report open.
+    transport.fallBackFromDirect(remotePlayer.peerId);
+    expect(connection.connectionState).toBe("closed");
+    expect(connection.channels.every((entry) => entry.readyState === "closed")).toBe(true);
+    staleOpen();
+    transport.fallBackFromDirect(remotePlayer.peerId);
+    expect(transport.sendToPeer(remotePlayer.peerId, second)).toBe(true);
+    expect(channel.sent).toEqual([]);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "relay").map(({ payload }) => payload)).toEqual([first, second]);
+    expect(paths).toHaveBeenLastCalledWith(remotePlayer.peerId, "relay");
+    transport.stop();
+  });
+
+  it.each([false, true])("returns replies over relay when an asymmetric peer replays a command (fragmented=%s)", async (fragmented) => {
+    const transport = createTransport();
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    const channel = connection.channels[0]!;
+    channel.open();
+    const command = {
+      kind: "v2.command" as const,
+      command: createRoomCommandV2("room_abcdefghijklmnop",
+        { seatId: "player-seat", role: "player", displayName: "调查员", extensions: {} },
+        { type: "chat.message", audience: { kind: "room" }, payload: { message: "replayed", format: "plain" } },
+        globalThis.crypto.randomUUID()),
+    };
+    const acknowledgement = peerMessageSchema.parse({
+      kind: "v2.command.result", protocolVersion: 2, commandId: command.command.commandId,
+      ok: true, eventId: globalThis.crypto.randomUUID(), sequence: 1,
+    });
+    const delivered = vi.fn((_peerId: string, message: unknown) => {
+      expect(message).toEqual(command);
+      expect(connection.connectionState).toBe("closed");
+      expect(transport.sendToPeer(remotePlayer.peerId, acknowledgement)).toBe(true);
+    });
+    transport.onWireMessage = delivered;
+    const payloads = fragmented ? createRelayFragments(command, globalThis.crypto.randomUUID()) : [command];
+    for (const payload of payloads) {
+      socket.receive({ kind: "relay", protocolVersion: 1, fromPeerId: remotePlayer.peerId, payload });
+    }
+    expect(delivered).toHaveBeenCalledTimes(1);
+    expect(channel.sent).toEqual([]);
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "relay")).toEqual([
+      { kind: "relay", targetPeerId: remotePlayer.peerId, payload: acknowledgement },
+    ]);
+    transport.stop();
+  });
+
+  it("keeps direct delivery when relay receives a non-command message", async () => {
+    const transport = createTransport();
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    connection.channels[0]!.open();
+    const delivered = vi.fn();
+    transport.onWireMessage = delivered;
+    socket.receive({ kind: "relay", protocolVersion: 1, fromPeerId: remotePlayer.peerId, payload: wireMessage });
+    expect(delivered).toHaveBeenCalledWith(remotePlayer.peerId, wireMessage);
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(connection.channels[0]!.sent).toEqual([JSON.stringify(wireMessage)]);
+    expect(connection.connectionState).toBe("connected");
+    transport.stop();
+  });
+
+  it("ignores an already queued ICE timeout from a replaced connection generation", async () => {
+    const transport = createTransport({ iceTimeoutMs: 200 });
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const old = FakeRTCPeerConnection.instances[0]!;
+    const oldTimeout = timeouts.mock.calls.find(([, delay]) => delay === 200)![0] as () => void;
+    socket.receive({ kind: "presence", protocolVersion: 1, action: "left", peer: { peerId: remotePlayer.peerId } });
+    socket.receive({ kind: "presence", protocolVersion: 1, action: "joined", peer: remotePlayer });
+    await flushAsyncWork();
+    const replacement = FakeRTCPeerConnection.instances.at(-1)!;
+    expect(replacement).not.toBe(old);
+    replacement.channels[0]!.open();
+    const fallback = vi.spyOn(transport, "fallBackFromDirect");
+    oldTimeout();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(replacement.connectionState).toBe("connected");
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(replacement.channels[0]!.sent).toEqual([JSON.stringify(wireMessage)]);
+    transport.stop();
+  });
+
+  it("times out a stalled offer and never signals it after fallback", async () => {
+    let releaseOffer!: (offer: RTCSessionDescriptionInit) => void;
+    vi.spyOn(FakeRTCPeerConnection.prototype, "createOffer").mockImplementationOnce(
+      () => new Promise((resolve) => { releaseOffer = resolve; }),
+    );
+    const transport = createTransport({ iceTimeoutMs: 200 });
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(connection.connectionState).toBe("closed");
+    releaseOffer({ type: "offer", sdp: "obsolete-offer" });
+    await flushAsyncWork();
+    expect(connection.localDescription).toBeNull();
+    expect(sentEnvelopes(socket).filter(({ kind }) => kind === "signal")).toEqual([]);
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(sentEnvelopes(socket).at(-1)?.kind).toBe("relay");
+    transport.stop();
+  });
+
   it.each(["missing", "constructor", "offer"])("automatically uses relay when WebRTC startup fails at %s", async (failure) => {
     if (failure === "missing") vi.stubGlobal("RTCPeerConnection", undefined);
     if (failure === "constructor") vi.stubGlobal("RTCPeerConnection", class { constructor() { throw new Error("WebRTC unavailable"); } });
@@ -1224,6 +1452,57 @@ describe("RoomTransport delivery paths", () => {
       kind: "signal",
       targetPeerId: remotePlayer.peerId,
       data: { type: "answer", description: { type: "answer", sdp: "fake-answer" } },
+    });
+    transport.stop();
+  });
+
+  it("defers forceRelay demotion while relay WebSocket is reconnecting, preserving direct delivery and switching to relay upon reconnect", async () => {
+    const transport = createTransport();
+    const paths: string[] = [];
+    transport.onPathChange = (peerId, path) => paths.push(`${peerId}:${path}`);
+    const socket = await authenticateTransport(transport, [remotePlayer]);
+    await flushAsyncWork();
+    const connection = FakeRTCPeerConnection.instances[0]!;
+    const channel = connection.channels[0]!;
+    channel.open();
+    expect(paths.at(-1)).toBe(`${remotePlayer.peerId}:direct`);
+
+    // Simulate relay WebSocket momentarily disconnected/reconnecting while direct link is still healthy.
+    socket.close();
+    expect(paths.at(-1)).toBe(`${remotePlayer.peerId}:direct`);
+
+    // Toggling forceRelay(true) while relay is unavailable must NOT drop the live direct channel or lose messages.
+    transport.setForceRelay(true);
+    expect(transport.isForceRelay()).toBe(true);
+    expect(connection.connectionState).not.toBe("closed");
+    expect(paths.at(-1)).toBe(`${remotePlayer.peerId}:direct`);
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(channel.sent.at(-1)).toBe(JSON.stringify(wireMessage));
+
+    // Once relay reconnects and peer is reachable over relay, transport immediately demotes direct -> relay.
+    vi.advanceTimersByTime(1000);
+    const reconnectedSocket = FakeWebSocket.instances.at(-1)!;
+    expect(reconnectedSocket).not.toBe(socket);
+    reconnectedSocket.open();
+    const rejoin = JSON.parse(reconnectedSocket.sent[0]!) as { requestId: string };
+    reconnectedSocket.receive({
+      kind: "ready",
+      protocolVersion: 1,
+      ok: true,
+      roomId: "room_abcdefghijklmnop",
+      self: { peerId: "host-peer-1234", displayName: "Keeper", role: "host", status: "online" },
+      peers: [remotePlayer],
+      requestId: rejoin.requestId,
+    });
+    await flushAsyncWork();
+
+    expect(connection.connectionState).toBe("closed");
+    expect(paths.at(-1)).toBe(`${remotePlayer.peerId}:relay`);
+    expect(transport.sendToPeer(remotePlayer.peerId, wireMessage)).toBe(true);
+    expect(sentEnvelopes(reconnectedSocket)).toContainEqual({
+      kind: "relay",
+      targetPeerId: remotePlayer.peerId,
+      payload: wireMessage,
     });
     transport.stop();
   });

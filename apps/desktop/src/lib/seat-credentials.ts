@@ -5,6 +5,35 @@ import {
   WebDevelopmentSeatCredentialStore,
 } from "./web-development-seat-credentials";
 
+import type { LocalRepository, RoomSeatRecordV2 } from "../data/repository";
+import { tableSeatV2Schema } from "@coc-room/protocol";
+
+export interface SeatInvitationOptions {
+  reservedTableSeatId?: string;
+}
+
+export type HostSeatCredential = RoomSeatRecordV2 & SeatInvitationOptions;
+
+// Native seat records store fixed SQL columns. Bind optional metadata to the
+// exact credential generation using the repository's durable settings store.
+function reservationKey(record: RoomSeatRecordV2): string {
+  return `seat-reservation/v1/${encodeURIComponent(record.roomId)}/${encodeURIComponent(record.seat.seatId)}/${record.credentialVersion}`;
+}
+
+export async function loadHostSeatCredential(repository: LocalRepository, record: RoomSeatRecordV2): Promise<HostSeatCredential> {
+  if (record.disabled || record.seat.role === "host") return record;
+  const id = await repository.getSetting(reservationKey(record));
+  return id === undefined ? record : { ...record, reservedTableSeatId: tableSeatV2Schema.shape.tableSeatId.parse(id) };
+}
+
+export async function saveHostSeatCredential(repository: LocalRepository, credential: HostSeatCredential): Promise<void> {
+  const { reservedTableSeatId, ...record } = credential;
+  if (reservedTableSeatId !== undefined) {
+    await repository.setSetting(reservationKey(record), tableSeatV2Schema.shape.tableSeatId.parse(reservedTableSeatId));
+  }
+  await repository.saveSeatV2(record);
+}
+
 const VERIFIER_DOMAIN = new TextEncoder().encode("coc-room:seat-verifier:v1\0");
 const PROOF_DOMAIN = new TextEncoder().encode("coc-room:seat-proof:v1\0");
 const memorySecrets = new Map<string, string>();

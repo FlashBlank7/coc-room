@@ -11,7 +11,8 @@ import { applyOccupationProfile, auditSkillAllocation, skillPointBudgets } from 
 import { backstoryInspirations, pickRandomInspiration, type InspirationField } from "./backstory-inspirations";
 import {
   ageBracketRules, allocateRecommendedSkills, applyAgeRulesFromBase, applySelectedRuleAdjustments, assignQuickFireArray,
-  captureChargenBaseline, cloneAsFreshInvestigator, detectApplicableRuleAdjustments, dismissRuleAdjustments, recordManualCharacteristic,
+  captureChargenBaseline, cloneAsFreshInvestigator, commitClassicRollSet, detectApplicableRuleAdjustments, dismissRuleAdjustments,
+  readClassicRollSetNumber, recordManualCharacteristic,
   recordWitnessedCharacteristic, rollAllClassicCharacteristics, rollClassicCharacteristic, updateBaseCharacteristics, validateQuickFireAssignment,
 } from "./chargen-rules-engine";
 import { createRulesCatalogs, importCocrulesPack, mergeCocrulesPack } from "./cocrules-pack";
@@ -37,6 +38,24 @@ const baseline = { skills: { spot: 85 }, sanity: 96 };
 const growth: SettlementCausalOpV1 = { opId: "g", kind: "skill_growth", skillId: "spot", delta: 7, beforeValue: 85 };
 const mastery: SettlementCausalOpV1 = { opId: "m", kind: "mastery_san_reward", dependsOnOpId: "g", delta: 7, maxCap: 99 };
 const settlement: SettlementRecordV1 = { id: "record", sessionId: "session", settledAt: "2026-12-01T00:00:00Z", baseline, operations: [] };
+
+it("commits only a whole fresh classic set and recomputes derived stats and linked skill bases", () => {
+  const template = applyOccupationProfile(card(), "journalist");
+  const base: Coc7Character = { ...template, skills: [...template.skills, {
+    id: "reroll-dodge", name: "闪避", baseValue: 25, value: 30, checked: false, baseSource: "half-dex",
+  }] };
+  const { records } = rollAllClassicCharacteristics({ rng: () => 0 });
+  expect(() => commitClassicRollSet(base, records.slice(1), 2)).toThrow("仍保留上一组");
+  expect(readClassicRollSetNumber(base)).toBe(1);
+  const next = commitClassicRollSet(base, records, 2);
+  expect(readClassicRollSetNumber(next)).toBe(2);
+  expect(next).toMatchObject({ name: base.name, occupation: base.occupation, background: base.background });
+  expect(next.derived.maxHitPoints).toBe(5);
+  expect(next.derived.sanity).toBe(15);
+  expect(next.skills.find(skill => skill.baseSource === "half-dex")?.baseValue).toBe(7);
+  expect(skillPointBudgets(next).interest).toBe(80);
+  expect(readChargenExtension(next)?.characteristicRolls).toHaveLength(9);
+});
 
 describe("durable game catalogs", () => {
   it("provides every category, filtered recommendations and independently usable weapon snapshots", () => {

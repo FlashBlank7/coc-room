@@ -1,43 +1,51 @@
-import { useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { createPublicChargenPreviewDto, type PublicChargenPreviewDto } from "@coc-room/protocol";
-import { Button } from "../../ui/Button";
+import { RoomTaskDialog } from "../../room/v2/RoomTaskDialog";
+
+export const CHARGEN_STAT_LABELS = [
+  ["str", "力量"], ["con", "体质"], ["siz", "体型"], ["dex", "敏捷"], ["app", "外貌"],
+  ["int", "智力"], ["pow", "意志"], ["edu", "教育"], ["luck", "幸运"],
+] as const;
+
+export function chargenDiceCallouts(stats: PublicChargenPreviewDto["characteristics"] = {}): string[] {
+  const { str, siz, luck, app, int, con } = stats;
+  return [
+    str !== undefined && str >= 80 && siz !== undefined && siz <= 45 && `💪 力量 ${str} / 体型 ${siz} · 袖珍猛男！`,
+    luck !== undefined && luck >= 80 && "🍀 欧皇附体",
+    luck !== undefined && luck <= 30 && "💀 幸运堪忧",
+    app !== undefined && app >= 80 && "✨ 颜值担当",
+    int !== undefined && int >= 80 && "🧠 智商碾压",
+    con !== undefined && con <= 35 && "🩺 脆皮警告",
+  ].filter((label): label is string => typeof label === "string");
+}
 
 export interface LiveChargenSpectatorModalProps {
   preview?: PublicChargenPreviewDto;
   onClose(): void;
   seatLabel?: string;
+  headerActions?: ReactNode;
+  children?: ReactNode;
 }
 
-/** This view accepts public preview data only, never a character card or module package. */
-export function LiveChargenSpectatorModal({ preview, onClose, seatLabel }: LiveChargenSpectatorModalProps) {
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    const previous = document.activeElement;
-    closeButton.current?.focus();
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); close.current(); }
-      if (event.key === "Tab") { event.preventDefault(); closeButton.current?.focus(); }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => { document.removeEventListener("keydown", keydown); if (previous instanceof HTMLElement) previous.focus(); };
-  }, []);
-  // Positive selection is repeated at the display boundary; unknown/private fields are never traversed.
-  let current: PublicChargenPreviewDto | undefined;
+/** Only public dice data crosses the render boundary. */
+export function LiveChargenSpectatorModal({ preview, onClose, seatLabel, headerActions, children }: LiveChargenSpectatorModalProps) {
+  let current: ReturnType<typeof createPublicChargenPreviewDto> | undefined;
   try { current = preview && createPublicChargenPreviewDto(preview); } catch { current = undefined; }
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <section role="dialog" aria-modal="true" aria-label="现场车卡围观" className="grid max-h-[85vh] w-full max-w-2xl gap-4 overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-950 p-5">
-      <div className="flex items-center justify-between gap-3"><h2 className="text-lg text-brass">{seatLabel ? `${seatLabel} · ` : ""}现场车卡围观</h2><Button ref={closeButton} type="button" variant="ghost" onClick={onClose}>关闭围观</Button></div>
-      {!current ? <p role="status" className="text-sm text-zinc-400">现场车卡已结束或连接已断开。</p> : <div aria-live="polite" className="grid gap-4 text-sm">
-        <p className="text-brass">{current.mode === "ai" ? "✨ 正在 AI 车卡" : "🎲 正在车卡"} · {current.stepLabel || `第 ${current.stepIndex + 1} 步`}</p>
-        <p>{current.name || "尚未取名"}{current.age ? ` · ${current.age} 岁` : ""}{current.occupation ? ` · ${current.occupation}` : ""}</p>
-        {current.characteristics && <dl className="grid grid-cols-3 gap-2">{Object.entries(current.characteristics).map(([key, value]) => <div key={key} className="rounded bg-zinc-900 p-2"><dt className="text-xs text-zinc-400">{key.toUpperCase()}</dt><dd>{value}</dd></div>)}</dl>}
-        {current.recentRoll && <p className="rounded border border-zinc-800 p-3">刚投出 {current.recentRoll.characteristic.toUpperCase()}：{current.recentRoll.formula} · 骰点 {current.recentRoll.dice.join("、") || "手动"} → {current.recentRoll.total}（{current.recentRoll.source === "table_witnessed" ? "本桌现场见证" : current.recentRoll.source === "manual" ? "手动修改" : "场外本机投骰"}）</p>}
-        {Boolean(current.weapons?.length) && <div><h3 className="mb-2 text-zinc-400">随身武器</h3><ul className="grid gap-1">{current.weapons!.map(weapon => <li key={weapon.instanceId}>{weapon.snapshot.name} · {weapon.snapshot.damage}</li>)}</ul></div>}
-        {current.publicBackstory && <div><h3 className="mb-2 text-zinc-400">公开背景</h3><p className="whitespace-pre-wrap">{current.publicBackstory}</p></div>}
-        <p className="text-xs text-zinc-500">仅展示公开车卡进度。</p>
-      </div>}
-    </section>
-  </div>;
+  const latest = current?.recentRoll;
+  const callouts = chargenDiceCallouts(current?.characteristics);
+  return <RoomTaskDialog title="🎲 天命投点围观小剧场" zoom onClose={onClose} headerActions={headerActions}>
+    <div aria-live="polite" className="grid gap-3">
+      <p className="text-sm text-zinc-300">{seatLabel || current?.displayName || "调查员"}{current && <span className="ml-2 text-brass">第 {current.rollSetNumber} 组投点</span>}</p>
+      <dl aria-label="九维投点" className="grid grid-cols-3 gap-2">
+        {CHARGEN_STAT_LABELS.map(([key, label]) => <div key={key} className={`rounded-lg border p-2 ${latest?.characteristic === key ? "border-brass bg-brass/10" : "border-zinc-800 bg-zinc-900/70"}`}>
+          <dt className="text-xs text-zinc-400">{label}</dt>
+          <dd className="text-lg tabular-nums text-brass">{current?.characteristics?.[key] ?? "—"}</dd>
+        </div>)}
+      </dl>
+      {latest && <p className="rounded-lg border border-brass/30 p-3 text-sm">刚投出 {CHARGEN_STAT_LABELS.find(([key]) => key === latest.characteristic)?.[1]}：{latest.formula} · 骰点 {latest.dice.join("、")} → <b>{latest.total}</b>（{latest.source === "table_witnessed" ? "本桌现场见证" : "场外本机投骰"}）</p>}
+      {callouts.length > 0 && <ul className="flex flex-wrap gap-2">{callouts.map(chip => <li key={chip} className="rounded-full border border-brass/25 px-2 py-1 text-xs text-brass">{chip}</li>)}</ul>}
+      <p className="text-xs text-zinc-400">{current ? "只公开已投出的骰点。" : "尚无公开骰点。若对方继续投点，这里会自动更新。"}</p>
+    </div>
+    {children}
+  </RoomTaskDialog>;
 }

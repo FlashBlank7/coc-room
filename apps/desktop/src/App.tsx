@@ -35,6 +35,7 @@ import type { SoloKeeperEngine } from "./ai/solo-keeper-engine";
 import { SoloKeeperControls } from "./components/SoloKeeperControls";
 import { useTableAi } from "./components/useTableAi";
 import { createRelayRoom, localTableUrl } from "./lib/room-relay";
+import { readForceRelayPreference } from "./network/RoomTransport";
 import { ActionError, classifyActionError } from "./lib/action-error";
 import { isLoopbackRelayUrl } from "./lib/relay-url";
 
@@ -328,7 +329,7 @@ export function App() {
     setRelayIngress(undefined);
   };
 
-  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string }) => {
+  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string; forceRelay?: boolean }) => {
     const state = useAppStore.getState();
     if (state.currentRoom || !state.previousRoom) previousNickname.current = sessionV2Ref.current?.localSeat?.displayName ?? nickname;
     state.setPreviousRoom(state.currentRoom ?? state.previousRoom ?? state.rooms.find(saved => saved.id === room.id) ?? state.rooms[0]);
@@ -376,7 +377,8 @@ export function App() {
             }, room.hostPeerId)
           : undefined;
         const next = soloRuntime?.player ?? new RoomSessionV2Runtime({ room, displayName: nickname, relayUrl: room.relayUrl,
-          repository, transport: localTransport, seatSecret: options?.seatSecret });
+          repository, transport: localTransport, seatSecret: options?.seatSecret,
+          forceRelay: options?.forceRelay ?? readForceRelayPreference() });
         attempt.session = next;
         let active = false;
         const settings = useAppStore.getState();
@@ -744,7 +746,7 @@ export function App() {
           ref?.packId === WEAPON_PACK_ID && weaponCatalog.some(weapon => weapon.id === ref.entryId) ? [ref.entryId] : []))],
       };
       const world = sessionV2?.world;
-      const briefing = world?.activeModule && currentCharacterBriefing(world);
+      const briefing = currentCharacterBriefing(world);
       let character: Coc7Character;
       if (sessionV2 && !soloRuntimeRef.current) {
         const coordinator = aiCoordinatorRef.current;
@@ -755,7 +757,7 @@ export function App() {
           jobId: crypto.randomUUID(), task: "character-draft", playerName: baseline.playerName, ownerSeatId: baseline.ownerPeerId,
           prompt: request.prompt, completionScope: request.mask, randomMode: !request.prompt.trim() || request.randomMode === true,
           eraHint: request.eraHint, roomScenarioPublicContext: extractRoomPublicScenarioContext({
-            activeModule: world?.activeModule, publishedBriefing: briefing,
+            activeModule: world?.activeModule, publishedBriefing: world?.characterBriefing,
           }), ...locked,
         }, options);
         character = coc7CharacterSchema.parse(raw && typeof raw === "object" && "character" in raw ? raw.character : raw);
