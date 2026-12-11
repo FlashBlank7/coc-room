@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import re
 
-from . import keeper_economy_v2 as v2
-from .keeper_economy_v3 import _fold
+from .keeper_economy import capability_binding
+from .keeper_economy.settlement_evidence import _fold
 
 ORDER = re.compile(r"敏捷|\bDEX\b|先攻|行动顺序|行動順序|谁先动|誰先動|initiative|turn order", re.I)
 COMBAT = re.compile(r"战斗|戰鬥|回合|怪物|敌方|敵方|出手|行动顺序|行動順序|combat|round|opponent|turn order", re.I)
@@ -19,24 +19,24 @@ def _sources(context):
     original = context.get("originalSourceText")
     if isinstance(original, str) and original.strip():
         yield "original", 0, original
-    for row in v2._rows(context.get("retrieval", {}).get("evidence", [])):
+    for row in capability_binding._rows(context.get("retrieval", {}).get("evidence", [])):
         if isinstance(row.get("text"), str) and isinstance(row.get("start"), int):
             yield row.get("sourceId") or "retrieved", row["start"], row["text"]
     for key in ("sources", "sourceDocuments"):
-        for doc in v2._rows(context["module"].get(key, [])):
+        for doc in capability_binding._rows(context["module"].get(key, [])):
             text = doc.get("text") or doc.get("content")
             if isinstance(text, str):
                 yield str(doc.get("id", key)), 0, text
 
 
 def initiative_evidence(context):
-    events = v2._records(context)
+    events = capability_binding._records(context)
     current = [e["payload"]["message"] for e in events if e.get("type") == "chat.message"
                and isinstance(e.get("payload", {}).get("message"), str)][-7:]
     recent = " ".join(current)
     if not (ORDER.search(" ".join(current[-3:])) and COMBAT.search(recent)):
         return None
-    terms = v2._terms(_fold(recent))
+    terms = capability_binding._terms(_fold(recent))
     blocks, rules = {}, {}
     for source, offset, text in _sources(context):
         for match in HEADER.finditer(text):
@@ -57,9 +57,9 @@ def initiative_evidence(context):
             rules.setdefault("".join(excerpt.split()), {"source": source, "start": offset+start,
                              "end": offset+start+len(excerpt), "text": excerpt})
     sheets = [{"name": actor["name"], "dex": actor["characteristics"]["dex"]}
-              for actor in v2._rows(context["world"].get("investigators", []))
+              for actor in capability_binding._rows(context["world"].get("investigators", []))
               if actor.get("name") and isinstance((actor.get("characteristics") or {}).get("dex"), int)]
-    candidates = sorted(blocks.values(), key=lambda b: -len(terms & v2._terms(_fold(b["label"]))))[:5]
+    candidates = sorted(blocks.values(), key=lambda b: -len(terms & capability_binding._terms(_fold(b["label"]))))[:5]
     return {"currentSheetDEX": sheets, "candidateStatBlocks": candidates, "sourceOrderClauses": list(rules.values())[:4]}
 
 

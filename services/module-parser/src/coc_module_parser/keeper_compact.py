@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import keeper_economy_v2 as v2, keeper_economy_v6 as v6
+from .keeper_economy import capability_binding, scoped_packet
 from .keeper_scene_effects import INSTRUCTIONS as EFFECT_INSTRUCTIONS, recorded_effects
 
 
@@ -74,13 +74,13 @@ def presentation(request, prompt):
         instructions += "\n" + EFFECT_INSTRUCTIONS
     if packet.get("maneuvers") and not packet.get("possibleOpponentBuilds"):
         # Keep the body-count rule whenever an opposed action is in play.
-        if not v6.COMBAT.search(v6._focus(request.context)):
+        if not scoped_packet.COMBAT.search(scoped_packet._focus(request.context)):
             packet.pop("maneuvers")
     for key in ("rolled",):
         if isinstance(packet.get(key), dict) and not packet[key].get("rows"):
             packet.pop(key)
     packet = {key: value for key, value in packet.items() if value not in (None, {}, [])}
-    packet = v6._intern_strings(packet)
+    packet = scoped_packet._intern_strings(packet)
     if "texts" in packet:
         instructions += "\n{textRef:tN}复用texts里同一原句。"
-    return v2._dump(packet), instructions
+    return capability_binding._dump(packet), instructions

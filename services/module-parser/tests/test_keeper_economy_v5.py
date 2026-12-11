@@ -3,8 +3,8 @@ import json
 import pytest
 
 from coc_module_parser.client import InvalidStructureError
-from coc_module_parser.keeper_economy_v5 import build_economy_request, bind_economy_output
-from test_keeper_economy_v2 import EVENT, ROLL, scenario, call, output
+from coc_module_parser.keeper_economy.outcome_composition import build_economy_request, bind_economy_output
+from test_keeper_capability_binding import EVENT, ROLL, scenario, call, output
 from test_keeper_check_ledger import record
 
 

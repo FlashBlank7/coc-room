@@ -4,7 +4,7 @@ from functools import lru_cache
 import json
 from unicodedata import normalize
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3
+from .keeper_economy import capability_binding, settlement_evidence
 
 
 WAIT = re.compile(r"(?:我|我们|我們|原地|继续|繼續|愿意|願意|守在|打算|决定|決定|先|留在).{0,36}?(?:等候|等到|等待|守候|等[上个個一二三四五六七八九十半几幾\d])|\b(?:i|we)(?:'ll| will| can)? wait\b", re.I)
@@ -46,7 +46,7 @@ def separate_fact_locations(request):
         handle = f"fact-{place}"
         request.bindings[handle] = {"kind": "fact", "at": place}
         rows.append([handle, "fact", {"at": place, "scope": "只记录这里能够感知的事实"}])
-    request.prompt = v2._dump(packet)
+    request.prompt = capability_binding._dump(packet)
 
 
 @lru_cache(maxsize=6)
@@ -73,8 +73,8 @@ def source_cues(source):
 
 
 def wait_scene(context):
-    events = v2._records(context)
-    seats = {row.get("occupantSeatId"): row.get("gameRole") for row in v2._rows(context["world"].get("tableSeats", []))}
+    events = capability_binding._records(context)
+    seats = {row.get("occupantSeatId"): row.get("gameRole") for row in capability_binding._rows(context["world"].get("tableSeats", []))}
     def role(event):
         return event.get("sender", {}).get("gameRole") or seats.get(event.get("senderSeatId"))
     def message(event):
@@ -100,10 +100,10 @@ def wait_scene(context):
                 confirmed.append({"eventId": event["eventId"], "sequence": event.get("sequence"), "excerpt": quote})
     source = context.get("originalSourceText") or ""
     cues = source_cues(source)
-    terms = v2._terms(v3._fold(" ".join(row["text"] for row in waits)))
+    terms = capability_binding._terms(settlement_evidence._fold(" ".join(row["text"] for row in waits)))
     def relevance(row):
         bare = re.sub(r"\s+", "", row[2])
-        return len(terms & v2._terms(v3._fold(bare))), int(not row[3]), int(bool(CONDITION.search(bare)))
+        return len(terms & capability_binding._terms(settlement_evidence._fold(bare))), int(not row[3]), int(bool(CONDITION.search(bare)))
     ranked = sorted(cues, key=relevance, reverse=True)
     return {"playersWaiting": waits[::-1], "keeperTimeExcerpts": confirmed[-5:],
             "timedSourceCandidates": [{"start": a, "end": b, "text": txt, "mentionsTableTime": table}

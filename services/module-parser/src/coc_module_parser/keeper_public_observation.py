@@ -1,7 +1,7 @@
 """A short public reply after a separately answered, protected conversation."""
 import re
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3
+from .keeper_economy import capability_binding, settlement_evidence
 from .keeper_witness_questions import SOURCE_SENTENCE, normalized
 
 OBSERVE = re.compile(r"扫视|掃視|扫一眼|掃一眼|看一眼|看看|打量|观察|觀察|眼前|露在|glance|look over", re.I)
@@ -20,19 +20,19 @@ def public_observation(context):
     pending = world.get("pendingPublicStatements")
     if not isinstance(pending, list) or len(pending) != 1 or context.get("correction"):
         return None
-    events = v2._records(context)
+    events = capability_binding._records(context)
     event = next((e for e in events if e.get("eventId") == pending[0]), None)
     if not event or event.get("type") != "chat.message" or event["payload"].get("persona"):
         return None
     sender = event.get("sender", {}).get("seatId") or event.get("senderSeatId")
-    seat = next((s for s in v2._rows(world.get("tableSeats", [])) if s.get("occupantSeatId") == sender
+    seat = next((s for s in capability_binding._rows(world.get("tableSeats", [])) if s.get("occupantSeatId") == sender
                  and s.get("gameRole") == "investigator"), None)
-    if not seat or any(g.get("eventId") == pending[0] for g in v2._rows(world.get("hearingAuthorizations", []))):
+    if not seat or any(g.get("eventId") == pending[0] for g in capability_binding._rows(world.get("hearingAuthorizations", []))):
         return None
     statement = event["payload"].get("message", "")
     if not OBSERVE.search(statement) or MECHANICAL.search(statement):
         return None
-    terms = v2._terms(normalized(statement))
+    terms = capability_binding._terms(normalized(statement))
     source = context.get("originalSourceText", "")
     if not source:
         return None
@@ -41,7 +41,7 @@ def public_observation(context):
         quote = sentence.group().strip()
         if not 5 <= len(quote) <= 360:
             continue
-        common = terms & v2._terms(normalized(quote))
+        common = terms & capability_binding._terms(normalized(quote))
         if len(common) >= 2:
             candidates.append((len(common), sentence.start(), quote))
     candidates.sort(key=lambda c: (-c[0], c[1]))

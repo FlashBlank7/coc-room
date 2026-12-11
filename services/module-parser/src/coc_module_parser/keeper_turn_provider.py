@@ -1806,28 +1806,29 @@ def _generate_keeper_turn_once(task: GenerateKeeperTurnTask, *, deepseek_client:
     if economy_requested and (v2_opening or _all_ai_beat(context) is not None
             or "correction" in context or context["world"].get("pendingArrivals") or _requires_weapon_contract(context)):
         context["keeperInputMode"] = "compact"
+    # 先处理紧凑模式覆盖，再为 Codex 延迟加载选中的经济策略。
     if context.get("keeperInputMode") == "economy":
         version = os.environ.get("COC_ROOM_EXPERIMENTAL_KEEPER_VERSION") if task.provider == "codex" else None
         if version and task.timeout_seconds < MAX_TURN_TIMEOUT_SECONDS:
             codex_runner = _experimental_turn_runner(codex_runner, task.timeout_seconds)
         if version in {"8", "9", "10", "11", "12"}:
-            from .keeper_economy_dialogue import generate_economy_keeper_turn
+            from .keeper_economy.dialogue import generate_economy_keeper_turn
             result = generate_economy_keeper_turn(task, codex_runner=codex_runner, request_id=request_id,
                                                story_wait=version != "8", full_first=version in {"10", "12"},
                                                initiative=version in {"11", "12"}, compact=version == "12")
             return parse_keeper_turn_output(result.model_dump_json(), require_playable_response=_requires_playable_response(context))
         elif version == "7":
-            from .keeper_economy_v7 import generate_economy_keeper_turn
+            from .keeper_economy.consequence_selection import generate_economy_keeper_turn
         elif version == "6":
-            from .keeper_economy_v6 import generate_economy_keeper_turn
+            from .keeper_economy.scoped_packet import generate_economy_keeper_turn
         elif version == "5":
-            from .keeper_economy_v5 import generate_economy_keeper_turn
+            from .keeper_economy.outcome_composition import generate_economy_keeper_turn
         elif version == "4":
-            from .keeper_economy_v4 import generate_economy_keeper_turn
+            from .keeper_economy.roll_ledger_decision import generate_economy_keeper_turn
         elif version == "3":
-            from .keeper_economy_v3 import generate_economy_keeper_turn
+            from .keeper_economy.settlement_evidence import generate_economy_keeper_turn
         elif version == "2":
-            from .keeper_economy_v2 import generate_economy_keeper_turn
+            from .keeper_economy.capability_binding import generate_economy_keeper_turn
         else:
             from .keeper_economy import generate_economy_keeper_turn
         result = generate_economy_keeper_turn(task, deepseek_client=deepseek_client, codex_runner=codex_runner, request_id=request_id)

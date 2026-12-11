@@ -1,9 +1,6 @@
-"""Opt-in action-scoped packet. V5 authority/binder remains unchanged.
+"""按当前行动裁剪决策数据，并在证据不足时回到完整请求。
 
-Selection is deterministic and lossy, never a semantic-coverage certificate.
-The local complete context and source handles survive; a missing-material
-decision is retried once against the original, byte-identical V5 packet.
-"""
+裁剪只影响模型可见数据；真实骰点、听闻范围和关键中断不能丢失。"""
 from __future__ import annotations
 
 import json
@@ -11,11 +8,11 @@ import os
 import re
 from copy import deepcopy
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3, keeper_economy_v5 as v5
-from .client import InvalidStructureError, ProviderResponseError
-from .keeper_decision_cli import execute_decision
-from .keeper_turn_provider import _KeeperMeasurement
-from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+from . import capability_binding, settlement_evidence, outcome_composition
+from ..client import InvalidStructureError, ProviderResponseError
+from ..keeper_decision_cli import execute_decision
+from ..keeper_turn_provider import _KeeperMeasurement
+from ..table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
 
 COMBAT = re.compile(r"战斗|戰鬥|攻击|攻擊|开枪|開槍|射击|射擊|击打|擊打|挥|揮|扑|撲|绊|絆|摔|擒|制服|抱住|拖住|按住|推倒|斗殴|鬥毆|闪避|閃避|护甲|護甲|伤害|傷害|晕眩|暈眩|combat|attack|grappl|maneuver|manoeuvre|damage|stun", re.I)
 SANITY = re.compile(r"SAN|理智|心智|恐惧|恐懼|惊吓|驚嚇|可怕|尸|屍|尸体|遺體|遗体|血淋|sanity|horror", re.I)
@@ -33,15 +30,15 @@ def global_trigger_evidence(context):
     sources = [("original", context.get("originalSourceText"), 0)]
     for collection in ("sources", "sourceDocuments"):
         sources += [(str(s.get("id", collection)), s.get("text", s.get("content")), 0)
-                    for s in v2._rows(context["module"].get(collection, []))]
+                    for s in capability_binding._rows(context["module"].get(collection, []))]
     sources += [(str(s.get("sourceId", "retrieved")), s.get("text"), s.get("start", 0))
-                for s in v2._rows(context.get("retrieval", {}).get("evidence", []))]
+                for s in capability_binding._rows(context.get("retrieval", {}).get("evidence", []))]
     found, seen = [], set()
     pattern = re.compile(r"(?:如果|若|当|一旦|准备|或者|\bif\b|\bwhen\b|\bbefore\b|\bunless\b).{0,130}(?:离开|走出|跨出|复苏|复活|\bleav\w*|\bdepart\w*|\breviv\w*)", re.I)
     for source, text, offset in sources:
         if not isinstance(text, str): continue
         positions = [i for i, ch in enumerate(text) if not ch.isspace()]
-        flat = v3._fold("".join(text[i] for i in positions))
+        flat = settlement_evidence._fold("".join(text[i] for i in positions))
         # Folding may expand unicode characters. This slow path is only needed
         # for exotic spelling; never claim false source offsets.
         if len(flat) != len(positions): continue
@@ -56,7 +53,7 @@ def global_trigger_evidence(context):
             stops = [text.find(mark, finish) for mark in "。！？!?"]
             right = min([x + 1 for x in stops if x >= 0] or [len(text)])
             quote = text[left:right]
-            if not re.search(r"复苏|复活|战斗|攻击|袭击|触发|中断|检定|损失|伤害|死亡|无法|不能|reviv|attack|combat|check|damage|cannot", v3._fold(quote), re.I):
+            if not re.search(r"复苏|复活|战斗|攻击|袭击|触发|中断|检定|损失|伤害|死亡|无法|不能|reviv|attack|combat|check|damage|cannot", settlement_evidence._fold(quote), re.I):
                 continue
             key = re.sub(r"\s+", "", quote)
             if key in seen: continue
@@ -71,36 +68,36 @@ def written_materials(context, packet, focus):
     Module handout content and already published artifact body have different
     provenance. Descriptions are never substituted for absent original text.
     """
-    subject = focus + " " + v2._dump(packet.get("entities", [])) + " " + v2._dump(packet.get("objectEvidence", []))
-    compact = re.sub(r"\s+", "", v3._fold(subject))
-    query = v2._terms(v3._fold(focus))
+    subject = focus + " " + capability_binding._dump(packet.get("entities", [])) + " " + capability_binding._dump(packet.get("objectEvidence", []))
+    compact = re.sub(r"\s+", "", settlement_evidence._fold(subject))
+    query = capability_binding._terms(settlement_evidence._fold(focus))
     handouts = []
-    for item in v2._rows(context["module"].get("handouts", [])):
+    for item in capability_binding._rows(context["module"].get("handouts", [])):
         name = str(item.get("name", item.get("title", "")))
-        label = re.sub(r"\s+", "", v3._fold(name))
+        label = re.sub(r"\s+", "", settlement_evidence._fold(name))
         description = str(item.get("description", ""))
-        if not (label and label in compact) and len(query & v2._terms(v3._fold(name + " " + description))) < 4:
+        if not (label and label in compact) and len(query & capability_binding._terms(settlement_evidence._fold(name + " " + description))) < 4:
             continue
         body = item.get("content")
         handouts.append({"id": item.get("id"), "title": name, "releaseCondition": description,
                          "content": body if isinstance(body, str) and body.strip() else None,
                          "state": "keeper-source-not-proof-of-publication"})
     artifacts = []
-    for item in v2._rows(context["world"].get("artifacts", [])):
+    for item in capability_binding._rows(context["world"].get("artifacts", [])):
         if item.get("archived"): continue
         text = str(item.get("title", "")) + " " + str(item.get("body", ""))
-        if len(query & v2._terms(v3._fold(text))) < 3: continue
+        if len(query & capability_binding._terms(settlement_evidence._fold(text))) < 3: continue
         artifacts.append({k: item[k] for k in ("artifactId", "revision", "kind", "title", "body", "audience") if k in item})
     return {"moduleHandouts": handouts, "committedArtifacts": artifacts}
 
 
 def _focus(context):
-    events = v2._records(context)
+    events = capability_binding._records(context)
     trigger = context.get("trigger", {}).get("eventId")
-    own = {s.get("occupantSeatId") for s in v2._rows(context["world"].get("tableSeats", [])) if s.get("gameRole") == "investigator"}
+    own = {s.get("occupantSeatId") for s in capability_binding._rows(context["world"].get("tableSeats", [])) if s.get("gameRole") == "investigator"}
     speech = [e for e in events if e.get("type") == "chat.message" and
               (e.get("sender", {}).get("seatId", e.get("senderSeatId")) in own or e.get("sender", {}).get("gameRole") == "investigator")]
-    exchange = v5._current_private_exchange(context)
+    exchange = outcome_composition._current_private_exchange(context)
     if exchange:
         return exchange[1]["hearingBasis"]["quote"]
     selected = speech[-1:]
@@ -147,21 +144,20 @@ def expand_strings(packet):
 
 
 def build_economy_request(context):
-    request = v5.build_economy_request(context)
+    request = outcome_composition.build_economy_request(context)
     original_prompt = request.prompt
     packet = json.loads(original_prompt)
     original = deepcopy(packet)
     focus = _focus(request.context)
     # Real unresolved requests retain their exact rationale. Authorizations and
     # opposing dice outrank a surface utterance such as "continue".
-    mechanical_focus = focus + " " + v2._dump(packet.get("checks", []))
+    mechanical_focus = focus + " " + capability_binding._dump(packet.get("checks", []))
     fighting = bool(COMBAT.search(mechanical_focus) or packet.get("opposedDice") or packet.get("npcDice") or packet.get("possibleOpponentBuilds"))
     sanity = bool(SANITY.search(mechanical_focus))
     looking = bool(OBJECT.search(focus))
-    closing = bool(CLOSING.search(focus + " " + v2._dump(packet.get("facts", {}))))
+    closing = bool(CLOSING.search(focus + " " + capability_binding._dump(packet.get("facts", {}))))
     start = request.context.get("trigger", {}).get("kind") == "start"
-    # Never remove the conditional/global interruption paragraphs, current
-    # location evidence, actual dice, facts, rewards, movement or private scope.
+    # 裁剪时保留条件中断、当前地点、真实骰、事实、奖励、移动和私密范围。
     wanted = {"conditional-trigger"}
     if fighting: wanted.update(("round", "armor-damage", "sanity"))
     if sanity or start: wanted.add("sanity")
@@ -175,7 +171,7 @@ def build_economy_request(context):
     # The broad object retriever repeats adjacent monster/rules paragraphs for
     # NPC dialogue. Keep all its windows for an actual object query, combat or
     # closure; otherwise retain only those matching the current spoken subject.
-    query = v2._terms(v3._fold(focus))
+    query = capability_binding._terms(settlement_evidence._fold(focus))
     # Keep V5's exact current-subject/location excerpts even for "that earlier
     # one". Only generic mechanism families and redundant layouts are selected
     # away; conversation history and the concrete object windows survive.
@@ -198,7 +194,7 @@ def build_economy_request(context):
     # Diagnostics are recorded locally, not repeated as prose to the model.
     packet.pop("omissions", None)
     packet = _intern_strings(packet)
-    request.prompt = v2._dump(packet)
+    request.prompt = capability_binding._dump(packet)
     request.diagnostics.update(version=6, baseline_bytes=len(original_prompt.encode()), bytes=len(request.prompt.encode()),
                                action_families={"combat": fighting, "sanity": sanity, "object": looking, "closure": closing},
                                mechanisms_before=len(original.get("mechanisms", [])), mechanisms_after=len(packet.get("mechanisms", [])),
@@ -231,7 +227,7 @@ def instructions(request):
 
 
 def decision_schema(request):
-    schema = v5.decision_schema(request)
+    schema = outcome_composition.decision_schema(request)
     schema["properties"]["needFullV5"] = {"type": "boolean"}
     schema["required"].append("needFullV5")
     return schema
@@ -243,8 +239,8 @@ def bind_economy_output(raw, request):
         raise InvalidStructureError("V6 requested complete V5 materials")
     # The V5 binder reads occupied from prompt; restore only interned literals.
     bound = deepcopy(request)
-    bound.prompt = v2._dump(expand_strings(json.loads(request.prompt)))
-    return v5.bind_economy_output(v2._dump(value), bound)
+    bound.prompt = capability_binding._dump(expand_strings(json.loads(request.prompt)))
+    return outcome_composition.bind_economy_output(capability_binding._dump(value), bound)
 
 
 def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, **kwargs):
@@ -261,12 +257,13 @@ def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, **
         if value.get("needFullV5"):
             if value.get("speech") or value.get("actions"):
                 raise InvalidStructureError("A material fallback cannot also commit a provisional reply")
+            # 首次决定不发布任何操作，但仍记一次真实调用，再交给完整策略裁定。
             # Close one measurement per actual call, including the discarded one.
             if usage:
                 usage.record["economy_selection"]["complete_v5_fallback"] = True
                 usage.finish(None)
                 usage = None
-            return v5.generate_economy_keeper_turn(task, codex_runner=codex_runner,
+            return outcome_composition.generate_economy_keeper_turn(task, codex_runner=codex_runner,
                                                   request_id=(request_id + ":v5-fallback") if request_id else None)
         return bind_economy_output(raw, request)
     except BaseException as exc:

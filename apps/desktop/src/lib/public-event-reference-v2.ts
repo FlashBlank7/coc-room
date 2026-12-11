@@ -26,9 +26,6 @@ export function inboxReferenceForEvent(event: RoomEventV2): ChatEventReferenceV2
   return kind ? { kind, eventId: event.eventId } : undefined;
 }
 
-export function publicReferenceEvents(views: readonly RoomEventViewV2[]): RoomEventV2[] {
-  return referenceLog(views, false).events.filter(event=>!!publicReferenceForEvent(event));
-}
 export function inboxReferenceEvents(views: readonly RoomEventViewV2[]): RoomEventV2[] { return referenceLog(views, true).events.filter(event=>!!inboxReferenceForEvent(event)); }
 
 /** No world/module access: the host's world may contain newer secret revisions.
