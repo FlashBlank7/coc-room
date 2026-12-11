@@ -38,7 +38,6 @@ export const officialModules: readonly OfficialModule[] = [
   moduleEntry("blackwater-creek", "黑水溪", "Blackwater Creek", "https://marketplace.roll20.net/browse/module/14001/blackwater-creek-module"),
   moduleEntry("starter-set", "入门套装", "Starter Set", STARTER, ["Call of Cthulhu Starter Set"]),
 ];
-export const OFFICIAL_MODULES = officialModules;
 
 /** Exact normalized matches avoid granting official badges from a substring. */
 export function normalizeModuleTitle(title: string): string {

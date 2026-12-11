@@ -1,7 +1,7 @@
 import json
 
-from coc_module_parser.keeper_economy_v4 import build_economy_request, decision_schema
-from test_keeper_economy_v2 import scenario, ROLL
+from coc_module_parser.keeper_economy.roll_ledger_decision import build_economy_request, decision_schema
+from test_keeper_capability_binding import scenario, ROLL
 
 
 def record(value, *, settled, matching_dice=True):

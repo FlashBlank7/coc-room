@@ -1,4 +1,5 @@
 import { tableActionLabel } from "./table-action.js";
+import { escapeHtml, escapeMarkdown, escapeMarkdownBlock, signed } from "./transcript-format.js";
 import type { DiceRollResult } from "./dice.js";
 import type { Coc7Character } from "./schemas/character.js";
 import {
@@ -763,31 +764,6 @@ function formatUnknown(value: unknown): string {
   } catch {
     return "[无法序列化]";
   }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function escapeMarkdown(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/([\\`*_[\]{}()#+\-.!|])/g, "\\$1");
-}
-
-function escapeMarkdownBlock(value: string): string[] {
-  return value.split(/\r?\n/).map(escapeMarkdown);
-}
-
-function signed(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
 }
 
 function assertNever(value: never): never {

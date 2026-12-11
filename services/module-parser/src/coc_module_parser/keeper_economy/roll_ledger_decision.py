@@ -1,4 +1,6 @@
-"""Experimental local roll ledger and turn-specific action menu."""
+"""将真实检定台账编入请求，只允许引用本轮可用的行动与地点。
+
+模型负责选项取舍，既有骰点和动作权限仍以本地记录为准。"""
 from __future__ import annotations
 
 import json
@@ -8,23 +10,22 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3
-from .client import EmptyResponseError, ProviderResponseError, TruncatedResponseError, _codex_environment
-from .economy_cli import game_cli_command
-from .keeper_check_ledger import prepare_roll_view
-from .keeper_turn_provider import GenerateKeeperTurnTask, KeeperTurnOutput, _KeeperMeasurement
-from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+from . import capability_binding, settlement_evidence
+from ..client import EmptyResponseError, ProviderResponseError, TruncatedResponseError, _codex_environment
+from ..economy_cli import game_cli_command
+from ..keeper_check_ledger import prepare_roll_view
+from ..keeper_turn_provider import GenerateKeeperTurnTask, KeeperTurnOutput, _KeeperMeasurement
+from ..table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
 
 
-def build_economy_request(context: dict | str) -> v2.EconomyRequestV2:
-    return prepare_roll_view(v3.build_economy_request(context))
+def build_economy_request(context: dict | str) -> capability_binding.EconomyRequestV2:
+    return prepare_roll_view(settlement_evidence.build_economy_request(context))
 
 
-def decision_schema(request: v2.EconomyRequestV2) -> dict:
-    schema = v2.economy_output_schema()
+def decision_schema(request: capability_binding.EconomyRequestV2) -> dict:
+    schema = capability_binding.economy_output_schema()
     fields = schema["properties"]
-    # V2 shares a string-schema object across fields. Replace each restricted
-    # field, leaving prose, skill tokens and evidence free to carry their values.
+    # 只替换行动和地点字段的 schema，避免改到其他字段共享的字符串定义。
     fields["actions"]["items"]["properties"]["ref"] = {"type": "string", "enum": list(request.bindings)}
     fields["speech"]["items"]["properties"]["at"] = {"type": "string", "enum": list(request.locations)}
     return schema
@@ -42,15 +43,15 @@ def generate_economy_keeper_turn(task: GenerateKeeperTurnTask, *, codex_runner: 
         if usage:
             usage.record.update(keeper_input_mode="economy-v4-candidate", economy_selection=request.diagnostics,
                                 request_utf8_bytes=len(request.prompt.encode()), requested_reasoning_effort="low")
-        provider = v2.EconomyCodexProviderV2(model=task.model or "gpt-6.2-sol")
+        provider = capability_binding.EconomyCodexProviderV2(model=task.model or "gpt-6.2-sol")
         with tempfile.TemporaryDirectory(prefix="coc-room-economy-v4-") as directory_name:
             workdir = Path(directory_name)
             schema_file, output = workdir / "schema.json", workdir / "result.json"
-            schema_file.write_text(v2._dump(decision_schema(request)), encoding="utf-8")
+            schema_file.write_text(capability_binding._dump(decision_schema(request)), encoding="utf-8")
             command = provider._command(provider._resolve_executable(), schema_path=schema_file, result_path=output, workdir=workdir)
             for index, arg in enumerate(command):
                 if arg.startswith("developer_instructions="):
-                    command[index] = "developer_instructions=" + json.dumps(v3.INSTRUCTIONS)
+                    command[index] = "developer_instructions=" + json.dumps(settlement_evidence.INSTRUCTIONS)
             command[2:2] = ["--json"]
             settings = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
             try:
@@ -71,7 +72,7 @@ def generate_economy_keeper_turn(task: GenerateKeeperTurnTask, *, codex_runner: 
                 raise EmptyResponseError("Keeper did not return a decision")
             if output.stat().st_size > 100_000:
                 raise TruncatedResponseError("Keeper response exceeds the supported size")
-            return v3.bind_economy_output(output.read_text(encoding="utf-8"), request)
+            return settlement_evidence.bind_economy_output(output.read_text(encoding="utf-8"), request)
     except BaseException as exc:
         failure = exc
         raise

@@ -1,10 +1,13 @@
 import json
 import subprocess
+
+import pytest
 from pathlib import Path
 
-from coc_module_parser import keeper_economy_v5 as v5, keeper_economy_v6 as v6, keeper_economy_v7 as v7
+from coc_module_parser.client import InvalidStructureError
+from coc_module_parser.keeper_economy import outcome_composition as v5, scoped_packet as v6, consequence_selection as v7
 from coc_module_parser.keeper_turn_provider import GenerateKeeperTurnTask, generate_keeper_turn
-from test_keeper_economy_v2 import EVENT, scenario
+from test_keeper_capability_binding import EVENT, scenario
 
 
 def test_unicode_expansion_does_not_erase_conditions_and_consequences_keep_exact_source_offsets():
@@ -45,7 +48,8 @@ def test_cut_failure_clause_is_extended_from_exact_original_without_inventing_di
     assert repaired['text']==text[repaired['start']:repaired['end']]
 
 
-def test_full_material_retry_retains_discovered_trigger_and_manual_usage_for_both_calls(monkeypatch,tmp_path):
+@pytest.mark.parametrize("provisional", [False, True], ids=["empty-retry", "reject-provisional"])
+def test_full_material_retry_retains_discovered_trigger_and_manual_usage_for_both_calls(monkeypatch, tmp_path, provisional):
     context=scenario()
     context['keeperInputMode']='economy'
     context['originalSourceText']='如果客人准备离开，守卫复活。需要SAN检定。'
@@ -55,11 +59,19 @@ def test_full_material_retry_retains_discovered_trigger_and_manual_usage_for_bot
     def runner(command,**kwargs):
         packets.append(v6.expand_strings(json.loads(kwargs['input'])))
         raw={'speech':[],'actions':[],'needFullMaterials':True} if len(packets)==1 else {'speech':[{'at':'l1','text':'门口传来响动。'}],'actions':[]}
+        if provisional and len(packets) == 1:
+            raw["speech"] = [{"at": "l1", "text": "这段临时发言不能发布。"}]
         Path(command[command.index('--output-last-message')+1]).write_text(json.dumps(raw),encoding='utf8')
         return subprocess.CompletedProcess(command,0,stdout='{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10}}\n')
     monkeypatch.setenv('COC_ROOM_EXPERIMENTAL_KEEPER_VERSION','7')
     monkeypatch.setenv('COC_ROOM_KEEPER_METRICS_DIR',str(tmp_path))
-    turn=generate_keeper_turn(GenerateKeeperTurnTask(provider='codex',model='gpt-6.2-sol',context=json.dumps(context)),codex_runner=runner,request_id='same-prefix')
+    task = GenerateKeeperTurnTask(provider="codex", model="gpt-6.2-sol", context=json.dumps(context))
+    if provisional:
+        with pytest.raises(InvalidStructureError, match="Material retry cannot commit a provisional turn"):
+            generate_keeper_turn(task, codex_runner=runner, request_id="same-prefix")
+        assert len(packets) == 1
+        return
+    turn = generate_keeper_turn(task, codex_runner=runner, request_id="same-prefix")
     assert turn.operations[0].text=='门口传来响动。'
     assert packets[0]['globalTriggers']==packets[1]['globalTriggers']
     assert all(row['text'] in context['originalSourceText'] for row in packets[1]['globalTriggers'])

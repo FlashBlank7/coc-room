@@ -3,9 +3,9 @@ from copy import deepcopy
 
 import pytest
 
-from coc_module_parser.keeper_economy_v3 import (INSTRUCTIONS, build_economy_request, concrete_mechanisms, object_evidence,
+from coc_module_parser.keeper_economy.settlement_evidence import (INSTRUCTIONS, build_economy_request, concrete_mechanisms, object_evidence,
     guard_keeper_settlement, bind_economy_output)
-from test_keeper_economy_v2 import scenario, call, output, EVENT
+from test_keeper_capability_binding import scenario, call, output, EVENT
 
 
 def reward_context():

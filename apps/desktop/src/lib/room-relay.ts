@@ -34,11 +34,3 @@ export async function createRelayRoom(baseUrl: string, hostPeerId: string, signa
   if (!parsed.success || parsed.data.hostPeerId !== hostPeerId) throw new ActionError("validation", "中继建房响应无效或房主身份不符", { url });
   return parsed.data;
 }
-
-export async function createTableConnection(baseUrl: string, hostPeerId: string) {
-  try { return await createRelayRoom(baseUrl, hostPeerId); }
-  catch (error) {
-    if (!(error instanceof ActionError && error.kind === "relay_unreachable")) throw error;
-    return { roomId: crypto.randomUUID(), hostToken: "", joinToken: undefined, websocketUrl: localTableUrl };
-  }
-}

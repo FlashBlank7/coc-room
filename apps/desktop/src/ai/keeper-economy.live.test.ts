@@ -41,19 +41,22 @@ describe.skipIf(process.env.COC_ECONOMY_LIVE !== "1")("keeper economy full traje
         "keeper-npc-opposition", "table-effect-dice", "table-sanity-dice", "table-sanity-settlement", "table-accepted-free-dice", "table-handoff", "table-group-rolls", "table-declarations",
         "table-investigator-knowledge", "table-readable-clues", "table-private-questions", "keeper-confirmed-positions", "keeper-scene-context", "keeper-perception-delivery"].map(name => "apps/desktop/src/ai/" + name + ".ts"),
       ...["npc-opposition", "event-log-v2", "room-world-v2", "table-story", "keeper-perception-audience"].map(name => "packages/protocol/src/" + name + ".ts"),
-      ...["keeper_turn_provider", "keeper_economy", "keeper_economy_v2", "keeper_economy_v3", "keeper_economy_v4",
-        "keeper_economy_v5", "economy_cli", "keeper_decision_cli", "npc_provider",
-        ...(experimentVersion >= 6 ? ["keeper_economy_v6"] : []),
-        ...(experimentVersion >= 7 ? ["keeper_economy_v7"] : []),
-        ...(experimentVersion >= 8 ? ["keeper_economy_dialogue", "keeper_witness_questions", "keeper_public_observation"] : []),
+      ...["keeper_turn_provider", "keeper_economy/__init__", "keeper_economy/base", "keeper_economy/capability_binding",
+        "keeper_economy/settlement_evidence", "keeper_economy/roll_ledger_decision", "keeper_economy/outcome_composition",
+        "economy_cli", "keeper_check_ledger", "keeper_decision_cli", "npc_provider",
+        ...(experimentVersion >= 6 ? ["keeper_economy/scoped_packet"] : []),
+        ...(experimentVersion >= 7 ? ["keeper_economy/consequence_selection"] : []),
+        ...(experimentVersion >= 8 ? ["keeper_economy/dialogue", "keeper_witness_questions", "keeper_public_observation"] : []),
         ...(experimentVersion >= 9 ? ["keeper_story_wait"] : []),
         ...(experimentVersion >= 11 ? ["keeper_initiative"] : []),
         ...(experimentVersion >= 12 ? ["keeper_compact", "keeper_scene_effects"] : [])]
         .map(name => "services/module-parser/src/coc_module_parser/" + name + ".py"),
     ];
     if(process.env.COC_ECONOMY_PERCEPTION_ROUTING === "1") implementationFiles.push("qa/keeper-economy-study/full-first/perception-auto.py","apps/desktop/src/ai/keeper-perception-background.ts");
-    const implementation = await Promise.all(implementationFiles.map(async file => ({ file, sha256: await readFile(join(root, file)).then(data => createHash("sha256").update(data).digest("hex"), () => null) })));
     if (process.env.COC_ECONOMY_NAMED_OBSERVATIONS === "1") implementationFiles.push("apps/desktop/src/ai/keeper-addressed-paragraphs.ts");
+    const implementation = await Promise.all(implementationFiles.map(async file => ({
+      file, sha256: createHash("sha256").update(await readFile(join(root, file))).digest("hex"),
+    })));
     const switches = Object.fromEntries(["TURN_TAKING", "SHARED_DECLARATIONS", "NPC_DICE", "GROUP_ROLLS", "MATCHING_SAN", "NAMED_OBSERVATIONS", "SEAT_ROOTS", "EFFECT_DICE", "SANITY_DICE", "SANITY_SETTLEMENT", "MAJOR_SANITY_SETTLEMENT", "ACCEPTED_FREE_DICE", "READABLE_CLUES", "SELF_ONLY", "LOCAL_SEARCH", "SEPARATE_QUESTIONS", "RECONCILE_WAIT_LOCATIONS", "DELIVER_AI_HANDOFFS", "ROTATE_CONVERSATION", "PERCEPTION_ROUTING", "PERCEPTION_MAX_REQUESTS", "EXPECT_NATIVE_MODE"]
       .map(key => [key, process.env["COC_ECONOMY_" + key] ?? null]));
     const buildSnapshot = { at: stamp(), implementation, environment: { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR, inputMode, switches }, declaredProvider: "codex", declaredModel: process.env.COC_ECONOMY_MODEL ?? "gpt-6.2-sol", actualProviderReceiptRequired: true };

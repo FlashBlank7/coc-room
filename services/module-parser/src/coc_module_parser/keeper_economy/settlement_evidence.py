@@ -1,8 +1,6 @@
-"""Composable V3 candidate: concrete mechanics plus exclusive reward delivery.
+"""补充可追溯的物件与机制原文，并守住奖励结算边界。
 
-Source selection and model adjudication are separate from the settlement guard.
-The guard can wrap another provider's ordinary KeeperTurnOutput as well.
-"""
+把达成条件与奖励交付分开，既有结算回执不能被模型话术覆盖。"""
 from __future__ import annotations
 
 import hashlib
@@ -16,14 +14,14 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from . import keeper_economy_v2 as v2
-from .keeper_economy import _dump, _pick, _rows, _source_blocks
-from .keeper_turn_provider import GenerateKeeperTurnTask, KeeperTurnOutput, _KeeperMeasurement, parse_keeper_turn_output
-from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
-from .client import EmptyResponseError, InvalidStructureError, ProviderResponseError, TruncatedResponseError, _codex_environment
+from . import capability_binding
+from .base import _dump, _pick, _rows, _source_blocks
+from ..keeper_turn_provider import GenerateKeeperTurnTask, KeeperTurnOutput, _KeeperMeasurement, parse_keeper_turn_output
+from ..table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+from ..client import EmptyResponseError, InvalidStructureError, ProviderResponseError, TruncatedResponseError, _codex_environment
 
 
-INSTRUCTIONS = v2.INSTRUCTIONS.replace(
+INSTRUCTIONS = capability_binding.INSTRUCTIONS.replace(
     "eligible SAN奖励按原文骰式请求房间真实掷骰并写卡，读回receipt后才能end；其他奖励明确列出精确骰式、领取对象、手动掷骰及卡片更新待办，不捏造到账。end用旧fact锚点和全部review；本轮新fact下一轮才可锚定。",
     "本轮使用手动奖励：review只判断资格，具体逐人骰式/领取提示由本地协议生成，你的speech不要自行通知掷骰、宣称加点或等待自动回执。eligible可与end同轮，delivery由本地设manual；已提醒不等于已领取，真实receipts只按人按规则识别。end用旧fact锚点和全部review；本轮新fact下一轮才可锚定。"
 ) + "\nmechanisms是原文操作段，不是泛泛主持建议；同一场景不同阶段的触发、检定与成功/失败损失各自依据原文，不混用其他阶段的骰式。新触发若有角色合法技能就请求真实检定，精确损失分支可放在check的text理由里，让真人看见；不要只演出场景而漏掉检定。任何新正文也须核对每回合、护甲、对抗等操作段，不能由物件名称臆造机制。"
@@ -44,15 +42,15 @@ def object_evidence(context: dict, *, char_budget: int = 1400) -> list[dict]:
     handout number or product is supplied by a particular scenario fixture.
     """
     seats = {s.get("occupantSeatId") for s in _rows(context["world"].get("tableSeats", [])) if s.get("gameRole") == "investigator"}
-    player_events = [e for e in v2._records(context) if e.get("type") == "chat.message" and
+    player_events = [e for e in capability_binding._records(context) if e.get("type") == "chat.message" and
                      (e.get("sender", {}).get("gameRole") == "investigator" or e.get("sender", {}).get("seatId", e.get("senderSeatId")) in seats)]
     focus = " ".join(str(e.get("payload", {}).get("message", "")) for e in player_events[-3:])
-    query = v2._terms(_fold(focus))
+    query = capability_binding._terms(_fold(focus))
     entities = [e for k in ("clues", "handouts", "items", "npcs", "locations") for e in _rows(context["module"].get(k, []))]
-    entities.sort(key=lambda e: -len(v2._terms(_fold(_dump(e))) & query))
+    entities.sort(key=lambda e: -len(capability_binding._terms(_fold(_dump(e))) & query))
     for entity in entities[:2]:
-        if len(v2._terms(_fold(_dump(entity))) & query) >= 2:
-            query |= v2._terms(_fold(str(entity.get("name", entity.get("title", "")))))
+        if len(capability_binding._terms(_fold(_dump(entity))) & query) >= 2:
+            query |= capability_binding._terms(_fold(str(entity.get("name", entity.get("title", "")))))
     if not query:
         return []
     raw_sources = []
@@ -74,7 +72,7 @@ def object_evidence(context: dict, *, char_budget: int = 1400) -> list[dict]:
             at = positions[folded_at]
             start, end = max(0, at - 150), min(len(text), at + 470)
             excerpt = text[start:end]
-            score = len(v2._terms(_fold(excerpt)) & query) + 10 * bool(boundary.search(re.sub(r"\s+", "", _fold(excerpt))))
+            score = len(capability_binding._terms(_fold(excerpt)) & query) + 10 * bool(boundary.search(re.sub(r"\s+", "", _fold(excerpt))))
             candidates.append({"source": source, "start": base + start, "end": base + end, "text": excerpt, "score": score})
     candidates.sort(key=lambda c: (-c["score"], c["start"]))
     chosen = []
@@ -135,8 +133,8 @@ def concrete_mechanisms(context: dict, *, char_budget: int = 1100) -> list[dict]
     return chosen
 
 
-def build_economy_request(context: dict | str, *, target_bytes: int = 13_500) -> v2.EconomyRequestV2:
-    request = v2.build_economy_request(context, target_bytes=8500)
+def build_economy_request(context: dict | str, *, target_bytes: int = 13_500) -> capability_binding.EconomyRequestV2:
+    request = capability_binding.build_economy_request(context, target_bytes=8500)
     data = json.loads(request.prompt)
     data["mechanisms"] = concrete_mechanisms(request.context)
     data["objectEvidence"] = object_evidence(request.context)
@@ -144,8 +142,7 @@ def build_economy_request(context: dict | str, *, target_bytes: int = 13_500) ->
     data["rewardExecution"] = {"mode": "manual", "notices": settlement.get("manualNotices", []), "receipts": settlement.get("receipts", [])}
     request.diagnostics.update(version=3, target_bytes=target_bytes, concrete_mechanisms=len(data["mechanisms"]))
     request.diagnostics["object_windows"] = len(data["objectEvidence"])
-    # Do not drop concrete mechanics to fit a byte target. Ordinary lexical
-    # candidate copies are the first removable duplication.
+    # 优先移除重复的词匹配片段，不为满足字节预算删掉具体机制。
     while len(_dump(data).encode()) > target_bytes and data.get("source"):
         ordinary = [h for h, s in data["source"].items() if not str(s.get("source", "")).startswith("reward:")]
         if not ordinary: break
@@ -177,13 +174,13 @@ def guard_keeper_settlement(turn: KeeperTurnOutput | dict, context: dict | str, 
     """
     if mode not in {"manual", "automatic"}:
         raise ValueError("Unknown reward delivery mode")
-    context = v2.unwrap_context(context)
+    context = capability_binding.unwrap_context(context)
     value = turn.model_dump(mode="json", exclude_none=True) if isinstance(turn, KeeperTurnOutput) else deepcopy(turn)
     settlement = context["world"].get("settlement", {})
     room_id = context.get("tableRole", {}).get("roomId")
     receipts = {(r["ruleId"], r["characterId"]) for r in _rows(settlement.get("receipts", []))
                 if all(isinstance(r.get(k), str) and r[k] for k in ("ruleId", "characterId", "roomId", "rollEventId"))
-                and v2._UUID.fullmatch(r["rollEventId"]) and (not room_id or r["roomId"] == room_id)
+                and capability_binding._UUID.fullmatch(r["rollEventId"]) and (not room_id or r["roomId"] == room_id)
                 and all(isinstance(r.get(k), int) and not isinstance(r[k], bool) and r[k] >= 0 for k in ("before", "after", "amount"))}
     notices = {(r["ruleId"], r["characterId"]) for r in _rows(settlement.get("manualNotices", []))
                if all(isinstance(r.get(k), str) and r[k] for k in ("ruleId", "characterId", "roomId", "expression"))
@@ -233,9 +230,8 @@ def guard_keeper_settlement(turn: KeeperTurnOutput | dict, context: dict | str, 
     return parse_keeper_turn_output(_dump(value))
 
 
-def bind_economy_output(raw: str, request: v2.EconomyRequestV2) -> KeeperTurnOutput:
-    # V2's semantic capability binder is reused with only reward execution
-    # deferred. This is an explicit candidate change, not a V2 global mutation.
+def bind_economy_output(raw: str, request: capability_binding.EconomyRequestV2) -> KeeperTurnOutput:
+    # 复用能力绑定，但暂缓奖励交付，让结算守卫先核对原文和回执。
     decision = json.loads(raw)
     transient = deepcopy(request)
     reward_actions = []
@@ -268,7 +264,7 @@ def bind_economy_output(raw: str, request: v2.EconomyRequestV2) -> KeeperTurnOut
         # V2 rejects a provisional empty turn before V3 adds typed manual
         # notices. This temporary settlement sentence is removed by the guard.
         decision["speech"] = [{"at": json.loads(request.prompt)["occupied"][0], "text": "奖励提示由本桌按逐人规则生成。"}]
-    native = v2.bind_economy_output(_dump(decision), transient).model_dump(mode="json", exclude_none=True)
+    native = capability_binding.bind_economy_output(_dump(decision), transient).model_dump(mode="json", exclude_none=True)
     if any(op["kind"] == "ending" for op in native["operations"]):
         # The ending planner itself emits each exact manual notice once.
         for op in native["operations"]:
@@ -281,13 +277,13 @@ def bind_economy_output(raw: str, request: v2.EconomyRequestV2) -> KeeperTurnOut
     return guard_keeper_settlement(native, request.context, mode="manual")
 
 
-class EconomyCodexProviderV3(v2.EconomyCodexProviderV2):
-    def generate_economy(self, request: v2.EconomyRequestV2) -> KeeperTurnOutput:
-        from .economy_cli import game_cli_command
+class EconomyCodexProviderV3(capability_binding.EconomyCodexProviderV2):
+    def generate_economy(self, request: capability_binding.EconomyRequestV2) -> KeeperTurnOutput:
+        from ..economy_cli import game_cli_command
         with tempfile.TemporaryDirectory(prefix="coc-room-economy-v3-") as temporary:
             workdir = Path(temporary)
             schema_path, result_path = workdir / "output.schema.json", workdir / "output.json"
-            schema_path.write_text(_dump(v2.economy_output_schema()), encoding="utf-8")
+            schema_path.write_text(_dump(capability_binding.economy_output_schema()), encoding="utf-8")
             command = self._command(self._resolve_executable(), schema_path=schema_path, result_path=result_path, workdir=workdir)
             for i, item in enumerate(command):
                 if item.startswith("developer_instructions="):
