@@ -18,6 +18,17 @@ function fixture() {
   return { modulePackage, world, session, submitConfirmed, getKeeperModule };
 }
 describe("Keeper scene reconstruction controls", () => {
+  it("keeps opaque event identifiers out of text and tooltips while retaining the selection key", () => {
+    const f = fixture();
+    const scene = f.modulePackage.scenes[0]!;
+    const id = "evt-4271";
+    (f.world.tableStory.facts as Map<string, string>).set(id, `[VISIBLE_TEXT]${scene.name} 进入 ${scene.id}，核对 src-1234[/VISIBLE_TEXT]`);
+    const { container } = render(<KeeperSceneReconstructionV2 {...f} selectedSourceId={scene.id} />);
+    expect(container.textContent).toContain("进入 " + scene.name);
+    expect(container.textContent).not.toMatch(/evt-4271|src-1234|VISIBLE_TEXT/);
+    expect(screen.queryByTitle(id)).toBeNull();
+    expect(screen.getByLabelText("现场判断事实编号").querySelector(`option[value="${id}"]`)).toBeTruthy();
+  });
   it("keeps references readable without allowing writes in a read-only room", () => {
     const f = fixture();
     render(<KeeperSceneReconstructionV2 {...f} readOnly selectedSourceId={miniModule.scenes[0]!.id} />);

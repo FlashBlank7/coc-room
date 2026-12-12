@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { GripVertical } from "lucide-react";
-import { DEFAULT_TABLE_LOCATION, inventoryActionSchema, type CheckDifficulty, type CheckRequestV2, type InventoryAction, type InventoryHolder, type InventoryItem, type RoomEventProposalV2, type RoomWorldStateV2, type TableSeatV2 } from "@coc-room/protocol";
+import { createPublicTextResolver, DEFAULT_TABLE_LOCATION, inventoryActionSchema, type CheckDifficulty, type CheckRequestV2, type InventoryAction, type InventoryHolder, type InventoryItem, type RoomEventProposalV2, type RoomWorldStateV2, type TableSeatV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
 import { Input, Textarea } from "../../ui/Field";
@@ -57,6 +57,12 @@ export interface SeatInventoryDrawerV2Props {
 }
 
 const fieldClass = "min-w-0 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-ink";
+const publicText = createPublicTextResolver();
+
+// 旧桌道具与模组草稿共用公开文案，来源、持有关系和拖放标识保持原值。
+function publicItem<T extends InventoryItem | InventoryModuleItemV2>(item: T) {
+  return { ...item, name: publicText(item.name) || "道具", description: publicText(item.description) };
+}
 
 function InventoryItemHeading({ name, draggable }: { name: string; draggable?: boolean }) {
   return <p draggable={draggable} title={draggable ? "拖到调查员席位" : undefined}
@@ -122,7 +128,7 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
   const investigator = (value: TableSeatV2) => value.gameRole === "investigator" || (!world.sharedTable && value.gameRole === undefined);
   const canAct = Boolean(controlled && actualSeat && investigator(actualSeat) && character);
   const positions = [...world.tableSeats.values()].filter(investigator);
-  const items = Object.values(world.tableInventory?.items ?? {});
+  const items = Object.values(world.tableInventory?.items ?? {}).map(publicItem);
   const held = actualSeat ? items.filter(item => item.holder.kind === "seat" && item.holder.tableSeatId === actualSeat.tableSeatId) : [];
   const locationId = character ? world.tableActivities.characterLocations[character.id] : undefined;
   const location = locationId ? world.tableActivities.locations[locationId] : undefined;
@@ -130,13 +136,13 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
   const viewpoint = actualSeat ? world.tableStory.viewpoint.locationsBySeat.get(actualSeat.occupantSeatId ?? "") : undefined;
   const canPickup = canAct && Boolean(location) && (keeper || viewpoint === undefined || viewpoint === locationId || viewpoint === location?.name || viewpoint === `${location?.name}（${locationId}）`);
   const targets = actualSeat ? positions.filter(candidate => candidate.tableSeatId !== actualSeat.tableSeatId && candidate.characterId && world.latestCharacters.has(candidate.characterId) && sameInventoryLocation(world, actualSeat, candidate)) : [];
-  const label = (value: TableSeatV2) => displayName?.(value) ?? world.latestCharacters.get(value.characterId ?? "")?.name ?? value.name;
+  const label = (value: TableSeatV2) => publicText(displayName?.(value) ?? world.latestCharacters.get(value.characterId ?? "")?.name ?? value.name) || "调查员";
   const holderLabel = (item: InventoryItem) => {
-    if (item.holder.kind === "location") return world.tableActivities.locations[item.holder.locationId]?.name ?? "原地点";
+    if (item.holder.kind === "location") return publicText(world.tableActivities.locations[item.holder.locationId]?.name ?? "") || "原地点";
     const owner = world.tableSeats.get(item.holder.tableSeatId);
     return owner ? label(owner) : "原座位";
   };
-  const destinations = [...positions.map(value => ({ value: `seat:${value.tableSeatId}`, label: `座位 · ${label(value)}` })), ...Object.values(world.tableActivities.locations).map(value => ({ value: `location:${value.locationId}`, label: `地点 · ${value.name}` }))];
+  const destinations = [...positions.map(value => ({ value: `seat:${value.tableSeatId}`, label: `座位 · ${label(value)}` })), ...Object.values(world.tableActivities.locations).map(value => ({ value: `location:${value.locationId}`, label: `地点 · ${publicText(value.name) || "地点"}` }))];
   const selectedDestination = destinations.some(value => value.value === destination) ? destination : "";
   const holder = (): InventoryHolder | undefined => selectedDestination.startsWith("seat:")
     ? { kind: "seat", tableSeatId: selectedDestination.slice(5) }
@@ -170,7 +176,7 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
   const publish = async (payload: Extract<TableInventoryDrop, { mode: "kp-publish" }>) => {
     const target = holder(); if (!keeper || !target) return false;
     const { mode: _mode, ...item } = payload;
-    return submit({ kind: "inventory.item.publish", ...item, holder: target }, `已放置“${item.name}”。`);
+    return submit({ kind: "inventory.item.publish", ...item, holder: target }, `已放置“${publicText(item.name) || "道具"}”。`);
   };
   const drag = (event: DragEvent, payload: TableInventoryDrop) => {
     if (blocked) { event.preventDefault(); return; }
@@ -207,7 +213,7 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
 
   if (toolbox && !keeper) return null;
   return createPortal(<aside role="dialog" aria-modal="false" aria-labelledby={headingId} onDragEnd={() => onInventoryDrag?.()} className="fixed bottom-3 right-3 z-50 flex h-[min(32rem,55dvh)] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-brass/40 bg-zinc-950 text-ink shadow-2xl">
-    <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 p-4"><h2 id={headingId} className="font-display text-xl text-brass">{toolbox ? "KP 道具箱" : `${actualSeat ? label(actualSeat) : seat?.name}的背包`}</h2><Button ref={closeRef} type="button" variant="ghost" aria-label="关闭背包与道具箱" onClick={onClose}>关闭</Button></header>
+    <header className="flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 p-4"><h2 id={headingId} className="font-display text-xl text-brass">{toolbox ? "KP 道具箱" : `${label(actualSeat ?? seat)}的背包`}</h2><Button ref={closeRef} type="button" variant="ghost" aria-label="关闭背包与道具箱" onClick={onClose}>关闭</Button></header>
     <div className="min-h-0 space-y-4 overflow-y-auto p-4">
       <p className="text-xs leading-5 text-zinc-400">{toolbox ? "把道具拖到上方调查员席位，或选择座位、公开地点后放置。这里只填写玩家可以看到的名称与外观。" : "可将自己持有的道具拖到同地点调查员的席位，请对方确认接收；也可以使用下方的递交按钮。"}</p>
       {error && <p role="alert" className="rounded border border-red-900 p-2 text-sm text-red-300">{error}</p>}
@@ -240,7 +246,8 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
         <section aria-label="模组道具" className="space-y-2">
           <h3 className="text-sm text-brass">模组道具 · {moduleItems.length}</h3>
           {!moduleItems.length && <p className="text-xs text-zinc-500">本桌没有可用的模组道具，也可以直接新建。</p>}
-          {moduleItems.map(item => {
+          {moduleItems.map(source => {
+            const item = publicItem(source);
             const key = moduleItemKey(item);
             const published = publishedModuleItem(item);
             const draft = moduleDescriptions[key] ?? { text: published?.description ?? item.description, reviewed: Boolean(published) || !item.description };
@@ -255,7 +262,7 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
                   placeholder="只保留玩家拿到道具时能看到的描述" />
               </label>
               {!draft.reviewed && <Button type="button" variant="secondary" disabled={blocked}
-                onClick={() => setModuleDescriptions(current => ({ ...current, [key]: { ...draft, reviewed: true } }))}>确认公开外观</Button>}
+                onClick={() => setModuleDescriptions(current => ({ ...current, [key]: { text: publicText(draft.text), reviewed: true } }))}>确认公开外观</Button>}
               <Button type="button" variant="secondary" disabled={!ready || !selectedDestination} aria-label={`公开${item.name}`}
                 onClick={() => void publish(modulePayload(item, draft.text))}>公开到所选位置</Button>
             </article>;
@@ -318,7 +325,7 @@ export function SeatInventoryDrawerV2({ session, world, seat, displayName, modul
           })}
         </section>
         <section aria-label="所在地点道具" className="space-y-2">
-          <h3 className="text-sm text-brass">{location?.name ?? "所在地点"}的道具 · {nearby.length}</h3>
+          <h3 className="text-sm text-brass">{publicText(location?.name ?? "") || "所在地点"}的道具 · {nearby.length}</h3>
           {!nearby.length && <p className="text-xs text-zinc-500">当前地点没有公开道具。</p>}
           {nearby.map(item => <article key={item.itemId} className="space-y-2 rounded-lg border border-zinc-800 p-3">
             <InventoryItemHeading name={item.name} />

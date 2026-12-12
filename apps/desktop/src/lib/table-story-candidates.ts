@@ -1,4 +1,5 @@
-import type { ModulePackageV1, RoomEventV2, RoomWorldStateV2 } from "@coc-room/protocol";
+import { resolveModuleDisplayText, type ModulePackageV1, type RoomEventV2, type RoomWorldStateV2, type SourceReferenceV1 } from "@coc-room/protocol";
+import { coalesceSourceReferences, displayModuleTitle, moduleEntityDisplayNames, type ReaderReference } from "./module-source-slicer";
 
 export interface TableStoryCandidate {
   id: string;
@@ -8,7 +9,7 @@ export interface TableStoryCandidate {
   condition?: string;
   outcome?: string;
   reasons: string[];
-  sources: { sourceId: string; excerpt: string }[];
+  sources: ReaderReference[];
   unmetConditions: string[];
   uncertainConditions: string[];
 }
@@ -18,6 +19,7 @@ export interface TableStoryCandidateSelection {
   limitations: string[];
 }
 interface Input {
+  sourceTextBySourceId?: ReadonlyMap<string, string>;
   event?: RoomEventV2;
   modulePackage?: ModulePackageV1;
   world: RoomWorldStateV2;
@@ -27,13 +29,13 @@ interface Input {
   /** Keeper-local reverse lookup: opaque published location reference -> source ID. */
   locationReferenceIds?: ReadonlyMap<string, string>;
 }
-type Source = { sourceId: string; excerpt?: string };
+type Source = SourceReferenceV1 | { sourceId: string; excerpt: string };
 type NamedEntity = { id: string; name: string; sourceRefs: readonly Source[] };
 const normalize = (text: string) => text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Pure keeper-only reference selection. It cannot publish or execute an ending. */
-export function selectTableStoryCandidates({ event, modulePackage: module, world, isHost, clueArtifactIds, locationReferenceIds }: Input): TableStoryCandidateSelection {
+export function selectTableStoryCandidates({ event, modulePackage: module, world, isHost, clueArtifactIds, locationReferenceIds, sourceTextBySourceId = new Map() }: Input): TableStoryCandidateSelection {
   const limitations = ["仅按已发生事件、同源实体、明确词组与天数筛选参考，不代表原文条件全部满足；KP 保留自由裁定。", "持有状态按当前桌上角色核对，不推断角色曾经知道、已销毁物品或尚未公开的行动。"];
   if (!isHost) return { candidates: [], omittedCount: 0, limitations: [] };
   const endings = module?.keeperGuide?.endings ?? [];
@@ -42,6 +44,8 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
   if (!module || !event || event.roomId !== world.roomId || event.audience.kind !== "room" || !world.tableStory.facts.has(event.eventId)) {
     return { candidates: [], omittedCount: total, limitations: [...limitations, "请先选择本团已经记录的公开事件。"] };
   }
+  const names = moduleEntityDisplayNames(module);
+  const display = (text: string) => resolveModuleDisplayText(text, names, "相关资料");
   const fromSameModule = (ref: unknown): ref is Record<string, unknown> => record(ref) && ref.moduleId === module.moduleId && ref.revision === module.revision;
   const entities: NamedEntity[] = [...module.scenes, ...module.locations, ...module.clues, ...module.npcs];
   const eventEntityIds = new Set<string>();
@@ -115,11 +119,12 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
   }
   const eventEntities = entities.filter((entity) => eventEntityIds.has(entity.id));
   const sceneEntityIds = new Set(module.scenes.filter((scene) => relatedSceneIds.has(scene.id)).flatMap((scene) => [scene.id, ...scene.locationIds, ...scene.clueIds, ...scene.npcIds]));
-  const references = (values: readonly Source[]) => values.filter((source): source is { sourceId: string; excerpt: string } => typeof source.excerpt === "string" && Boolean(source.excerpt.trim()));
-  const dedupeSources = (values: readonly { sourceId: string; excerpt: string }[]) => [...new Map(values.map((source) => [`${source.sourceId}\0${source.excerpt}`, { ...source }])).values()];
+  // 整段锚点可省略 excerpt；只从当前修订已核对的 UTF-16 缓冲区补齐。
+  const references = (values: readonly Source[]) => coalesceSourceReferences(values, sourceTextBySourceId).filter(source => Boolean(source.excerpt?.trim()));
   const candidates: TableStoryCandidate[] = [];
   const match = (text: string, sceneIds: readonly string[], ownSources: readonly Source[], conditionText = text) => {
-    const evidenceText = `${text} ${ownSources.map((source) => source.excerpt ?? "").join(" ")}`;
+    const ownReferences = references(ownSources);
+    const evidenceText = `${text} ${ownReferences.map(source => source.excerpt).join(" ")}`;
     const normalized = normalize(evidenceText);
     const named = eventEntities.filter((entity) => normalized.includes(normalize(entity.name)) || evidenceText.includes(entity.id));
     const linked = entities.filter((entity) => sceneEntityIds.has(entity.id) && !eventEntityIds.has(entity.id)
@@ -129,16 +134,16 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
       .concat(eventText.split(/[，。！？；：、\n,.!?;:]/u).map((part) => part.trim()).filter((part) => normalize(part).length >= 4 && normalize(part).length <= 28));
     const phraseMatches = [...new Set(phrases)].filter((phrase) => normalized.includes(normalize(phrase)));
     const reasons = [
-      ...named.map((entity) => `所选事件关联${entity.name}（${entity.id}）`),
-      ...linked.map((entity) => `同一场景中的关联实体：${entity.name}（${entity.id}）`),
-      ...sceneMatches.map((id) => `同一场景：${module.scenes.find((scene) => scene.id === id)?.name ?? id}`),
+      ...named.map((entity) => `所选事件关联${entity.name}`),
+      ...linked.map((entity) => `同一场景中的关联实体：${entity.name}`),
+      ...sceneMatches.map((id) => `同一场景：${module.scenes.find((scene) => scene.id === id)?.name ?? "未命名场景"}`),
       ...phraseMatches.map((phrase) => `事件词组“${phrase}”与资料一致`),
     ];
     const day = evaluateDays(conditionText, world.tableActivities.day);
     // A day condition alone is a useful trigger only when time itself was changed.
     if (event.type === "table.action" && event.payload.action.kind === "activity.day.set" && day.checked.length && !day.unmet.length) reasons.push(...day.checked);
-    const sources = dedupeSources([...references(ownSources), ...[...named, ...linked].flatMap((entity) => references(entity.sourceRefs))]);
-    return { reasons, sources, named, linked, day, hasOwnSource: references(ownSources).length > 0 };
+    const sources = references([...ownSources, ...[...named, ...linked].flatMap((entity) => entity.sourceRefs)]);
+    return { reasons, sources, named, linked, day, hasOwnSource: ownReferences.length > 0 };
   };
   const assess = (text: string, matched: ReturnType<typeof match>, condition?: string) => {
     const unmetConditions = [...matched.day.unmet];
@@ -147,7 +152,7 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
       if (!normalize(condition ?? text).includes(normalize(clue.name))) continue;
       const positivePossession = new RegExp(`(?:获得|持有|拿到|找到|收集|取得)[^，。；]{0,24}${escapeRegex(clue.name)}`, "u").test(condition ?? text);
       const ambiguous = /未|没有|失去|不曾|或/u.test(condition ?? text);
-      if (positivePossession && !ambiguous && !currentHeldClues.has(clue.id)) unmetConditions.push(`尚未记录本团角色实际持有“${clue.name}”（${clue.id}）`);
+      if (positivePossession && !ambiguous && !currentHeldClues.has(clue.id)) unmetConditions.push(`尚未记录本团角色实际持有“${clue.name}”`);
       if (positivePossession && ambiguous) uncertainConditions.push(`“${clue.name}”的条件含否定或分支，需要 KP 核对原文。`);
     }
     for (const location of module.locations) {
@@ -165,7 +170,7 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
     const matched = match(text, fact.sceneIds, fact.note.sources);
     if (!matched.reasons.length) continue;
     const assessment = assess(text, matched);
-    candidates.push({ id: `fact:${fact.id}`, kind: "fact", title: fact.note.title, text: fact.note.text, reasons: matched.reasons, sources: matched.sources, ...assessment,
+    candidates.push({ id: `fact:${fact.id}`, kind: "fact", title: displayModuleTitle(fact.note.title, names, "模组依据"), text: display(fact.note.text), reasons: matched.reasons, sources: matched.sources, ...assessment,
       ...(fact.note.kind !== "source" ? { uncertainConditions: [...assessment.uncertainConditions, fact.note.kind === "advice" ? "此条是整理建议，并非原文事实。" : "此条在整理资料中已标为不确定。"] } : {}),
     });
   }
@@ -174,7 +179,14 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
     const text = `${ending.title} ${ending.condition} ${ending.outcome}`;
     const matched = match(text, [], prepared?.sources ?? [], ending.condition);
     if (!matched.reasons.length) continue;
-    candidates.push({ id: `ending:${index}`, kind: "ending", title: ending.title, text: ending.outcome, condition: ending.condition, outcome: ending.outcome, reasons: matched.reasons, sources: matched.sources, ...assess(text, matched, ending.condition) });
+    const outcome = display(ending.outcome);
+    candidates.push({ id: `ending:${index}`, kind: "ending", title: displayModuleTitle(ending.title, names, "可选结局"), text: outcome, condition: display(ending.condition), outcome, reasons: matched.reasons, sources: matched.sources, ...assess(text, matched, ending.condition) });
+  }
+  // 只清理展示副本；关联与条件核对仍使用原文，来源锚点和事件 ID 不变。
+  for (const candidate of candidates) {
+    candidate.reasons = candidate.reasons.map(display);
+    candidate.unmetConditions = candidate.unmetConditions.map(display);
+    candidate.uncertainConditions = candidate.uncertainConditions.map(display);
   }
   candidates.sort((left, right) => Number(Boolean(left.unmetConditions.length)) - Number(Boolean(right.unmetConditions.length)) || right.reasons.length - left.reasons.length);
   return { candidates, omittedCount: total - candidates.length, limitations };

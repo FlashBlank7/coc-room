@@ -123,13 +123,7 @@ class CodePointUtf16Index:
     def resolve_quote_in_passage(
         self, passage: PassageBlockV2, text: str, quote: str | None = None,
     ) -> tuple[int, int] | None:
-        """Return the unique exact quote's *absolute* UTF-16 source span.
-
-        ``text`` must be the indexed source. An omitted quote returns the
-        complete passage span. NFC
-        equivalence is allowed; whitespace changes and ellipses are not fuzzy
-        matching instructions. Missing, repeated, or invalid quotes return None.
-        """
+        """Return a unique source span, or the entire passage for an omitted quote."""
         if text != self.text:
             raise ValueError("quote resolver text differs from indexed source")
         if quote is None:
@@ -137,15 +131,43 @@ class CodePointUtf16Index:
             return passage["utf16Start"], passage["utf16End"]
         if not isinstance(quote, str) or not quote:
             return None
-        start, end = self._passage_bounds(passage)
+        span = self.resolve_cited_quote([passage], quote)
+        return span[1:] if span else None
+
+    def resolve_cited_quote(
+        self, passages: list[PassageBlockV2], quote: str,
+    ) -> tuple[str, int, int] | None:
+        # 必须在整组引用中唯一；先按原文查找，只有完全未命中才折叠连续空白。
         quote = unicodedata.normalize("NFC", quote)
-        found = self.text.find(quote, start, end)
-        if found < 0 or self.text.find(quote, found + 1, end) >= 0:
-            return None
-        try:
-            return self.cp_to_utf16(found), self.cp_to_utf16(found + len(quote))
-        except ValueError:
-            return None
+        for collapse in (False, True):
+            needle = " ".join(quote.split()) if collapse else quote
+            if not needle:
+                return None
+            match = None
+            for passage in passages:
+                start, end = self._passage_bounds(passage)
+                body = self.text[start:end]
+                if collapse:
+                    # 每个折叠后的码点对应原文起点，末尾哨兵给出右开边界。
+                    tokens = list(re.finditer(r"\s+|\S", body))
+                    positions = [token.start() for token in tokens] + [len(body)]
+                    body = "".join(" " if token[0].isspace() else token[0] for token in tokens)
+                offset = body.find(needle)
+                if offset < 0:
+                    continue
+                if match or body.find(needle, offset + 1) >= 0:
+                    return None
+                stop = offset + len(needle)
+                if collapse:
+                    offset, stop = positions[offset], positions[stop]
+                try:
+                    match = (passage["passageId"], self.cp_to_utf16(start + offset),
+                             self.cp_to_utf16(start + stop))
+                except ValueError:
+                    return None
+            if match:
+                return match
+        return None
 
 
 def resolve_quote_in_passage(

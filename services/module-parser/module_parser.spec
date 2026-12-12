@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
@@ -16,6 +17,9 @@ for package in ("langgraph", "pydantic", "docx", "httpx", "pypdf", "pypdfium2"):
     hiddenimports += package_hidden
 hiddenimports += collect_submodules("langgraph")
 hiddenimports += ["PIL.Image", "PIL.PngImagePlugin"]
+if sys.platform == "win32":
+    # Windows 上 zoneinfo 运行时按名称加载时区，交给 PyInstaller 的 tzdata 钩子收集数据。
+    hiddenimports.append("tzdata")
 
 a = Analysis(
     [str(project_dir / "src" / "coc_module_parser" / "__main__.py")],

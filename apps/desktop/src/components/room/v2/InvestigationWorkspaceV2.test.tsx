@@ -24,6 +24,57 @@ import { detectSceneEntriesV2 } from "./investigation-workspace-helpers";
 afterEach(cleanup);
 
 describe("immersive V2 investigation workspace", () => {
+  it("humanizes hand-edited keeper references and publishes the same safe text shown in previews", async () => {
+    const world = createRoomWorldStateV2("room-clean-references");
+    const pkg = moduleFixture();
+    const ask = "ask v2_npc_001<!-- coc-room-pdf-page -->";
+    const find = "find v2_location_007";
+    Object.assign(pkg.locations[0]!, { id: "v2_location_007", description: ask });
+    Object.assign(pkg.npcs[0]!, { id: "v2_npc_001", name: "Ada", motivation: find });
+    Object.assign(pkg.scenes[0]!, { npcIds: ["v2_npc_001"], locationIds: ["v2_location_007"], playerDescription: ask });
+    Object.assign(pkg.clues[0]!, { description: ask, revealText: find + " / v2_note_999" });
+    pkg.keeperNotes.push({ id: "v2_note_999", title: "私密身份", content: "", relatedEntityIds: [], sourceRefs: [] });
+    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
+    const session = { isHost: true, world, localSeat: { seatId: "host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
+    render(<KeeperModuleWorkbenchV2 modulePackage={pkg} world={world} session={session} />);
+    expect(screen.getByLabelText("仅 KP 参考：剧院后门").textContent).toContain("ask Ada");
+    expect(screen.getByLabelText("仅 KP 参考：Ada").textContent).toContain("find 剧院后门");
+    expect(screen.getByLabelText("仅 KP 参考：核心 · 倒放的曲序").textContent).toContain("ask Ada");
+    expect(screen.getByLabelText("公开预览：核心 · 倒放的曲序").textContent).toContain("find 剧院后门 / 相关对象");
+    await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：剧院后门") as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("玩家可见介绍：剧院后门"), { target: { value: ask } });
+    fireEvent.click(screen.getByText("准备一起登场的内容"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "剧院后门" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "倒放的曲序" }));
+    fireEvent.click(screen.getByRole("button", { name: "预览一起登场" }));
+    const preview = screen.getByLabelText("成组呈现公开预览");
+    expect(preview.textContent).toContain("ask Ada");
+    expect(preview.textContent).not.toMatch(/v2_|coc-room-pdf|私密身份/u);
+    fireEvent.click(within(preview).getByRole("button", { name: "确认呈现场景与 2 项内容" }));
+    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(4));
+    expect(submitConfirmed.mock.calls[2]![0].payload.entity.description).toBe("ask Ada");
+    expect(submitConfirmed.mock.calls[3]![0].payload.artifact.body).toBe("find 剧院后门 / 相关对象");
+    expect(pkg.locations[0]!.description).toBe(ask);
+  });
+
+  it.each(["other-module", "other-revision", "same-source"])("matches board scene placement by complete module identity: %s", (identity) => {
+    const world = createRoomWorldStateV2(`room-source-identity-${identity}`);
+    const modulePackage = moduleFixture();
+    const scene = entity("canvas-scene", "scene", "同名场景", { sourceRef: {
+      moduleId: identity === "other-module" ? "another-module" : modulePackage.moduleId,
+      revision: identity === "other-revision" ? modulePackage.revision + 1 : modulePackage.revision,
+      kind: "scene", id: modulePackage.scenes[0]!.id,
+    } });
+    (world.entities as Map<string, RoomEntityV2>).set(scene.entityId, scene);
+    const board = mapBoard();
+    board.items = [item("canvas-scene-item", scene.entityId, { x: 800, y: 450 }, { width: 420, height: 260 }, true)];
+    const session = { isHost: true, world, localSeat: { seatId: "host", role: "host" }, submitConfirmed: vi.fn() } as unknown as RoomSessionV2;
+    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} board={board} session={session} />);
+    const button = screen.getByRole("button", { name: `模组场景：${modulePackage.scenes[0]!.name}` });
+    expect(button.textContent).toContain(identity === "same-source" ? "已放到画面" : "可拖到画面");
+    expect(Boolean(screen.queryByRole("button", { name: "放到当前地图中央" }))).toBe(identity !== "same-source");
+  });
+
   it("lets KP write a missing NPC introduction on the spot, recover it after navigation, and publish only that text", async () => {
     const world = createRoomWorldStateV2("room-inline-npc-draft");
     const modulePackage = moduleFixture();
@@ -613,6 +664,16 @@ describe("immersive V2 investigation workspace", () => {
     expect(screen.queryByLabelText("强推的新做法")).toBeNull();
   });
 
+  it("scrubs historical public clue cards without modifying the room artifact", () => {
+    const world = createRoomWorldStateV2("room-historical-clue");
+    const clue = { ...clueArtifact(), title: "ask v2_npc_001", body: "find v2_location_007<!-- coc-room-pdf-page -->" };
+    (world.artifacts as Map<string, RoomArtifactV2>).set(clue.artifactId, clue);
+    render(<PublicClueBoardV2 world={world} readOnly />);
+    expect(screen.getByText("ask 相关对象")).toBeTruthy();
+    expect(screen.getByText("find 相关对象")).toBeTruthy();
+    expect(world.artifacts.get(clue.artifactId)?.body).toContain("v2_location_007");
+  });
+
   it("records a non-exclusive personal focus marker for a shared clue", async () => {
     const world = createRoomWorldStateV2("room-clue");
     const character = investigator();
@@ -848,6 +909,28 @@ describe("immersive V2 investigation workspace", () => {
     expect(screen.getByText(/已是线索链最后一步 · 可选结局：落幕/)).toBeTruthy();
   });
 
+  it("humanizes every legacy guide step field and scene name while keeping the saved package intact", () => {
+    const modulePackage = twoSceneModuleFixture();
+    const scene = modulePackage.scenes[0]!;
+    scene.name = "<!-- coc-room-pdf-page:2 -->[VISIBLE_TEXT]唱片室[/VISIBLE_TEXT]";
+    const rawCondition = JSON.stringify({ kind: "at_location", locationId: modulePackage.locations[0]!.id });
+    modulePackage.keeperGuide = { schemaVersion: 1, truth: "", hook: "", pacing: "", timeline: [], endings: [], clueTrail: [{
+      sceneId: scene.id, title: `[VISIBLE_TEXT]${scene.id} 的调查[/VISIBLE_TEXT]`, goal: rawCondition,
+      leadIn: `<!-- coc-room-pdf-vision:2 -->进入 ${scene.id}`, ifStuck: "核对 v2_missing_1234",
+      keyClues: [{ summary: "[VISIBLE_TEXT]检查唱针[/VISIBLE_TEXT]", pointsTo: "v2_missing_5678" }],
+    }] };
+    const world = createRoomWorldStateV2("room-guide-humanizer");
+    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
+    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
+    const guide = screen.getByLabelText("运行指引：本步怎么跑");
+    expect(guide.textContent).toContain("唱片室 的调查");
+    expect(guide.textContent).toContain("位于");
+    expect(guide.textContent).toContain("进入 唱片室");
+    expect(guide.textContent).not.toMatch(/v2_missing|coc-room-pdf|VISIBLE_TEXT|"kind"/u);
+    expect(modulePackage.keeperGuide.clueTrail[0]!.goal).toBe(rawCondition);
+    expect(scene.name).toContain("VISIBLE_TEXT");
+  });
+
   it("requires KP to write the player-facing opening before presenting a scene", () => {
     const world = createRoomWorldStateV2("room-scene-opening-required");
     const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
@@ -901,7 +984,7 @@ describe("immersive V2 investigation workspace", () => {
         id: "check-listen",
         skill: "聆听",
         difficulty: "hard",
-        purpose: "从雨声里分辨唱针跳针的规律。",
+        purpose: "[VISIBLE_TEXT]在 location-source 从雨声里分辨唱针跳针的规律。[/VISIBLE_TEXT]核对 v2_missing_1234",
         onSuccess: "听出每隔七拍会倒放一句人声。",
         onFailure: "误把脚步声当成唱片声，让躲藏的人先发现调查员。",
         sourceRefs: [],
@@ -921,6 +1004,8 @@ describe("immersive V2 investigation workspace", () => {
     expect(screen.getByLabelText("仅 KP 参考：沉默的演员").textContent).toContain("动机：KP 秘密动机");
     expect(screen.getByLabelText("仅 KP 参考：核心 · 倒放的曲序").textContent).toContain("KP 才能知道的线索含义");
     const checkReference = screen.getByLabelText("检定参考：聆听");
+    expect(checkReference.textContent).toContain("在 剧院后门 从雨声里分辨唱针跳针的规律。");
+    expect(checkReference.textContent).not.toMatch(/v2_missing|VISIBLE_TEXT|location-source/);
     expect(checkReference.textContent).toContain("成功：听出每隔七拍会倒放一句人声");
     expect(checkReference.textContent).toContain("失败：误把脚步声当成唱片声");
   });

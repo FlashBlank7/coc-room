@@ -23,7 +23,10 @@ from coc_module_parser.inputs import LoadedSource, load_source_text, pdf_to_mark
 from coc_module_parser.passages import (
     format_passage, slice_source_to_passages,
 )
-from coc_module_parser.v2_models import CONDITION_ADAPTER, merge_world_ontology, utf16_length
+from coc_module_parser.v2_models import (
+    CONDITION_ADAPTER, NpcCandidateV2, merge_world_ontology, utf16_length, validate_row,
+    validate_stage2_input,
+)
 from coc_module_parser.v2_pipeline import compile_module_v2
 
 
@@ -393,7 +396,7 @@ def test_evidenced_same_as_name_needs_one_other_candidate(ambiguous):
         assert npc["mergeEvidencePassageIds"] == ["proof"]
 
 
-def test_stage1_quotes_survive_merge_and_bad_quote_drops_only_its_mention(source):
+def test_stage1_quotes_survive_merge_and_missing_quote_uses_whole_passage(source):
     class Provider:
         def extract_ontology(self, window):
             pid = window.passage_ids[-1]
@@ -402,20 +405,405 @@ def test_stage1_quotes_survive_merge_and_bad_quote_drops_only_its_mention(source
                 {"rawId": "second", "trueName": "Ada", "passageIds": [pid], "quote": "cabinet",
                  "sameAs": ["first"], "coReferenceEvidencePassageIds": [pid]},
                 {"rawId": "bad", "trueName": "Ada", "passageIds": [pid], "quote": "fabricated",
-                 "coreTruthConstraint": "INVALID MENTION MUST NOT SURVIVE"},
+                 "coreTruthConstraint": "保留段落证据"},
             ]}
 
         def extract_mechanics(self, window, catalog):
             return {}
 
     package = compile_module_v2(source, Provider())
-    assert len(package["npcs"]) == 1
-    quotes = {anchor.get("exactQuote") for anchor in package["npcs"][0]["anchors"]}
-    assert quotes == {"😀 cafe\u0301", "cabinet"}
-    assert "INVALID MENTION" not in json.dumps(package["npcs"])
-    quarantined = package["diagnostics"]["quarantinedItems"]
-    assert len(quarantined) == 1 and quarantined[0]["rawId"] == "bad"
-    assert quarantined[0]["stage"] == "stage1"
+    assert len(package["npcs"]) == 2
+    merged, fallback = sorted(package["npcs"], key=lambda row: row["coreTruthConstraint"])
+    assert {anchor["exactQuote"] for anchor in merged["anchors"]} == {"😀 café", "cabinet"}
+    assert fallback["coreTruthConstraint"] == "保留段落证据"
+    assert "exactQuote" not in fallback["anchors"][0]
+    assert not package["diagnostics"]["quarantinedItems"]
+
+
+def test_candidate_normalization_keeps_private_text_out_of_public_fields(source):
+    raw = dict(trueName="Ada", passageIds=["p"], secret="三", keeperNotes=" 二 ",
+               coreTruthConstraint="一", keeperTruth="二", commentary="旁注", confidence=0.9)
+    npc = NpcCandidateV2.model_validate(raw)
+    assert npc.coreTruthConstraint == "一\n\n二\n\n三"
+    assert npc.safePublicAlias == "未确认身份的人物" and npc.publicAppearance is None
+    assert "secret" in raw
+    assert validate_stage2_input("clues", {**clue_row("p"), "reasoning": "旁注"}) == clue_row("p")
+    with pytest.raises(ValidationError):
+        NpcCandidateV2.model_validate({**raw, "secret": False})
+    with pytest.raises(ValidationError):
+        validate_stage2_input("clues", {**clue_row("p"), "injected": True})
+    compiled = compile_module_v2(source, GraphProvider())
+    with pytest.raises(ValidationError):
+        validate_row("npcs", {**compiled["npcs"][0], "commentary": "旁注"})
+
+
+def test_npc_truth_limit_is_utf16_safe_per_candidate_and_after_merge(source):
+    raw = dict(trueName="Ada", passageIds=["p"], keeperTruth="甲" * 19_999 + "😀")
+    assert NpcCandidateV2.model_validate(raw).coreTruthConstraint == "甲" * 19_999
+
+    class Provider(GraphProvider):
+        def extract_ontology(self, window):
+            batch = super().extract_ontology(window)
+            [row] = batch["npcs"]
+            batch["npcs"] = [{**row, "secret": text, "role": text[:300]}
+                             for text in ("A" * 11_001, "😀" * 6_000)]
+            return batch
+
+    package = compile_module_v2(source, Provider())
+    [npc] = package["npcs"]
+    assert 19_999 <= utf16_length(npc["coreTruthConstraint"]) <= 20_000
+    assert not package["diagnostics"]["quarantinedItems"]
+    parse_with_compiled_protocol(package)
+
+
+def test_ambiguous_quotes_and_folded_whitespace_roundtrip_with_exact_utf16_slices():
+    source = load_source_text("# 废品站\n\n😀 废品站在此，警察局与警察局。墙上   留有\t  🦋 标志。")
+
+    class Provider:
+        def extract_ontology(self, window):
+            return {"scenes": [{"name": "废品站", "passageIds": list(window.passage_ids), "quote": "废品站"}],
+                    "locations": [{"trueName": "警察局", "passageIds": [window.passage_ids[-1]], "quote": "警察局"}]}
+
+        def extract_mechanics(self, window, catalog):
+            return {"clues": [{**clue_row(window.passage_ids[-1]), "quote": "墙上 留有 🦋"}]}
+
+    package = compile_module_v2(source, Provider())
+    assert not package["diagnostics"]["quarantinedItems"]
+    for kind in ("scenes", "locations"):
+        for anchor in package[kind][0]["anchors"]:
+            passage = next(p for p in package["passages"] if p["passageId"] == anchor["passageId"])
+            assert "exactQuote" not in anchor and all(passage[k] == v for k, v in anchor.items())
+    assert all("excerpt" not in ref for ref in package["scenes"][0]["sourceRefs"])
+    _, _, index = slice_source_to_passages(source, "source")
+    [anchor] = package["clues"][0]["anchors"]
+    assert anchor["exactQuote"] == index.text[index.text.index("墙上"):index.text.index("🦋") + 1]
+    parse_with_compiled_protocol(package, normalized_text=index.text)
+
+
+def test_merged_subitems_resolve_local_clues_checks_and_conditions_in_their_own_windows():
+    class Provider:
+        def extract_ontology(self, window):
+            label = window.heading_path[-1]
+            pid = window.passage_ids[-1]
+
+            def mention(key):
+                link = {"sameAs": [key + "A"], "coReferenceEvidencePassageIds": [pid]} if label == "B" else {}
+                return {"rawId": key + label, "passageIds": [pid], **link}
+
+            return {
+                "npcs": [{**mention("npc"), "trueName": "Ada", "dialogueTopics": [{
+                    "topic": label, "triggerKeywords": [], "disclosure": "requires_check",
+                    "checkId": "roll", "responseSummary": "", "revealedClueIds": ["key"]}]}],
+                "locations": [{**mention("place"), "trueName": "Room", "conditionalVariants": [{
+                    "id": "variant", "condition": {"kind": "has_clue", "clueId": "key"},
+                    "publicText": label, "unlockedClueIds": ["key"]}]}],
+                "scenes": [{**mention("scene"), "name": "Arrival",
+                            "clueIds": ["key"], "suggestedCheckIds": ["roll"]}],
+            }
+
+        def extract_mechanics(self, window, catalog):
+            label = window.heading_path[-1]
+            pid = window.passage_ids[-1]
+            return {"clues": [{**clue_row(pid, key="key"), "title": label}],
+                    "checks": [{**check_row(pid, carrier="Room"), "triggerAction": label}]}
+
+    package = compile_module_v2(load_source_text("# A\n\n第一段\n\n# B\n\n第二段"), Provider())
+    assert not package["diagnostics"]["quarantinedItems"]
+    clues = {row["title"]: row["id"] for row in package["clues"]}
+    checks = {row["triggerAction"]: row["id"] for row in package["checks"]}
+    [npc], [scene], [location] = package["npcs"], package["scenes"], package["locations"]
+    assert set(scene["clueIds"]) == set(clues.values())
+    assert set(scene["suggestedCheckIds"]) == set(checks.values())
+    assert len(npc["dialogueTopics"]) == len({v["id"] for v in location["conditionalVariants"]}) == 2
+    for topic in npc["dialogueTopics"]:
+        assert topic["revealedClueIds"] == [clues[topic["topic"]]]
+        assert topic["checkId"] == checks[topic["topic"]]
+    for variant in location["conditionalVariants"]:
+        assert variant["unlockedClueIds"] == [clues[variant["publicText"]]]
+        assert variant["condition"]["clueId"] == clues[variant["publicText"]]
+    assert "_subScopes" not in json.dumps(package)
+    parse_with_compiled_protocol(package)
+
+
+def test_read_only_context_is_bounded_and_cannot_supply_evidence():
+    source = load_source_text("# A\n\n" + "😀" * 780 + "前文\n\n# B\n\n后文")
+    seen = []
+
+    class Provider:
+        def extract_ontology(self, window):
+            seen.append(window)
+            row = {"trueName": "Ada", "rawId": window.heading_path[-1], "passageIds": [window.passage_ids[-1]]}
+            if window.context_before:
+                row.update(sameAs=["A"], coReferenceEvidencePassageIds=list(window.context_before_passage_ids))
+                return {"npcs": [row, {"trueName": "前文", "passageIds": list(window.context_before_passage_ids)}]}
+            return {"npcs": [row]}
+
+        def extract_mechanics(self, window, catalog):
+            return {"clues": [clue_row(window.context_before_passage_ids[-1])]} if window.context_before else {}
+
+    package = compile_module_v2(source, Provider())
+    [a, b] = seen
+    assert not a.context_before and b.context_before.endswith("前文")
+    assert 0 < utf16_length(b.context_before) <= 1200
+    assert set(b.context_before_passage_ids) <= set(a.passage_ids)
+    assert not set(b.passage_ids).intersection(a.passage_ids)
+    assert "前文" not in b.prompt and all("前文" not in body for _, body in b.blocks)
+    assert len(package["npcs"]) == 2 and not package["clues"]
+    assert {q["rawKind"] for q in package["diagnostics"]["quarantinedItems"]} == {"npcs", "clues"}
+
+
+ADJUDICATION_KEY = "org.coc-room.parser-adjudication.v1"
+
+
+class TicketProvider:
+    # 只替换测试中的模型响应，沿用编译器对真实适配器类型的判断。
+    transport = CodexCliExtractor()
+
+    def __init__(self, answer="same_entity"):
+        self.answer = answer
+        self.calls = []
+
+    def extract_ontology(self, window):
+        return {"locations": [{"rawId": f"yard{i}", "trueName": "废品站", "safePublicName": "院子",
+                               "passageIds": [pid]} for i, pid in enumerate(window.passage_ids)]}
+
+    def extract_mechanics(self, window, catalog):
+        self.catalog = catalog
+        return {"checks": [check_row(pid, key=f"roll{i}", carrier=f"yard{i}")
+                           for i, pid in enumerate(window.passage_ids)]}
+
+    def adjudicate_ambiguities(self, tickets):
+        self.calls.append(tickets)
+        return {"resolutions": [{"ticketId": ticket["ticketId"], "resolution": self.answer,
+                                 "evidencePassageIds": [ticket["passages"][0]["passageId"]]}
+                                for ticket in tickets]}
+
+
+@pytest.mark.parametrize("answer", ["same_entity", "distinct_entities", "uncertain"])
+def test_single_ticket_batch_rebuilds_references_and_keeps_decisions_out_of_warnings(answer):
+    provider = TicketProvider(answer)
+    package = compile_module_v2(load_source_text("# 废品站\n\n回到废品站"), provider)
+    [[ticket]] = provider.calls
+    assert len(ticket["candidates"]) == 2
+    assert all("废品站" in p["text"] for p in ticket["passages"])
+    assert len(provider.catalog) == len(package["locations"]) == (1 if answer == "same_entity" else 2)
+    assert {check["carrier"]["entityId"] for check in package["checks"]} == {loc["id"] for loc in package["locations"]}
+    assert all(loc["safePublicName"] == "院子" for loc in package["locations"])
+    assert not package["diagnostics"]["warnings"] and not package["diagnostics"]["quarantinedItems"]
+    assert bool(package["diagnostics"]["ambiguousAliases"]) == (answer == "uncertain")
+    if answer == "uncertain":
+        assert ADJUDICATION_KEY not in package["extensions"]
+    else:
+        report = package["extensions"][ADJUDICATION_KEY]
+        assert report["version"] == 1 and len(report["entries"]) == 1
+        assert ("已自动合并同名地点：废品站（2 处提及）" if answer == "same_entity" else "不同对象") in report["entries"][0]
+        assert "v2_" not in str(report)
+    parse_with_compiled_protocol(package)
+
+
+@pytest.mark.parametrize("evidence", [None, [], ["P0001", "P0003"]], ids=["omitted", "empty", "foreign"])
+def test_distinct_entities_without_verified_evidence_keeps_alias_ambiguous(evidence):
+    class UnverifiedDistinct(TicketProvider):
+        def adjudicate_ambiguities(self, tickets):
+            batch = super().adjudicate_ambiguities(tickets)
+            [answer] = batch["resolutions"]
+            if evidence is None:
+                del answer["evidencePassageIds"]
+            else:
+                answer["evidencePassageIds"] = evidence
+            return batch
+
+    source = load_source_text("# 废品站\n\n回到废品站")
+    provider = UnverifiedDistinct("distinct_entities")
+    package = compile_module_v2(source, provider)
+    baseline = compile_module_v2(source, TicketProvider("uncertain"))
+    assert len(provider.calls) == 1
+    assert package["diagnostics"]["ambiguousAliases"] == baseline["diagnostics"]["ambiguousAliases"]
+    assert package["diagnostics"]["ambiguousAliases"]
+    assert ADJUDICATION_KEY not in package["extensions"]
+
+
+@pytest.mark.parametrize("mode", ["offline", "disabled", "no-tickets"])
+def test_adjudication_has_no_call_without_all_three_gates(mode):
+    provider = TicketProvider()
+    if mode == "offline":
+        provider.transport = None
+    source = load_source_text("废品站" if mode == "no-tickets" else "废品站\n\n回到废品站")
+    package = compile_module_v2(source, provider, enable_ai_adjudication=mode != "disabled")
+    assert not provider.calls and not package["extensions"]
+    assert bool(package["diagnostics"]["ambiguousAliases"]) == (mode != "no-tickets")
+    with pytest.raises(ValueError):
+        compile_module_v2(source, provider, enable_ai_adjudication="false")
+
+
+@pytest.mark.parametrize("invalid", ["no-proof", "foreign-proof", "unknown-id", "duplicate", "extra", "failure"])
+def test_invalid_adjudication_cannot_change_deterministic_result(invalid):
+    class Invalid(TicketProvider):
+        def adjudicate_ambiguities(self, tickets):
+            batch = super().adjudicate_ambiguities(tickets)
+            [answer] = batch["resolutions"]
+            if invalid == "failure":
+                raise RuntimeError("transport unavailable")
+            if invalid == "duplicate":
+                batch["resolutions"].append(answer)
+            if invalid == "extra":
+                answer["publicName"] = "改写公开名称"
+            if invalid == "unknown-id":
+                answer["ticketId"] = "invented"
+            if invalid == "no-proof":
+                answer["evidencePassageIds"] = []
+            if invalid == "foreign-proof":
+                answer["evidencePassageIds"] = ["P0003"]
+            return batch
+
+        def extract_ontology(self, window):
+            return {"locations": super().extract_ontology(window)["locations"][:2]}
+
+        def extract_mechanics(self, window, catalog):
+            return {}
+
+    source = load_source_text("# 废品站\n\n回到废品站\n\n无关段落")
+    provider = Invalid()
+    package = compile_module_v2(source, provider)
+    baseline = compile_module_v2(source, provider, enable_ai_adjudication=False)
+    assert len(provider.calls) == 1
+    assert package["diagnostics"] == baseline["diagnostics"] and not package["extensions"]
+    assert package["locations"] == baseline["locations"]
+
+
+@pytest.mark.parametrize("mode", ["closure", "contradiction", "mixed", "parent", "overflow"])
+def test_whole_equivalence_class_is_verified_before_merging(mode):
+    class Linked(TicketProvider):
+        def extract_ontology(self, window):
+            pid = window.passage_ids[0]
+            rows = [{"rawId": name, "trueName": name, "passageIds": [pid], "aliases": aliases}
+                    for name, aliases in (("Amy", ["ab", "ac"]), ("Bea", ["ab", "bc"]), ("Cara", ["bc", "ac"]))]
+            if mode == "mixed":
+                return {"npcs": rows[:1], "locations": rows[1:2]}
+            if mode == "parent":
+                rows[1]["parentLocationId"] = "Amy"
+                return {"locations": rows[:2]}
+            if mode == "overflow":
+                for row in rows:
+                    row["coreTruthConstraint"] = row["trueName"] + "😀" * 4_000
+            return {"npcs": rows}
+
+        def extract_mechanics(self, window, catalog):
+            return {}
+
+        def adjudicate_ambiguities(self, tickets):
+            response = super().adjudicate_ambiguities(tickets)
+            for ticket, answer in zip(tickets, response["resolutions"], strict=True):
+                if ticket["alias"] == "ac":
+                    answer["resolution"] = "distinct_entities" if mode == "contradiction" else "uncertain"
+            return response
+
+    provider = Linked()
+    package = compile_module_v2(load_source_text("Amy Bea Cara"), provider)
+    assert len(provider.calls) == 1
+    assert not package["diagnostics"]["quarantinedItems"]
+    if mode == "closure":
+        [npc] = package["npcs"]
+        assert npc["mergeEvidencePassageIds"] == ["P0001"]
+        assert not package["diagnostics"]["ambiguousAliases"]
+    else:
+        assert not package["extensions"] and package["diagnostics"]["ambiguousAliases"]
+        assert len(package["npcs"] + package["locations"]) == (2 if mode in ("mixed", "parent") else 3)
+
+
+def test_ticket_budget_does_not_split_groups_or_issue_second_call():
+    class Many(TicketProvider):
+        def extract_ontology(self, window):
+            return {"locations": [{"rawId": f"place{i}", "trueName": f"站点{i // 2}",
+                                   "passageIds": [window.passage_ids[0]]} for i in range(80)]}
+
+        def extract_mechanics(self, window, catalog):
+            return {}
+
+    provider = Many()
+    package = compile_module_v2(load_source_text("重复站点"), provider)
+    [tickets] = provider.calls
+    assert 0 < len(tickets) <= 16
+    assert utf16_length(json.dumps(tickets, ensure_ascii=False, separators=(",", ":"))) <= 16_000
+    assert len(package["diagnostics"]["ambiguousAliases"]) == 40 - len(tickets)
+
+
+@pytest.mark.parametrize("answer", ["same_entity", "distinct_entities", "uncertain"])
+def test_resolved_unsupported_claim_does_not_leave_a_stale_warning(answer):
+    class Unsupported(TicketProvider):
+        def extract_ontology(self, window):
+            return {"npcs": [
+                {"rawId": "a", "trueName": "Ada", "passageIds": [window.scope]},
+                {"rawId": "b", "trueName": "Bea", "passageIds": [window.scope], "sameAs": ["a"]},
+            ]}
+
+        def extract_mechanics(self, window, catalog):
+            return {}
+
+    package = compile_module_v2(load_source_text("Ada 和 Bea"), Unsupported(answer))
+    assert bool(package["diagnostics"]["warnings"]) == (answer == "uncertain")
+    assert bool(package["diagnostics"]["ambiguousAliases"]) == (answer == "uncertain")
+
+
+def test_deepseek_ticket_and_read_only_context_share_usage_and_strict_transport():
+    seen = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        data = json.loads(body["input"])
+        seen.append(data)
+        result = {}
+        if data["stage"] == "ontology":
+            result = {"locations": [{"trueName": "废品站", "rawId": "yard",
+                                     "passageIds": [data["passageIds"][0]]}]}
+        elif data["stage"] == "adjudication":
+            assert body["max_output_tokens"] <= 4096
+            [ticket] = data["tickets"]
+            result = {"resolutions": [{"ticketId": ticket["ticketId"], "resolution": "same_entity",
+                                       "evidencePassageIds": [p["passageId"] for p in ticket["passages"]]}]}
+        text = json.dumps({"payload_json": json.dumps(result)})
+        return httpx.Response(200, json={"status": "completed", "output": [{"type": "message",
+            "content": [{"type": "output_text", "text": text}]}]})
+
+    source = load_source_text("\n\n".join(f"废品站{i}" + "甲" * 1800 for i in range(12)))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        provider = cli.StructuredV2StageProvider(DeepSeekResponsesExtractor(api_key="test", client=client),
+                                                 observe_usage=True)
+        package = compile_module_v2(source, provider)
+    assert len(package["locations"]) == 1
+    assert provider.calls == 5
+    assert [item["stage"] for item in seen] == ["ontology", "ontology", "adjudication", "mechanics", "mechanics"]
+    for first, second in ((seen[0], seen[1]), (seen[3], seen[4])):
+        assert not first["context_before"] and 0 < utf16_length(second["context_before"]) <= 1200
+        assert not set(first["passageIds"]).intersection(second["passageIds"])
+        assert utf16_length(second["context_before"] + second["source_window"]) <= 16_000
+
+
+def test_sidecar_adjudication_uses_structured_transport_and_no_review_banner(monkeypatch):
+    stages = []
+
+    def respond(self, **kwargs):
+        request = json.loads(kwargs["prompt"])
+        stages.append(request["stage"])
+        if request["stage"] == "adjudication":
+            [ticket] = request["tickets"]
+            data = {"resolutions": [{"ticketId": ticket["ticketId"], "resolution": "same_entity",
+                                     "evidencePassageIds": [ticket["passages"][0]["passageId"]]}]}
+        else:
+            assert "context_before" in request and "read-only" in kwargs["developer_instructions"]
+            data = {"locations": [{"trueName": "废品站", "passageIds": [pid], "rawId": pid}
+                                  for pid in request["passageIds"]]} if request["stage"] == "ontology" else {}
+        return json.dumps({"payload_json": json.dumps(data)})
+
+    monkeypatch.setattr(CodexCliExtractor, "_run_json_task", respond)
+    emitted = []
+    cli.process_request({"action": "parse_module", "source_text": "# 废品站\n\n回到废品站",
+                         "provider": "codex", "model": ""}, emitted.append)
+    result = emitted[-1]
+    assert stages == ["ontology", "adjudication", "mechanics"]
+    assert result["type"] == "result" and result["usage"]["calls"] == 3
+    assert result["parseStatus"] == "ready_for_review" and result["warnings"] == []
+    assert result["module"]["extensions"][ADJUDICATION_KEY]["entries"]
 
 
 def test_catalog_is_local_and_compact():
@@ -454,10 +842,11 @@ def test_bad_rows_are_local_and_required_dependents_cascade(source):
 
     package = compile_module_v2(source, Provider())
     assert not package["checks"]
-    assert len(package["clues"]) == 1
+    assert len(package["clues"]) == 2
+    assert "exactQuote" not in package["clues"][1]["anchors"][0]
     assert len(package["locations"]) == 1
     quarantined = package["diagnostics"]["quarantinedItems"]
-    assert {row.get("rawId") for row in quarantined} >= {"bad", "depends", "quote"}
+    assert {row.get("rawId") for row in quarantined} >= {"bad", "depends"}
     assert any("required target" in row["reason"] for row in quarantined)
     assert any("expected an object" in row["reason"] for row in quarantined)
     assert any("expected an array" in row["reason"] for row in quarantined)

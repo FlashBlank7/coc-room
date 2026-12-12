@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModulePackageV1 } from "@coc-room/protocol";
+import { extractModuleV2Blueprint, type ModulePackageV1 } from "@coc-room/protocol";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -14,6 +14,8 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
 import {
   getModuleParserProvenance,
+  extractParserAdjudicationSummary,
+  PARSER_ADJUDICATION_EXTENSION_KEY,
   ModuleParserCancelledError,
   parseModule,
   describeParserFailure,
@@ -172,6 +174,14 @@ describe("module parser progress events", () => {
     });
   });
 
+  it("keeps explicit false when an older Tauri host rejects only the version selector", async () => {
+    mocks.invoke.mockRejectedValueOnce("unknown field `schemaVersion`").mockResolvedValueOnce([]);
+    await parseModule({ sourceText: "原文", sourceName: "a.md", provider: "codex", model: "", enableAiAdjudication: false });
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    for (const [, args] of mocks.invoke.mock.calls) expect(args.request.enable_ai_adjudication).toBe(false);
+    expect(mocks.invoke.mock.calls[1]![1].request).not.toHaveProperty("schemaVersion");
+  });
+
   it("records Codex provenance and sends no model override when the field is blank", async () => {
     mocks.invoke.mockResolvedValue([{ type: "result", module: createModulePackage(), issues: [], usage: { calls: 1 } }]);
 
@@ -189,7 +199,7 @@ describe("module parser progress events", () => {
       sourceName: "codex.md",
     });
     expect(mocks.invoke).toHaveBeenCalledWith("run_module_parser", {
-      request: expect.objectContaining({ provider: "codex", model: "" }),
+      request: expect.objectContaining({ provider: "codex", model: "", enable_ai_adjudication: true }),
     });
   });
 
@@ -239,6 +249,42 @@ describe("module parser progress events", () => {
     expect(JSON.stringify(provenance)).not.toContain(sourceBody);
     expect(result.module.extensions["org.example.existing"]).toEqual({ kept: true });
     expect(result.module.extensions[PARSER_PROVENANCE_NAMESPACE]).toBeDefined();
+  });
+
+  it("keeps verified summaries separate from warnings in both blueprint and V1 view", async () => {
+    const input = { sourceText: "废品站", sourceName: "模组.md", provider: "codex", model: "" } as const;
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: undefined });
+    const [preview] = await parseModule({ ...input, mock: true });
+    const blueprint = extractModuleV2Blueprint((preview as ParserResult).module)!;
+    const summary = "已自动合并同名地点：废品站（2 处提及）";
+    blueprint.extensions[PARSER_ADJUDICATION_EXTENSION_KEY] = { version: 1, entries: [summary, "  " + summary, null, {}, "v2_deadbeef"] };
+    expect(extractParserAdjudicationSummary(blueprint)).toEqual([summary]);
+    expect(extractParserAdjudicationSummary({ extensions: { [PARSER_ADJUDICATION_EXTENSION_KEY]: { version: 2, entries: [summary] } } })).toEqual([]);
+    expect(extractParserAdjudicationSummary(null)).toEqual([]);
+
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+    mocks.invoke.mockResolvedValueOnce([{ type: "result", module: blueprint }]);
+    const [response] = await parseModule(input);
+    expect(response).toMatchObject({ warnings: [], issues: [], parseStatus: "ready_for_review" });
+    expect(extractParserAdjudicationSummary((response as ParserResult).module)).toEqual([summary]);
+
+    const id = "v2_3d17605abcdef";
+    Object.assign(blueprint.locations[0]!, { id, trueName: "废品站" });
+    blueprint.scenes[0]!.locationIds = [id];
+    const dump = "1 validation error for NpcCandidateV2\nsecret\n [type=extra_forbidden, input_value='私密内容']";
+    blueprint.diagnostics = {
+      ambiguousAliases: [{ alias: "站点", scope: "P0123", candidateEntityIds: [id, "v2_missing"], passageIds: [] }],
+      quarantinedItems: [{ rawId: id, rawKind: "locations", stage: "stage4", reason: dump, passageIds: [] }],
+      warnings: ["required target was quarantined: " + id],
+    };
+    mocks.invoke.mockResolvedValueOnce([{ type: "result", module: blueprint, warnings: [dump], issues: [{ message: dump }] }]);
+    const [review] = await parseModule(input);
+    const result = review as ParserResult;
+    expect(result.parseStatus).toBe("needs_review");
+    const copy = [...result.warnings!, ...getModuleParserProvenance(result.module)!.issues.map(i => i.message)].join("\n");
+    expect(copy).toContain("废品站");
+    expect(copy).not.toMatch(/v2_|P0123|validation error|私密内容|input_value/);
+    expect(result.diagnostics).toEqual(blueprint.diagnostics);
   });
 
   it("labels browser simulation as mock provenance with zero API calls", async () => {
@@ -300,6 +346,7 @@ describe("module parser web development bridge", () => {
     const messages = await parseModule({
       sourceText: "# 网页桥模组",
       sourceName: "bridge.md",
+      enableAiAdjudication: false,
       provider: "codex",
       model: "",
     }, onProgress);
@@ -314,9 +361,20 @@ describe("module parser web development bridge", () => {
       }),
     }));
     const requestBody = JSON.parse(fetchMock.mock.calls[0]![1].body as string) as Record<string, unknown>;
-    expect(requestBody).toMatchObject({ sourceText: "# 网页桥模组", provider: "codex" });
+    expect(requestBody).toMatchObject({ sourceText: "# 网页桥模组", provider: "codex", enableAiAdjudication: false });
     expect(requestBody).not.toHaveProperty("apiKey");
     expect(requestBody).not.toHaveProperty("sourcePath");
+  });
+
+  it("defaults to enabled and rejects non-boolean flags at the dev bridge boundary", async () => {
+    // 桥属于独立的 Node 工程，通过 Vitest 加载，避免把服务端代码编入浏览器工程。
+    const { validateParseRequest } = await vi.importActual<{
+      validateParseRequest(raw: unknown): { enableAiAdjudication: boolean };
+    }>("../../dev/local-ai-bridge");
+    const request = { id: "parse_01", sourceText: "正文", sourceName: "a.md", provider: "codex", model: "" };
+    expect(validateParseRequest(request).enableAiAdjudication).toBe(true);
+    expect(validateParseRequest({ ...request, enableAiAdjudication: false }).enableAiAdjudication).toBe(false);
+    expect(() => validateParseRequest({ ...request, enableAiAdjudication: "false" })).toThrow();
   });
 
   it("passes cancellation to the bridge fetch and rejects a result that arrives after stopping", async () => {

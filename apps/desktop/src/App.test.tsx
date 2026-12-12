@@ -68,7 +68,7 @@ describe("App navigation", () => {
     expect(moduleButtons).toHaveLength(2);
     fireEvent.click(moduleButtons[0]!);
 
-    expect(await screen.findByRole("heading", { name: "把模组变成随手可查的备团资料", level: 1 }, { timeout: 4_000 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "导入与解析模组", level: 1 }, { timeout: 4_000 })).toBeTruthy();
   });
 
   it("hides KP preparation from a player who is already in a room", async () => {

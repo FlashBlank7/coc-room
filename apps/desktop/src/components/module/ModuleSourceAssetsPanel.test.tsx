@@ -52,7 +52,7 @@ describe("ModuleSourceAssetsPanel", () => {
     const importAsset = vi.fn().mockResolvedValue({ asset: imported, deduplicated: false });
     const addReference = vi.fn().mockResolvedValue(undefined);
 
-    render(<ModuleSourceAssetsPanel
+    const view = render(<ModuleSourceAssetsPanel
       modulePackage={withSource(source)}
       sourceFile={sourceFile}
       onChange={onChange}
@@ -68,6 +68,11 @@ describe("ModuleSourceAssetsPanel", () => {
     expect(importAsset).toHaveBeenCalledWith(png, "image/png");
     expect(addReference).toHaveBeenCalledWith(expect.objectContaining({ ownerType: "module", slot: `source-image:${source.sha256}` }));
     expect(onChange.mock.calls[0]?.[0].extensions[SOURCE_ATTACHMENTS_NAMESPACE]).toMatchObject({ status: "imported_unbound" });
+    view.rerender(<ModuleSourceAssetsPanel modulePackage={onChange.mock.calls[0]![0]} onChange={onChange} />);
+    const disclosure = screen.getByLabelText("重新选择包含源图片的 ZIP").closest("details");
+    expect(disclosure?.open).toBe(false);
+    fireEvent.click(screen.getByText("重新选择原 ZIP 检查图片"));
+    expect(disclosure?.open).toBe(true);
   });
 });
 

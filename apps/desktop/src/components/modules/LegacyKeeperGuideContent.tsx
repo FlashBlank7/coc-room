@@ -1,17 +1,21 @@
-import type { KeeperGuideV1, ModulePackageV1 } from "@coc-room/protocol";
+import { keeperGuideForDisplay, type KeeperGuideV1, type ModulePackageV1 } from "@coc-room/protocol";
+import { displayModuleTitle, moduleEntityDisplayNames } from "../../lib/module-source-slicer";
 
 /** Read-only rendering, shared between the library card and the room workbench. */
 export function LegacyKeeperGuideContent({
-  guide,
+  guide: rawGuide,
   modulePackage,
 }: {
   readonly guide: KeeperGuideV1;
   readonly modulePackage?: ModulePackageV1;
 }) {
+  const names = moduleEntityDisplayNames(modulePackage);
+  const guide = keeperGuideForDisplay(rawGuide, names);
+  const display = (text: string) => displayModuleTitle(text, names, "关联条目");
   const sceneName = (sceneId?: string) =>
-    sceneId ? modulePackage?.scenes.find((scene) => scene.id === sceneId)?.name : undefined;
+    sceneId ? display(modulePackage?.scenes.find((scene) => scene.id === sceneId)?.name ?? "场景资料待核对") : undefined;
   const clueName = (clueId?: string) =>
-    clueId ? modulePackage?.clues.find((clue) => clue.id === clueId)?.name : undefined;
+    clueId ? display(modulePackage?.clues.find((clue) => clue.id === clueId)?.name ?? "线索") : undefined;
   return (
     <div className="grid gap-2 text-xs leading-5 text-zinc-300">
       {guide.truth && <section className="rounded border border-red-900/40 bg-red-950/10 p-2">

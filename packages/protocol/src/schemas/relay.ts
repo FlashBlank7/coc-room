@@ -10,7 +10,7 @@ import {
   type RoomEventViewV2,
 } from "./room-v2.js";
 import { syncChunkSchema } from "../sync.js";
-import { modulePackageSchema } from "./module.js";
+import { anyModulePackageSchema } from "./module.js";
 import { publicChargenPreviewDtoSchema } from "./character-chargen-ext.js";
 import { entityIdSchema } from "./common.js";
 
@@ -28,6 +28,8 @@ export const MAX_RELAY_FRAME_BYTES = 64 * 1024;
 export const SAFE_RELAY_FRAME_BYTES = 60 * 1024;
 export const RELAY_FRAGMENT_BYTES = 32 * 1024;
 export const MAX_RELAY_MESSAGE_BYTES = 8 * 1024 * 1024;
+// 原文按 UTF-8 字节数限制，给蓝图和 JSON 封装留出空间。整条消息仍受传输层上限约束。
+export const MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES = 6_000_000;
 export const MAX_RELAY_FRAGMENT_COUNT = MAX_RELAY_MESSAGE_BYTES / RELAY_FRAGMENT_BYTES;
 export const MAX_RELAY_FRAGMENT_BASE64_CHARS = 4 * Math.ceil(RELAY_FRAGMENT_BYTES / 3);
 export const relayRoomIdSchema = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
@@ -126,12 +128,21 @@ export const webRtcSignalSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("candidate"), candidate: rtcCandidateSchema }).strict(),
 ]);
 
+// KP 私信直接传完整蓝图。V1 兼容视图的 WeakMap 在 JSON 往返后无法还原。
+const keeperModuleSchema = z.object({
+  package: anyModulePackageSchema,
+  sourceText: z.string().max(MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES).refine(
+    text => new TextEncoder().encode(text).byteLength <= MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES,
+    "KP module source text exceeds the UTF-8 byte limit",
+  ).optional(),
+}).strict();
+
 /** Application payload carried by either DataChannel or Worker relay. */
 export const peerMessageSchema = z.union([
   chargenPreviewMessageSchema,
   z.object({ kind: z.literal("v2.keeper.module.request"), requestId: z.string().uuid() }).strict(),
-  z.object({ kind: z.literal("v2.keeper.module.offer"), requestId: z.string().uuid(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict() }).strict(),
-  z.object({ kind: z.literal("v2.keeper.module.result"), requestId: z.string().uuid(), ok: z.boolean(), message: z.string().max(500).optional(), module: z.object({ package: modulePackageSchema, sourceText: z.string().max(4_000_000) }).strict().optional() }).strict(),
+  z.object({ kind: z.literal("v2.keeper.module.offer"), requestId: z.string().uuid(), module: keeperModuleSchema }).strict(),
+  z.object({ kind: z.literal("v2.keeper.module.result"), requestId: z.string().uuid(), ok: z.boolean(), message: z.string().max(500).optional(), module: keeperModuleSchema.optional() }).strict(),
   z.object({ kind: z.literal("command"), command: roomCommandSchema }).strict(),
   z.object({ kind: z.literal("event"), event: roomEventSchema }).strict(),
   z
@@ -185,7 +196,14 @@ export const peerMessageSchema = z.union([
       });
     }
   }),
-  z.object({ kind: z.literal("v2.command"), command: wireCommandV2Schema }).strict(),
+  // 升级的旧版号只用于房主串行校验，不进入公开事件或历史回放。
+  z.object({
+    kind: z.literal("v2.command"),
+    command: wireCommandV2Schema,
+    expectedModuleRevision: z.number().int().positive().safe().optional(),
+  }).strict().refine(({ command, expectedModuleRevision }) => expectedModuleRevision === undefined
+    || (command.type === "event.submit" && command.proposal.type === "module.switched"
+      && command.proposal.audience.kind === "room"), "Only room module upgrades can carry a revision guard"),
   z.object({
     kind: z.literal("v2.command.result"),
     protocolVersion: z.literal(2),

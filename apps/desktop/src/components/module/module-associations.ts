@@ -1,4 +1,4 @@
-import type { ModulePackageV1, SourceReferenceV1 } from "@coc-room/protocol";
+import { moduleEntityDisplayNames, resolveModuleDisplayText, type ModulePackageV1, type SourceReferenceV1 } from "@coc-room/protocol";
 
 export type EntryKind = "location" | "npc" | "item" | "check" | "clue" | "handout" | "scene";
 export const kindLabels: Record<EntryKind, string> = {
@@ -50,7 +50,15 @@ const relationNames: Record<string, string> = {
 
 export function buildAssociationIndex(pkg: ModulePackageV1): AssociationIndex {
   const index: AssociationIndex = { entries: new Map(), links: new Map(), members: new Map(), scenesOf: new Map(), recordedLocations: new Map() };
-  const add = (entry: Entry) => index.entries.set(entry.id, entry);
+  // 检索和阅读使用同一份文字，连接、来源与旧包交叉定位仍用原始键值。
+  const names = moduleEntityDisplayNames(pkg);
+  const display = (text: string) => resolveModuleDisplayText(text, names);
+  const add = (entry: Entry) => {
+    entry.name = display(entry.name) || kindLabels[entry.kind];
+    entry.fields = entry.fields.map(([label, text]) => [label, display(text)]);
+    if (entry.skill) entry.skill = display(entry.skill) || "检定";
+    index.entries.set(entry.id, entry);
+  };
   for (const p of pkg.locations) add({ ...p, kind: "location", fields: [["地点说明", p.description], ["玩家可见", p.playerDescription ?? ""], ["别名", p.aliases.join("、")]] });
   for (const p of pkg.npcs) {
     const fields: Entry["fields"] = [["身份", p.role], ["人物说明", p.description], ["动机", p.motivation], ["特征", p.traits.join("、")], ["玩家可见", p.playerDescription ?? ""]];
@@ -72,7 +80,7 @@ export function buildAssociationIndex(pkg: ModulePackageV1): AssociationIndex {
   for (const p of pkg.scenes) add({ ...p, kind: "scene", fields: [["场景说明", p.description], ["场景摘要", p.synopsis !== p.description ? p.synopsis : ""], ["主持笔记", p.keeperNotes], ["玩家可见", p.playerDescription ?? ""]] });
   for (const r of pkg.relations) {
     const reason = r.description || (relationNames[r.kind] ?? r.kind);
-    connect(index, r.fromEntityId, r.toEntityId, reason);
+    connect(index, r.fromEntityId, r.toEntityId, display(reason));
     if (r.kind === "located_at" && index.entries.get(r.toEntityId)?.kind === "location") {
       addValue(index.recordedLocations, r.fromEntityId, r.toEntityId);
     }
@@ -87,11 +95,11 @@ export function buildAssociationIndex(pkg: ModulePackageV1): AssociationIndex {
   }
   // Older packages have no inventory collection. Recover a limited, traceable
   // set from two matching fields, without labelling every clue as an object.
-  if (pkg.items === undefined) addLegacyItemReferences(index, pkg);
+  if (pkg.items === undefined) addLegacyItemReferences(index, pkg, display);
   return index;
 }
 
-function addLegacyItemReferences(index: AssociationIndex, pkg: ModulePackageV1) {
+function addLegacyItemReferences(index: AssociationIndex, pkg: ModulePackageV1, display: (text: string) => string) {
   const documents = [...pkg.clues.map(p => ({ id: p.id, title: p.name })), ...pkg.handouts.map(p => ({ id: p.id, title: p.title }))];
   for (const check of pkg.suggestedChecks) {
     const names = new Set<string>();
@@ -104,11 +112,11 @@ function addLegacyItemReferences(index: AssociationIndex, pkg: ModulePackageV1) 
       const source = index.entries.get(sources[0]!.id)!;
       const id = JSON.stringify(["legacy-item", source.id, name]);
       if (!index.entries.has(id)) {
-        index.entries.set(id, { kind: "item", id, name, legacy: true, sourceRefs: source.sourceRefs,
+        index.entries.set(id, { kind: "item", id, name: display(name), legacy: true, sourceRefs: source.sourceRefs,
           fields: [["收录依据", source.name], ["相关资料", source.fields[0]?.[1] ?? ""]] });
         connect(index, id, source.id, "名称见于原包资料标题");
       }
-      connect(index, id, check.id, check.purpose);
+      connect(index, id, check.id, display(check.purpose));
       for (const scene of index.scenesOf.get(check.id) ?? []) {
         if (!index.scenesOf.get(source.id)?.has(scene)) continue;
         index.members.get(scene)?.add(id);

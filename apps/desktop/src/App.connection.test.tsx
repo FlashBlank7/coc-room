@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContext, type ContextType } from "react";
 import { createRoomWorldStateV2, type Coc7Character, type RoomWorldStateV2, type SeatV2 } from "@coc-room/protocol";
 import type { LocalRepository, RoomRecord } from "./data/repository";
-import { useAppStore } from "./store/app-store";
+import { useAppStore, type ConnectionOptions } from "./store/app-store";
 import { CharacterAiRequestsContext } from "./components/characters/HostCharacterRequests";
 
 interface MockSessionV2Handle {
@@ -22,7 +22,10 @@ interface MockAiCoordinatorOptions {
 
 const mocks = vi.hoisted(() => ({
   getRepository: vi.fn(),
-  connect: undefined as undefined | ((room: RoomRecord, nickname: string) => Promise<void>),
+  connect: undefined as undefined | ((room: RoomRecord, nickname: string, options?: ConnectionOptions) => Promise<void>),
+  initializeSharedTable: vi.fn(),
+  switchModule: vi.fn(),
+  selectGameRole: vi.fn(),
   sessionStart: vi.fn(),
   sessionStop: vi.fn(),
   lastSessionV2: undefined as undefined | MockSessionV2Handle,
@@ -44,7 +47,7 @@ vi.mock("./data/repository", async (importOriginal) => {
 });
 
 vi.mock("./views/LobbyView", () => ({
-  LobbyView: ({ onConnect }: { onConnect(room: RoomRecord, nickname: string): Promise<void> }) => {
+  LobbyView: ({ onConnect }: { onConnect(room: RoomRecord, nickname: string, options?: ConnectionOptions): Promise<void> }) => {
     mocks.connect = onConnect;
     return <div>连接测试大厅</div>;
   },
@@ -78,7 +81,11 @@ vi.mock("./network/RoomSession", () => ({
 
 vi.mock("./network/RoomSessionV2", () => ({
   RoomSessionV2: class MockRoomSessionV2 implements MockSessionV2Handle {
-    readonly isHost = false;
+    readonly isHost: boolean;
+    readonly world = createRoomWorldStateV2();
+    initializeSharedTable = mocks.initializeSharedTable;
+    switchModule = mocks.switchModule;
+    selectGameRole = mocks.selectGameRole;
     readonly localSeat = { seatId: "seat-player", role: "player", displayName: "player", extensions: {} };
     onPresence?: MockSessionV2Handle["onPresence"];
     onAuthenticationState?: MockSessionV2Handle["onAuthenticationState"];
@@ -88,6 +95,7 @@ vi.mock("./network/RoomSessionV2", () => ({
 
     constructor({ room }: { room: RoomRecord }) {
       this.roomId = room.id;
+      this.isHost = room.localRole === "host";
       mocks.lastSessionV2 = this;
     }
 
@@ -131,6 +139,7 @@ vi.mock("./ai/room-ai-job-coordinator", () => ({
     flushOutbox() {}
     resendPendingRequests() {}
     approveRequest() { return false; }
+    listPendingApprovals() { return []; }
     rejectRequest() { return false; }
     async requestCharacterDraft() { throw new Error("not used"); }
   },
@@ -191,12 +200,16 @@ function repository(rooms: RoomRecord[]): LocalRepository {
     listRooms: vi.fn(async () => rooms),
     listModules: vi.fn(async () => []),
     getSetting: vi.fn(async () => undefined),
+    setSetting: vi.fn(),
   } as unknown as LocalRepository;
 }
 
 beforeEach(() => {
   mocks.connect = undefined;
   mocks.sessionStart.mockReset();
+  mocks.switchModule.mockReset();
+  mocks.selectGameRole.mockReset();
+  mocks.initializeSharedTable.mockReset();
   mocks.sessionStop.mockReset();
   mocks.lastSessionV2 = undefined;
   mocks.lastAiOptions = undefined;
@@ -225,6 +238,47 @@ afterEach(() => {
 });
 
 describe("App connection attempt ownership", () => {
+  it.each(["success", "missing", "rejected"])("mounts a new host's selection once and keeps the table open on %s", async outcome => {
+    const host = { ...room("new", "新房间"), localRole: "host" as const, relayUrl: "local://table" };
+    const selection = { moduleId: "house", revision: 3, title: "旧宅" };
+    const getModule = vi.fn().mockResolvedValue({ package: selection, sourceText: "私密原文" });
+    if (outcome === "missing") getModule.mockResolvedValueOnce(undefined);
+    if (outcome === "rejected") mocks.switchModule.mockRejectedValueOnce(new Error("挂载请求被拒绝"));
+    mocks.getRepository.mockResolvedValue({ ...repository([host]), getModule });
+    useAppStore.setState({ pendingRoomModule: selection });
+    render(<App />);
+    await screen.findByText("连接测试大厅");
+    await act(async () => mocks.connect!(host, "KP", { initializeTable: true,
+      initialModuleSelection: { ...selection, initialGameRole: "keeper" } }));
+    expect(await screen.findByText("当前房间：新房间")).toBeTruthy();
+    expect(useAppStore.getState().pendingRoomModule).toBeUndefined();
+    expect(getModule).toHaveBeenCalledWith("house", 3);
+    expect(mocks.initializeSharedTable.mock.invocationCallOrder[0]).toBeLessThan(getModule.mock.invocationCallOrder[0]!);
+    expect(mocks.switchModule).toHaveBeenCalledTimes(outcome === "missing" ? 0 : 1);
+    if (outcome !== "success") {
+      expect(mocks.selectGameRole).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "重试挂载模组" }));
+      await waitFor(() => expect(screen.queryByText("重试挂载模组")).toBeNull());
+    }
+    expect(mocks.switchModule).toHaveBeenLastCalledWith(selection);
+    expect(mocks.selectGameRole).toHaveBeenCalledWith("keeper");
+    expect(mocks.selectGameRole.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.switchModule.mock.invocationCallOrder.at(-1)!);
+    await act(async () => mocks.connect!(host, "KP"));
+    expect(mocks.switchModule).toHaveBeenCalledTimes(outcome === "rejected" ? 2 : 1);
+    expect(mocks.selectGameRole).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the host role open for a manual lobby selection", async () => {
+    const host = { ...room("new-manual", "手动选择"), localRole: "host" as const, relayUrl: "local://table" };
+    const selection = { moduleId: "house", revision: 3, title: "旧宅" };
+    mocks.getRepository.mockResolvedValue({ ...repository([host]), getModule: vi.fn().mockResolvedValue({ package: selection, sourceText: "" }) });
+    render(<App />);
+    await screen.findByText("连接测试大厅");
+    await act(async () => mocks.connect!(host, "玩家", { initializeTable: true, initialModuleSelection: selection }));
+    expect(mocks.switchModule).toHaveBeenCalledWith(selection);
+    expect(mocks.selectGameRole).not.toHaveBeenCalled();
+  });
+
   it("stops a pending predecessor and ignores its late completion", async () => {
     const firstRoom = room("room-first", "第一间房");
     const secondRoom = room("room-second", "第二间房");
@@ -314,6 +368,26 @@ function approvedDraftCharacter(): Coc7Character {
 }
 
 describe("App V2 room presentation", () => {
+  it.each([
+    ["设置", "host"], ["我的调查员", "host"],
+    ["设置", "player"], ["我的调查员", "player"], ["调查现场", "player"],
+  ] as const)("opens the active keeper revision from %s as %s", async (tab, localRole) => {
+    const keeper = { ...room("keeper-nav", "旧宅调查"), localRole };
+    const target = { moduleId: "house", revision: 3, title: "旧宅" };
+    mocks.getRepository.mockResolvedValue(repository([keeper]));
+    render(<App />);
+    await screen.findByText("连接测试大厅");
+    await connectLive(keeper);
+    const seatId = keeper.localSeatId!;
+    act(() => mocks.lastSessionV2!.onWorld!({
+      ...createRoomWorldStateV2(keeper.id), activeModule: target, sharedTable: localRole === "player",
+      members: new Map([[seatId, { seatId, displayName: "远端 KP", gameRole: "keeper" }]]),
+    }));
+    fireEvent.click(screen.getAllByRole("button", { name: tab })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "KP 备团" })[0]!);
+    expect(useAppStore.getState().keeperPreparationTarget).toEqual(target);
+  });
+
   it.each([false, true])("sends unscoped public briefing through the local solo completion executor (mounted=%s)", async (mounted) => {
     const testRoom = { ...room("room-solo-briefing", "本机单人调查"), relayUrl: "local://solo" };
     const characterBriefing = { text: "本桌是现代都市调查，调查员彼此认识。", recommendedSkills: ["图书馆使用"],

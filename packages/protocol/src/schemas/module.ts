@@ -500,14 +500,239 @@ function v1Stat(value: number): number {
   return Math.max(0, Math.min(999, Math.round(value)));
 }
 
-function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined): string[] {
+/** 只清理展示副本。原文、锚点和可编辑蓝图保留导入时的内容。 */
+export function cleanSourceMarkersForDisplay(text: string): string {
+  return text.replace(/<!--\s*coc-room-pdf-(?:page|vision)(?::[^\s>-]+)?\s*-->|\[\/?(?:VISIBLE_TEXT|VISUAL_DESCRIPTION)\]/giu, "")
+    .replace(/(?:\r?\n)[\t ]*(?:(?:\r?\n)[\t ]*){2,}/gu, "\n\n").trim();
+}
+
+/** 兼容视图和桌面阅读共用同一规则。只查完整标识符，避免按实体数量反复扫描正文。 */
+export function resolveModuleDisplayText(text: string, names: ReadonlyMap<string, string>, fallback = "关联条目"): string {
+  const clean = cleanSourceMarkersForDisplay(text);
+  const exact = names.get(clean);
+  const resolved = exact ? cleanSourceMarkersForDisplay(exact) :
+    clean.replace(/[a-z0-9_-]+(?:[.:][a-z0-9_-]+)*/giu, id => {
+      const name = /[_.:-]/u.test(id) && names.get(id);
+      return name ? cleanSourceMarkersForDisplay(name) : id;
+    });
+  return resolved.replace(/\b(?:(?:v2|scene|location|loc|npc|item|clue|handout|check|chapter|note|relation|source|src|passage|entity|module)[_:-][a-z0-9_-]+(?:[.:][a-z0-9_-]+)*|(?:p|win|evt)-[a-z0-9_-]{4,})\b/giu, fallback)
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, fallback).trim();
+}
+
+/** 旧来源名可能把文件标识和字符范围拼进标题，保留其中可读的部分。 */
+export function resolveModuleSourceLabel(text: string, names?: ReadonlyMap<string, string>): string {
+  const label = names ? resolveModuleDisplayText(text, names, "") : cleanSourceMarkersForDisplay(text);
+  return label.replace(/\b(?:v2_[a-z0-9_-]+|src-[a-z0-9_-]+)(?:\.[a-z0-9]+)?|\s*[·•]\s*字符\s*\d+\s*[–—-]\s*\d+/giu, "").trim() || "模组原文";
+}
+
+/** 不同原始键可能解析为同名技能，保留最高值，不改写蓝图。 */
+export function moduleStatEntries(values: Readonly<Record<string, number>>, names: ReadonlyMap<string, string>) {
+  const stats = new Map<string, number>();
+  for (const [key, value] of Object.entries(values)) {
+    const label = resolveModuleDisplayText(key, names, "待核对技能") || "待核对技能";
+    stats.set(label, Math.max(stats.get(label) ?? 0, v1Stat(value)));
+  }
+  return [...stats];
+}
+
+/** 仅使用兼容视图里的称呼，不把 NPC 真名或线索真相当成显示名。 */
+export function moduleEntityDisplayNames(pkg: ModulePackageV1 | undefined): ReadonlyMap<string, string> {
+  return pkg ? collectDisplayNames(pkg, extractModuleV2Blueprint(pkg)) : new Map();
+}
+
+/** 公开草稿只查可公开的称呼，绝不从主持笔记、结局、来源或真名补全。 */
+export function createPublicTextResolver(pkg?: ModulePackageV1): (text: string) => string {
+  const names = pkg ? collectPublicNames(pkg, extractModuleV2Blueprint(pkg)) : new Map<string, string>();
+  return text => resolveModuleDisplayText(text, names, "相关对象");
+}
+
+function collectPublicNames(pkg: Pick<ModulePackageV1, "scenes" | "locations" | "npcs" | "items" | "clues">,
+  blueprint?: ModulePackageV2): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const rows of [pkg.scenes, pkg.locations, pkg.npcs, pkg.items ?? [], pkg.clues]) {
+    for (const row of rows) names.set(row.id, cleanSourceMarkersForDisplay(row.name) || "相关对象");
+  }
+  if (blueprint) {
+    // 兼容视图中的线索标题可能来自 KP 标题，不能拿它解释其他公开字段的引用。
+    for (const clue of blueprint.clues) names.set(clue.id, cleanSourceMarkersForDisplay(clue.publicTitle ?? "") || "相关对象");
+    for (const edge of blueprint.locationEdges) names.set(edge.id, cleanSourceMarkersForDisplay(edge.publicLabel ?? "") || "相关对象");
+  }
+  return names;
+}
+
+function collectDisplayNames(pkg: Pick<ModulePackageV1,
+  "scenes" | "locations" | "npcs" | "clues" | "items" | "sourceDocuments" | "chapters" |
+  "handouts" | "keeperNotes" | "keeperGuide"> & {
+    suggestedChecks: readonly Pick<ModuleSuggestedCheckV1, "id" | "skill">[];
+  }, blueprint?: ModulePackageV2): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const rows of [pkg.scenes, pkg.locations, pkg.npcs, pkg.clues, pkg.items ?? [], pkg.sourceDocuments]) {
+    for (const row of rows) names.set(row.id, row.name);
+  }
+  for (const row of [...pkg.chapters, ...pkg.handouts, ...pkg.keeperNotes]) names.set(row.id, row.title);
+  for (const row of pkg.suggestedChecks) names.set(row.id, row.skill + "检定");
+  for (const fact of pkg.keeperGuide?.workflow?.evidence?.facts ?? []) names.set(fact.id, fact.note.title);
+  if (blueprint) {
+    for (const row of [...blueprint.endings, ...blueprint.sentinelRules]) names.set(row.id, row.title);
+    for (const row of blueprint.pregenCharacters) names.set(row.id, row.name);
+    for (const row of blueprint.locationEdges) if (row.publicLabel) names.set(row.id, row.publicLabel);
+  }
+  return names;
+}
+
+function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined, names: ReadonlyMap<string, string>): string[] {
   switch (condition?.kind) {
-    case "quarantined_ref": return [`${condition.rawRef}(${condition.reason})`];
+    case "quarantined_ref": {
+      const target = resolveModuleDisplayText(condition.rawRef, names, "待核对条件") || "待核对条件";
+      const reason = resolveModuleDisplayText(condition.reason, names);
+      return [reason ? target + "(" + reason + ")" : target];
+    }
     case "all":
-    case "any": return condition.items.flatMap(quarantinedConditionRefs);
-    case "not": return quarantinedConditionRefs(condition.item);
+    case "any": return condition.items.flatMap(item => quarantinedConditionRefs(item, names));
+    case "not": return quarantinedConditionRefs(condition.item, names);
     default: return [];
   }
+}
+
+// 解析器把结局条件写入旧版字符串字段。只解释展示所需的字段，不执行条件，也不改原始蓝图。
+function describeGuideCondition(value: unknown, depth = 0): string {
+  if (depth > 32) return "待核对条件";
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (!value || typeof value !== "object") return "";
+  const describe = (part: unknown) => describeGuideCondition(part, depth + 1);
+  if (Array.isArray(value)) return value.map(describe).filter(Boolean).join("；");
+  const row = value as Record<string, unknown>;
+  const target = describe(row.clueId ?? row.itemId ?? row.locationId ?? row.targetId ?? row.entityId
+    ?? row.eventId ?? row.npcId ?? row.sceneId ?? row.rawRef);
+  let condition: string | undefined;
+  switch (row.kind) {
+    case "all":
+    case "any": {
+      const parts = Array.isArray(row.items) ? row.items.map(describe).filter(Boolean) : [];
+      condition = parts.length ? "（" + parts.join(row.kind === "all" ? " 且 " : " 或 ") + "）" : "待核对条件";
+      break;
+    }
+    case "not": condition = "不满足（" + (describe(row.item) || "待核对条件") + "）"; break;
+    case "has_clue": condition = "已获得线索「" + (target || "待核对条目") + "」"; break;
+    case "holds_item": condition = "持有「" + (target || "待核对条目") + "」"; break;
+    case "at_location": condition = "位于「" + (target || "待核对条目") + "」"; break;
+    case "quarantined_ref": condition = "待核对引用「" + (target || "未知") + "」"; break;
+    case "day_range":
+      condition = [typeof row.minDay === "number" && "从第 " + row.minDay + " 天起",
+        typeof row.maxDay === "number" && "至第 " + row.maxDay + " 天"].filter(Boolean).join("，");
+      break;
+    case "flag": {
+      const expected = typeof row.equals === "boolean" ? (row.equals ? "是" : "否")
+        : typeof row.equals === "number" ? String(row.equals) : describe(row.equals);
+      condition = "「" + (describe(row.key) || "待核对状态") + "」为" + (expected || "待核对值");
+      break;
+    }
+  }
+  if (condition !== undefined) {
+    return [describe(row.description), condition, describe(row.reason), describe(row.notes)].filter(Boolean).join("，");
+  }
+  // 非条件对象也可能由解析器序列化。逐项保留内容，不能只取第一个关联键而丢掉其他目标。
+  const labels: Readonly<Record<string, string>> = {
+    kind: "类型", description: "说明", notes: "备注", reason: "原因", title: "标题", name: "名称",
+    targetId: "目标", entityId: "关联条目", clueId: "线索", eventId: "事件", rawRef: "待核对引用",
+    locationId: "地点", npcId: "人物", sceneId: "场景", itemId: "物品", factionId: "组织",
+    condition: "条件", text: "内容", summary: "摘要", outcome: "结果", items: "条目",
+  };
+  const kinds: Readonly<Record<string, string>> = {
+    npc: "人物", location: "地点", clue: "线索", scene: "场景", event: "事件", item: "物品", faction: "组织", custom: "自定义",
+  };
+  return Object.entries(row).flatMap(([key, part]) => {
+    const rendered = key === "kind" && typeof part === "string"
+      ? (Object.hasOwn(kinds, part) ? kinds[part] : part) : describe(part);
+    return rendered ? [(Object.hasOwn(labels, key) ? labels[key] : "补充信息") + "：" + rendered] : [];
+  }).join("；");
+}
+
+/** JSON 仅作为数据解析；支持正文中夹入的对象，普通舞台提示及原始蓝图保持不变。 */
+export function resolveKeeperGuideText(raw: string, names: ReadonlyMap<string, string>, fallback = "待核对条目"): string {
+  const clean = cleanSourceMarkersForDisplay(raw);
+  // 只扫描可能的 JSON 片段。跳过整段解析失败的输入，防止连续左括号引起反复扫描。
+  const candidate = /\{(?=\s*["}])|\[(?=\s*(?:["{[\]\d-]|true|false|null))/gu;
+  let value = "";
+  let cursor = 0;
+  for (let match = candidate.exec(clean); match; match = candidate.exec(clean)) {
+    const start = match.index;
+    value += clean.slice(cursor, start);
+    let depth = 0;
+    let quoted = false;
+    let escaped = false;
+    let end = start;
+    for (; end < clean.length; end++) {
+      const char = clean[end];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (char === "\\") escaped = true;
+        else if (char === '"') quoted = false;
+      } else if (char === '"') quoted = true;
+      else if (char === "{" || char === "[") depth++;
+      else if ((char === "}" || char === "]") && --depth === 0) break;
+    }
+    const fragment = clean.slice(start, end + 1);
+    try {
+      value += describeGuideCondition(JSON.parse(fragment)) || "待核对条件";
+    } catch {
+      // 导入时可能截断长条件。保留普通的方括号标题。
+      value += /^(?:\{|\[\s*\{)/u.test(fragment) ? "待核对条件" : fragment;
+    }
+    cursor = candidate.lastIndex = end + 1;
+  }
+  value += clean.slice(cursor);
+  return resolveModuleDisplayText(value, names, "待核对条目") || fallback;
+}
+
+/** 仅投影可读正文。关联键、逐字引文和工作流校验数据必须保持原值。 */
+export function keeperGuideForDisplay(guide: KeeperGuideV1, names: ReadonlyMap<string, string>, keeperNames = names): KeeperGuideV1 {
+  const text = (raw: string, limit: number, required = false) =>
+    v1Text(resolveKeeperGuideText(raw, keeperNames, required ? "待核对条目" : ""), limit);
+  const publicText = (raw: string, limit: number, required = false) =>
+    v1Text(resolveKeeperGuideText(raw, names, required ? "待核对条目" : ""), limit);
+  const note = (entry: KeeperGuideNoteV1): KeeperGuideNoteV1 => ({
+    ...entry, title: text(entry.title, 240, true), text: text(entry.text, 8_000, true),
+  });
+  const publicNote = (entry: KeeperGuideNoteV1): KeeperGuideNoteV1 => ({
+    ...entry, title: publicText(entry.title, 240, true), text: publicText(entry.text, 8_000, true),
+  });
+  const prep = guide.preparation;
+  return {
+    ...guide, truth: text(guide.truth, 20_000), hook: text(guide.hook, 10_000), pacing: text(guide.pacing, 10_000),
+    clueTrail: guide.clueTrail.map(step => ({
+      ...step, title: text(step.title, 240, true), goal: text(step.goal, 4_000),
+      leadIn: text(step.leadIn, 4_000), ifStuck: text(step.ifStuck, 4_000),
+      keyClues: step.keyClues.map(clue => ({
+        ...clue, summary: text(clue.summary, 2_000, true), pointsTo: text(clue.pointsTo, 2_000),
+      })),
+    })),
+    timeline: guide.timeline.map(entry => ({ when: text(entry.when, 240, true), event: text(entry.event, 4_000, true) })),
+    endings: guide.endings.map(ending => ({
+      title: text(ending.title, 240, true), condition: text(ending.condition, 4_000), outcome: text(ending.outcome, 4_000),
+    })),
+    ...(prep && { preparation: {
+      ...prep, truth: note(prep.truth), hook: note(prep.hook), essentials: prep.essentials.map(note),
+      playerBriefing: publicNote(prep.playerBriefing), timeline: prep.timeline.map(note), endings: prep.endings.map(note),
+      ...(prep.publicClues && { publicClues: prep.publicClues.map(clue => ({
+        ...clue, text: publicText(clue.text, 8_000, true), when: note(clue.when),
+      })) }),
+      cast: prep.cast.map(npc => ({ ...npc, notes: npc.notes.map(note) })),
+      scenes: prep.scenes.map(scene => ({
+        ...scene, purpose: note(scene.purpose), openingDraft: publicText(scene.openingDraft, 8_000),
+        ...(scene.publicEntities && { publicEntities: scene.publicEntities.map(entity => ({
+          ...entity, ...(entity.name !== undefined && { name: publicText(entity.name, 240) }),
+          text: publicText(entity.text, 8_000), when: note(entity.when),
+        })) }),
+        actions: scene.actions.map(action => ({
+          ...action, intent: text(action.intent, 500, true), response: note(action.response),
+        })),
+        exits: scene.exits.map(note), pitfalls: scene.pitfalls.map(note),
+      })),
+    } }),
+  };
 }
 
 /**
@@ -519,9 +744,11 @@ function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined):
 export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
   if (!isModulePackageV2(pkg)) return pkg;
 
+  const sourceNames = new Map(pkg.sourceDocuments.map(source => [source.id, source.name]));
+  const sourceTitle = (text: string) => resolveModuleSourceLabel(text, sourceNames);
   const sourceDocuments: ModulePackageV1["sourceDocuments"] = pkg.sourceDocuments.map(source => ({
     id: source.id,
-    name: source.name,
+    name: v1Text(sourceTitle(source.name), 240),
     // V1 consumes normalized text, including when the original file was binary.
     mediaType: source.mediaType === "text/markdown" ? "text/markdown" : "text/plain",
     contentHash: source.normalizedTextSha256,
@@ -555,10 +782,10 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     ...(npc.publicAppearance === undefined ? {} : { playerDescription: npc.publicAppearance }),
     role: npc.role,
     motivation: npc.coreTruthConstraint,
-    traits: npc.roleplayHooks.map(hook => v1Text(hook, 500)),
+    traits: npc.roleplayHooks,
     ...(npc.statBlock === undefined ? {} : { character: {
-      characteristics: Object.fromEntries(Object.entries(npc.statBlock.characteristics).map(([key, value]) => [key, v1Stat(value)])),
-      skills: Object.fromEntries(Object.entries(npc.statBlock.skills).map(([key, value]) => [key, v1Stat(value)])),
+      characteristics: npc.statBlock.characteristics,
+      skills: npc.statBlock.skills,
       ...(npc.statBlock.hitPoints === undefined ? {} : { hitPoints: v1Stat(npc.statBlock.hitPoints) }),
       ...(npc.statBlock.sanity === undefined ? {} : { sanity: v1Stat(npc.statBlock.sanity) }),
     } }),
@@ -573,23 +800,71 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     isCore: clue.isCore,
     sourceRefs: sourceRefs(clue.anchors),
   }));
+  const names = collectDisplayNames({
+    ...pkg, locations, items, npcs, clues, sourceDocuments,
+    suggestedChecks: pkg.checks.map(check => ({ id: check.id, skill: check.primarySkill })),
+  }, pkg);
+  const publicNames = collectPublicNames({ scenes: pkg.scenes, locations, items, npcs, clues }, pkg);
+  // 真名仅用于 KP 的私密说明；可发布草稿仍只使用安全称呼。
+  const keeperNames = new Map(names);
+  for (const row of pkg.locations) keeperNames.set(row.id, row.trueName.trim() || row.safePublicName);
+  for (const row of pkg.npcs) keeperNames.set(row.id, row.trueName.trim() || row.safePublicAlias);
+  for (const row of pkg.items) keeperNames.set(row.id, row.trueName.trim() || row.publicName);
+  for (const row of pkg.clues) keeperNames.set(row.id, row.title);
+  const display = (text: string, limit: number) => v1Text(resolveModuleDisplayText(text, names), limit);
+  const publicText = (text: string, limit: number) => v1Text(resolveModuleDisplayText(text, publicNames, "相关对象"), limit);
+  const keeperText = (text: string, limit: number) => v1Text(resolveModuleDisplayText(text, keeperNames), limit);
+  // 先收齐所有名称再处理交叉引用。仅修改新建的投影对象，替换后按 V1 上限截断。
+  for (const row of [...locations, ...items, ...npcs, ...clues]) {
+    row.name = publicText(row.name, 240) || "相关对象";
+  }
+  for (const row of [...locations, ...npcs]) {
+    if (row.playerDescription !== undefined) row.playerDescription = publicText(row.playerDescription, 100_000);
+  }
+  for (const location of locations) location.description = publicText(location.description, 100_000);
+  for (const item of items) item.description = publicText(item.description, 100_000);
+  for (const npc of npcs) {
+    if (npc.character) {
+      npc.character.characteristics = Object.fromEntries(moduleStatEntries(npc.character.characteristics, names));
+      npc.character.skills = Object.fromEntries(moduleStatEntries(npc.character.skills, names));
+    }
+    npc.description = keeperText(npc.description, 100_000);
+    npc.role = publicText(npc.role, 1_000);
+    npc.motivation = keeperText(npc.motivation, 20_000);
+    npc.traits = npc.traits.map(hook => keeperText(hook, 500)).filter(Boolean);
+  }
+  for (const clue of clues) {
+    clue.description = keeperText(clue.description, 100_000);
+    clue.revealText = publicText(clue.revealText, 100_000);
+  }
   const suggestedChecks: ModulePackageV1["suggestedChecks"] = pkg.checks.map(check => {
-    const quarantinedRefs = quarantinedConditionRefs(check.precondition);
+    const quarantinedRefs = quarantinedConditionRefs(check.precondition, names);
     const pendingRuling = quarantinedRefs.length === 0 ? ""
       : `\n\n【待 KP 裁定的前置条件引用（未知）】${quarantinedRefs.join("、")}`;
     return {
       id: check.id,
-      skill: check.primarySkill,
+      skill: display(check.primarySkill, 160) || "检定",
       difficulty: check.difficulty,
-      purpose: v1Text(check.triggerAction + pendingRuling, 20_000),
-      onSuccess: v1Text(check.onSuccess.narrative, 50_000),
-      onFailure: v1Text([check.onFailure.narrative, check.onFailure.failForwardHint, check.onFailure.consequence]
+      purpose: v1Text(resolveModuleDisplayText(check.triggerAction, names) + pendingRuling, 20_000),
+      onSuccess: display(check.onSuccess.narrative, 50_000),
+      onFailure: display([check.onFailure.narrative, check.onFailure.failForwardHint, check.onFailure.consequence]
         .filter((text): text is string => text !== undefined).join("\n\n"), 50_000),
       sourceRefs: sourceRefs(check.anchors),
     };
   });
-  const { handouts, chapters } = pkg;
+  const chapters = pkg.chapters.map(chapter => ({
+    ...chapter, title: keeperText(chapter.title, 240) || "章节", notes: keeperText(chapter.notes, 100_000),
+  }));
+  const handouts = pkg.handouts.map(handout => ({
+    ...handout, name: publicText(handout.name, 240) || "资料", title: publicText(handout.title, 240) || "资料",
+    description: publicText(handout.description, 100_000), content: publicText(handout.content, 200_000),
+  }));
   const scenes = pkg.scenes.map(({ anchors, ...scene }) => {
+    scene.name = publicText(scene.name, 240) || "场景";
+    scene.description = publicText(scene.description, 100_000);
+    scene.synopsis = publicText(scene.synopsis, 100_000);
+    if (scene.playerDescription !== undefined) scene.playerDescription = publicText(scene.playerDescription, 8_000);
+    scene.keeperNotes = keeperText(scene.keeperNotes, 100_000);
     if (scene.sourceRefs.length === 0 && anchors?.length) scene.sourceRefs = sourceRefs(anchors);
     return scene;
   });
@@ -606,6 +881,10 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     }
     for (const edgeId of check.onSuccess.unlockedEdgeIds) referencedIds.add(edgeId);
   }
+  // 仅 KP 备注使用真名，公开地点仍用 safePublicName，关联字段仍存 ID。
+  const locationNames = new Map(pkg.locations.map(location =>
+    [location.id, location.trueName.trim() || location.safePublicName.trim()]));
+  const locationName = (id: string) => locationNames.get(id) || "未知地点";
   for (const edge of pkg.locationEdges) {
     if (keeperNotes.length >= 5_000) break;
     const needsProxy = referencedIds.has(edge.id) || edge.hiddenUntilDiscovered || edge.locked
@@ -615,7 +894,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
       id: edge.id,
       title: edge.publicLabel?.trim() || edge.kind,
       content: edge.keeperNote?.trim() ? edge.keeperNote
-        : `[${edge.kind}] ${edge.fromLocationId} -> ${edge.toLocationId}${edge.hiddenUntilDiscovered ? " (hidden)" : ""}${edge.locked ? " (locked)" : ""}`,
+        : `[${edge.kind}] ${locationName(edge.fromLocationId)} -> ${locationName(edge.toLocationId)}${edge.hiddenUntilDiscovered ? " (hidden)" : ""}${edge.locked ? " (locked)" : ""}`,
       relatedEntityIds: [edge.fromLocationId, edge.toLocationId],
       sourceRefs: sourceRefs(edge.anchors),
     });
@@ -624,7 +903,11 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
   for (const entities of [chapters, scenes, locations, items, npcs, clues, handouts, suggestedChecks, keeperNotes]) {
     for (const entity of entities) allIds.add(entity.id);
   }
-  for (const note of keeperNotes) note.relatedEntityIds = note.relatedEntityIds.filter(id => allIds.has(id));
+  for (const note of keeperNotes) {
+    note.title = keeperText(note.title, 240) || "主持人笔记";
+    note.content = keeperText(note.content, 200_000);
+    note.relatedEntityIds = note.relatedEntityIds.filter(id => allIds.has(id));
+  }
 
   const relations: ModulePackageV1["relations"] = [];
   const appendRelation = (from: string, to: string, kind: string, description: string,
@@ -632,7 +915,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     if (relations.length >= 20_000 || !allIds.has(from) || !allIds.has(to)) return;
     relations.push({
       id: `v2-view-relation-${relations.length + 1}`, fromEntityId: from, toEntityId: to,
-      kind, description, sourceRefs: refs,
+      kind, description: publicText(description, 20_000), sourceRefs: refs,
     });
   };
   const relationKeys = new Set<string>();
@@ -682,11 +965,17 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     schemaVersion: 1,
     moduleId: pkg.moduleId,
     revision: pkg.revision,
-    metadata: pkg.metadata,
-    overview: pkg.overview,
+    metadata: {
+      ...pkg.metadata,
+      title: publicText(pkg.metadata.title, 240) || "模组",
+      authors: pkg.metadata.authors.map(author => publicText(author, 160)).filter(Boolean),
+      summary: publicText(pkg.metadata.summary, 50_000),
+      ...(pkg.metadata.source && { source: v1Text(sourceTitle(pkg.metadata.source), 500) }),
+    },
+    overview: v1Text(resolveKeeperGuideText(pkg.overview, keeperNames, ""), 200_000),
     sourceDocuments, chapters, scenes, locations, items, npcs, clues, handouts,
     suggestedChecks, keeperNotes, relations,
-    ...(pkg.keeperGuide === undefined ? {} : { keeperGuide: pkg.keeperGuide }),
+    ...(pkg.keeperGuide === undefined ? {} : { keeperGuide: keeperGuideForDisplay(pkg.keeperGuide, publicNames, keeperNames) }),
     extensions: pkg.extensions,
   });
   v2Blueprints.set(view, pkg);

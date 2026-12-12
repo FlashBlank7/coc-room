@@ -1,14 +1,98 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { modulePackageSchema, type ModulePackageV1 } from "@coc-room/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRoomWorldStateV2, modulePackageSchema, type ModulePackageV1 } from "@coc-room/protocol";
 
+import type { RoomSessionV2 } from "../../network/RoomSessionV2";
+import { KeeperSceneReconstructionV2 } from "../room/v2/KeeperSceneReconstructionV2";
+import { ModuleSourceReaderPane } from "./ModuleSourceReaderPane";
 import { ModuleEntityBrowser } from "./ModuleEntityBrowser";
 
 afterEach(cleanup);
 
 describe("ModuleEntityBrowser", () => {
+  it.each(["v2_module_opaque_1234", "b8c234e5-2c1b-4aad-b26f-f00a99113322"])("hides opaque module IDs in the advanced record: %s", moduleId => {
+    const pkg = createModulePackage();
+    pkg.moduleId = moduleId;
+    render(<ModuleEntityBrowser modulePackage={pkg} />);
+    const record = screen.getByLabelText("整理记录（高级）");
+    expect(within(record).getByText("内部编号已隐藏")).toBeTruthy();
+    expect(record.textContent).not.toContain(moduleId);
+    expect(pkg.moduleId).toBe(moduleId);
+  });
+
+  it.each(["v2_source_001", "src-abc12345", "src-001 · 字符 20–80", "v2_source_01.pdf"])("sanitizes source names and non-code metadata without changing stored values: %s", sourceName => {
+    const pkg = createModulePackage();
+    pkg.metadata.authors = ["npc:eiya", "<!-- coc-room-pdf-vision -->[VISIBLE_TEXT]观止[/VISIBLE_TEXT]"];
+    pkg.metadata.source = sourceName;
+    pkg.sourceDocuments[0]!.name = sourceName;
+    pkg.extensions["org.coc-room.parser"] = {
+      provider: "deepseek", model: "deepseek-v4-flash", parsedAt: pkg.metadata.createdAt,
+      sourceName, status: "passed", issues: [], usage: {},
+    };
+    const original = JSON.stringify(pkg);
+    render(<ModuleEntityBrowser modulePackage={pkg} />);
+
+    const metadata = screen.getByText("来源").closest("dl")!;
+    expect(within(metadata).getByText("映夜太夫、观止")).toBeTruthy();
+    expect(within(metadata).getByText("模组原文")).toBeTruthy();
+    expect(within(screen.getByLabelText("整理记录（高级）")).getByText("模组原文")).toBeTruthy();
+    const files = screen.getByText("查看原始文件记录").parentElement!;
+    expect(within(files).getByText("模组原文")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/v2_source_001|src-abc12345|npc:eiya|coc-room-pdf|VISIBLE_TEXT/u);
+    expect(JSON.stringify(pkg)).toBe(original);
+  });
+
+  it("resolves source IDs to the source title in overview metadata and advanced records", () => {
+    const pkg = createModulePackage();
+    pkg.sourceDocuments[0]!.id = "src-abc12345";
+    pkg.metadata.source = "src-abc12345";
+    pkg.extensions["org.coc-room.parser"] = {
+      provider: "deepseek", model: "deepseek-v4-flash", parsedAt: pkg.metadata.createdAt,
+      sourceName: "src-abc12345", status: "passed", issues: [], usage: {},
+    };
+    render(<ModuleEntityBrowser modulePackage={pkg} />);
+
+    const metadata = screen.getByText("来源").closest("dl")!;
+    expect(within(metadata).getByText("观止-见世之蝶.docx")).toBeTruthy();
+    expect(within(screen.getByLabelText("整理记录（高级）")).getByText("观止-见世之蝶.docx")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("src-abc12345");
+  });
+
+  it("merges legacy NPC stat labels without exposing machine keys or changing the package", () => {
+    const pkg = createModulePackage();
+    pkg.npcs[0]!.character = { characteristics: { v2_stat_x: 46 }, skills: { "check:spot": 61, v2_check_123: 75, "src-001": 12 } };
+    render(<ModuleEntityBrowser modulePackage={pkg} />);
+    fireEvent.click(screen.getByRole("tab", { name: /NPC/ }));
+    expect(screen.getByText("侦察检定 61")).toBeTruthy();
+    expect(screen.getByText("待核对技能 75")).toBeTruthy();
+    expect(screen.getByText("待核对技能 46")).toBeTruthy();
+    expect(screen.getByRole("tabpanel").textContent).not.toMatch(/v2_|src-001|待核对技能 12/u);
+    expect(pkg.npcs[0]!.character.skills.v2_check_123).toBe(75);
+  });
+
+  it("resolves check details in cards and lookup without changing source values", () => {
+    const pkg = createModulePackage();
+    const check = pkg.suggestedChecks[0]!;
+    check.purpose = "<!-- coc-room-pdf-page:1 -->询问 npc:eiya，核对 v2_missing_1234";
+    check.onSuccess = "[VISIBLE_TEXT]找到 src-abcd[/VISIBLE_TEXT]";
+    check.onFailure = "返回 location:ageya，核对 p-1234";
+    render(<ModuleEntityBrowser modulePackage={pkg} />);
+    fireEvent.click(screen.getByRole("tab", { name: /检定/ }));
+    const verify = (element: HTMLElement) => {
+      expect(element.textContent).toContain("询问 映夜太夫，核对");
+      expect(element.textContent).toContain("返回 扬屋（映夜的处所）");
+      expect(element.textContent).not.toMatch(/npc:eiya|v2_missing|src-abcd|p-1234|coc-room-pdf|VISIBLE_TEXT/);
+    };
+    verify(screen.getByRole("tabpanel"));
+    fireEvent.click(screen.getByRole("tab", { name: /关联查询/ }));
+    fireEvent.change(screen.getByLabelText("查询起点"), { target: { value: "check" } });
+    verify(screen.getByLabelText("所选条目详情"));
+    expect(screen.getByLabelText("选择条目").textContent).toContain("询问 映夜太夫");
+    expect(check.purpose).toContain("v2_missing_1234");
+  });
+
   it("switches between NPC and location cards and shows the extracted sample entities", () => {
     render(<ModuleEntityBrowser modulePackage={createModulePackage()} />);
 
@@ -34,12 +118,13 @@ describe("ModuleEntityBrowser", () => {
     render(<ModuleEntityBrowser modulePackage={createModulePackage()} />);
     const directory = screen.getByRole("article", { name: /速览/ });
 
-    fireEvent.click(within(directory).getByTitle("npc:eiya"));
+    expect(within(directory).queryByTitle("npc:eiya")).toBeNull();
+    fireEvent.click(within(directory).getByRole("button", { name: "映夜太夫" }));
     expect(screen.getByRole("tab", { name: /NPC/ }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement?.getAttribute("id")).toBe("npc:eiya");
 
     fireEvent.click(screen.getAllByRole("tab")[0]!);
-    fireEvent.click(screen.getByTitle("location:ageya"));
+    fireEvent.click(screen.getByRole("button", { name: "扬屋（映夜的处所）" }));
     expect(document.activeElement?.getAttribute("id")).toBe("location:ageya");
   });
 
@@ -268,3 +353,92 @@ function createModulePackage(): ModulePackageV1 {
     extensions: {},
   });
 }
+
+describe("KP original text", () => {
+  it("coalesces empty excerpts, passes exact offsets to the parent and reuses the same source in lookup", () => {
+    const modulePackage = createModulePackage();
+    const location = modulePackage.locations[0]!;
+    const sourceText = "<!-- coc-room-pdf-page:12 -->\r\n😀\r\n纸门后\n有血迹";
+    const start = sourceText.indexOf("纸门");
+    const sourceId = modulePackage.sourceDocuments[0]!.id;
+    location.sourceRefs = [{ sourceId, start: start + 4, end: sourceText.length }, { sourceId, start, end: start + 3, excerpt: "" }];
+    const onJumpToSource = vi.fn();
+    render(<ModuleEntityBrowser modulePackage={modulePackage} sourceText={sourceText} onJumpToSource={onJumpToSource} />);
+    fireEvent.click(screen.getByRole("tab", { name: /地点/ }));
+    fireEvent.click(screen.getByText("核对原文 · 1 处"));
+    expect(screen.getByText("观止-见世之蝶.docx · 第 12 页")).toBeTruthy();
+    expect(screen.getByText("纸门后 有血迹")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+    expect(onJumpToSource).toHaveBeenCalledWith(expect.objectContaining({ sourceId, start, end: sourceText.length, excerpt: "纸门后\n有血迹" }));
+    expect(screen.queryByLabelText("原文对照阅读栏")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /关联查询/ }));
+    fireEvent.click(screen.getByText("查看原文依据"));
+    fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+    expect(onJumpToSource).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toMatch(/source:butterfly|字符 \d|技术定位/u);
+  });
+
+  it("uses a local drawer when no parent handles jumps and discards stale text on revision change", () => {
+    const modulePackage = createModulePackage();
+    const sourceText = "😀开场下雨";
+    modulePackage.sourceDocuments[0]!.name = "旅馆 v2_source_01.pdf · 字符 20–80";
+    modulePackage.clues[0]!.sourceRefs = [{ sourceId: modulePackage.sourceDocuments[0]!.id, start: 2, end: 4 }];
+    const ui = render(<ModuleEntityBrowser modulePackage={modulePackage} sourceText={sourceText} />);
+    fireEvent.click(screen.getByRole("tab", { name: /线索/ }));
+    fireEvent.click(screen.getByText("核对原文 · 1 处"));
+    fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+    const pane = screen.getByLabelText("原文对照阅读栏");
+    expect(within(pane).getByText("旅馆")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/v2_source_01|字符 20/u);
+    expect(pane.querySelector("mark")?.textContent).toBe("开场");
+    ui.rerender(<ModuleEntityBrowser modulePackage={{ ...modulePackage, revision: modulePackage.revision + 1 }} />);
+    expect(screen.queryByLabelText("原文对照阅读栏")).toBeNull();
+    expect(screen.queryByText(/在原文中定位/)).toBeNull();
+    expect(document.body.textContent).not.toContain("😀开场下雨");
+  });
+
+  it("highlights exact visible intersections across CRLF, emoji, soft wraps and vision wrappers in split mode", () => {
+    const sourceText = "<!-- coc-room-pdf-page:1 -->\r\n😀前天深夜发生了一起诡异的凶杀案。本\r\n地的警察已经焦头烂额，整座城镇的居民都在谈论此事\r\n<!-- coc-room-pdf-page:2 -->\n<!-- coc-room-pdf-vision:2 -->\n[VISIBLE_TEXT]\n雨夜\n[VISUAL_DESCRIPTION]\n黑猫";
+    const target = { sourceId: "src-book", start: sourceText.indexOf("案"), end: sourceText.indexOf("猫") };
+    const close = vi.fn();
+    const ui = render(<ModuleSourceReaderPane mode="split" open sourceText={sourceText} target={target} onClose={close} />);
+    const body = screen.getByLabelText("模组原文正文");
+    expect(ui.container.contains(body)).toBe(true);
+    expect(body.textContent).toContain("凶杀案。本地的警察");
+    expect(body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT|VISUAL_DESCRIPTION/u);
+    expect(Array.from(body.querySelectorAll('[data-highlighted="true"]'), node => node.textContent)).toEqual(["案。本", "地的警察已经焦头烂额，整座城镇的居民都在谈论此事", "雨夜", "黑"]);
+    body.scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "第 2 页" }));
+    expect(screen.getByRole("button", { name: "第 2 页" }).getAttribute("aria-current")).toBe("page");
+    expect(body.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+    ui.rerender(<ModuleSourceReaderPane open sourceText={sourceText} target={{ ...target, start: sourceText.indexOf("雨") }} onClose={close} />);
+    expect(body.scrollTo).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "关闭原文" }));
+    expect(close).toHaveBeenCalledOnce();
+    ui.rerender(<ModuleSourceReaderPane open={false} onClose={close} />);
+    expect(ui.container.textContent).toBe("");
+  });
+});
+
+it("shares the in-room human KP's verified drawer with the entity browser and removes it on role loss", async () => {
+  const modulePackage = createModulePackage();
+  const sourceText = "<!-- coc-room-pdf-page:3 -->\n😀纸门后藏着私密线索。";
+  const start = sourceText.indexOf("纸");
+  modulePackage.clues[0]!.sourceRefs = [{ sourceId: modulePackage.sourceDocuments[0]!.id, start, end: start + 3 }];
+  const world = createRoomWorldStateV2("reader-room");
+  const getKeeperModule = vi.fn().mockResolvedValue({ package: modulePackage, sourceText });
+  const session = { world, canKeep: true, localSeat: { role: "player", gameRole: "keeper" }, getKeeperModule } as unknown as RoomSessionV2;
+  const props = { modulePackage, world, selectedSourceId: modulePackage.scenes[0]!.id };
+  const ui = render(<KeeperSceneReconstructionV2 {...props} session={session} />);
+  expect(getKeeperModule).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "打开完整原模组辅助器" }));
+  fireEvent.click(screen.getByRole("tab", { name: /线索/ }));
+  fireEvent.click(screen.getByText("核对原文 · 1 处"));
+  fireEvent.click(await screen.findByRole("button", { name: /在原文中定位/ }));
+  expect(screen.getByLabelText("原文对照阅读栏").querySelector("mark")?.textContent).toBe("纸门后");
+  const investigator = { ...session, isHost: true, canKeep: false, localSeat: { role: "host", gameRole: "investigator" } } as unknown as RoomSessionV2;
+  ui.rerender(<KeeperSceneReconstructionV2 {...props} session={investigator} />);
+  expect(document.body.textContent).not.toContain("私密线索");
+  expect(screen.queryByLabelText("原文对照阅读栏")).toBeNull();
+  expect(getKeeperModule).toHaveBeenCalledOnce();
+});

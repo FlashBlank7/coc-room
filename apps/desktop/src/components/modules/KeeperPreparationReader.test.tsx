@@ -3,10 +3,37 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import type { KeeperGuideNoteV1, ModulePackageV1 } from "@coc-room/protocol";
 import { miniModule } from "../../test/scenarios/mini-investigation";
-import { KeeperPreparationReader } from "./KeeperPreparationReader";
+import { GuideNote, KeeperPreparationReader } from "./KeeperPreparationReader";
+import { LegacyKeeperGuideContent } from "./LegacyKeeperGuideContent";
+import { ClueDiscoveryGuidance } from "./ClueDiscoveryGuidance";
 import { keeperContentHash, keeperInputHash } from "../../ai/keeper-workflow";
 
 afterEach(cleanup);
+
+it("renders JSON note conditions as prose and preserves their editable value", () => {
+  const clue = miniModule.clues[0]!;
+  const raw = JSON.stringify({ kind: "has_clue", clueId: clue.id });
+  const note: KeeperGuideNoteV1 = { title: "发现后", text: raw, kind: "advice", sources: [] };
+  render(<GuideNote note={note} modulePackage={miniModule} onChange={vi.fn()} />);
+  expect(screen.getByText(`已获得线索「${clue.name}」`)).toBeTruthy();
+  expect(document.body.textContent).not.toContain('"kind"');
+  fireEvent.click(screen.getByText("修改这条参考"));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(raw);
+  expect(note.text).toBe(raw);
+});
+
+it("humanizes legacy scene and clue labels along with JSON endings without mutating the guide", () => {
+  const scene = miniModule.scenes[0]!;
+  const clue = miniModule.clues[0]!;
+  const rawCondition = JSON.stringify({ kind: "has_clue", clueId: clue.id });
+  const modulePackage = { ...miniModule, scenes: [{ ...scene, name: "[VISIBLE_TEXT]唱片室[/VISIBLE_TEXT]" }], clues: [{ ...clue, name: "<!-- coc-room-pdf-page:1 -->曲目单" }] };
+  const guide = { schemaVersion: 1 as const, truth: "", hook: "", pacing: "", timeline: [], clueTrail: [{ sceneId: scene.id, title: scene.id, goal: "", leadIn: "", ifStuck: "", keyClues: [{ clueId: clue.id, summary: clue.id, pointsTo: "" }] }], endings: [{ title: "结局", condition: rawCondition, outcome: "" }] };
+  render(<LegacyKeeperGuideContent guide={guide} modulePackage={modulePackage} />);
+  expect(document.body.textContent).toContain("唱片室");
+  expect(document.body.textContent).toContain("已获得线索「曲目单」");
+  expect(document.body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT|"kind"/u);
+  expect(guide.endings[0]!.condition).toBe(rawCondition);
+});
 
 it("shows the review result but invalidates it when the keeper edits the guide", async () => {
   const sourceText = "本幕原文";
@@ -98,4 +125,80 @@ it("offers only missing introductions when the story, scene references and cast 
   expect(generate).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "每一幕怎么带" }));
   expect(screen.getByText("可以采用的开场")).toBeTruthy();
+});
+
+it("locates contiguous guide quotes, keeps the editor active and avoids guessing between duplicate passages", () => {
+  const sourceId = "src-book";
+  const sourceText = "<!-- coc-room-pdf-page:4 -->\r\n😀不见了\r\n一张唱片\r\n脚步声\r\n脚步声";
+  const truth: KeeperGuideNoteV1 = { title: "唱片的去向", text: "检查唱机", kind: "source",
+    sources: [{ sourceId, excerpt: "一张唱片" }, { sourceId, excerpt: "不见了" }] };
+  const hook = { ...truth, title: "楼上", sources: [{ sourceId, excerpt: "脚步声" }] };
+  const modulePackage: ModulePackageV1 = { ...miniModule, sourceDocuments: [{ id: sourceId, name: "剧院.pdf", mediaType: "text/plain" }],
+    keeperGuide: { schemaVersion: 1, hook: "", truth: "", clueTrail: [], timeline: [], endings: [], pacing: "",
+      preparation: { truth, hook, playerBriefing: { ...truth, title: "背景" }, essentials: [], scenes: [], cast: [], endings: [], timeline: [] } } };
+  const jump = vi.fn();
+  render(<KeeperPreparationReader modulePackage={modulePackage} sourceText={sourceText} onJumpToSource={jump} onChangeNote={vi.fn()} />);
+  const card = within(screen.getByText(truth.title).closest("article")!);
+  fireEvent.click(card.getByText("修改这条参考"));
+  fireEvent.click(card.getByText("展开原文依据（1 处）"));
+  expect(card.getByText("剧院.pdf · 第 4 页")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: /在原文中定位/ }));
+  expect(jump).toHaveBeenCalledWith(expect.objectContaining({ sourceId, start: sourceText.indexOf("不见了"), end: sourceText.indexOf("一张唱片") + 4 }));
+  expect(card.getByLabelText("修改：唱片的去向")).toBeTruthy();
+  const another = within(screen.getByText(hook.title).closest("article")!);
+  fireEvent.click(another.getByText("展开原文依据（1 处）"));
+  expect(another.getByText(/无法在本机原文中唯一定位/)).toBeTruthy();
+  expect(another.queryByText(/在原文中定位/)).toBeNull();
+});
+
+it("accepts a verified multi-source map, humanizes the title and preserves the original editor value", () => {
+  const sourceId = "source-second";
+  const original = "<!-- coc-room-pdf-page:2 -->\r\n😀原文句子。";
+  const text = "<!-- coc-room-pdf-vision:2 -->\n[VISIBLE_TEXT]\n可读参考\n[/VISIBLE_TEXT]";
+  const modulePackage: ModulePackageV1 = { ...miniModule, sourceDocuments: [
+    { id: "source-first", name: "第一册", mediaType: "text/plain" },
+    { id: sourceId, name: "第二册", mediaType: "text/plain" },
+  ] };
+  const note: KeeperGuideNoteV1 = { title: miniModule.scenes[0]!.id + " 的参考", text, kind: "source", sources: [{ sourceId, excerpt: "原文句子。" }] };
+  const jump = vi.fn();
+  render(<GuideNote note={note} modulePackage={modulePackage} sourceTextBySourceId={new Map([[sourceId, original]])} onJumpToSource={jump} onChange={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: miniModule.scenes[0]!.name + " 的参考" })).toBeTruthy();
+  expect(screen.getByText("可读参考")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT/u);
+  fireEvent.click(screen.getByText("展开原文依据（1 处）"));
+  fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+  expect(jump).toHaveBeenCalledWith(expect.objectContaining({ sourceId, start: original.indexOf("原文"), end: original.length }));
+  fireEvent.click(screen.getByText("修改这条参考"));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(text);
+  expect(note.text).toBe(text);
+});
+
+it("uses the same readable clue conditions in compact and expanded guidance", () => {
+  const clueId = miniModule.clues[0]!.id;
+  const scene = miniModule.scenes[0]!;
+  const note: KeeperGuideNoteV1 = {
+    title: scene.id, text: "[VISIBLE_TEXT]核对 v2_missing_1234[/VISIBLE_TEXT]", kind: "advice", sources: [],
+  };
+  const modulePackage: ModulePackageV1 = { ...miniModule, keeperGuide: {
+    schemaVersion: 1, truth: "", hook: "", clueTrail: [], timeline: [], endings: [], pacing: "",
+    preparation: {
+      truth: note, hook: note, essentials: [note], playerBriefing: note, timeline: [], endings: [], cast: [], scenes: [],
+      publicClues: [{ clueId, text: "公开草稿", when: note }],
+    },
+  } };
+  const props = { modulePackage, clueId, publicText: "公开草稿" };
+  const view = render(<ClueDiscoveryGuidance {...props} compact />);
+  for (const compact of [true, false]) {
+    view.rerender(<ClueDiscoveryGuidance {...props} compact={compact} />);
+    expect(view.container.textContent).toContain(scene.name);
+    expect(view.container.textContent).toContain("核对");
+    expect(view.container.textContent).not.toMatch(/v2_missing|VISIBLE_TEXT/);
+  }
+  expect(note.text).toContain("v2_missing_1234");
+});
+
+it("cleans PDF wrappers from the story overview fallback", () => {
+  render(<KeeperPreparationReader modulePackage={{ ...miniModule, keeperGuide: undefined, overview: "<!-- coc-room-pdf-page:1 -->\n[VISIBLE_TEXT]\n故事概况\n[/VISIBLE_TEXT]" }} />);
+  expect(screen.getByText("故事概况")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT/u);
 });

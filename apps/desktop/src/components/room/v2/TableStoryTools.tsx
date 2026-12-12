@@ -1,16 +1,18 @@
 import { sessionCanKeep } from "./table-authority-ui";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { BookOpen, GripVertical, Share2 } from "lucide-react";
-import { isInventoryAction, tableActionLabel, type InventoryAction, type InventoryHolder, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
+import { createPublicTextResolver, isInventoryAction, tableActionLabel, type InventoryAction, type InventoryHolder, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
 import { selectTableStoryCandidates } from "../../../lib/table-story-candidates";
+import { SourceReferences, useSourceReader, type SourceReaderOptions } from "../../module/ModuleSourceReaderPane";
 import { moduleLocationReferenceId } from "./TableActivities.helpers";
+import { displayModuleTitle, moduleEntityDisplayNames } from "../../../lib/module-source-slicer";
 
 const clueDrag = "application/x-coc-module-clue";
 const field = "rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-ink";
 type Props = { session: RoomSessionV2; world: RoomWorldStateV2; modulePackage?: ModulePackageV1; disabled?: boolean };
-type StoryToolsProps = Props & {
+type StoryToolsProps = Props & SourceReaderOptions & {
   events?: readonly RoomEventV2[];
   focusCause?: { eventId: string; request: number };
   presentation?: "disclosure" | "embedded";
@@ -20,7 +22,14 @@ type ClueDraft = { id: string; title: string; body: string; recipients: string[]
 
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
 
-export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure", onOpenSettlement }: StoryToolsProps) {
+export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure", onOpenSettlement, sourceText, sourceTextBySourceId, onJumpToSource }: StoryToolsProps) {
+  // 阅读依据只留在 KP 本机，发放线索和结局仍提交公开草稿。
+  const reader = useSourceReader(sessionCanKeep(session) ? modulePackage : undefined, sessionCanKeep(session) ? { sourceText, sourceTextBySourceId, onJumpToSource } : {});
+  const keeperModule = sessionCanKeep(session) ? modulePackage : undefined;
+  const names = useMemo(() => moduleEntityDisplayNames(keeperModule), [keeperModule]);
+  // 草稿和发布只使用公开称呼；手动输入仍原样保留到确认发布。
+  const publicDraftText = useMemo(() => createPublicTextResolver(keeperModule), [keeperModule]);
+  const factLabel = (text: string) => displayModuleTitle(text, names, "已记录事件");
   const [draft, setDraft] = useState<ClueDraft>();
   const [cause, setCause] = useState("");
   const [incident, setIncident] = useState("");
@@ -83,7 +92,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
     });
     const artifactId = existing?.artifactId ?? await moduleClueArtifactId(modulePackage, clue.id);
     const published = world.artifacts.get(artifactId);
-    setDraft({ id: artifactId, title: published?.title ?? clue.name, body: published?.body ?? clue.revealText, recipients: [], sourceClueId: clue.id });
+    setDraft({ id: artifactId, title: publicDraftText(published?.title ?? clue.name), body: publicDraftText(published?.body ?? clue.revealText), recipients: [], sourceClueId: clue.id });
   };
   const dropClue = (event: DragEvent) => {
     if (!event.dataTransfer.types.includes(clueDrag)) return;
@@ -94,39 +103,43 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   if (!sessionCanKeep(session)) return null;
   const source = modulePackage?.clues.find(clue => clue.id === draft?.sourceClueId);
   const existing = draft && world.artifacts.has(draft.id);
-  const fact = world.tableStory.facts.get(cause);
+  const rawFact = world.tableStory.facts.get(cause);
+  const fact = rawFact ? factLabel(rawFact) : undefined;
   const selectedEvent = events.find(event => event.eventId === cause);
-  const selection = selectTableStoryCandidates({ event: selectedEvent, modulePackage, world, isHost: sessionCanKeep(session), clueArtifactIds, locationReferenceIds });
+  const selection = selectTableStoryCandidates({ event: selectedEvent, modulePackage, world, isHost: sessionCanKeep(session), clueArtifactIds, locationReferenceIds, sourceTextBySourceId: reader.texts });
   const requestedDay = Number(nextDay);
   const dayValid = Number.isInteger(requestedDay) && requestedDay >= 1 && requestedDay <= 100000 && requestedDay !== world.tableActivities.day;
   const contents = <div className="grid gap-4 text-sm">
+      {reader.drawer}
       {onOpenSettlement && <Button variant={endingPublished ? undefined : "secondary"} disabled={locked} onClick={onOpenSettlement}>
         {endingPublished ? "🏅 进入结团清算" : "🏅 结团清算"}
       </Button>}
       <section className="grid gap-2" aria-label="发放线索">
         <div className="flex flex-wrap items-center gap-2"><b>线索栏</b><Button variant="secondary" disabled={locked} onClick={() => setDraft({ id: crypto.randomUUID(), title: "", body: "", recipients: [] })}>新建线索</Button></div>
-        <div className="flex flex-wrap gap-2">{modulePackage?.clues.map(clue => <button key={clue.id} type="button" disabled={locked} draggable={!locked} onDragStart={event => event.dataTransfer.setData(clueDrag, clue.id)} onClick={() => void run(() => chooseClue(clue.id))} className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"><GripVertical size={13}/>{clue.name}</button>)}</div>
+        <div className="flex flex-wrap gap-2">{modulePackage?.clues.map(clue => <button key={clue.id} type="button" disabled={locked} draggable={!locked} onDragStart={event => event.dataTransfer.setData(clueDrag, clue.id)} onClick={() => void run(() => chooseClue(clue.id))} className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"><GripVertical size={13}/>{displayModuleTitle(clue.name, names, "线索")}</button>)}</div>
         {modulePackage?.clues.length ? <div className="rounded border border-dashed border-zinc-700 px-3 py-2 text-xs text-zinc-400">把线索拖到这里，预览玩家会看到的卡片。</div> : null}
         {draft && <div className="grid gap-2 rounded border border-brass/50 bg-zinc-950 p-3">
           <label>线索名<input maxLength={240} className={field+" block w-full"} readOnly={existing} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}/></label>
           <label>玩家可见描述（可空）<textarea maxLength={50000} className={field+" block w-full"} readOnly={existing} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })}/></label>
-          {source?.sourceRefs.length ? <details className="text-xs text-zinc-400"><summary>模组原文 · 仅 KP 可见</summary>{source.sourceRefs.map((ref,i)=><p key={i}>{ref.excerpt ?? ref.sourceId}</p>)}</details>:null}
+          {source?.sourceRefs.length ? <details className="text-xs text-zinc-400"><summary>模组原文 · 仅 KP 可见</summary><SourceReferences reader={reader} references={source.sourceRefs} variant="inline" /></details>:null}
           <fieldset className="flex flex-wrap gap-3"><legend className="text-xs text-zinc-400">获得线索的角色</legend>{characters.map(c=><label key={c.id}><input type="checkbox" checked={draft.recipients.includes(c.id)} onChange={e=>setDraft({...draft,recipients:e.target.checked?[...draft.recipients,c.id]:draft.recipients.filter(id=>id!==c.id)})}/> {c.name}</label>)}</fieldset>
-          <div className="flex gap-2"><Button disabled={locked || !draft.title.trim() || (existing && !draft.recipients.length)} onClick={()=>void run(async()=>{
-            const publication = {kind:"story.clue.publish" as const,artifactId:draft.id,title:draft.title.trim(),body:draft.body,characterIds:draft.recipients};
-            await send(existing ? {kind:"story.clue.give", artifactId:draft.id, characterIds:draft.recipients} : publication);
+          <div className="flex gap-2"><Button disabled={locked || !publicDraftText(draft.title) || (existing && !draft.recipients.length)} onClick={()=>void run(async()=>{
+            await send(existing ? {kind:"story.clue.give", artifactId:draft.id, characterIds:draft.recipients} : {
+              kind: "story.clue.publish", artifactId: draft.id, characterIds: draft.recipients,
+              title: publicDraftText(draft.title), body: publicDraftText(draft.body),
+            });
             setDraft(undefined);
           })}>{existing?"发给所选角色":"确认发布线索"}</Button><Button variant="ghost" onClick={()=>setDraft(undefined)}>取消</Button></div>
         </div>}
       </section>
       <details><summary className="cursor-pointer">人物现在在哪里</summary><div className="mt-2 flex flex-wrap gap-2">
-        <select aria-label="选择人物" value={npc} className={field} onChange={e=>{setNpc(e.target.value);setLocation(world.tableStory.npcLocations.get(e.target.value)??"");}}><option value="">选择已登场人物</option>{[...world.entities.values()].filter(e=>e.kind==="npc" && e.audience.kind==="room").map(e=><option key={e.entityId} value={e.entityId}>{e.name}</option>)}</select>
-        <select aria-label="人物所在地" value={location} className={field} onChange={e=>setLocation(e.target.value)}><option value="">离开地点</option>{Object.values(world.tableActivities.locations).map(l=><option key={l.locationId} value={l.locationId}>{l.name}</option>)}</select>
+        <select aria-label="选择人物" value={npc} className={field} onChange={e=>{setNpc(e.target.value);setLocation(world.tableStory.npcLocations.get(e.target.value)??"");}}><option value="">选择已登场人物</option>{[...world.entities.values()].filter(e=>e.kind==="npc" && e.audience.kind==="room").map(e=><option key={e.entityId} value={e.entityId}>{displayModuleTitle(e.name, names, "人物")}</option>)}</select>
+        <select aria-label="人物所在地" value={location} className={field} onChange={e=>setLocation(e.target.value)}><option value="">离开地点</option>{Object.values(world.tableActivities.locations).map(l=><option key={l.locationId} value={l.locationId}>{displayModuleTitle(l.name, names, "地点")}</option>)}</select>
         <Button variant="secondary" disabled={!npc || locked} onClick={()=>void run(async()=>{await send({kind:"story.npc.place",npcId:npc,locationId:location||null});setStatus("已记录人物位置");})}>记录位置</Button>
       </div></details>
       <details ref={eventTools}><summary className="cursor-pointer">事件与结局</summary><div className="mt-2 grid gap-2">
         <div className="flex gap-2"><input aria-label="桌上发生的事件" className={field+" min-w-0 flex-1"} placeholder="记录刚发生的事，例如击退了守卫" value={incident} maxLength={4000} onChange={e=>setIncident(e.target.value)}/><Button disabled={locked||!incident.trim()} onClick={()=>void run(async()=>{await send({kind:"story.incident",text:incident});setIncident("");})}>记录事件</Button></div>
-        <select ref={causeSelect} className={field} aria-label="触发剧情的事件" value={cause} onChange={e=>{setCause(e.target.value);setEnding("");setEndingTitle("");}}><option value="">从本团已发生的事件裁定后果…</option>{[...world.tableStory.facts].reverse().map(([id,text])=><option key={id} value={id}>{text.slice(0,100)}</option>)}</select>
+        <select ref={causeSelect} className={field} aria-label="触发剧情的事件" value={cause} onChange={e=>{setCause(e.target.value);setEnding("");setEndingTitle("");}}><option value="">从本团已发生的事件裁定后果…</option>{[...world.tableStory.facts].reverse().map(([id,text])=><option key={id} value={id}>{factLabel(text).slice(0,100)}</option>)}</select>
         {fact && <><p className="text-xs text-zinc-400">第 {world.tableActivities.day} 天 · {fact}</p>
           <div className="flex flex-wrap items-center gap-2 rounded border border-zinc-700 p-2"><label className="text-xs">由这件事推进到第 <input aria-label="事件后天数" type="number" min={1} max={100000} className={field+" w-24"} disabled={locked} value={nextDay} onChange={e=>setNextDay(e.target.value)}/> 天</label><Button variant="secondary" disabled={locked || !dayValid} onClick={()=>void run(async()=>{await session.submitConfirmed({type:"table.action",audience:{kind:"host"},payload:{action:{kind:"activity.day.set",day:requestedDay,causeEventId:cause}}});setStatus(`已因“${fact}”调整到第 ${requestedDay} 天（KP 时间条件）`);})}>确认调整天数</Button></div>
           <details><summary className="cursor-pointer text-brass">模组依据与可选后果 · 仅 KP 可见</summary>
@@ -136,7 +149,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
               <h4 className="font-medium text-brass">{candidate.kind==="ending"?"可选结局":"模组依据"} · {candidate.title}</h4>
               {candidate.condition && <p className="text-zinc-300">原条件：{candidate.condition}</p>}<p className="whitespace-pre-wrap text-zinc-300">{candidate.text}</p>
               <ul className="list-inside list-disc text-zinc-400">{candidate.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>
-              {candidate.sources.length>0 && <details><summary className="cursor-pointer text-brass">原文引用 · 仅 KP 可见</summary>{candidate.sources.map((ref,index)=><blockquote key={index} className="mt-2 whitespace-pre-wrap border-l-2 border-brass/40 pl-2 text-zinc-400"><span className="block text-[10px] text-zinc-500">{ref.sourceId}</span>{ref.excerpt}</blockquote>)}</details>}
+              {candidate.sources.length>0 && <details><summary className="cursor-pointer text-brass">原文引用 · 仅 KP 可见</summary><SourceReferences reader={reader} references={candidate.sources} variant="inline" /></details>}
               {candidate.unmetConditions.map(text=><p key={text} className="text-amber-300">尚未满足：{text}</p>)}
               {candidate.uncertainConditions.map(text=><p key={text} className="text-zinc-500">需 KP 核对：{text}</p>)}
               {candidate.kind==="ending" && <button type="button" disabled={locked} className="rounded border border-brass/40 px-2 py-1 text-brass disabled:opacity-40" onClick={()=>{setEndingTitle(candidate.title);setEnding(candidate.outcome??candidate.text);}}>选作结局草稿</button>}
@@ -168,15 +181,18 @@ export function TableClueSharing({session,world,artifact,disabled}: Props & {art
     }}><Share2 size={14}/>分享</button></>}{status&&<span role="alert">{status}</span>}</div>;
 }
 
+// 已公开事件不读取私密模组，兼容清理旧事件中残留的内部引用。
+const publicText = createPublicTextResolver();
+
 export function StoryEventCard({session,world,event,disabled,onOpenSettlement}:Props&{event:Extract<RoomEventV2,{type:"table.action"}>;onOpenSettlement?():void}) {
   const a=event.payload.action;
   if (isInventoryAction(a)) return <InventoryEventCard world={world} event={event} action={a}/>;
   const artifact=a.kind==="story.clue.publish"||a.kind==="story.clue.give"?world.artifacts.get(a.artifactId):undefined;
   return <article className="rounded-xl border border-brass/30 bg-panel px-4 py-3"><p className="text-xs text-zinc-400">{event.sender.displayName}</p>
-    <h3 className="my-1 inline-flex items-center gap-2 text-sm text-brass"><BookOpen size={15}/>{tableActionLabel(a)}{a.kind==="story.clue.give" && artifact ? " · "+artifact.title:""}</h3>
-    {a.kind==="story.clue.publish" && <p className="whitespace-pre-wrap text-sm">{a.body}</p>}
+    <h3 className="my-1 inline-flex items-center gap-2 text-sm text-brass"><BookOpen size={15}/>{publicText(tableActionLabel(a))}{a.kind==="story.clue.give" && artifact ? " · "+publicText(artifact.title):""}</h3>
+    {a.kind==="story.clue.publish" && <p className="whitespace-pre-wrap text-sm">{publicText(a.body)}</p>}
     {a.kind==="story.ending" && <div className="grid justify-items-start gap-3">
-      <p className="whitespace-pre-wrap text-sm">{a.text}</p>
+      <p className="whitespace-pre-wrap text-sm">{publicText(a.text)}</p>
       {onOpenSettlement && <Button disabled={disabled} onClick={onOpenSettlement}>🏅 进入结团清算</Button>}
     </div>}
     {artifact && <TableClueSharing session={session} world={world} artifact={artifact} disabled={disabled}/>}
@@ -187,13 +203,13 @@ function InventoryEventCard({world,event,action}: {world:RoomWorldStateV2;event:
   const handoff = "handoffId" in action ? world.tableInventory.handoffs[action.handoffId] : undefined;
   const itemId = "itemId" in action ? action.itemId : handoff?.itemId;
   const item = itemId ? world.tableInventory.items[itemId] : undefined;
-  const name = item?.name ?? (action.kind === "inventory.item.publish" ? action.name : "物品资料暂不可用");
-  const description = item?.description ?? (action.kind === "inventory.item.publish" ? action.description : "");
+  const name = publicText(item?.name ?? (action.kind === "inventory.item.publish" ? action.name : "")) || "物品资料暂不可用";
+  const description = publicText(item?.description ?? (action.kind === "inventory.item.publish" ? action.description ?? "" : ""));
   const seatName = (id: string) => {
     const seat = world.tableSeats.get(id);
-    return (seat?.characterId ? world.latestCharacters.get(seat.characterId)?.name : undefined) ?? seat?.name ?? "未知调查员";
+    return publicText((seat?.characterId ? world.latestCharacters.get(seat.characterId)?.name : undefined) ?? seat?.name ?? "") || "未知调查员";
   };
-  const locationName = (id: string) => world.tableActivities.locations[id]?.name ?? "未知地点";
+  const locationName = (id: string) => publicText(world.tableActivities.locations[id]?.name ?? "") || "未知地点";
   const holderName = (holder: InventoryHolder) => holder.kind === "location" ? locationName(holder.locationId) : seatName(holder.tableSeatId);
   const status = handoff ? { pending:"等待接收", accepted:"已接收", declined:"已拒绝", intercepted:"KP 已拦截" }[handoff.status]
     : action.kind === "inventory.item.publish" ? "已公开"
@@ -206,10 +222,10 @@ function InventoryEventCard({world,event,action}: {world:RoomWorldStateV2;event:
     : action.kind === "inventory.item.pickup" ? `拾取者：${seatName(action.tableSeatId)}` : undefined;
   const heldSeat = item?.holder.kind === "seat" ? world.tableSeats.get(item.holder.tableSeatId) : undefined;
   const heldLocationId = heldSeat?.characterId ? world.tableActivities.characterLocations[heldSeat.characterId] : undefined;
-  const note = handoff?.status === "intercepted" ? handoff.note : action.kind === "inventory.handoff.intercept" ? action.note : undefined;
+  const note = publicText((handoff?.status === "intercepted" ? handoff.note : action.kind === "inventory.handoff.intercept" ? action.note : undefined) ?? "");
   const title = action.kind === "inventory.item.publish" ? "公开物品" : tableActionLabel(action);
   return <article aria-label={`物品事件：${name}`} className="rounded-xl border border-brass/30 bg-panel px-4 py-3">
-    <p className="text-xs text-zinc-400">{event.sender.displayName}</p>
+    <p className="text-xs text-zinc-400">{publicText(event.sender.displayName)}</p>
     <details className="mt-1">
       <summary className="cursor-pointer text-sm text-brass"><span className="inline-flex flex-wrap items-center gap-2"><BookOpen size={15}/>{title} · {name}<span className="rounded border border-brass/30 px-1.5 py-0.5 text-xs">{status}</span><span className="text-xs text-zinc-400">查看物品详情</span></span></summary>
       <div className="mt-3 space-y-2 rounded border border-zinc-800 bg-zinc-950/50 p-3 text-sm">

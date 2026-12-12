@@ -155,6 +155,13 @@ export function ModuleSourceAssetsPanel({
   };
 
   const pending = summary.items.filter((item) => !item.importedAsset);
+  const chooseZip = (
+    <label className="inline-flex cursor-pointer items-center rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800">
+      {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
+      {prepared.length > 0 ? "重新核对源 ZIP" : "选择原 ZIP 以检查图片"}
+      <input aria-label="重新选择包含源图片的 ZIP" className="hidden" type="file" accept=".zip,application/zip" disabled={busy} onChange={(event) => void chooseArchive(event)} />
+    </label>
+  );
   return (
     <section aria-label="源 ZIP 图片素材" className="mb-4 rounded-xl border border-sky-900/60 bg-sky-950/15 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -192,11 +199,10 @@ export function ModuleSourceAssetsPanel({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <label className="inline-flex cursor-pointer items-center rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800">
-          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
-          {prepared.length > 0 ? "重新核对源 ZIP" : "选择原 ZIP 以检查图片"}
-          <input aria-label="重新选择包含源图片的 ZIP" className="hidden" type="file" accept=".zip,application/zip" disabled={busy} onChange={(event) => void chooseArchive(event)} />
-        </label>
+        {summary.pendingCount === 0 ? <details className="text-xs text-zinc-500">
+          <summary className="cursor-pointer hover:text-zinc-300">重新选择原 ZIP 检查图片</summary>
+          <div className="mt-2">{chooseZip}</div>
+        </details> : chooseZip}
         {pending.length > 1 && <Button type="button" disabled={busy || prepared.length < pending.length} onClick={() => void importImages(pending)}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackagePlus className="mr-2 h-4 w-4" />}
           把 {pending.length} 张全部收入素材

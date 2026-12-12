@@ -42,6 +42,8 @@ ALLOWED_REQUEST_FIELDS_BY_ACTION = {
         "action",
         "schemaVersion",
         "schema_version",
+        # 只给模组解析透传裁决开关，严格布尔校验由 CLI 统一执行。
+        "enable_ai_adjudication",
         "source_text",
         "source_path",
         "source_name",

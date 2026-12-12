@@ -35,7 +35,7 @@ function setup(creator: boolean, gameRole: GameRoleV2) {
     submitConfirmed: vi.fn().mockResolvedValue("ok"), removeTableSeat: vi.fn().mockResolvedValue(undefined),
     getSeatInvitationForTableSeat: vi.fn(), issueSeatInvitation: vi.fn(), disableSeat: vi.fn().mockResolvedValue(undefined),
     isSeatCredentialDisabled: vi.fn().mockReturnValue(false),
-    rotateSeatInvitation: vi.fn(), switchModule: vi.fn().mockResolvedValue(undefined), chargenPreviews: new Map(),
+    rotateSeatInvitation: vi.fn(), switchModule: vi.fn().mockResolvedValue(undefined), provideKeeperModule: vi.fn().mockResolvedValue(undefined), chargenPreviews: new Map(),
   } as unknown as RoomSessionV2;
   return { session, world };
 }
@@ -333,7 +333,7 @@ it("zooms a ready human's public dossier without private notes, hidden backgroun
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("exports metadata-only module selection for the room menu and applies the pending saved module", async () => {
+it("applies an explicitly selected saved module without consuming the lobby selection", async () => {
   const { session, world } = setup(true, "investigator");
   const modulePackage = { ...miniModule, moduleId: "shared-ui-pending", metadata: { ...miniModule.metadata, summary: "PRIVATE_SUMMARY" }, overview: "PRIVATE_OVERVIEW",
     extensions: { ...miniModule.extensions, era: "1920 年代", publicIntro: "调查员受邀在港口会合。", secretContext: "PRIVATE_EXTENSION" },
@@ -342,15 +342,84 @@ it("exports metadata-only module selection for the room menu and applies the pen
   useAppStore.setState({ pendingRoomModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title } });
   const onApplied = vi.fn();
   render(<TableModulePicker session={session} world={world} onApplied={onApplied} />);
-  await waitFor(() => expect((screen.getByLabelText("本桌模组") as HTMLSelectElement).value).toBe(`${modulePackage.moduleId}:${modulePackage.revision}`));
+  await waitFor(() => expect(screen.getByLabelText("本桌模组").querySelector(`option[value="${modulePackage.moduleId}:${modulePackage.revision}"]`)).toBeTruthy());
+  expect((screen.getByLabelText("本桌模组") as HTMLSelectElement).value).toBe("");
+  fireEvent.change(screen.getByLabelText("本桌模组"), { target: { value: `${modulePackage.moduleId}:${modulePackage.revision}` } });
   expect(screen.queryByText("PRIVATE_KEEPER_TRUTH")).toBeNull();
   expect(screen.queryByText("PRIVATE_SOURCE")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "用于本桌" }));
   await waitFor(() => expect(session.switchModule).toHaveBeenCalledWith({ moduleId: modulePackage.moduleId, revision: modulePackage.revision,
     title: modulePackage.metadata.title, era: modulePackage.extensions.era, publicIntro: modulePackage.extensions.publicIntro }));
   expect(JSON.stringify(vi.mocked(session.switchModule).mock.calls)).not.toMatch(/PRIVATE_/);
-  expect(useAppStore.getState().pendingRoomModule).toBeUndefined();
+  expect(useAppStore.getState().pendingRoomModule?.moduleId).toBe(modulePackage.moduleId);
+  expect(session.provideKeeperModule).not.toHaveBeenCalled();
   expect(onApplied).toHaveBeenCalledOnce();
+});
+
+it("provides a remote KP's private package before mounting metadata on the table", async () => {
+  const { session, world } = setup(false, "keeper");
+  const stored = { package: { ...miniModule, moduleId: "remote-picker-private" }, sourceText: "PRIVATE_REMOTE_SOURCE" };
+  await (await getRepository()).saveModule(stored);
+  let acceptOffer!: () => void;
+  vi.mocked(session.provideKeeperModule).mockImplementation(() => new Promise<void>(resolve => { acceptOffer = resolve; }));
+  const onApplied = vi.fn();
+  render(<TableModulePicker session={session} world={world} onApplied={onApplied} />);
+  const value = `${stored.package.moduleId}:${stored.package.revision}`;
+  await waitFor(() => expect(screen.getByLabelText("本桌模组").querySelector(`option[value="${value}"]`)).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("本桌模组"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "用于本桌" }));
+  await waitFor(() => expect(session.provideKeeperModule).toHaveBeenCalledWith(stored));
+  expect(session.switchModule).not.toHaveBeenCalled();
+  expect(onApplied).not.toHaveBeenCalled();
+  expect(screen.queryByText(stored.sourceText)).toBeNull();
+  await act(async () => { acceptOffer(); });
+  await waitFor(() => expect(session.switchModule).toHaveBeenCalledWith(expect.objectContaining({ moduleId: stored.package.moduleId, revision: stored.package.revision })));
+  expect(JSON.stringify(vi.mocked(session.switchModule).mock.calls)).not.toContain(stored.sourceText);
+  expect(onApplied).toHaveBeenCalledOnce();
+});
+
+it.each([["other", 1], ["current", 2], ["current", 1]] as const)(
+  "checks the live module after a remote offer before upgrading (now %s:%i)", async (moduleId, revision) => {
+    const { session, world } = setup(false, "keeper");
+    const id = `remote-baseline-${moduleId}-${revision}`;
+    world.activeModule = { moduleId: id, revision: 1, title: "原模组" };
+    const stored = { package: { ...miniModule, moduleId: id, revision: 3 }, sourceText: "PRIVATE" };
+    await (await getRepository()).saveModule(stored);
+    vi.mocked(session.provideKeeperModule).mockImplementation(async () => {
+      world.activeModule = { moduleId: moduleId === "current" ? id : moduleId, revision, title: "更新后的桌面" };
+    });
+    const onApplied = vi.fn();
+    render(<TableModulePicker session={session} world={world} onApplied={onApplied} />);
+    const picker = screen.getByLabelText("本桌模组");
+    await waitFor(() => expect(picker.querySelector(`option[value="${id}:3"]`)).toBeTruthy());
+    fireEvent.change(picker, { target: { value: `${id}:3` } });
+    fireEvent.click(screen.getByRole("button", { name: "用于本桌" }));
+    await waitFor(() => expect(session.provideKeeperModule).toHaveBeenCalledOnce());
+    if (moduleId === "current" && revision === 1) {
+      expect(session.switchModule).toHaveBeenCalledWith(expect.objectContaining({ moduleId: id, revision: 3 }), 1);
+      expect(onApplied).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.getByRole("alert").textContent).toContain("本桌模组已变更");
+      expect(session.switchModule).not.toHaveBeenCalled();
+      expect(onApplied).not.toHaveBeenCalled();
+    }
+  },
+);
+
+it("keeps the table unchanged when the remote KP's module offer is rejected", async () => {
+  const { session, world } = setup(false, "keeper");
+  const stored = { package: { ...miniModule, moduleId: "remote-picker-rejected" }, sourceText: "PRIVATE_REMOTE_SOURCE" };
+  await (await getRepository()).saveModule(stored);
+  vi.mocked(session.provideKeeperModule).mockRejectedValue(new Error("同版内容冲突"));
+  const onApplied = vi.fn();
+  render(<TableModulePicker session={session} world={world} onApplied={onApplied} />);
+  const value = `${stored.package.moduleId}:${stored.package.revision}`;
+  await waitFor(() => expect(screen.getByLabelText("本桌模组").querySelector(`option[value="${value}"]`)).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("本桌模组"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "用于本桌" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("同版内容冲突");
+  expect(session.switchModule).not.toHaveBeenCalled();
+  expect(onApplied).not.toHaveBeenCalled();
 });
 
 it.each(["era", "publicIntro"] as const)("rejects an invalid %s before applying the saved module", async field => {
@@ -362,7 +431,8 @@ it.each(["era", "publicIntro"] as const)("rejects an invalid %s before applying 
   useAppStore.setState({ pendingRoomModule: pending });
   const onApplied = vi.fn();
   render(<TableModulePicker session={session} world={world} onApplied={onApplied} />);
-  await waitFor(() => expect((screen.getByLabelText("本桌模组") as HTMLSelectElement).value).toBe(`${modulePackage.moduleId}:${modulePackage.revision}`));
+  await waitFor(() => expect(screen.getByLabelText("本桌模组").querySelector(`option[value="${modulePackage.moduleId}:${modulePackage.revision}"]`)).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("本桌模组"), { target: { value: `${modulePackage.moduleId}:${modulePackage.revision}` } });
   fireEvent.click(screen.getByRole("button", { name: "用于本桌" }));
   expect((await screen.findByRole("alert")).textContent).toMatch(/era|publicIntro/);
   expect(session.switchModule).not.toHaveBeenCalled();

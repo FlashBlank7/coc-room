@@ -45,3 +45,14 @@ it("continues displaying an older guide that has no evidence-backed preparation"
   expect(screen.getByText("旧模组真相")).toBeTruthy();
   expect(screen.getByText("旧版节奏建议")).toBeTruthy();
 });
+
+it("cleans legacy fallback prose and resolves titles without rewriting the stored guide", () => {
+  const truth = "<!-- coc-room-pdf-page:1 -->\n[VISIBLE_TEXT]\n旧模组真相\n[/VISIBLE_TEXT]";
+  const guide: KeeperGuideV1 = { schemaVersion: 1, truth, hook: "", timeline: [], endings: [], pacing: "",
+    clueTrail: [{ title: miniModule.scenes[0]!.id + " 的调查", goal: "[VISUAL_DESCRIPTION]雨夜[/VISUAL_DESCRIPTION]", leadIn: "", keyClues: [], ifStuck: "" }] };
+  render(<KeeperGuideContentV2 guide={guide} modulePackage={miniModule} />);
+  expect(screen.getByText("旧模组真相")).toBeTruthy();
+  expect(screen.getByText("1. " + miniModule.scenes[0]!.name + " 的调查")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT|VISUAL_DESCRIPTION/u);
+  expect(guide.truth).toBe(truth);
+});

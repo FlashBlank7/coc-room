@@ -14,6 +14,7 @@ export const moduleStagedSourceSchema = z.object({
   rawText: z.string().optional(),
   nativeSourcePath: z.string().optional(),
   fileName: z.string().optional(),
+  selectedFileName: z.string().optional(),
   pdfSelectedPages: z.array(z.number().int().positive().safe()).optional(),
 }).passthrough();
 
@@ -49,6 +50,8 @@ const checkpointFieldsSchema = z.object({
   activeStep: z.enum(["source", "parse", "review", "saved", "room"]),
   reviewSection: z.enum(["structured", "json", "guide"]),
   stagedSource: moduleStagedSourceSchema.nullable(),
+  // 旧检查点可省略；有值时只接受布尔值，避免把待解析来源当成已采用的草稿原文。
+  sourcePending: z.boolean().optional(),
   rawJsonBuffer: z.string().nullable(),
   rawJsonRevision: revision,
   isJsonValid: z.boolean(),

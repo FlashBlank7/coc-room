@@ -130,7 +130,7 @@ async function runAutomatedSmoke(config: NetworkSmokeConfig): Promise<void> {
 
 async function runStorageSmoke(): Promise<Record<string, unknown>> {
   const [
-    { exportEventsToHtml, exportEventsToMarkdown, modulePackageSchema },
+    { exportEventsToHtml, exportEventsToMarkdown, extractModuleV2Blueprint, modulePackageSchema },
     { getModuleParserProvenance, parseModule },
     { createStorageSmokeMarker },
   ] = await Promise.all([
@@ -222,13 +222,22 @@ async function runStorageSmoke(): Promise<Record<string, unknown>> {
       throw new Error(`mock sidecar 返回了 ${parserResults.length} 个结果，应为 1 个`);
     }
     const parserResult = parserResults[0]!;
+    // V2 兼容视图只暴露安全称呼。重新校验会创建新对象，须先按原对象取回蓝图。
+    const blueprint = extractModuleV2Blueprint(parserResult.module);
     const parsedModule = modulePackageSchema.parse(parserResult.module);
     const provenance = getModuleParserProvenance(parsedModule);
+    const hasLocation = blueprint
+      ? blueprint.locations.some(row => row.trueName === "临时档案室"
+        && parsedModule.locations.some(location => location.id === row.id && location.name === row.safePublicName))
+      : parsedModule.locations.some(location => location.name === "临时档案室");
+    const hasNpc = blueprint
+      ? blueprint.npcs.some(row => row.trueName === "自动测试员"
+        && parsedModule.npcs.some(npc => npc.id === row.id && npc.name === row.safePublicAlias))
+      : parsedModule.npcs.some(npc => npc.name === "自动测试员");
     if (
       parserResult.normalizedText !== sourceText
       || parsedModule.metadata.title !== "存储冒烟模组 🦋"
-      || !parsedModule.locations.some((location) => location.name === "临时档案室")
-      || !parsedModule.npcs.some((npc) => npc.name === "自动测试员")
+      || !hasLocation || !hasNpc
       || provenance?.provider !== "mock"
     ) {
       throw new Error("mock sidecar 结果没有通过 UTF-8、结构或来源校验");

@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 
+import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardV1, ModulePackageV1, RoomArtifactV2, RoomEntityV2, RoomEventV1 } from "@coc-room/protocol";
+import { asModulePackageV1View, extractModuleV2Blueprint, modulePackageV2Schema } from "@coc-room/protocol";
+import { sha256HexUtf8 } from "../ai/module-retrieval/hybrid-graph-rag";
+import { PARSER_ADJUDICATION_EXTENSION_KEY } from "../lib/module-parser";
 import { invoke } from "@tauri-apps/api/core";
 import { getRepository, type RoomRecord } from "../data/repository";
 import { createCocmodPackage } from "../lib/cocmod-package";
@@ -11,7 +15,7 @@ import { RoomSessionV2 } from "../network/RoomSessionV2";
 import { useAppStore } from "../store/app-store";
 import { ModulesView } from "./ModulesView";
 import { miniModule } from "../test/scenarios/mini-investigation";
-import { MODULE_WORKSPACE_STORAGE_KEY, ModuleDraftStorage, moduleGuideNoteDraftKey } from "../data/module-draft-storage";
+import { MODULE_WORKSPACE_STORAGE_KEY, ModuleDraftStorage, moduleGuideNoteDraftKey, moduleWorkspaceCheckpointSchema } from "../data/module-draft-storage";
 import { KeeperPreparationReader } from "../components/modules/KeeperPreparationReader";
 
 // Desktop-mode tests drive the Tauri IPC surface directly; only `invoke` and
@@ -31,11 +35,413 @@ vi.mock("@tauri-apps/api/webview", () => ({
 afterEach(async () => {
   cleanup();
   document.head.innerHTML = "";
-  useAppStore.setState({ activeView: "lobby", modules: [], pendingRoomModule: undefined, currentRoom: undefined, events: [], parserProvider: "codex" });
+  useAppStore.setState({ activeView: "lobby", modules: [], pendingRoomModule: undefined, currentRoom: undefined, keeperPreparationTarget: undefined, roomModuleUpgrade: undefined, connectionPhase: 'idle', events: [], parserProvider: "codex" });
   await (await getRepository()).deleteModuleDraft("active-module-editor");
   await (await getRepository()).setSetting("modules.last-opened", "");
   localStorage.removeItem(MODULE_WORKSPACE_STORAGE_KEY);
   vi.restoreAllMocks();
+});
+
+describe("精确备团版本与 KP 私密升级", () => {
+  it.each([
+    { kind: "native-path", mode: "aid" }, { kind: "file-name", mode: "reference" },
+    { kind: "legacy-name", mode: "reference" },
+  ] as const)("recovers a pending $kind source beside an older draft without clearing source identity", async ({ kind, mode }) => {
+    const saved = { ...createModulePackage(), moduleId: "legacy-file-recovery-" + kind };
+    const storage = new ModuleDraftStorage();
+    const source = { mode, rawText: "",
+      ...(kind === "native-path" ? { nativeSourcePath: "F:/CodexData/tmp/待解析原文.pdf" }
+        : kind === "legacy-name" ? { selectedFileName: "待解析原文.pdf" } : { fileName: "待解析原文.pdf" }) };
+    storage.save({
+      schemaVersion: 1, draftId: "legacy-file-" + kind, moduleId: saved.moduleId, baseRevision: saved.revision,
+      updatedAt: new Date().toISOString(), activeStep: "source", reviewSection: "guide",
+      stagedSource: source, sourcePending: true, generateGuide: mode !== "reference",
+      rawJsonBuffer: JSON.stringify(saved), rawJsonRevision: 1, isJsonValid: true, lastValidPackage: saved,
+      draftSourceText: "上一版原文", reparseCandidate: null, guideNoteDrafts: {},
+    });
+    const checkpoint = storage.getActive()!;
+    expect(moduleWorkspaceCheckpointSchema.safeParse({ ...checkpoint, sourcePending: "true" }).success).toBe(false);
+    const { sourcePending: _pending, ...legacyWithoutPending } = checkpoint;
+    expect(moduleWorkspaceCheckpointSchema.safeParse(legacyWithoutPending).success).toBe(true);
+    useAppStore.setState({ modules: [saved] });
+    render(<ModulesView />);
+    expect(screen.getByText("导入与解析模组")).toBeVisible();
+    expect(screen.getByLabelText("粘贴原始模组文本")).toHaveValue(source.rawText);
+    expect(screen.getByText(/待解析原文\.pdf/)).toBeVisible();
+    expect((screen.getByLabelText(/生成开场、人物扮演/) as HTMLInputElement).checked).toBe(mode === "reference");
+    fireEvent.click(screen.getByRole("button", { name: "返回备团台" }));
+    await screen.findByLabelText(`${saved.metadata.title}模组内容浏览`);
+    expect(storage.getActive()).toMatchObject({ draftSourceText: "上一版原文", sourcePending: true, stagedSource: source });
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    expect(screen.getByText("导入与解析模组")).toBeVisible();
+    expect((screen.getByLabelText(/生成开场、人物扮演/) as HTMLInputElement).checked).toBe(mode === "reference");
+    expect(storage.getActive()).toMatchObject({ stagedSource: source, sourcePending: true });
+  });
+
+  it.each(["window fallback", "zero-width observer", "sidebar fallback", "measured container"])("updates the reader layout on resize (%s)", async mode => {
+    const repository = await getRepository();
+    const sourceText = "剧场的走廊中留着一串脚印，调查员可以沿着脚印查看房间。";
+    const saved: ModulePackageV1 = { ...createModulePackageWithEntities(), moduleId: "responsive-source-reader",
+      sourceDocuments: [{ id: "source-reader", name: "剧场.md", mediaType: "text/markdown" }],
+    };
+    saved.locations[0]!.sourceRefs = [{ sourceId: "source-reader", start: 0, end: 8, excerpt: sourceText.slice(0, 8) }];
+    await repository.saveModule({ package: saved, sourceText });
+    const width = window.innerWidth;
+    const measured = mode === "measured container";
+    const sidebar = mode === "sidebar fallback";
+    let resizeContainer: (width: number) => void;
+    if (mode !== "window fallback") {
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          resizeContainer = width => this.callback([{ target, contentRect: { width } } as ResizeObserverEntry], this);
+          resizeContainer(measured ? 780 : 0);
+        }
+        unobserve() {}
+        disconnect() {}
+      });
+    }
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: measured || sidebar ? 1024 : 800 });
+    try {
+      useAppStore.setState({ modules: [saved] });
+      const view = render(sidebar ? <main><ModulesView /></main> : <ModulesView />);
+      await screen.findByLabelText(`${saved.metadata.title}模组内容浏览`);
+      fireEvent.click(screen.getByRole("tab", { name: /^地点/ }));
+      fireEvent.click(screen.getByText(/核对原文 ·/));
+      fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+      const drawer = screen.getByLabelText("原文对照阅读栏");
+      expect(drawer.parentElement).toBe(document.body);
+      expect(drawer).toHaveClass("fixed");
+      expect(drawer.querySelector("mark")).toHaveTextContent(sourceText.slice(0, 8));
+      act(() => {
+        if (measured) resizeContainer(960);
+        else { window.innerWidth = sidebar ? 1184 : 1024; window.dispatchEvent(new Event("resize")); }
+      });
+      const split = screen.getByLabelText("原文对照阅读栏");
+      expect(view.container).toContainElement(split);
+      expect(split).not.toHaveClass("fixed");
+      act(() => {
+        if (measured) resizeContainer(959);
+        else { window.innerWidth = sidebar ? 1183 : 800; window.dispatchEvent(new Event("resize")); }
+      });
+      expect(screen.getByLabelText("原文对照阅读栏").parentElement).toBe(document.body);
+      fireEvent.click(screen.getByRole("button", { name: "关闭原文" }));
+      expect(screen.queryByLabelText("原文对照阅读栏")).toBeNull();
+    } finally {
+      window.innerWidth = width;
+      vi.unstubAllGlobals();
+      await repository.deleteModule(saved.moduleId);
+    }
+  });
+
+  it.each(["revision", "module"])("loads the host's active package when %s deletion automatically selects it", async kind => {
+    const repository = await getRepository();
+    const active = { ...createModulePackage(), moduleId: "deletion-active-" + kind,
+      metadata: { ...createModulePackage().metadata, title: "房主权威模组" }, overview: "房主确认的内容" };
+    const local = { ...active, metadata: { ...active.metadata, title: "冲突的本机副本" }, overview: "本机不同内容" };
+    const removed = { ...createModulePackage(), moduleId: kind === "revision" ? active.moduleId : "deletion-removed-" + kind,
+      revision: kind === "revision" ? 2 : 1,
+      metadata: { ...createModulePackage().metadata, title: "即将删除的模组" } };
+    await repository.saveModule({ package: local, sourceText: "本机原文" });
+    await repository.saveModule({ package: removed, sourceText: "被删除原文" });
+    const session = createV2HostSession(vi.fn(), active, {}, false);
+    const fetch = vi.spyOn(session, "getKeeperModule").mockResolvedValue({ package: active, sourceText: "房主原文" });
+    useAppStore.setState({ currentRoom: { ...createV2HostRoom(), localRole: "player" },
+      modules: kind === "revision" ? [removed] : [removed, local], connectionPhase: "live" });
+    try {
+      render(<ModulesView session={session} />);
+      await screen.findByLabelText(`${removed.metadata.title}模组内容浏览`);
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      fireEvent.click(screen.getByLabelText(kind === "revision" ? `删除${removed.metadata.title} v2` : `删除整个模组：${removed.metadata.title}`));
+      await screen.findByLabelText(`${active.metadata.title}模组内容浏览`);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(new ModuleDraftStorage().getActive()).toMatchObject({ draftSourceText: "房主原文", lastValidPackage: { overview: active.overview } });
+      expect((await repository.getModule(active.moduleId))?.sourceText).toBe("本机原文");
+    } finally {
+      await repository.deleteModule(active.moduleId);
+      await repository.deleteModule(removed.moduleId);
+    }
+  });
+
+  it("recovers a legacy aid source beside an older draft across workshop toggles", async () => {
+    const saved = { ...createModulePackage(), moduleId: "legacy-aid-recovery" };
+    const storage = new ModuleDraftStorage();
+    storage.save({
+      schemaVersion: 1, draftId: "legacy-aid", moduleId: saved.moduleId, baseRevision: saved.revision,
+      updatedAt: new Date().toISOString(), activeStep: "source", reviewSection: "guide",
+      stagedSource: { mode: "aid", rawText: "暂存的新原文", fileName: "新原文.md" }, sourcePending: true,
+      rawJsonBuffer: JSON.stringify(saved), rawJsonRevision: 1, isJsonValid: true, lastValidPackage: saved,
+      draftSourceText: "上一版原文", reparseCandidate: null, guideNoteDrafts: {},
+    });
+    useAppStore.setState({ modules: [saved] });
+    render(<ModulesView />);
+    expect(screen.getByLabelText("粘贴原始模组文本")).toHaveValue("暂存的新原文");
+    expect(screen.getByLabelText(/生成开场、人物扮演/)).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "返回备团台" }));
+    await screen.findByLabelText(`${saved.metadata.title}模组内容浏览`);
+    expect(storage.getActive()).toMatchObject({ draftSourceText: "上一版原文", sourcePending: true,
+      stagedSource: { rawText: "暂存的新原文", mode: "aid" } });
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    expect(screen.getByLabelText("粘贴原始模组文本")).toHaveValue("暂存的新原文");
+    expect(screen.getByLabelText(/生成开场、人物扮演/)).not.toBeChecked();
+  });
+
+  it("keeps the V2 JSON editor mounted on syntax errors and empty input, and resets to the original", async () => {
+    const { metadata, moduleId } = createModulePackage();
+    const blueprint = modulePackageV2Schema.parse({ schemaVersion: 2, metadata, moduleId, revision: 1,
+      overview: "故事概览", extensions: {}, sourceDocuments: [], passages: [], locations: [], chapters: [], scenes: [],
+      items: [], locationEdges: [], npcs: [], clues: [], handouts: [], keeperNotes: [],
+      checks: [], pregenCharacters: [], sentinelRules: [], endings: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    });
+    useAppStore.setState({ modules: [asModulePackageV1View(blueprint)] });
+    render(<ModulesView />);
+    fireEvent.click(await screen.findByRole("tab", { name: "编辑 V2 JSON" }));
+    const editor = screen.getByPlaceholderText<HTMLTextAreaElement>(/高级：在这里查看或编辑/);
+    const original = editor.value;
+    for (const value of ['{"broken":', ""]) {
+      fireEvent.change(editor, { target: { value } });
+      expect(screen.getByPlaceholderText(/高级：在这里查看或编辑/)).toBe(editor);
+      expect(editor).toHaveValue(value);
+      expect(screen.getByRole("alert")).toHaveTextContent("JSON 语法错误");
+      expect(screen.getByRole("button", { name: "保存修改" })).toBeDisabled();
+      expect(screen.queryByText(/导入、解析或打开一个模组后/)).toBeNull();
+      expect(new ModuleDraftStorage().getActive()).toMatchObject({ rawJsonBuffer: value, isJsonValid: false });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "放弃未保存修改" }));
+    expect(editor).toHaveValue(original);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+  });
+
+  it("reconciles a remote keeper's restored same-revision checkpoint without a navigation target", async () => {
+    const repository = await getRepository();
+    const pkg = { ...createModulePackage(), moduleId: "restored-conflict", overview: "房主的内容" };
+    const local = { ...pkg, overview: "旧内容", metadata: { ...pkg.metadata, title: "过期的本机副本" } };
+    await repository.saveModule({ package: local, sourceText: "本机原文" });
+    try {
+      useAppStore.setState({ modules: [local] });
+      const first = render(<ModulesView />);
+      await screen.findByLabelText(`${local.metadata.title}模组内容浏览`);
+      first.unmount();
+      const storage = new ModuleDraftStorage();
+      expect(storage.getActive()?.draftSourceText).toBe("本机原文");
+      const session = createV2HostSession(vi.fn(), pkg, {}, false);
+      const fetch = vi.spyOn(session, "getKeeperModule").mockResolvedValue({ package: pkg, sourceText: "房主原文" });
+      useAppStore.setState({ currentRoom: { ...createV2HostRoom(), localRole: "player" }, connectionPhase: "live" });
+      expect(useAppStore.getState().keeperPreparationTarget).toBeUndefined();
+      const view = render(<ModulesView session={session} />);
+      expect(screen.queryByLabelText(`${local.metadata.title}模组内容浏览`)).toBeNull();
+      // 房间投影每次重建都可能返回一个新对象，同一版的在途读取不能重复发起。
+      Object.assign(session.world, { activeModule: { ...session.world.activeModule } });
+      view.rerender(<ModulesView session={session} />);
+      await screen.findByLabelText(`${pkg.metadata.title}模组内容浏览`);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(storage.getActive()).toMatchObject({ draftSourceText: "房主原文", lastValidPackage: { overview: pkg.overview } });
+      expect((await repository.getModule(pkg.moduleId))?.sourceText).toBe("本机原文");
+    } finally {
+      await repository.deleteModule(pkg.moduleId);
+    }
+  });
+
+  it.each([false, true])("checks a restored JSON-only package without replacing unsaved work (dirty=%s)", async dirty => {
+    const pkg = { ...createModulePackage(), moduleId: "json-only-" + dirty };
+    const local = { ...pkg, metadata: { ...pkg.metadata, title: "本机编辑稿" } };
+    const storage = new ModuleDraftStorage();
+    storage.save({
+      schemaVersion: 1, moduleId: pkg.moduleId, draftId: "json-only", baseRevision: pkg.revision,
+      updatedAt: new Date().toISOString(), activeStep: "review", reviewSection: "guide", stagedSource: null,
+      rawJsonBuffer: JSON.stringify(local), rawJsonRevision: 1, isJsonValid: true, lastValidPackage: null,
+      draftDirty: dirty, draftSourceText: "本机原文", reparseCandidate: null, guideNoteDrafts: {},
+    });
+    const session = createV2HostSession(vi.fn(), pkg, {}, false);
+    const fetch = vi.spyOn(session, "getKeeperModule").mockResolvedValue(undefined);
+    useAppStore.setState({ currentRoom: { ...createV2HostRoom(), localRole: "player" }, connectionPhase: "live" });
+    render(<ModulesView session={session} />);
+    if (dirty) {
+      await screen.findByLabelText("未保存的模组修改");
+      expect(fetch).not.toHaveBeenCalled();
+    } else {
+      expect(screen.queryByLabelText("本机编辑稿模组内容浏览")).toBeNull();
+      expect(await screen.findByRole("alert")).toHaveTextContent("房主未提供当前版本");
+      expect(screen.queryByLabelText("本机编辑稿模组内容浏览")).toBeNull();
+      expect(fetch).toHaveBeenCalledOnce();
+    }
+    expect(storage.getActive()?.rawJsonBuffer).toBe(JSON.stringify(local));
+  });
+
+  it("uses the host's exact active package even when a remote keeper has a conflicting local copy", async () => {
+    const repository = await getRepository();
+    const pkg = { ...createModulePackage(), moduleId: "authoritative-copy", overview: "来自房主的原文" };
+    const local = { ...pkg, overview: "本地副本", metadata: { ...pkg.metadata, title: "同名版本的本地包" } };
+    await repository.saveModule({ package: local, sourceText: "本机" });
+    const session = createV2HostSession(vi.fn(), pkg, {}, false);
+    const fetch = vi.spyOn(session, "getKeeperModule").mockResolvedValue({ package: pkg, sourceText: "房主" });
+    useAppStore.setState({ currentRoom: { ...createV2HostRoom(), localRole: "player" }, modules: [local], connectionPhase: "live" });
+    useAppStore.getState().openKeeperPreparation(session.world.activeModule);
+    render(<ModulesView session={session} />);
+    await screen.findByLabelText(`${pkg.metadata.title}模组内容浏览`);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(new ModuleDraftStorage().getActive()).toMatchObject({ draftSourceText: "房主", lastValidPackage: { overview: pkg.overview } });
+    expect((await repository.getModule(pkg.moduleId))?.sourceText).toBe("本机");
+    await repository.deleteModule(pkg.moduleId);
+  });
+
+  it.each(["revision", "module"])("queues a .cocmod backup upgrade, then clears it on %s deletion", async kind => {
+    const repository = await getRepository();
+    const base = { ...createModulePackage(), moduleId: "cocmod-upgrade-" + kind, revision: 3 };
+    const updated = { ...base, revision: 6 };
+    await repository.saveModule({ package: base, sourceText: "旧版" });
+    const session = createV2HostSession(vi.fn(), base);
+    const room = createV2HostRoom();
+    useAppStore.setState({ currentRoom: room, connectionPhase: "live", modules: [base] });
+    render(<ModulesView session={session} />);
+    await screen.findByLabelText(`${base.metadata.title}模组内容浏览`);
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    const file = browserSourceFile("备份.cocmod", await createCocmodPackage(updated, { sourceText: "新版" }));
+    fireEvent.change(screen.getByLabelText("导入模组包文件"), { target: { files: [file] } });
+    await screen.findByRole("button", { name: /刚保存了第 6 版/ });
+    expect(screen.getAllByRole("button", { name: /用于本次跑团|应用到当前房间|切换房间模组版本/ })).toHaveLength(1);
+    expect(useAppStore.getState().roomModuleUpgrade).toMatchObject({ roomId: room.id, baseRevision: 3,
+      selection: { moduleId: base.moduleId, revision: 6 } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByLabelText(kind === "revision" ? `删除${base.metadata.title} v6` : `删除整个模组：${base.metadata.title}`));
+    await waitFor(() => expect(useAppStore.getState().roomModuleUpgrade).toBeUndefined());
+    expect(screen.queryByRole("button", { name: /刚保存了第 6 版/ })).toBeNull();
+    await repository.deleteModule(base.moduleId);
+  });
+
+  it("never opens the last workspace instead of an unavailable exact room revision", async () => {
+    const other = { ...createModulePackage(), moduleId: "other" };
+    useAppStore.setState({ modules: [other] });
+    const first = render(<ModulesView />);
+    await screen.findByLabelText(`${other.metadata.title}模组内容浏览`);
+    first.unmount();
+    useAppStore.getState().openKeeperPreparation({ moduleId: "missing", revision: 9, title: "失踪的版本" });
+    render(<ModulesView />);
+    expect((await screen.findByRole("alert")).textContent).toContain("《失踪的版本》第 9 版暂不可用");
+    expect(screen.queryByLabelText(`${other.metadata.title}模组内容浏览`)).toBeNull();
+    expect(screen.queryByLabelText("粘贴原始模组文本")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "查看资料" }));
+    await screen.findByLabelText(`${other.metadata.title}模组内容浏览`);
+  });
+
+  it("reuses a clean checkpoint across room visits and protects unsaved edits on exact entry", async () => {
+    const repository = await getRepository();
+    const pkg = { ...createModulePackage(), moduleId: "repeat-entry" };
+    await repository.saveModule({ package: pkg, sourceText: "已保存原文" });
+    useAppStore.setState({ modules: [pkg] });
+    const storage = new ModuleDraftStorage();
+    const openFromRoom = async () => {
+      useAppStore.getState().openKeeperPreparation({ moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title });
+      const view = render(<ModulesView />);
+      await screen.findByLabelText(`${pkg.metadata.title}模组内容浏览`);
+      return view;
+    };
+    const first = await openFromRoom();
+    const id = storage.getActive()!.draftId;
+    first.unmount();
+    const second = await openFromRoom();
+    expect(storage.getActive()?.draftId).toBe(id);
+    fireEvent.click(screen.getByText("高级数据", { exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑底层 JSON" }));
+    fireEvent.change(screen.getByPlaceholderText("高级：在这里查看或编辑模组的底层 JSON 数据。"),
+      { target: { value: JSON.stringify({ ...pkg, overview: "工作稿" }) } });
+    second.unmount();
+    await openFromRoom();
+    expect(storage.getActive()?.lastValidPackage?.overview).toBe(pkg.overview);
+    expect(storage.list().some(item => item.lastValidPackage?.overview === "工作稿")).toBe(true);
+    await repository.deleteModule(pkg.moduleId);
+  });
+
+  it.each(["host", "remote", "changed"])("re-extracts a pinned revision with new V2 anchors and applies once (%s)", async mode => {
+    const repository = await getRepository();
+    const moduleId = "pinned-" + mode;
+    const base = { ...createModulePackage(), moduleId, revision: 7 };
+    const local = { ...base, revision: mode === "host" ? 10 : 3, metadata: { ...base.metadata, title: "本机另一个版本" } };
+    if (mode === "host") await repository.saveModule({ package: base, sourceText: "旧原文" });
+    await repository.saveModule({ package: local, sourceText: "本机其他原文" });
+    const revision = Math.max(base.revision, local.revision) + 1;
+    const sourceText = "密室中的脚印。" + "调查员沿着走廊查看痕迹。".repeat(2000);
+    const span = { passageId: "p1", sourceId: "new-doc", utf16Start: 0, utf16End: 6 };
+    const blueprint = modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: "parser-assigned", revision: 42,
+      metadata: { ...base.metadata, title: "新解析的剧场" }, overview: "调查剧场",
+      sourceDocuments: [{ id: span.sourceId, name: "剧场.md", mediaType: "text/markdown", fileSha256: "a".repeat(64),
+        normalizedTextSha256: sha256HexUtf8(sourceText), utf16Length: sourceText.length }],
+      passages: [{ ...span, utf16End: sourceText.length, headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+      locations: [{ id: "hall", trueName: "密室", safePublicName: "门厅", aliases: [], keeperOverview: "",
+        conditionalVariants: [], anchors: [{ ...span, exactQuote: sourceText.slice(0, 6) }] }],
+      chapters: [], scenes: [], locationEdges: [], items: [], npcs: [], checks: [], clues: [], handouts: [],
+      pregenCharacters: [], sentinelRules: [], endings: [], keeperNotes: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+      extensions: { [PARSER_ADJUDICATION_EXTENSION_KEY]: { version: 1, entries: ["核对了同名地点 v2_abc123"] } },
+    });
+    const fetcher = mockSuccessfulBrowserParse(base, { module: blueprint, normalizedText: sourceText });
+    const room = { ...createV2HostRoom(), localRole: mode === "host" ? "host" as const : "player" as const };
+    const session = createV2HostSession(vi.fn(), base, {}, mode === "host");
+    const getKeeperModule = vi.spyOn(session, "getKeeperModule").mockResolvedValue({ package: base, sourceText: "房主原文" });
+    let confirm!: () => void;
+    const offer = vi.spyOn(session, "provideKeeperModule").mockImplementation(() => new Promise<void>(resolve => { confirm = resolve; }));
+    const switchModule = vi.spyOn(session, "switchModule").mockResolvedValue(undefined);
+    useAppStore.setState({ currentRoom: room, connectionPhase: "live", modules: [local] });
+    useAppStore.getState().openKeeperPreparation(session.world.activeModule);
+    render(<ModulesView session={session} />);
+    await screen.findByLabelText(`${base.metadata.title}模组内容浏览`);
+    expect(getKeeperModule).toHaveBeenCalledTimes(mode === "host" ? 0 : 1);
+    expect(screen.getByText("本桌正在使用")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /重新上传原文提取新版本/ }));
+    expect(screen.queryByLabelText("导入模组包文件")).toBeNull();
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "新版本" } });
+    fireEvent.click(screen.getByRole("button", { name: "重新解析" }));
+    await screen.findByLabelText("待采用的新解析结果");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).enableAiAdjudication).toBe(true);
+    if (mode === "host") {
+      act(() => useAppStore.getState().openKeeperPreparation(session.world.activeModule));
+      const suspended = await screen.findByLabelText("已挂起的模组工作区");
+      expect(screen.queryByLabelText("待采用的新解析结果")).toBeNull();
+      fireEvent.click(within(suspended).getByRole("button", { name: /继续草稿/ }));
+      await screen.findByLabelText("待采用的新解析结果");
+    }
+    fireEvent.click(screen.getByRole("button", { name: /采用新解析结果/ }));
+    await screen.findByText(/资料已保留，主持引导未完成/);
+    expect(fetcher.mock.calls.length).toBeGreaterThan(1);
+    expect(screen.queryByLabelText("粘贴原始模组文本")).toBeNull();
+    const report = screen.getByText(/解析处理摘要/).closest("details")!;
+    expect(report.open).toBe(false);
+    expect(report.textContent).toContain("核对了同名地点");
+    expect(report.textContent).not.toContain("v2_");
+    fireEvent.click(screen.getByRole("tab", { name: /^地点/ }));
+    fireEvent.click(screen.getByText(/核对原文 ·/));
+    fireEvent.click(screen.getByRole("button", { name: /在原文中定位/ }));
+    expect(screen.getByLabelText("原文对照阅读栏").querySelector("mark")?.textContent).toBe("密室中的脚印");
+    expect(screen.getByRole("tab", { name: /^地点/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "确认并保存备团资料" }));
+    const button = await screen.findByRole("button", { name: new RegExp(`刚保存了第 ${revision} 版`) });
+    const saved = await repository.getModule(moduleId, revision);
+    expect(saved?.package.moduleId).toBe(moduleId);
+    expect(saved?.sourceText).toBe(sourceText);
+    expect(extractModuleV2Blueprint(saved!.package)).toMatchObject({
+      moduleId, revision, passages: blueprint.passages, locations: blueprint.locations, sourceDocuments: blueprint.sourceDocuments,
+    });
+    expect(await repository.getModule(blueprint.moduleId)).toBeUndefined();
+    expect(switchModule).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    if (mode !== "host") {
+      await waitFor(() => expect(offer).toHaveBeenCalledOnce());
+      expect(offer.mock.calls[0]![0].sourceText).toBe(sourceText);
+      expect(extractModuleV2Blueprint(offer.mock.calls[0]![0].package)?.passages).toEqual(blueprint.passages);
+      expect(switchModule).not.toHaveBeenCalled();
+      if (mode === "changed") Object.assign(session.world, { activeModule: undefined });
+      await act(async () => confirm());
+    } else expect(offer).not.toHaveBeenCalled();
+    await waitFor(() => expect(useAppStore.getState().roomModuleUpgrade).toBeUndefined());
+    expect(switchModule).toHaveBeenCalledTimes(mode === "changed" ? 0 : 1);
+    if (mode !== "changed") expect(switchModule).toHaveBeenCalledWith({ moduleId, revision, title: blueprint.metadata.title }, base.revision);
+    await repository.deleteModule(moduleId);
+  });
 });
 
 describe("ModulesView saved library entry", () => {
@@ -56,17 +462,20 @@ describe("ModulesView saved library entry", () => {
     render(<ModulesView />);
 
     await screen.findByLabelText(`${modulePackage.metadata.title}模组内容浏览`);
-    const library = screen.getByRole("region", { name: "我的备团资料" });
-    const source = screen.getByText("整理新模组原文").closest("details")!;
-    expect(library.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(source.open).toBe(false);
+    expect(screen.getByRole("region", { name: "我的备团资料" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "KP 备团台" })).toBeTruthy();
+    expect(screen.queryByLabelText("模组原文拖入区")).toBeNull();
+    expect(screen.queryByLabelText("拖入已整理模组包")).toBeNull();
+    expect(screen.queryByLabelText("粘贴原始模组文本")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.getByText("已保存的资料可直接打开，无需再次整理或导入。")).toBeTruthy();
     expect(parse).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByText("整理新模组原文"));
-    await waitFor(() => expect(source.open).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    expect(screen.getByText("导入与解析模组")).toBeTruthy();
+    expect(screen.queryByLabelText(`${modulePackage.metadata.title}模组内容浏览`)).toBeNull();
     expect(screen.getByRole("button", { name: "导入模组原文" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "新的模组原文" } });
     expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("新的模组原文");
@@ -127,7 +536,7 @@ describe("ModulesView saved library entry", () => {
     const submit = vi.fn();
     render(<ModulesView session={{ isHost: true, submit } as unknown as RoomSession} />);
     await screen.findByLabelText(`${pending.metadata.title}模组内容浏览`);
-    expect(screen.getByLabelText("新房间模组交接")).toBeTruthy();
+    expect(screen.queryByLabelText("新房间模组交接")).toBeNull();
     expect(submit).not.toHaveBeenCalled();
     for (const item of [remembered, pending]) await repository.deleteModule(item.moduleId);
   });
@@ -139,7 +548,7 @@ describe("ModulesView saved library entry", () => {
     const modulePackage = { ...createModulePackageWithEntities(), moduleId: "module_entry_source" };
     await repository.saveModule({ package: modulePackage, sourceText: "旧原文" });
     act(() => useAppStore.setState({ modules: [modulePackage] }));
-    await screen.findByLabelText(`已保存模组：${modulePackage.metadata.title}`);
+    expect(screen.getByText("导入与解析模组")).toBeTruthy();
     expect(screen.queryByLabelText(`${modulePackage.metadata.title}模组内容浏览`)).toBeNull();
     expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("正在准备的新原文");
     await repository.deleteModule(modulePackage.moduleId);
@@ -163,6 +572,8 @@ describe("ModulesView browser import", () => {
     expect(screen.queryByText("松开即可放入模组原文")).toBeNull();
     expect(parse).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByLabelText("未保存的解析草稿");
     expect(parse).toHaveBeenCalledOnce();
@@ -185,6 +596,8 @@ describe("ModulesView browser import", () => {
     expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("中文");
     expect(new ModuleDraftStorage().getActive()?.stagedSource?.rawText).toBe("中文");
     expect(parse).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
     await screen.findByLabelText("未保存的解析草稿");
     const request = JSON.parse(String(parse.mock.calls[0]?.[1]?.body));
@@ -208,6 +621,8 @@ describe("ModulesView browser import", () => {
     const source = screen.getByLabelText<HTMLTextAreaElement>("粘贴原始模组文本");
     expect(source.value).toBe(expected);
     fireEvent.change(source, { target: { value: `${source.value}（已编辑）` } });
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
     await screen.findByLabelText("未保存的解析草稿");
     const request = JSON.parse(String(parse.mock.calls[0]?.[1]?.body));
@@ -289,6 +704,8 @@ describe("ModulesView browser import", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>((resolve) => { complete = resolve; }));
     render(<ModulesView />);
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "正在整理的原文" } });
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByRole("button", { name: "停止解析" });
     fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [new File(["new"], "new.pdf")] } });
@@ -303,14 +720,27 @@ describe("ModulesView browser import", () => {
     mockSuccessfulBrowserParse(createModulePackage());
     render(<ModulesView />);
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "未保存草稿的原文" } });
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByLabelText("未保存的解析草稿");
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: /重新上传原文提取新版本/ }));
     fireEvent.drop(screen.getByRole("region", { name: "模组原文拖入区" }), { dataTransfer: { types: ["Files"], files: [new File(["new"], "new.pdf")] } });
     await screen.findByRole("status", { name: "原文已放入" });
     expect(confirm).not.toHaveBeenCalled();
     expect(new ModuleDraftStorage().getActive()?.lastValidPackage?.metadata.title).toBe(createModulePackage().metadata.title);
+    fireEvent.click(screen.getByRole("button", { name: "返回备团台" }));
     expect(screen.getByLabelText("未保存的解析草稿")).not.toBeNull();
+    expect(new ModuleDraftStorage().getActive()).toMatchObject({
+      draftSourceText: "经本地安全桥整理的模组原文", sourcePending: true,
+      stagedSource: { rawText: "", fileName: "new.pdf", mode: "reference" },
+      reExtractionTarget: { moduleId: createModulePackage().moduleId, baseRevision: 1 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    expect(screen.getByLabelText("粘贴原始模组文本")).toHaveValue("");
+    expect(screen.getByLabelText(/生成开场、人物扮演/)).toBeChecked();
+    expect(new ModuleDraftStorage().getActive()?.stagedSource?.fileName).toBe("new.pdf");
   });
 
   it.each(["during-import", "after-import"])("adds keeper reference %s without re-parsing or replacing the base material", async (route) => {
@@ -340,13 +770,16 @@ describe("ModulesView browser import", () => {
       return new Response(`${JSON.stringify({ protocol_version: "1.0", request_id: request.id, type: "result", result: { guide: supplementary } })}\n`, { status: 200, headers: { "Content-Type": "application/x-ndjson" } });
     });
     render(<ModulesView />);
-    if (route === "during-import") fireEvent.click(screen.getByRole("radio", { name: "主持参考" }));
+    if (route === "after-import") {
+      fireEvent.click(screen.getByText("高级选项"));
+      fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
+    }
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "原始输入" } });
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     if (route === "after-import") {
-      const upgrade = await screen.findByRole("button", { name: "补充主持参考" });
+      const upgrade = await screen.findByRole("button", { name: "补全初次主持引导" });
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(screen.queryByLabelText("第一次带这个模组")).toBeNull();
+      expect(screen.getByLabelText("第一次带这个模组")).toBeTruthy();
       fireEvent.click(upgrade);
     }
     await screen.findByRole("button", { name: "每一幕怎么带" }, { timeout: 5_000 });
@@ -380,7 +813,6 @@ describe("ModulesView browser import", () => {
       return new Response(JSON.stringify({ protocol_version: "1.0", request_id: request.id, type: "error", error: { code: "LOCAL_AI_FAILED", message: "provider unavailable" } }) + "\n", { status: 200 });
     });
     render(<ModulesView />);
-    fireEvent.click(screen.getByRole("radio", { name: "主持参考" }));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "要保留的输入" } });
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByText(/资料已保留，主持引导未完成/);
@@ -407,41 +839,37 @@ describe("ModulesView browser import", () => {
     const parse = mockSuccessfulBrowserParse(createModulePackageWithEntities());
     render(<ModulesView />);
 
-    const steps = screen.getByLabelText("模组准备进度");
+    expect(screen.getByText("导入与解析模组")).toBeTruthy();
     expect(screen.getByRole("note", { name: "本次模组整理使用的 AI" }).textContent).toContain("本机登录的 Codex");
     expect(screen.getByRole("note", { name: "本次模组整理使用的 AI" }).textContent).toContain("只有点击按钮才会开始远端模型调用");
     expect(screen.getByRole("button", { name: "导入模组原文" })).not.toBeNull();
-    expect(within(steps).getByText("原文与模式").closest("li")?.getAttribute("aria-current")).toBe("step");
+    expect(screen.queryByRole("radio")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), {
       target: { value: "旧剧场里传来钟声。调查员需要寻找失踪的演员。" },
     });
-    fireEvent.click(within(steps).getByRole("button", { name: /解析抽取/ }));
-    expect(within(steps).getByText("解析抽取").closest("li")?.getAttribute("aria-current")).toBe("step");
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
+    fireEvent.click(screen.getByLabelText(/启用 AI 疑难决断/));
 
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
 
     const unsavedDraft = await screen.findByLabelText("未保存的解析草稿");
     expect(await within(unsavedDraft).findByText("AI 已整理完成 · 等你确认")).not.toBeNull();
     expect(parse).toHaveBeenCalledTimes(1);
-    expect((screen.getByRole("radio", { name: "跑团辅助" }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByLabelText("第一次带这个模组")).toBeNull();
+    expect(JSON.parse(String(parse.mock.calls[0]?.[1]?.body)).enableAiAdjudication).toBe(false);
+    expect(screen.getByLabelText("第一次带这个模组")).toBeTruthy();
+    expect(screen.queryByLabelText("粘贴原始模组文本")).toBeNull();
     expect(within(unsavedDraft).getByRole("button", { name: "确认并保存备团资料" })).not.toBeNull();
     expect(useAppStore.getState().modules).toHaveLength(0);
-    expect(within(steps).getByText("审校编辑").closest("li")?.getAttribute("aria-current")).toBe("step");
-    const complete = (label: string) => Boolean(within(within(steps).getByRole("button", { name: new RegExp(label) })).queryByLabelText("已完成"));
-    expect(complete("解析抽取")).toBe(true);
-    expect(complete("审校编辑")).toBe(true);
-    expect(complete("已保存版本")).toBe(false);
-    expect(complete("带入房间")).toBe(false);
+    expect(screen.getByText("KP 备团台")).toBeTruthy();
 
     fireEvent.click(within(unsavedDraft).getByRole("button", { name: "确认并保存备团资料" }));
 
     await screen.findByLabelText("模组已保存");
     expect(useAppStore.getState().modules).toHaveLength(1);
-    expect(within(steps).getByText("已保存版本").closest("li")?.getAttribute("aria-current")).toBe("step");
-    expect(complete("已保存版本")).toBe(true);
-    expect(complete("带入房间")).toBe(false);
+    expect(screen.queryByLabelText("模组原文拖入区")).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: /以此模组开团/ }).disabled).toBe(false);
     const savedModuleId = useAppStore.getState().modules[0]?.moduleId;
     if (savedModuleId) await (await getRepository()).deleteModule(savedModuleId);
   });
@@ -453,6 +881,8 @@ describe("ModulesView browser import", () => {
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), {
       target: { value: "刷新前尚未确认的模组正文" },
     });
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByLabelText("未保存的解析草稿");
 
@@ -513,7 +943,6 @@ describe("ModulesView browser import", () => {
     const formalSave = vi.spyOn(repository, "saveModule");
     mockSuccessfulBrowserParse(modulePackage).mockRejectedValue(new Error("provider unavailable"));
     render(<ModulesView />);
-    fireEvent.click(screen.getByRole("radio", { name: "主持参考" }));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "需要保留的原文" } });
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
     await screen.findByText(/资料已保留，主持引导未完成/);
@@ -551,12 +980,13 @@ describe("ModulesView browser import", () => {
     const first = render(<ModulesView />);
     await screen.findByLabelText("正式保存的剧场模组模组内容浏览");
 
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), {
       target: { value: "这份草稿稍后会被明确放弃" },
     });
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.click(screen.getByRole("button", { name: /开始整理模组|重新解析/ }));
-    await screen.findByLabelText("待采用的新解析结果");
-    fireEvent.click(screen.getByRole("button", { name: "采用新解析结果覆盖当前草稿" }));
     await screen.findByLabelText("未保存的解析草稿");
     await waitFor(async () => {
       expect((await repository.getModuleDraft("active-module-editor"))?.package.moduleId)
@@ -674,16 +1104,24 @@ describe("ModulesView browser import", () => {
     expect(saveButton.disabled).toBe(false);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
 
+    fireEvent.click(screen.getByRole("button", { name: /重新上传原文提取新版本/ }));
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "第二份模拟原文" } });
+    fireEvent.click(screen.getByText("高级设置与测试工具"));
     fireEvent.click(screen.getByRole("button", { name: "使用模拟结果测试流程" }));
 
     await screen.findByLabelText("待采用的新解析结果");
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "保留当前审校草稿" }));
-    expect(within(draftNotice).getByText("模拟结果 · 未调用 Codex 或 DeepSeek")).not.toBeNull();
+    expect(new ModuleDraftStorage().getActive()).toMatchObject({
+      stagedSource: { rawText: "需要先校对的模组正文" }, sourcePending: false,
+      reparseCandidate: null,
+    });
+    expect(new ModuleDraftStorage().getActive()?.reExtractionTarget).toBeUndefined();
+    expect(within(screen.getByLabelText("模拟解析草稿")).getByText("模拟结果 · 未调用 Codex 或 DeepSeek")).not.toBeNull();
     expect(screen.queryByLabelText("模组已保存")).toBeNull();
     expect(useAppStore.getState().modules).toHaveLength(0);
 
-    fireEvent.click(saveButton);
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
 
     await screen.findByLabelText("模组已保存");
     expect(useAppStore.getState().modules).toHaveLength(1);
@@ -695,6 +1133,8 @@ describe("ModulesView browser import", () => {
     mockSuccessfulBrowserParse(createModulePackageWithEntities());
     useAppStore.setState({ activeView: "modules" });
     render(<ModulesView />);
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), {
       target: { value: "离开页面前必须保存的模组正文" },
     });
@@ -738,17 +1178,18 @@ describe("ModulesView browser import", () => {
     useAppStore.setState({ activeView: "modules", modules: [modulePackage] });
     render(<ModulesView />);
 
-    fireEvent.click(screen.getByLabelText(`用这份模组开新团：${modulePackage.metadata.title}`));
+    fireEvent.click(await screen.findByRole("button", { name: /以此模组开团/ }));
 
     expect(useAppStore.getState().activeView).toBe("lobby");
     expect(useAppStore.getState().pendingRoomModule).toEqual({
       moduleId: modulePackage.moduleId,
       revision: modulePackage.revision,
       title: modulePackage.metadata.title,
+      initialGameRole: "keeper",
     });
   });
 
-  it("requires an explicit post-create confirmation before activating the pending module", async () => {
+  it("does not offer a second confirmation for an old lobby selection", async () => {
     const modulePackage = createModulePackageWithEntities();
     const submit = vi.fn(async () => undefined);
     const session = { isHost: true, submit } as unknown as RoomSession;
@@ -764,19 +1205,10 @@ describe("ModulesView browser import", () => {
     });
     render(<ModulesView session={session} />);
 
-    const handoff = screen.getByLabelText("新房间模组交接");
-    expect(within(handoff).getByText(/模组尚未带入/)).not.toBeNull();
+    await screen.findByLabelText(`${modulePackage.metadata.title}模组内容浏览`);
+    expect(screen.queryByLabelText("新房间模组交接")).toBeNull();
+    expect(screen.queryByRole("button", { name: "确认使用并进入现场" })).toBeNull();
     expect(submit).not.toHaveBeenCalled();
-
-    fireEvent.click(within(handoff).getByRole("button", { name: "确认使用并进入现场" }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledWith("module.switch", {
-      moduleId: modulePackage.moduleId,
-      revision: modulePackage.revision,
-      title: modulePackage.metadata.title,
-    }));
-    expect(useAppStore.getState().pendingRoomModule).toBeUndefined();
-    expect(useAppStore.getState().activeView).toBe("room");
   });
 
   it("shows a bridge failure inside the parsing step", async () => {
@@ -1078,7 +1510,8 @@ describe("ModulesView browser import", () => {
     });
     const newerFile = new File([newerContent], "newer-revision.cocmod.json", { type: "application/json" });
     Object.defineProperty(newerFile, "text", { value: async () => newerContent });
-    fireEvent.change(input, { target: { files: [newerFile] } });
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    fireEvent.change(screen.getByLabelText("导入模组包文件"), { target: { files: [newerFile] } });
 
     await screen.findByLabelText("上游高版本内容模组内容浏览");
     expect(useAppStore.getState().modules.find((item) => item.moduleId === moduleId)?.revision).toBe(12);
@@ -1095,6 +1528,7 @@ describe("ModulesView browser import", () => {
     useAppStore.setState({ modules: [latest] });
     const bytes = await createCocmodPackage(exact);
     const { container } = render(<ModulesView />);
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
     const input = container.querySelector<HTMLInputElement>('input[aria-label="导入模组包文件"]')!;
     const file = new File([Uint8Array.from(bytes).buffer], "matching.cocmod", { type: "application/zip" });
     Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
@@ -1205,7 +1639,6 @@ describe("ModulesView room publishing controls", () => {
     fireEvent.click(within(draftNotice).getByRole("button", { name: "确认并保存备团资料" }));
 
     const saved = await screen.findByLabelText("模组已保存");
-    expect(within(saved).getByText(/最后一步：把它用于当前房间/)).not.toBeNull();
     fireEvent.click(within(saved).getByRole("button", { name: /用于本次跑团/ }));
 
     const modulePackage = useAppStore.getState().modules[0]!;
@@ -1215,8 +1648,7 @@ describe("ModulesView room publishing controls", () => {
       title: modulePackage.metadata.title,
     }));
     useAppStore.getState().setEvents([createModuleSwitchedEvent(modulePackage)]);
-    await waitFor(() => expect(within(screen.getByLabelText("模组准备进度")).getByText("带入房间").closest("li")?.getAttribute("aria-current")).toBe("step"));
-    expect(within(within(screen.getByLabelText("模组准备进度")).getByRole("button", { name: /带入房间/ })).getByLabelText("已完成")).toBeTruthy();
+    expect(await screen.findByText("本桌正在使用")).toBeTruthy();
 
     await (await getRepository()).deleteModule(modulePackage.moduleId);
   });
@@ -1250,10 +1682,10 @@ describe("ModulesView room publishing controls", () => {
     await waitFor(() => expect(useAppStore.getState().activeView).toBe("room"));
   });
 
-  it("can activate a V2 room module while deliberately staying in the preparation workbench", async () => {
-    const modulePackage = createModulePackageWithEntities();
-    const submit = vi.fn(async () => "module-switch-command");
-    const session = createV2HostSession(submit);
+  it("has one protected action even for a newer revision opened from the library", async () => {
+    const modulePackage = { ...createModulePackageWithEntities(), moduleId: "opened-upgrade", revision: 6 };
+    const session = createV2HostSession(vi.fn(), { ...modulePackage, revision: 3 });
+    const switchModule = vi.spyOn(session, "switchModule").mockResolvedValue(undefined);
     useAppStore.setState({
       activeView: "modules",
       modules: [modulePackage],
@@ -1261,10 +1693,12 @@ describe("ModulesView room publishing controls", () => {
     });
     render(<ModulesView session={session} />);
 
-    fireEvent.click(await screen.findByLabelText(`用于本次跑团，继续备团：${modulePackage.metadata.title}`));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-    expect(useAppStore.getState().activeView).toBe("modules");
+    const apply = await screen.findByRole("button", { name: /用于本次跑团/ });
+    expect(screen.getAllByRole("button", { name: /用于本次跑团|应用到当前房间|切换房间模组版本/ })).toHaveLength(1);
+    fireEvent.click(apply);
+    await waitFor(() => expect(switchModule).toHaveBeenCalledWith({
+      moduleId: modulePackage.moduleId, revision: 6, title: modulePackage.metadata.title,
+    }, 3));
   });
 
   it("keeps the V2 keeper in the module workbench and shows the error when switching fails", async () => {
@@ -1308,7 +1742,7 @@ describe("ModulesView room publishing controls", () => {
     useAppStore.setState({ modules: [modulePackage], currentRoom: createRoom("host") });
     render(<ModulesView session={session} />);
 
-    fireEvent.click(screen.getByLabelText(`用于本次跑团：${modulePackage.metadata.title}`));
+    fireEvent.click(await screen.findByLabelText(`用于本次跑团：${modulePackage.metadata.title}`));
     await waitFor(() => expect(submit).toHaveBeenCalledWith("module.switch", {
       moduleId: modulePackage.moduleId,
       revision: modulePackage.revision,
@@ -1580,6 +2014,9 @@ describe("ModulesView recovery draft preservation", () => {
     const fetchMock = mockSuccessfulBrowserParse(parsedModule);
     render(<ModulesView />);
     await screen.findByLabelText("可恢复的模组草稿");
+    fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), {
       target: { value: "覆盖恢复点之前必须先确认的新原文" },
     });
@@ -1683,25 +2120,14 @@ describe("ModulesView error visibility", () => {
 });
 
 describe("ModulesView durable workspaces", () => {
-  it("focuses distinct step targets without completing unfulfilled steps", () => {
+  it("starts with both optional tasks enabled in the collapsed workshop controls", () => {
     render(<ModulesView />);
-    const steps = screen.getByLabelText("模组准备进度");
-    const targets = ["原文与模式", "解析抽取", "审校编辑", "已保存版本", "带入房间"].map((label) => {
-      const step = within(steps).getByRole("button", { name: new RegExp(label) });
-      fireEvent.click(step);
-      expect(step.getAttribute("aria-current")).toBe("step");
-      expect(within(steps).queryByLabelText("已完成")).toBeNull();
-      const target = document.getElementById(step.getAttribute("aria-controls")!);
-      expect(target).not.toBeNull();
-      expect(document.activeElement).toBe(target);
-      return target;
-    });
-    expect(new Set(targets).size).toBe(5);
-    expect(targets.at(-1)).toBe(screen.getByRole("region", { name: "房间交接" }));
-    expect(targets.at(-1)?.textContent).toContain("请先从资料库打开已保存的版本");
-    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "已准备的原文" } });
-    expect(within(steps).getAllByLabelText("已完成")).toHaveLength(1);
-    expect(within(within(steps).getByRole("button", { name: /原文与模式/ })).getByLabelText("已完成")).toBeTruthy();
+    expect(screen.getByText("高级选项").closest("details")?.open).toBe(false);
+    fireEvent.click(screen.getByText("高级选项"));
+    expect(screen.getByLabelText<HTMLInputElement>(/生成开场、人物扮演/).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>(/启用 AI 疑难决断/).checked).toBe(true);
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByLabelText("模组工作台模式")).toBeNull();
   });
 
   it("retains in-memory source through remount when local checkpoints are blocked", () => {
@@ -1722,21 +2148,21 @@ describe("ModulesView durable workspaces", () => {
     const pkg = createModulePackageWithEntities();
     mockSuccessfulBrowserParse(pkg);
     const view = render(<ModulesView />);
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "保留原文和未完成审校" } });
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
     await screen.findByLabelText("未保存的解析草稿");
     fireEvent.click(screen.getByText("高级数据", { exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "编辑底层 JSON" }));
     fireEvent.change(screen.getByPlaceholderText("高级：在这里查看或编辑模组的底层 JSON 数据。"), { target: { value: '{"unfinished":' } });
-    fireEvent.click(screen.getByRole("button", { name: /原文与模式/ }));
     const checkpoint = new ModuleDraftStorage().getActive()!;
-    expect(checkpoint).toMatchObject({ rawJsonBuffer: '{"unfinished":', isJsonValid: false, activeStep: "source", reviewSection: "json", lastValidPackage: { moduleId: pkg.moduleId } });
+    expect(checkpoint).toMatchObject({ rawJsonBuffer: '{"unfinished":', isJsonValid: false, activeStep: "review", reviewSection: "json", lastValidPackage: { moduleId: pkg.moduleId } });
     view.unmount();
     render(<ModulesView />);
-    expect((screen.getByLabelText("粘贴原始模组文本") as HTMLTextAreaElement).value).toBe("保留原文和未完成审校");
+    expect(new ModuleDraftStorage().getActive()?.draftSourceText).toBe("经本地安全桥整理的模组原文");
+    expect(screen.queryByLabelText("粘贴原始模组文本")).toBeNull();
     expect((screen.getByPlaceholderText("高级：在这里查看或编辑模组的底层 JSON 数据。") as HTMLTextAreaElement).value).toBe('{"unfinished":');
-    expect(screen.getByRole("button", { name: /原文与模式/ }).getAttribute("aria-current")).toBe("step");
-    fireEvent.click(screen.getByRole("button", { name: "继续审校当前草稿" }));
     expect(new ModuleDraftStorage().getActive()?.activeStep).toBe("review");
   });
 
@@ -1749,6 +2175,8 @@ describe("ModulesView durable workspaces", () => {
       return new Promise<Response>((resolve) => { finish = resolve; });
     });
     const view = render(<ModulesView />);
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "跨页继续整理" } });
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
@@ -1767,12 +2195,18 @@ describe("ModulesView durable workspaces", () => {
     const candidate = { ...pkg, metadata: { ...pkg.metadata, title: "新解析候选" } };
     const fetch = mockSuccessfulBrowserParse(pkg);
     render(<ModulesView />);
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
     fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "原文" } });
     fireEvent.click(screen.getByRole("button", { name: "开始整理模组" }));
     await screen.findByLabelText("未保存的解析草稿");
     fireEvent.click(screen.getByText("高级数据", { exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "编辑底层 JSON" }));
     fireEvent.change(screen.getByPlaceholderText("高级：在这里查看或编辑模组的底层 JSON 数据。"), { target: { value: "invalid current draft" } });
+    fireEvent.click(screen.getByRole("button", { name: /重新上传原文提取新版本/ }));
+    fireEvent.click(screen.getByText("高级选项"));
+    fireEvent.click(screen.getByLabelText(/生成开场、人物扮演/));
+    fireEvent.change(screen.getByLabelText("粘贴原始模组文本"), { target: { value: "新原文" } });
     fetch.mockResolvedValueOnce(new Response(`${JSON.stringify({ type: "result", module: candidate })}\n`));
     fireEvent.click(screen.getByRole("button", { name: "重新解析" }));
     await screen.findByLabelText("待采用的新解析结果");
@@ -1827,7 +2261,7 @@ function mockSuccessfulBrowserParse(
   extras: Record<string, unknown> = {},
 ) {
   document.head.innerHTML = '<meta name="coc-room-local-ai-token" content="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">';
-  return vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(`${JSON.stringify({
+  return vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("未配置后续模型响应")).mockResolvedValueOnce(new Response(`${JSON.stringify({
     request_id: "module-view-real-parse",
     type: "result",
     module: modulePackage,
@@ -2023,6 +2457,7 @@ function createV2HostSession(
     entities?: ReadonlyMap<string, RoomEntityV2>;
     artifacts?: ReadonlyMap<string, RoomArtifactV2>;
   } = {},
+  isHost = true,
 ): RoomSessionV2 {
   const session = Object.create(RoomSessionV2.prototype) as RoomSessionV2;
   Object.defineProperties(session, {
@@ -2046,7 +2481,7 @@ function createV2HostSession(
         artifacts: world.artifacts ?? new Map(),
       },
     },
-    isHost: { value: true },
+    isHost: { value: isHost },
     canKeep: { value: true },
     gameRole: { value: "keeper" },
     submit: { value: submit },

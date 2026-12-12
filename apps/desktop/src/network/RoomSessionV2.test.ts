@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ROOM_SLICE1_CAPABILITY } from "@coc-room/protocol";
+import { ROOM_SLICE1_CAPABILITY, extractModuleV2Blueprint } from "@coc-room/protocol";
 import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventV2, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
 import { CHARGEN_PREVIEW_CAPABILITY, CHARGEN_PREVIEW_TTL_MS, LEGACY_CHARGEN_VIEW_EXTENSION, asModulePackageV1View, modulePackageV2Schema, chargenPreviewMessageSchema, encodeLegacyChargenViewV2, normalizeLegacyChargenViewV2, peerMessageSchema, relayClientEnvelopeSchema, roomEventV2Schema, roomEventViewV2Schema, rollDice, seatV2Schema, writeChargenExtension, readChargenExtension, createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
@@ -80,6 +80,37 @@ class MemoryTransportV2 {
 }
 
 describe("RoomSessionV2", () => {
+  it("mounts during creation before role selection and leaves the module unmounted after restart", async () => {
+    const hub = new MemoryTransportHub();
+    const room = roomRecord("creator-peer", "host", "creator-seat");
+    const repository = new MemoryRepository();
+    const host = new RoomSessionV2({ room, repository, displayName: "Creator", transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+    const selection = { moduleId: "chosen", revision: 3, title: "旧宅" };
+    await repository.saveModule({
+      package: {
+        schemaVersion: 1, moduleId: selection.moduleId, revision: selection.revision,
+        metadata: { title: selection.title, authors: [], language: "zh", summary: "", createdAt: room.createdAt, updatedAt: room.createdAt },
+        overview: "主持资料", sourceDocuments: [], chapters: [], scenes: [], locations: [], npcs: [], clues: [], handouts: [],
+        suggestedChecks: [], keeperNotes: [], relations: [], extensions: {},
+      },
+      sourceText: "私密原文",
+    });
+    try {
+      await host.start();
+      await host.initializeSharedTable();
+      await host.switchModule(selection);
+      expect(host.world.activeModule).toEqual(selection);
+      expect(host.gameRole).toBe("unassigned");
+      await expect(host.getKeeperModule()).rejects.toThrow(/只有 KP/);
+      await host.switchModule(null);
+      host.stop();
+      await host.start();
+      await host.initializeSharedTable();
+      expect(host.world.activeModule).toBeUndefined();
+      expect((await repository.listAuthorityEventsV2(room.id)).filter(event => event.type === "module.switched")).toHaveLength(1);
+    } finally { host.stop(); }
+  });
+
   it("persists chair reservations, seats the invitee after unrelated joins and frees revoked chairs", async () => {
     const hub = new MemoryTransportHub();
     const room = roomRecord("reserve-host-peer", "host", "reserve-host-seat");
@@ -2294,6 +2325,75 @@ it("keeps a creator investigating at A outside a present-only reveal at B while 
   } finally { present?.stop(); keeper?.stop(); host.stop(); }
 });
 
+it.each([
+  ["ASCII at former character limit", "a", 4_000_000, true],
+  ["ASCII above former character limit", "a", 4_000_001, true],
+  ["ASCII at byte limit", "a", 6_000_000, true],
+  ["ASCII above byte limit", "a", 6_000_001, false],
+  ["Chinese at byte limit", "密", 2_000_000, true],
+  ["Chinese above byte limit", "密", 2_000_001, false],
+  ["JSON escape cap", "\u0000", 1_500_000, false],
+] as const)("bounds KP private offers and results by UTF-8 bytes: %s", async (_name, character, length, includeSource) => {
+  const hub = new MemoryTransportHub();
+  const repository = new MemoryRepository();
+  const room = roomRecord("host-peer-v2", "host", "seat-host");
+  const host = new RoomSessionV2({ room, displayName: "Creator", repository, transport: hub.create(participant(room, "Creator"), room.hostPeerId) });
+  await host.start();
+  await host.initializeSharedTable();
+  await host.selectGameRole("keeper");
+  const invite = await host.issueSeatInvitation("Remote KP", "seat-wire-kp");
+  const guestRoom = playerRoom(invite, "wire-kp-peer-v2");
+  const guestRepository = new MemoryRepository();
+  await saveLocalSeatSecret(room.id, invite.seatId, invite.seatSecret);
+  const guest = new RoomSessionV2({ room: guestRoom, displayName: "Remote KP", repository: guestRepository, transport: hub.create(participant(guestRoom, "Remote KP"), room.hostPeerId) });
+  try {
+    await guest.start();
+    await eventually(() => guest.isAuthenticated && guest.world.members.has(invite.seatId));
+    await guest.selectGameRole("keeper");
+    // 仿真实传输的序列化与容量限制；中文按字符数判断会越过 8 MiB 网络上限。
+    hub.mapMessage = (_from, _to, message) => {
+      if (!message.kind.startsWith("v2.keeper.module.")) return message;
+      const wire = JSON.stringify(message);
+      expect(new TextEncoder().encode(wire).byteLength).toBeLessThan(8 * 1024 * 1024);
+      return peerMessageSchema.parse(JSON.parse(wire));
+    };
+    const sourceText = character.repeat(length);
+    const offered = { package: { ...miniModule, moduleId: "wire-size-offer" }, sourceText };
+    await guestRepository.saveModule(offered);
+    await guest.provideKeeperModule(offered);
+    const offer = hub.messages.find(({ message }) => message.kind === "v2.keeper.module.offer")?.message;
+    expect(offer?.kind).toBe("v2.keeper.module.offer");
+    if (offer?.kind !== "v2.keeper.module.offer") throw new Error("missing private offer");
+    expect(offer.module.sourceText).toBe(includeSource ? sourceText : undefined);
+    expect((await repository.getModule(offered.package.moduleId, offered.package.revision))?.sourceText).toBe(includeSource ? sourceText : "");
+    expect((await guestRepository.getModule(offered.package.moduleId, offered.package.revision))?.sourceText).toBe(sourceText);
+    expect(offered.sourceText).toBe(sourceText);
+    // 返回方向使用房主保存的另一份完整包，确认只省略发包副本。
+    const authoritative = { package: { ...miniModule, moduleId: "wire-size-result" }, sourceText };
+    await repository.saveModule(authoritative);
+    await guest.provideKeeperModule(authoritative);
+    expect((await repository.getModule(authoritative.package.moduleId, authoritative.package.revision))?.sourceText).toBe(sourceText);
+    await host.switchModule({ moduleId: authoritative.package.moduleId, revision: authoritative.package.revision, title: authoritative.package.metadata.title });
+    await eventually(() => guest.world.activeModule?.moduleId === authoritative.package.moduleId);
+    const received = await guest.getKeeperModule();
+    expect(received?.sourceText).toBe(includeSource ? sourceText : "");
+    expect(received?.package).toEqual(authoritative.package);
+    expect((await host.getKeeperModule())?.sourceText).toBe(sourceText);
+    expect((await repository.getModule(authoritative.package.moduleId, authoritative.package.revision))?.sourceText).toBe(sourceText);
+    expect(JSON.stringify(host.authorityWorld.activeModule)).not.toContain(sourceText.slice(0, 100));
+    if (_name === "JSON escape cap") {
+      const oversized = { package: { ...miniModule, moduleId: "oversized-private-package", extensions: { oversized: "x".repeat(8 * 1024 * 1024) } }, sourceText: "" };
+      await expect(guest.provideKeeperModule(oversized)).rejects.toThrow("主持模组包超过网络容量");
+      expect(hub.messages.some(({ message }) => message.kind === "v2.keeper.module.offer" && message.module.package.moduleId === oversized.package.moduleId)).toBe(false);
+      await repository.saveModule(oversized);
+      await host.switchModule({ moduleId: oversized.package.moduleId, revision: oversized.package.revision, title: oversized.package.metadata.title });
+      await eventually(() => guest.world.activeModule?.moduleId === oversized.package.moduleId);
+      await expect(guest.getKeeperModule()).rejects.toThrow("主持模组包超过网络容量");
+      expect((await repository.getModule(oversized.package.moduleId, oversized.package.revision))?.package).toEqual(oversized.package);
+    }
+  } finally { guest.stop(); host.stop(); }
+});
+
 it("separates room authority from multiple chosen keeper roles, revokes capabilities, and persists AI seats", async () => {
   const hub = new MemoryTransportHub();
   const repository = new MemoryRepository();
@@ -2351,6 +2451,40 @@ it("separates room authority from multiple chosen keeper roles, revokes capabili
     expect(await host.getKeeperModule()).toEqual(module);
     expect(await guest.getKeeperModule()).toEqual(module);
     expect(await guestRepository.getModule(module.package.moduleId, 1)).toBeUndefined();
+    const sourceText = "密室中的脚印";
+    const span = { passageId: "p1", sourceId: "doc", utf16Start: 0, utf16End: sourceText.length };
+    const blueprint = modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: selection.moduleId, revision: 2, metadata: module.package.metadata,
+      overview: "KP", extensions: { private: { secret: true } },
+      sourceDocuments: [{ id: "doc", name: "密室.md", mediaType: "text/markdown", fileSha256: "a".repeat(64),
+        normalizedTextSha256: "b".repeat(64), utf16Length: sourceText.length }],
+      passages: [{ ...span, headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+      locations: [{ id: "hall", trueName: "密室", safePublicName: "门厅", keeperOverview: "", aliases: [],
+        conditionalVariants: [], anchors: [{ ...span, exactQuote: sourceText }] }],
+      chapters: [], scenes: [], locationEdges: [], items: [], npcs: [], checks: [], clues: [], handouts: [],
+      pregenCharacters: [], sentinelRules: [], endings: [], keeperNotes: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    });
+    const upgraded = { package: asModulePackageV1View(blueprint), sourceText };
+    hub.mapMessage = (_from, _to, message) => message.kind.startsWith("v2.keeper.module.")
+      ? peerMessageSchema.parse(JSON.parse(JSON.stringify(message))) : message;
+    await guest.provideKeeperModule(upgraded);
+    await guest.provideKeeperModule(upgraded);
+    await host.provideKeeperModule(upgraded);
+    await expect(guest.provideKeeperModule({ ...upgraded, sourceText: "不同内容" })).rejects.toThrow();
+    await guest.switchModule({ ...selection, revision: 2 }, 1);
+    // 模拟两位 KP 从同一旧版发起升级，后到者不得覆盖已经生效的版本。
+    for (const keeper of [guest, host]) {
+      await expect(keeper.switchModule({ ...selection, revision: 3 }, 1)).rejects.toThrow(/版本或 KP 身份已变更/);
+    }
+    expect(host.authorityWorld.activeModule?.revision).toBe(2);
+    for (const session of [host, guest]) {
+      const received = await session.getKeeperModule();
+      expect(received?.sourceText).toBe(sourceText);
+      expect(extractModuleV2Blueprint(received!.package)).toEqual(blueprint);
+    }
+    expect(JSON.stringify(host.authorityWorld.activeModule)).not.toContain(sourceText);
+    hub.mapMessage = undefined;
     await guest.submitConfirmed({ type: "system.notice", audience: { kind: "host" }, payload: { message: "co keeper authored", level: "info" } });
     await expect(guest.issueSeatInvitation("Forbidden admin")).rejects.toThrow();
     await guest.selectGameRole("investigator");

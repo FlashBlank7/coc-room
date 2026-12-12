@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ModulePackageV1 } from "@coc-room/protocol";
+import { SourceReferences, useSourceReader, type SourceReader, type SourceReaderOptions } from "./ModuleSourceReaderPane";
 import { associationsOf, buildAssociationIndex, kindLabels, limitAssociations, type Association, type Entry, type EntryKind } from "./module-associations";
 
 type StartKind = EntryKind | "skill";
@@ -17,11 +18,18 @@ function entryLabel(entry: Entry) {
   return [entry.name, entry.difficulty, purpose].filter(Boolean).join(" · ");
 }
 
-export function ModuleAssociationExplorer({ modulePackage, initialId }: { modulePackage: ModulePackageV1; initialId?: string }) {
+export function ModuleAssociationExplorer({ modulePackage, initialId, reader, ...options }: SourceReaderOptions & { modulePackage: ModulePackageV1; initialId?: string; reader?: SourceReader }) {
+  const localReader = useSourceReader(modulePackage, options);
   const index = useMemo(() => buildAssociationIndex(modulePackage), [modulePackage]);
   const entries = useMemo(() => [...index.entries.values()], [index]);
+
   const initial = initialId ? index.entries.get(initialId) : undefined;
   const [trail, setTrail] = useState<Selection[]>(() => [{ ...emptyFilters, kind: initial?.kind ?? "location", id: initial?.id ?? modulePackage.locations[0]?.id ?? "" }]);
+  // 查询轨迹只属于当前修订；上游指定条目时直接进入，换模组后不沿用旧筛选和旧原文。
+  useEffect(() => {
+    const next = initialId ? index.entries.get(initialId) : undefined;
+    setTrail([{ ...emptyFilters, kind: next?.kind ?? "location", id: next?.id ?? modulePackage.locations[0]?.id ?? "" }]);
+  }, [modulePackage.moduleId, modulePackage.revision, initialId]);
   const selected = trail[trail.length - 1]!;
   const { locationFilter, personFilter, textFilter, exactOnly } = selected;
   const setFilters = (changes: Partial<QueryFilters>) => setTrail([...trail.slice(0, -1), { ...selected, ...changes }]);
@@ -63,8 +71,8 @@ export function ModuleAssociationExplorer({ modulePackage, initialId }: { module
     </div>
     <details><summary className="cursor-pointer text-xs text-brass">组合筛选</summary>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        <label className="text-xs text-zinc-400">限定地点<select className={selectClass} value={locationFilter} onChange={e => setFilters({ locationFilter: e.target.value })}><option value="">全部地点</option>{modulePackage.locations.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        <label className="text-xs text-zinc-400">限定人物<select className={selectClass} value={personFilter} onChange={e => setFilters({ personFilter: e.target.value })}><option value="">全部人物</option>{modulePackage.npcs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="text-xs text-zinc-400">限定地点<select className={selectClass} value={locationFilter} onChange={e => setFilters({ locationFilter: e.target.value })}><option value="">全部地点</option>{entries.filter(p => p.kind === "location").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className="text-xs text-zinc-400">限定人物<select className={selectClass} value={personFilter} onChange={e => setFilters({ personFilter: e.target.value })}><option value="">全部人物</option>{entries.filter(p => p.kind === "npc").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       </div>
       <label className="mt-2 flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={exactOnly} onChange={e => setFilters({ exactOnly: e.target.checked })} />仅列直接关联</label>
     </details>
@@ -72,7 +80,7 @@ export function ModuleAssociationExplorer({ modulePackage, initialId }: { module
       <h4 className="font-semibold text-ink">{entry.name}</h4>
       {entry.legacy && <p className="text-xs text-brass">旧包物品索引 · 由检定原句与资料标题交叉定位</p>}
       {entry.fields.filter(([, value]) => value.trim()).map(([title, value]) => <div key={title}><div className="text-xs text-zinc-400">{title}</div><p className="whitespace-pre-wrap text-sm text-zinc-200">{value}</p></div>)}
-      {entry.sourceRefs.length > 0 && <details><summary className="cursor-pointer text-xs text-brass">查看原文依据</summary>{entry.sourceRefs.map((ref, i) => <p className="mt-1 text-xs text-zinc-400" key={i}>{modulePackage.sourceDocuments.find(d => d.id === ref.sourceId)?.name} · {ref.start}–{ref.end} {ref.excerpt}</p>)}</details>}
+      <SourceReferences reader={reader ?? localReader} references={entry.sourceRefs} variant="association" />
     </article>}
     {selected.kind === "item" && modulePackage.items === undefined && <p className="text-xs text-zinc-400">旧包没有独立物品表。这里只收录能从检定和资料标题相互印证的物品，其他内容仍可从线索和手记查找。</p>}
     <input type="search" aria-label="搜索关联结果" placeholder="在关联结果中搜索名称或正文" className={selectClass} value={textFilter} onChange={event => setFilters({ textFilter: event.target.value })} />
@@ -88,5 +96,6 @@ export function ModuleAssociationExplorer({ modulePackage, initialId }: { module
         </li>)}</ul>
       </div>;
     })}
+    {!reader && localReader.drawer}
   </section>;
 }

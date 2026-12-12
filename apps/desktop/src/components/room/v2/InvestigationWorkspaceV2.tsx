@@ -3,6 +3,10 @@ import { characteristicBandSuffix } from "../../../lib/characteristic-bands";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   extractModuleV2Blueprint,
+  moduleEntityDisplayNames,
+  createPublicTextResolver,
+  resolveModuleDisplayText,
+  resolveKeeperGuideText,
   isAudienceSubsetV2,
   type BoardItemV1,
   type BoardPointV1,
@@ -25,6 +29,7 @@ import { RoomCommandRejectedError, type RoomSessionV2 } from "../../../network/R
 import { Button } from "../../ui/Button";
 import { Field, Input, Textarea } from "../../ui/Field";
 import { Panel } from "../../ui/Panel";
+import type { SourceReaderOptions } from "../../module/ModuleSourceReaderPane";
 import { ModuleAssociationExplorer } from "../../module/ModuleAssociationExplorer";
 import { KeeperSceneReconstructionV2 } from "./KeeperSceneReconstructionV2";
 import { GuideNote } from "../../modules/KeeperPreparationReader";
@@ -84,7 +89,9 @@ export function KeeperModuleWorkbenchV2({
   readOnly = false,
   onError,
   onPrepareCheck,
-}: {
+  sourceTextBySourceId,
+  onJumpToSource,
+}: SourceReaderOptions & {
   readonly modulePackage: ModulePackageV1;
   readonly world: RoomWorldStateV2;
   readonly board?: BoardV1;
@@ -93,6 +100,18 @@ export function KeeperModuleWorkbenchV2({
   readonly onError?: (message?: string) => void;
   readonly onPrepareCheck?: (preset: DirectCheckPreset) => void;
 }) {
+  // 原文只在 KP 本机阅读链路传递，公开动作仍只使用选定的公开正文。
+  const sourceReaderOptions = { sourceTextBySourceId, onJumpToSource };
+  const names = useMemo(() => moduleEntityDisplayNames(modulePackage), [modulePackage]);
+  const publicText = useMemo(() => createPublicTextResolver(modulePackage), [modulePackage]);
+  const display = (text: string) => resolveKeeperGuideText(text, names, "");
+  // 搜索、跨场景和成组发布共用同一份线索副本，原包仍用于来源定位和权限判断。
+  const clues = useMemo(() => modulePackage.clues.map(clue => ({
+    ...clue,
+    name: publicText(clue.name),
+    description: resolveModuleDisplayText(clue.description, names),
+    revealText: publicText(clue.revealText),
+  })), [modulePackage, names, publicText]);
   const activeModuleSceneId = activeModuleSceneSourceId(world, modulePackage);
   const moduleSceneIds = modulePackage.scenes.map(({ id }) => id).join("\u0000");
   const [selectedSceneId, setSelectedSceneId] = useState(() => activeModuleSceneId ?? modulePackage.scenes[0]?.id ?? "");
@@ -102,20 +121,24 @@ export function KeeperModuleWorkbenchV2({
   const [clueQuery, setClueQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const publicationDrafts = usePublicationDrafts(`room-publication:${JSON.stringify([world.roomId, modulePackage.moduleId, modulePackage.revision])}`, sessionCanUseHumanKeeperWorkbench(session, world));
-  const scenePublications = useScenePublications(modulePackage, publicationDrafts.setText);
+  const scenePublications = useScenePublications(modulePackage, publicationDrafts.setText, session);
   const entries = useMemo(() => detectSceneEntriesV2(world, board), [board, world]);
   const pendingSceneEntries = useMemo(
     () => pendingModuleSceneEntriesV2(world, modulePackage, board),
     [board, modulePackage, world],
   );
-  const selectedScene = modulePackage.scenes.find(({ id }) => id === selectedSceneId)
+  const sceneSource = modulePackage.scenes.find(({ id }) => id === selectedSceneId)
     ?? modulePackage.scenes[0];
+  const selectedScene = sceneSource && { ...sceneSource, name: publicText(sceneSource.name) || "场景" };
   const preparedScene = modulePackage.keeperGuide?.preparation?.scenes.find((scene) => scene.sceneId === selectedScene?.id);
-  const phaseEntries = storedScenePublications(publicationDrafts.values[scenePublicationGuideKey(selectedScene?.id ?? "")]) ?? preparedScene?.publicEntities ?? [];
+  const phaseEntries = (storedScenePublications(publicationDrafts.values[scenePublicationGuideKey(selectedScene?.id ?? "")])
+    ?? preparedScene?.publicEntities ?? []).map(entry => ({
+      ...entry, name: entry.name && publicText(entry.name), text: publicText(entry.text),
+    }));
   const entriesFor = (kind: "npc" | "location", entityId: string) => phaseEntries.filter((entry) => entry.kind === kind && entry.entityId === entityId);
-  const legacyEntityText = (kind: "npc" | "location", entityId: string) => publicationDrafts.values[`${kind}:${entityId}`]
+  const legacyEntityText = (kind: "npc" | "location", entityId: string) => publicText(publicationDrafts.values[`${kind}:${entityId}`]
     ?? findModuleEntityV2(world, modulePackage, entityId, kind, { kind: "room" })?.description
-    ?? (kind === "npc" ? modulePackage.npcs : modulePackage.locations).find((item) => item.id === entityId)?.playerDescription ?? "";
+    ?? (kind === "npc" ? modulePackage.npcs : modulePackage.locations).find((item) => item.id === entityId)?.playerDescription ?? "");
   const publicEntityText = (kind: "npc" | "location", entity: ModuleNpcV1 | ModuleLocationV1) => {
     const written = publicationDrafts.values[scenePublicationKey(selectedScene?.id ?? "", kind, entity.id)];
     if (written !== undefined) return written;
@@ -148,8 +171,9 @@ export function KeeperModuleWorkbenchV2({
   const isPresentedSceneActive = publishedScene !== undefined
     && world.activeSceneEntityId === publishedScene.entityId;
   const activePublishedScene = isPresentedSceneActive ? publishedScene : undefined;
-  const publicOpening = publicationDrafts.values[sceneOpeningDraftKey(selectedScene?.id ?? "")]
-    ?? publishedScene?.description ?? selectedScene?.playerDescription ?? preparedScene?.openingDraft ?? "";
+  const openingDraft = publicationDrafts.values[sceneOpeningDraftKey(selectedScene?.id ?? "")]
+    ?? publicText(publishedScene?.description ?? selectedScene?.playerDescription ?? preparedScene?.openingDraft ?? "");
+  const publicOpening = publicText(openingDraft);
   const openingUnchanged = isPresentedSceneActive && publishedScene.name === selectedScene?.name
     && publishedScene.description === publicOpening.trim();
 
@@ -184,22 +208,33 @@ export function KeeperModuleWorkbenchV2({
   };
 
   const sceneItem = selectedScene
-    ? entries.find(({ scene }) => sourceRefId(scene) === selectedScene.id)?.sceneItem
+    ? entries.find(({ scene }) => sourceRefId(scene, modulePackage) === selectedScene.id)?.sceneItem
     : undefined;
+  // 编辑时保留输入中的空格和换行。公开预览与提交共用清理后的值。
+  const presentationFields = (kind: "location" | "npc", item: ModuleLocationV1 | ModuleNpcV1) => {
+    const sceneId = selectedScene?.id ?? "";
+    const publicName = publicText(publicEntityName(kind, item));
+    const playerDescription = publicText(publicEntityText(kind, item));
+    return {
+      name: publicText(item.name), publicName, playerDescription,
+      draftName: publicationDrafts.values[scenePublicationNameKey(sceneId, kind, item.id)] ?? publicName,
+      draftText: publicationDrafts.values[scenePublicationKey(sceneId, kind, item.id)] ?? playerDescription,
+    };
+  };
   const relatedLocations = selectedScene
-    ? selectedScene.locationIds.flatMap((id) => modulePackage.locations.find((item) => item.id === id) ?? []).map((item) => ({ ...item, publicName: publicEntityName("location", item), playerDescription: publicEntityText("location", item) }))
+    ? selectedScene.locationIds.flatMap((id) => modulePackage.locations.find((item) => item.id === id) ?? []).map(item => ({ ...item, ...presentationFields("location", item) }))
     : [];
   const relatedNpcs = selectedScene
-    ? selectedScene.npcIds.flatMap((id) => modulePackage.npcs.find((item) => item.id === id) ?? []).map((item) => ({ ...item, publicName: publicEntityName("npc", item), playerDescription: publicEntityText("npc", item) }))
+    ? selectedScene.npcIds.flatMap((id) => modulePackage.npcs.find((item) => item.id === id) ?? []).map(item => ({ ...item, ...presentationFields("npc", item) }))
     : [];
   const relatedClues = selectedScene
-    ? selectedScene.clueIds.flatMap((id) => modulePackage.clues.find((item) => item.id === id) ?? [])
+    ? selectedScene.clueIds.flatMap((id) => clues.find((item) => item.id === id) ?? [])
     : [];
   const relatedClueIds = new Set(relatedClues.map(({ id }) => id));
-  const otherClues = modulePackage.clues.filter(({ id }) => !relatedClueIds.has(id));
+  const otherClues = clues.filter(({ id }) => !relatedClueIds.has(id));
   const normalizedClueQuery = clueQuery.trim().toLocaleLowerCase();
   const matchingClues = normalizedClueQuery
-    ? modulePackage.clues.filter((clue) => moduleClueSearchText(clue).includes(normalizedClueQuery))
+    ? clues.filter((clue) => moduleClueSearchText(clue).includes(normalizedClueQuery))
     : [];
   const relatedChecks = selectedScene
     ? selectedScene.suggestedCheckIds.flatMap((id) => modulePackage.suggestedChecks.find((item) => item.id === id) ?? [])
@@ -238,13 +273,13 @@ export function KeeperModuleWorkbenchV2({
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2"><BookOpen className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">推进当前场景</h2></div>
-          <p className="mt-1 text-[11px] text-zinc-500">《{modulePackage.metadata.title}》已在本机打开；私密内容不会自动发给玩家。</p>
+          <p className="mt-1 text-[11px] text-zinc-500">《{display(modulePackage.metadata.title)}》已在本机打开；私密内容不会自动发给玩家。</p>
         </div>
         <span className="rounded bg-amber-950 px-2 py-1 text-[10px] text-amber-300">仅 KP</span>
       </div>
       <details>
         <summary className="cursor-pointer text-sm text-brass">查询模组关联</summary>
-        <ModuleAssociationExplorer key={modulePackage.moduleId + ":" + modulePackage.revision} modulePackage={modulePackage} />
+        <ModuleAssociationExplorer {...sourceReaderOptions} key={modulePackage.moduleId + ":" + modulePackage.revision} modulePackage={modulePackage} />
       </details>
 
       <KeeperSceneReconstructionV2 modulePackage={modulePackage} world={world} session={session} selectedSourceId={selectedScene?.id} readOnly={readOnly} />
@@ -262,9 +297,9 @@ export function KeeperModuleWorkbenchV2({
         </div>
         <div className="grid gap-2">
           {pendingSceneEntries.map(({ entry, sourceId }) => <div key={entry.sceneItem.itemId} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-black/20 px-3 py-2">
-            <p className="text-xs text-zinc-300"><b>{entry.characters.map(({ entity }) => entity.name).join("、")}</b>进入了“{entry.scene.name}”</p>
+            <p className="text-xs text-zinc-300"><b>{entry.characters.map(({ entity }) => entity.name).join("、")}</b>进入了“{display(entry.scene.name)}”</p>
             <Button className="h-8 px-2 text-xs" variant="secondary" onClick={() => setSelectedSceneId(sourceId)}>
-              查看并准备呈现：{entry.scene.name}
+              查看并准备呈现：{display(entry.scene.name)}
             </Button>
           </div>)}
         </div>
@@ -272,21 +307,21 @@ export function KeeperModuleWorkbenchV2({
 
       <div className="grid max-h-48 gap-1 overflow-y-auto">
         {modulePackage.scenes.map((scene) => {
-          const placed = entries.some(({ scene: entity }) => sourceRefId(entity) === scene.id);
+          const placed = entries.some(({ scene: entity }) => sourceRefId(entity, modulePackage) === scene.id);
           const roomScene = findModuleEntityV2(world, modulePackage, scene.id, "scene", { kind: "room" });
-          const isCurrent = roomScene?.entityId === world.activeSceneEntityId;
+          const isCurrent = Boolean(roomScene && roomScene.entityId === world.activeSceneEntityId);
           return <button
             key={scene.id}
             type="button"
             draggable={!readOnly && Boolean(board)}
-            aria-label={`模组场景：${scene.name}`}
+            aria-label={`模组场景：${display(scene.name)}`}
             aria-pressed={selectedScene?.id === scene.id}
             onClick={() => setSelectedSceneId(scene.id)}
             onDragStart={(event) => beginSceneDrag(event, modulePackage, scene)}
             className={`flex items-center gap-2 rounded border px-2 py-2 text-left text-xs ${selectedScene?.id === scene.id ? "border-brass/60 bg-brass/10" : "border-zinc-800 bg-zinc-950"}`}
           >
             <MapPin className="h-3.5 w-3.5 shrink-0 text-brass" />
-            <span className="min-w-0 flex-1 truncate">{scene.name}</span>
+            <span className="min-w-0 flex-1 truncate">{display(scene.name)}</span>
             <span className={isCurrent || placed ? "text-emerald-300" : "text-zinc-600"}>{isCurrent ? "当前情境" : placed ? "已放到画面" : board ? "可拖到画面" : "未使用画面"}</span>
           </button>;
         })}
@@ -309,6 +344,7 @@ export function KeeperModuleWorkbenchV2({
         {normalizedClueQuery
           ? <div className="grid gap-1" aria-label="模组线索搜索结果">
             {matchingClues.map((clue) => <ModuleCluePublicationRow
+              {...sourceReaderOptions}
               key={clue.id}
               clue={clue}
               modulePackage={modulePackage}
@@ -316,7 +352,7 @@ export function KeeperModuleWorkbenchV2({
               disabled={busy || readOnly}
               crossScene={Boolean(selectedScene) && !relatedClueIds.has(clue.id)}
               sceneGuardAction={relatedClueIds.has(clue.id) ? !publishedScene ? "先呈现这个场景" : !isPresentedSceneActive ? "先切换到此场景" : undefined : undefined}
-              currentSceneName={selectedScene?.name}
+              currentSceneName={selectedScene ? display(selectedScene.name) : undefined}
               onPublish={() => void run(async () => { await publishModuleClueV2(session, modulePackage, clue); })}
             />)}
             {matchingClues.length === 0 && <p role="status" className="rounded border border-dashed border-zinc-800 p-3 text-[11px] leading-4 text-zinc-500">
@@ -329,21 +365,23 @@ export function KeeperModuleWorkbenchV2({
                 <summary className="cursor-pointer px-3 py-2 text-xs text-zinc-300 hover:text-zinc-100">浏览其他模组线索（{otherClues.length}）</summary>
                 <div className="grid gap-1 border-t border-zinc-800 p-2">
                   {otherClues.map((clue) => <ModuleCluePublicationRow
+                    {...sourceReaderOptions}
                     key={clue.id}
                     clue={clue}
                     modulePackage={modulePackage}
                     world={world}
                     disabled={busy || readOnly}
                     crossScene
-                    currentSceneName={selectedScene.name}
+                    currentSceneName={display(selectedScene.name)}
                     onPublish={() => void run(async () => { await publishModuleClueV2(session, modulePackage, clue); })}
                   />)}
                 </div>
               </details>
               : <p className="text-[11px] leading-4 text-zinc-600">当前场景已经包含模组中的全部线索。</p>
-            : modulePackage.clues.length > 0
+            : clues.length > 0
               ? <div className="grid gap-1">
-                {modulePackage.clues.map((clue) => <ModuleCluePublicationRow
+                {clues.map((clue) => <ModuleCluePublicationRow
+            {...sourceReaderOptions}
                   key={clue.id}
                   clue={clue}
                   modulePackage={modulePackage}
@@ -357,35 +395,35 @@ export function KeeperModuleWorkbenchV2({
 
       {selectedScene && <div className="grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/45 p-3">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-200">{selectedScene.name}</h3>
-          <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-amber-100/70">{selectedScene.synopsis || selectedScene.description || "无场景摘要"}</p>
-          {selectedScene.keeperNotes && <p className="mt-2 whitespace-pre-wrap rounded bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-200/75">{selectedScene.keeperNotes}</p>}
+          <h3 className="text-sm font-semibold text-zinc-200">{display(selectedScene.name)}</h3>
+          <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-amber-100/70">{display(selectedScene.synopsis) || display(selectedScene.description) || "无场景摘要"}</p>
+          {selectedScene.keeperNotes && <p className="mt-2 whitespace-pre-wrap rounded bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-200/75">{display(selectedScene.keeperNotes)}</p>}
         </div>
         {preparedScene && <section aria-label="这一幕的主持参考" className="grid gap-3">
-          <GuideNote note={preparedScene.purpose} modulePackage={modulePackage} />
-          <details><summary className="cursor-pointer text-sm text-brass">玩家可能怎么查</summary><div className="mt-2 grid gap-3">{preparedScene.actions.map((action, index) => <section key={index}><p className="mb-2 text-sm text-zinc-300">玩家：{action.intent}</p><GuideNote note={action.response} modulePackage={modulePackage} /></section>)}</div></details>
-          <details><summary className="cursor-pointer text-sm text-brass">调查去向与卡关建议</summary><div className="mt-2 grid gap-3">{[...preparedScene.exits, ...preparedScene.pitfalls].map((note, index) => <GuideNote key={index} note={note} modulePackage={modulePackage} />)}</div></details>
+          <GuideNote {...sourceReaderOptions} note={preparedScene.purpose} modulePackage={modulePackage} />
+          <details><summary className="cursor-pointer text-sm text-brass">玩家可能怎么查</summary><div className="mt-2 grid gap-3">{preparedScene.actions.map((action, index) => <section key={index}><p className="mb-2 text-sm text-zinc-300">玩家：{display(action.intent)}</p><GuideNote {...sourceReaderOptions} note={action.response} modulePackage={modulePackage} /></section>)}</div></details>
+          <details><summary className="cursor-pointer text-sm text-brass">调查去向与卡关建议</summary><div className="mt-2 grid gap-3">{[...preparedScene.exits, ...preparedScene.pitfalls].map((note, index) => <GuideNote {...sourceReaderOptions} key={index} note={note} modulePackage={modulePackage} />)}</div></details>
         </section>}
         {guideStep && keeperGuide && !preparedScene && <section aria-label="运行指引：本步怎么跑" className="grid gap-2 rounded-lg border border-brass/40 bg-zinc-950/55 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-brass">运行指引 · 第 {guideStepIndex + 1}/{guideSteps.length} 步：{guideStep.title}</h3>
-            {nextGuideScene && <Button className="h-7 px-2 text-[11px]" variant="secondary" disabled={busy} onClick={() => setSelectedSceneId(nextGuideScene.id)}>准备下一场：{nextGuideScene.name}</Button>}
+            <h3 className="text-xs font-semibold text-brass">运行指引 · 第 {guideStepIndex + 1}/{guideSteps.length} 步：{display(guideStep.title)}</h3>
+            {nextGuideScene && <Button className="h-7 px-2 text-[11px]" variant="secondary" disabled={busy} onClick={() => setSelectedSceneId(nextGuideScene.id)}>准备下一场：{display(nextGuideScene.name)}</Button>}
           </div>
-          {guideStep.goal && <p className="text-xs leading-5 text-zinc-300"><span className="font-semibold text-zinc-200">这一步要达成：</span>{guideStep.goal}</p>}
-          {guideStep.leadIn && <p className="text-xs leading-5 text-zinc-500"><span className="font-semibold text-zinc-400">玩家怎么到这里：</span>{guideStep.leadIn}</p>}
+          {guideStep.goal && <p className="text-xs leading-5 text-zinc-300"><span className="font-semibold text-zinc-200">这一步要达成：</span>{display(guideStep.goal)}</p>}
+          {guideStep.leadIn && <p className="text-xs leading-5 text-zinc-500"><span className="font-semibold text-zinc-400">玩家怎么到这里：</span>{display(guideStep.leadIn)}</p>}
           {guideStep.keyClues.length > 0 && <ul className="grid gap-1" aria-label="本步关键线索">
             {guideStep.keyClues.map((keyClue, index) => {
               const artifact = keyClue.clueId ? findModuleClueArtifactV2(world, modulePackage, keyClue.clueId) : undefined;
               const published = Boolean(artifact && !artifact.archived);
               return <li key={index} className="rounded bg-black/25 p-1.5 text-[11px] leading-4">
                 {keyClue.clueId && <span className={published ? "mr-1 font-semibold text-emerald-300" : "mr-1 font-semibold text-amber-300"}>{published ? "✓ 已公开" : "○ 待公开"}</span>}
-                <span className="text-zinc-300">{keyClue.summary}</span>
-                {keyClue.pointsTo && <span className="text-zinc-500"> → {keyClue.pointsTo}</span>}
+                <span className="text-zinc-300">{display(keyClue.summary)}</span>
+                {keyClue.pointsTo && <span className="text-zinc-500"> → {display(keyClue.pointsTo)}</span>}
               </li>;
             })}
           </ul>}
-          {guideStep.ifStuck && <p className="rounded bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-200/85"><span className="font-semibold">卡关补救：</span>{guideStep.ifStuck}</p>}
-          {isLastGuideStep && keeperGuide.endings.length > 0 && <p className="text-[11px] leading-4 text-zinc-500">已是线索链最后一步 · 可选结局：{keeperGuide.endings.map((ending) => ending.title).join(" / ")}（详见侧栏「运行指引」）</p>}
+          {guideStep.ifStuck && <p className="rounded bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-200/85"><span className="font-semibold">卡关补救：</span>{display(guideStep.ifStuck)}</p>}
+          {isLastGuideStep && keeperGuide.endings.length > 0 && <p className="text-[11px] leading-4 text-zinc-500">已是线索链最后一步 · 可选结局：{keeperGuide.endings.map((ending) => display(ending.title)).join(" / ")}（详见侧栏「运行指引」）</p>}
         </section>}
         <section className="grid gap-2 rounded-lg border border-brass/30 bg-brass/5 p-3" aria-label="向玩家呈现场景">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,7 +439,7 @@ export function KeeperModuleWorkbenchV2({
                 disabled={readOnly || busy || !publicationDrafts.ready}
                 onClick={() => {
                   const seed = selectedScene.playerDescription || selectedScene.synopsis || selectedScene.description || "";
-                  publicationDrafts.setText(sceneOpeningDraftKey(selectedScene.id), seed);
+                  publicationDrafts.setText(sceneOpeningDraftKey(selectedScene.id), publicText(seed));
                   setPresentationPreview(false);
                 }}
               >
@@ -411,7 +449,7 @@ export function KeeperModuleWorkbenchV2({
           </div>
           <Textarea
             aria-label="玩家可见的开场描述"
-            value={publicOpening}
+            value={openingDraft}
             maxLength={8_000}
             disabled={readOnly || busy || !publicationDrafts.ready}
             onChange={(event) => {
@@ -436,7 +474,7 @@ export function KeeperModuleWorkbenchV2({
             {presentationOptions.map((item) => <div key={item.id}><label className="my-1 flex items-center gap-2 text-xs"><input type="checkbox" disabled={busy || readOnly || !item.name.trim() || !item.text.trim()} checked={presentationSelection.includes(item.id)} onChange={(event) => {
               setPresentationSelection((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id));
               setPresentationPreview(false);
-            }} />{item.name || item.label}{!item.text.trim() ? "（缺少公开正文）" : !item.name.trim() ? "（缺少玩家可见称呼）" : ""}</label>{item.id.startsWith("clue:") ? <div className="mb-2 ml-5"><ClueDiscoveryGuidance modulePackage={modulePackage} clueId={item.id.slice(5)} publicText={item.text} compact /></div> : <div className="mb-2 ml-5"><SceneEntityGuidance compact name={item.label} entries={item.id.startsWith("npc:") ? entriesFor("npc", item.id.slice(4)) : entriesFor("location", item.id.slice(9))} text={item.text} modulePackage={modulePackage} /></div>}</div>)}
+            }} />{item.name || item.label}{!item.text.trim() ? "（缺少公开正文）" : !item.name.trim() ? "（缺少玩家可见称呼）" : ""}</label>{item.id.startsWith("clue:") ? <div className="mb-2 ml-5"><ClueDiscoveryGuidance {...sourceReaderOptions} modulePackage={modulePackage} clueId={item.id.slice(5)} publicText={item.text} compact /></div> : <div className="mb-2 ml-5"><SceneEntityGuidance {...sourceReaderOptions} compact name={item.label} entries={item.id.startsWith("npc:") ? entriesFor("npc", item.id.slice(4)) : entriesFor("location", item.id.slice(9))} text={item.text} modulePackage={modulePackage} /></div>}</div>)}
             <Button variant="secondary" className="mt-2" disabled={busy || readOnly || !publicationDrafts.ready || !publicOpening.trim() || !selectedPresentation.length} onClick={() => setPresentationPreview(true)}>预览一起登场</Button>
           </details>
           {presentationPreview && <section aria-label="成组呈现公开预览" className="grid gap-2 rounded border border-brass/50 p-3">
@@ -474,10 +512,10 @@ export function KeeperModuleWorkbenchV2({
             const changed = roomLocation?.description !== location.playerDescription.trim() || roomLocation?.name !== location.publicName.trim();
             return <div key={location.id}><ModulePublicationRow
               label={location.name}
-              keeperDetail={location.description || "模组没有补充这个地点的 KP 参考。"}
+              keeperDetail={display(location.description) || "模组没有补充这个地点的 KP 参考。"}
               publicDetail={location.playerDescription || "未填写玩家可见描述"}
-              publicNameEditor={{ value: location.publicName, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (name) => { publicationDrafts.setText(scenePublicationNameKey(selectedScene.id, "location", location.id), name); setPresentationPreview(false); } }}
-              publicEditor={{ value: location.playerDescription, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (text) => updatePublicEntity("location", location.id, text) }}
+              publicNameEditor={{ value: location.draftName, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (name) => { publicationDrafts.setText(scenePublicationNameKey(selectedScene.id, "location", location.id), name); setPresentationPreview(false); } }}
+              publicEditor={{ value: location.draftText, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (text) => updatePublicEntity("location", location.id, text) }}
               status={alreadyPresented ? "玩家已看见" : "尚未公开"}
               disabled={busy || readOnly || !location.publicName.trim() || !location.playerDescription?.trim() || !activePublishedScene || (alreadyPresented && !changed)}
               action={alreadyPresented ? changed ? "更新玩家可见介绍" : "已在当前情境公开" : !publishedScene ? "先呈现这个场景" : !isPresentedSceneActive ? "先切换到此场景" : "让地点在当前情境登场"}
@@ -485,7 +523,7 @@ export function KeeperModuleWorkbenchV2({
                 if (!activePublishedScene) throw new Error("请先把这个场景呈现为当前情境，再公开相关地点");
                 await publishModuleLocationV2(session, modulePackage, { ...location, name: location.publicName }, activePublishedScene.entityId);
               })}
-            /><SceneEntityGuidance name={location.name} entries={entriesFor("location", location.id)} text={location.playerDescription} legacyText={legacyEntityText("location", location.id)} modulePackage={modulePackage} disabled={busy || readOnly || !publicationDrafts.ready} onChoose={(text, name) => updatePublicEntity("location", location.id, text, name)} /></div>;
+            /><SceneEntityGuidance {...sourceReaderOptions} name={location.name} entries={entriesFor("location", location.id)} text={location.playerDescription} legacyText={legacyEntityText("location", location.id)} modulePackage={modulePackage} disabled={busy || readOnly || !publicationDrafts.ready} onChoose={(text, name) => updatePublicEntity("location", location.id, text, name)} /></div>;
           })}
         </WorkbenchGroup>
 
@@ -500,10 +538,10 @@ export function KeeperModuleWorkbenchV2({
             return <div key={npc.id} className="grid gap-1">
               <ModulePublicationRow
                 label={npc.name}
-                keeperDetail={npcKeeperReference(npc)}
+                keeperDetail={display(npcKeeperReference(npc))}
                 publicDetail={npc.playerDescription || "未填写玩家可见摘要"}
-                publicNameEditor={{ value: npc.publicName, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (name) => { publicationDrafts.setText(scenePublicationNameKey(selectedScene.id, "npc", npc.id), name); setPresentationPreview(false); } }}
-                publicEditor={{ value: npc.playerDescription, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (text) => updatePublicEntity("npc", npc.id, text) }}
+                publicNameEditor={{ value: npc.draftName, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (name) => { publicationDrafts.setText(scenePublicationNameKey(selectedScene.id, "npc", npc.id), name); setPresentationPreview(false); } }}
+                publicEditor={{ value: npc.draftText, disabled: busy || readOnly || !publicationDrafts.ready, onChange: (text) => updatePublicEntity("npc", npc.id, text) }}
                 status={alreadyPresented ? "玩家已看见" : "尚未公开"}
                 disabled={busy || readOnly || !npc.publicName.trim() || !npc.playerDescription?.trim() || !activePublishedScene || (alreadyPresented && !changed)}
                 action={alreadyPresented ? changed ? "更新玩家可见介绍" : "已在当前情境公开" : !publishedScene ? "先呈现这个场景" : !isPresentedSceneActive ? "先切换到此场景" : "让 NPC 在当前情境登场"}
@@ -512,7 +550,7 @@ export function KeeperModuleWorkbenchV2({
                   await publishModuleNpcV2(session, modulePackage, { ...npc, name: npc.publicName }, activePublishedScene.entityId);
                 })}
               />
-              <SceneEntityGuidance name={npc.name} entries={entriesFor("npc", npc.id)} text={npc.playerDescription} legacyText={legacyEntityText("npc", npc.id)} modulePackage={modulePackage} disabled={busy || readOnly || !publicationDrafts.ready} onChoose={(text, name) => updatePublicEntity("npc", npc.id, text, name)} />
+              <SceneEntityGuidance {...sourceReaderOptions} name={npc.name} entries={entriesFor("npc", npc.id)} text={npc.playerDescription} legacyText={legacyEntityText("npc", npc.id)} modulePackage={modulePackage} disabled={busy || readOnly || !publicationDrafts.ready} onChoose={(text, name) => updatePublicEntity("npc", npc.id, text, name)} />
               {alreadyPresented && board && roomNpc && <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-dashed border-zinc-800 px-2 py-1.5 text-[11px] text-zinc-500">
                 <span>{representationCount > 0 ? `当前画面已有 ${representationCount} 个表现棋子` : "人物已公开，但还没有放到画面上"}</span>
                 <Button className="h-8 px-2 text-[11px]" variant="ghost" disabled={busy || readOnly} onClick={() => void run(async () => {
@@ -528,19 +566,20 @@ export function KeeperModuleWorkbenchV2({
         </WorkbenchGroup>
 
         <WorkbenchGroup title="建议检定" empty="这个场景没有建议检定。">
-          {relatedChecks.map((check) => <div key={check.id} aria-label={`检定参考：${check.skill}`} className="rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
-            <b>{check.skill} · {difficultyLabel(check.difficulty)}</b>
+          {relatedChecks.map((check) => <div key={check.id} aria-label={`检定参考：${display(check.skill)}`} className="rounded border border-zinc-800 bg-zinc-950 p-2 text-xs">
+            <b>{display(check.skill)} · {difficultyLabel(check.difficulty)}</b>
             {onPrepareCheck && <Button variant="secondary" className="ml-2 h-7 text-xs" disabled={readOnly} onClick={() => onPrepareCheck({ skill: check.skill, difficulty: check.difficulty })}>选择调查员发起</Button>}
-            <p className="mt-1 text-zinc-500">{check.purpose || "等玩家提交行动后，在现场直接裁定。"}</p>
+            <p className="mt-1 text-zinc-500">{display(check.purpose) || "等玩家提交行动后，在现场直接裁定。"}</p>
             {(check.onSuccess || check.onFailure) && <div className="mt-2 grid gap-1 border-t border-zinc-800 pt-2 text-[11px] leading-4">
-              <p className="text-emerald-300/80"><span className="font-semibold">成功：</span>{check.onSuccess || "按现场情况推进。"}</p>
-              <p className="text-amber-300/80"><span className="font-semibold">失败：</span>{check.onFailure || "说明代价，并让调查继续。"}</p>
+              <p className="text-emerald-300/80"><span className="font-semibold">成功：</span>{display(check.onSuccess) || "按现场情况推进。"}</p>
+              <p className="text-amber-300/80"><span className="font-semibold">失败：</span>{display(check.onFailure) || "说明代价，并让调查继续。"}</p>
             </div>}
           </div>)}
         </WorkbenchGroup>
 
         <WorkbenchGroup title="与当前场景相关的线索" empty="这个场景没有预设关联线索；你仍可从下方搜索整个模组。">
           {relatedClues.map((clue) => <ModuleCluePublicationRow
+            {...sourceReaderOptions}
             key={clue.id}
             clue={clue}
             modulePackage={modulePackage}
@@ -557,7 +596,7 @@ export function KeeperModuleWorkbenchV2({
       {entries.length > 0 && <div className="grid gap-1 rounded-lg border border-emerald-900/40 bg-emerald-950/10 p-3">
         <h3 className="text-xs font-semibold text-emerald-200">谁进入了场景区域</h3>
         {entries.map((entry) => <p key={entry.sceneItem.itemId} className="text-[11px] text-zinc-400">
-          {entry.scene.name}：{entry.characters.length > 0 ? entry.characters.map(({ entity }) => entity.name).join("、") : "暂无调查员进入"}
+          {display(entry.scene.name)}：{entry.characters.length > 0 ? entry.characters.map(({ entity }) => entity.name).join("、") : "暂无调查员进入"}
         </p>)}
       </div>}
 
@@ -895,6 +934,9 @@ export function CheckNegotiationV2({
   </Panel>;
 }
 
+// 历史公开卡片只能清除残留引用，不从当前 KP 模组补入未公开的名称。
+const publicCardText = createPublicTextResolver();
+
 export function PublicClueBoardV2({
   world,
   session,
@@ -970,8 +1012,8 @@ export function PublicClueBoardV2({
         const placed = board?.kind === "evidence" && board.items.some((item) => item.reference.kind === "artifact" && item.reference.artifactId === artifact.artifactId);
         const claimNames = [...new Set(claims.map(({ characterName }) => characterName))];
         return <article key={artifact.artifactId} className="rounded-lg border border-emerald-900/40 bg-emerald-950/10 p-3">
-          <div className="flex items-center gap-2"><Eye className="h-3.5 w-3.5 text-emerald-300" /><h3 className="text-sm font-semibold text-emerald-100">{artifact.title}</h3></div>
-          <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-zinc-300">{artifact.body}</p>
+          <div className="flex items-center gap-2"><Eye className="h-3.5 w-3.5 text-emerald-300" /><h3 className="text-sm font-semibold text-emerald-100">{publicCardText(artifact.title) || "线索"}</h3></div>
+          <p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-zinc-300">{publicCardText(artifact.body)}</p>
           <ArtifactAttachmentViewerV2 artifact={artifact} resolveAsset={resolveAsset} />
           {claimNames.length > 0 && <p className="mt-2 text-xs text-zinc-500">正在重点追查：{claimNames.join("、")}</p>}
           {!readOnly && session && !sessionCanKeep(session) && <Button
@@ -1033,7 +1075,8 @@ async function publishModuleClueV2(session: RoomSessionV2, modulePackage: Module
   const existing = findModuleClueArtifactV2(session.world, modulePackage, clue.id) ?? session.world.artifacts.get(id);
   if (existing) {
     if (!existing.archived) return existing;
-    const restored = { ...existing, revision: existing.revision + 1, archived: false };
+    const restored = { ...existing, revision: existing.revision + 1, archived: false,
+      title: publicCardText(existing.title) || "线索", body: publicCardText(existing.body) };
     await session.submitConfirmed({ type: "artifact.upserted", audience: restored.audience, payload: { artifact: restored } });
     return session.world.artifacts.get(restored.artifactId) ?? restored;
   }
@@ -1212,7 +1255,9 @@ function ModuleCluePublicationRow({
   crossScene = false,
   currentSceneName,
   onPublish,
-}: {
+  sourceTextBySourceId,
+  onJumpToSource,
+}: SourceReaderOptions & {
   readonly clue: ModuleClueV1;
   readonly modulePackage: ModulePackageV1;
   readonly world: RoomWorldStateV2;
@@ -1222,6 +1267,7 @@ function ModuleCluePublicationRow({
   readonly currentSceneName?: string;
   readonly onPublish: () => void;
 }) {
+  const sourceReaderOptions = { sourceTextBySourceId, onJumpToSource };
   const [confirmingCrossScene, setConfirmingCrossScene] = useState(false);
   const [sourceCardId, setSourceCardId] = useState<string>();
   useEffect(() => { let active = true; void moduleClueArtifactId(modulePackage, clue.id).then(id=>{if(active)setSourceCardId(id);}); return ()=>{active=false;}; }, [modulePackage, clue.id]);
@@ -1230,7 +1276,7 @@ function ModuleCluePublicationRow({
   const archived = roomClue?.archived === true;
   const sourceSceneNames = modulePackage.scenes
     .filter((scene) => scene.clueIds.includes(clue.id))
-    .map((scene) => scene.name);
+    .map((scene) => publicCardText(scene.name) || "场景");
   const blockedByScene = Boolean(sceneGuardAction) && !alreadyPublished;
   const needsPublicDraft = isUnwrittenManualV2Clue(modulePackage, clue);
   const action = alreadyPublished
@@ -1243,7 +1289,7 @@ function ModuleCluePublicationRow({
           ? "重新放回调查案卷"
           : "公开到调查案卷";
   return <div className="grid gap-1" aria-label={`模组线索：${clue.name}`}>
-    <ClueDiscoveryGuidance modulePackage={modulePackage} clueId={clue.id} publicText={clue.revealText ?? ""} />
+    <ClueDiscoveryGuidance {...sourceReaderOptions} modulePackage={modulePackage} clueId={clue.id} publicText={clue.revealText ?? ""} />
     <ModulePublicationRow
       label={`${clue.isCore ? "核心 · " : ""}${clue.name}`}
       keeperDetail={clue.description || "模组没有补充这条线索的真实含义。"}
@@ -1338,9 +1384,12 @@ function findCharacterEntity(world: RoomWorldStateV2, characterId: string) {
   return [...world.entities.values()].find((entity) => entity.kind === "character" && entity.data.characterId === characterId);
 }
 
-function sourceRefId(entity: RoomEntityV2): string | undefined {
+function sourceRefId(entity: RoomEntityV2, modulePackage: ModulePackageV1): string | undefined {
   const sourceRef = entity.data.sourceRef;
-  return isRecord(sourceRef) && typeof sourceRef.id === "string" ? sourceRef.id : undefined;
+  // 同一场景 ID 可出现在不同模组或修订中，必须核对完整来源身份。
+  return isRecord(sourceRef) && sourceRef.moduleId === modulePackage.moduleId
+    && sourceRef.revision === modulePackage.revision && sourceRef.kind === "scene"
+    && typeof sourceRef.id === "string" ? sourceRef.id : undefined;
 }
 
 function entityPresentedInSceneV2(entity: RoomEntityV2, sceneEntityId: string): boolean {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRoomWorldStateV2, reduceRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
+import { asModulePackageV1View, createRoomWorldStateV2, modulePackageV2Schema, reduceRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getRepository, type RoomRecord } from "../data/repository";
@@ -12,7 +12,7 @@ import { SoloKeeperControls } from "../components/SoloKeeperControls";
 import type { SoloKeeperEngine, SoloKeeperSnapshot } from "../ai/solo-keeper-engine";
 import { ActionError } from "../lib/action-error";
 import { ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
-import { RoomViewV2 as RoomViewV2Implementation, type RoomViewV2Props } from "./RoomViewV2";
+import { prepareModuleInventory, RoomViewV2 as RoomViewV2Implementation, type RoomViewV2Props } from "./RoomViewV2";
 
 function RoomViewV2(props: RoomViewV2Props) {
   if (props.session) props.session.getKeeperModule = async () => props.world.activeModule
@@ -59,7 +59,7 @@ afterEach(() => {
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   Reflect.deleteProperty(globalThis, "indexedDB");
   Reflect.deleteProperty(URL, "createObjectURL");
-  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined });
+  useAppStore.setState({ activeView: "lobby", currentRoom: undefined, connectionPhase: "idle", pendingRoomModule: undefined, keeperPreparationTarget: undefined, roomModuleUpgrade: undefined });
 });
 
 it("changes the live relay mode from connection details without leaving the room", () => {
@@ -309,6 +309,52 @@ describe("RoomViewV2 room recovery entry points", () => {
     expect(table().getByRole("button", { name: /挂载模组剧本/ })).toBeTruthy();
   });
 
+  it("projects only public names into portable V2 inventory drafts", async () => {
+    const anchor = { passageId: "intro", sourceId: "book", utf16Start: 0, utf16End: 1 };
+    const item = { trueName: "私密真名", keeperTruth: "私密内容", initialHolder: { kind: "unplaced" }, anchors: [anchor] };
+    const blueprint = modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: "book", revision: 1, metadata: openingModuleFixture().metadata, overview: "", extensions: {},
+      sourceDocuments: [{ id: "book", name: "书", mediaType: "text/plain", utf16Length: 1,
+        normalizedTextSha256: "a".repeat(64), fileSha256: "b".repeat(64) }],
+      passages: [{ ...anchor, pageNumber: 1, headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+      items: [
+        { ...item, id: "v2_item_001", portable: true, publicName: "[VISIBLE_TEXT]v2_item_002的钥匙[/VISIBLE_TEXT]",
+          publicAppearance: "<!-- coc-room-pdf-page:1 -->匹配 v2_item_002，刻着 v2_item_003" },
+        { ...item, id: "v2_item_002", portable: false, publicName: "壁柜", publicAppearance: "" },
+        { ...item, id: "v2_item_long", portable: false, publicName: "木".repeat(19) + "😀", publicAppearance: "" },
+        { ...item, id: "v2_item_note", portable: true, publicName: "甲".repeat(220) + "v2_item_long",
+          publicAppearance: "乙".repeat(7980) + "v2_item_long" },
+      ],
+      chapters: [], scenes: [], locations: [], locationEdges: [], checks: [], npcs: [], pregenCharacters: [],
+      clues: [], handouts: [], sentinelRules: [], endings: [], keeperNotes: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    });
+    expect(await prepareModuleInventory(asModulePackageV1View(blueprint))).toEqual([
+      expect.objectContaining({ name: "壁柜的钥匙", description: "匹配 壁柜，刻着 相关对象", legacySourceItemId: "v2_item_001" }),
+      expect.objectContaining({ name: "甲".repeat(220) + "木".repeat(19), description: "乙".repeat(7980) + "木".repeat(19) }),
+    ]);
+    expect(blueprint.items[0]?.publicName).toContain("v2_item_002");
+  });
+
+  it("cleans legacy scene status, tooltip and both banner modes without changing the location", () => {
+    const props = hostProps(true);
+    const location = { locationId: "hall", name: "[VISIBLE_TEXT]大厅 v2_location_001[/VISIBLE_TEXT]",
+      text: "<!-- coc-room-pdf-page:7 -->通往 v2_location_002", position: { x: 0, y: 0 } };
+    const world = { ...props.world, activeSceneEntityId: location.locationId,
+      tableActivities: { ...props.world.tableActivities, locations: { hall: location } } };
+    render(<RoomViewV2 {...props} world={world} />);
+    const status = screen.getByLabelText("当前场景状态");
+    expect(status.title).toBe("大厅 相关对象");
+    expect(status.textContent).toBe("当前场景：大厅 相关对象");
+    const banner = within(screen.getByLabelText("当前情境"));
+    expect(banner.getByText("大厅 相关对象")).toBeTruthy();
+    expect(banner.getByText("通往 相关对象")).toBeTruthy();
+    fireEvent.click(banner.getByRole("button", { name: "展开详情" }));
+    expect(banner.getByRole("heading", { name: "大厅 相关对象" })).toBeTruthy();
+    expect(banner.getByText("通往 相关对象")).toBeTruthy();
+    expect(location.name).toContain("v2_location_001");
+  });
+
   it("collapses setup on the first public scene and can reopen it without replacing the live stage", () => {
     const props = hostProps(true);
     const view = render(<RoomViewV2 {...props} />);
@@ -373,21 +419,50 @@ describe("RoomViewV2 room recovery entry points", () => {
     expect(screen.getByText(/本机中继（/).textContent).toContain(new URL(relayUrl).host);
   });
 
-  it("takes a local host's preselected module to explicit confirmation", async () => {
+  it.each([
+    { isHost: true, canKeep: true }, { isHost: false, canKeep: true },
+    { isHost: true, canKeep: false }, { isHost: false, canKeep: false },
+  ])("shows a pending upgrade only for the current human KP (host=$isHost, keeper=$canKeep)", async ({ isHost, canKeep }) => {
+    const props = hostProps(true);
+    const activeModule = { moduleId: "header-upgrade", revision: 2, title: "旧宅" };
+    const world = { ...props.world, activeModule };
+    const room = { ...props.room, localRole: isHost ? "host" as const : "player" as const };
+    const selection = { ...activeModule, revision: 3 };
+    const gameRole = canKeep ? "keeper" : "investigator";
+    Object.assign(props.session, { world, isHost, canKeep, gameRole, localSeat: { ...props.session.localSeat, gameRole } });
+    useAppStore.setState({ currentRoom: room, connectionPhase: "live",
+      roomModuleUpgrade: { roomId: room.id, selection, baseRevision: 2 } });
+    const view = render(<RoomViewV2 {...props} room={room} world={world} />);
+    const upgrade = () => screen.queryByRole("button", { name: /刚保存了第 3 版/ });
+    expect(Boolean(upgrade())).toBe(canKeep);
+    expect(Boolean(screen.queryByRole("button", { name: "查看备团资料" }))).toBe(canKeep);
+    if (canKeep) {
+      Object.assign(props.session, { localSeat: { ...props.session.localSeat, seatId: "ai:keeper" } });
+      view.rerender(<RoomViewV2 {...props} room={room} world={world} />);
+      expect(upgrade()).toBeNull();
+    }
+  });
+
+  it("ignores a stale lobby selection and opens the exact mounted revision for KP preparation", async () => {
     const modulePackage = { ...openingModuleFixture(), moduleId: "module-pending-local" };
     await (await getRepository()).saveModule({ package: modulePackage, sourceText: "本地 KP 原文" });
     useAppStore.setState({ pendingRoomModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title } });
     const props = hostProps(true);
     const view = render(<RoomViewV2 {...props} />);
-    const notice = screen.getByRole("status", { name: "已选模组待用于本桌" });
-    fireEvent.click(within(notice).getByRole("button", { name: "选择本桌模组" }));
+    expect(screen.queryByRole("status", { name: "已选模组待用于本桌" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("房间菜单"));
+    fireEvent.click(screen.getByRole("button", { name: "本桌模组" }));
     const dialog = screen.getByRole("dialog", { name: "本桌模组" });
-    await waitFor(() => expect((within(dialog).getByLabelText("本桌模组") as HTMLSelectElement).value).toBe(`${modulePackage.moduleId}:${modulePackage.revision}`));
+    await within(dialog).findByRole("option", { name: /第 1 版/ });
+    expect((within(dialog).getByLabelText("本桌模组") as HTMLSelectElement).value).toBe("");
     expect(props.session.submitConfirmed).not.toHaveBeenCalled();
     expect(useAppStore.getState().pendingRoomModule?.moduleId).toBe(modulePackage.moduleId);
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
-    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title } }} />);
-    expect(screen.queryByRole("status", { name: "已选模组待用于本桌" })).toBeNull();
+    const activeModule = { moduleId: modulePackage.moduleId, revision: 4, title: modulePackage.metadata.title };
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule }} />);
+    fireEvent.click(screen.getByRole("button", { name: "查看备团资料" }));
+    expect(useAppStore.getState().keeperPreparationTarget).toEqual(activeModule);
+    expect(useAppStore.getState().activeView).toBe("modules");
   });
 });
 

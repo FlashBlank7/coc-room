@@ -3,6 +3,7 @@ import { BookOpen, Home, MessageSquare, Settings, UserRound } from "lucide-react
 import {
   createRoomWorldStateV2,
   coc7CharacterSchema,
+  deriveRoomWorldState,
   deriveRoomWorldStateFromViewsV2,
   projectRoomViewsForSeatV2,
   readChargenExtension,
@@ -20,7 +21,7 @@ import { getRepository, type RoomRecord } from "./data/repository";
 import type { RoomSession } from "./network/RoomSession";
 import type { RoomSessionV2, V2AuthenticationState } from "./network/RoomSessionV2";
 import type { ConnectionPath } from "./network/RoomTransport";
-import { LATE_APPROVED_QUEUE_LIMIT, useAppStore, type AppView } from "./store/app-store";
+import { LATE_APPROVED_QUEUE_LIMIT, useAppStore, type AppView, type ConnectionOptions, type RoomCreationModule } from "./store/app-store";
 import { LobbyView } from "./views/LobbyView";
 import { cn } from "./lib/cn";
 import { isRoomHostAvailable } from "./lib/room-availability";
@@ -120,6 +121,9 @@ export function App() {
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [session, setSession] = useState<RoomSession>();
   const [sessionV2, setSessionV2] = useState<RoomSessionV2>();
+  const [mountFailure, setMountFailure] = useState<{
+    session: RoomSessionV2; selection: RoomCreationModule; message: string; retrying?: boolean;
+  }>();
   const [viewsV2, setViewsV2] = useState<RoomEventViewV2[]>([]);
   const [worldV2, setWorldV2] = useState<RoomWorldStateV2>(() => createRoomWorldStateV2());
   const tableAi = useTableAi(sessionV2, worldV2);
@@ -130,6 +134,15 @@ export function App() {
     ? worldV2.members.get(currentRoom?.localSeatId ?? "")?.gameRole ?? "unassigned"
     : currentRoom?.localRole === "host" ? "keeper" : "investigator";
   const canPrepare = !currentRoom || gameRole === "keeper";
+  const navigate = (view: AppView) => {
+    if (view === "modules" && currentRoom && canPrepare) {
+      // 无论从哪个页面进入，都以当前桌的修订为准。旧版房间从已确认事件读取。
+      const state = useAppStore.getState();
+      const target = sessionV2 ? worldV2.activeModule : session && deriveRoomWorldState(state.events).activeModule;
+      if (target) return state.openKeeperPreparation(target);
+    }
+    setActiveView(view);
+  };
   const visibleNavigation = navigation
     .filter(({ id }) => id !== "room" || (currentRoom && connectionPhase !== "connecting"))
     .filter(({ id }) => id !== "modules" || canPrepare)
@@ -322,6 +335,7 @@ export function App() {
     setResolveRoomAsset(undefined);
     setSession(undefined);
     setSessionV2(undefined);
+    setMountFailure(undefined);
     setSoloEngine(undefined);
     setViewsV2([]);
     setWorldV2(createRoomWorldStateV2(roomId));
@@ -329,7 +343,46 @@ export function App() {
     setRelayIngress(undefined);
   };
 
-  const connect = async (room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string; forceRelay?: boolean }) => {
+  // 只在本次新建的主持端会话上挂载。重连补初始化、手动卸下都没有重放入口。
+  const mountInitialModule = async (target: RoomSessionV2, { initialGameRole, ...selection }: RoomCreationModule, assertOwner: () => void) => {
+    const stored = await (await getRepository()).getModule(selection.moduleId, selection.revision);
+    assertOwner();
+    if (target.world.activeModule) return;
+    if (!stored || stored.package.moduleId !== selection.moduleId || stored.package.revision !== selection.revision) {
+      throw new Error(`本机找不到《${selection.title}》第 ${selection.revision} 版，请先恢复该版本。`);
+    }
+    await target.switchModule(selection);
+    assertOwner();
+    // 挂载已成功，选角失败只提示手动入座，不能重试挂载或放弃已创建的桌子。
+    if (initialGameRole === "keeper") {
+      try { await target.selectGameRole("keeper"); }
+      catch (cause) {
+        assertOwner();
+        return `模组已挂载，未能自动选择 KP。请在座位卡上选择角色。${String(cause)}`;
+      }
+    }
+  };
+
+  const retryMount = async () => {
+    if (!mountFailure || mountFailure.retrying || mountFailure.session !== sessionV2Ref.current) return;
+    const { session: target, selection } = mountFailure;
+    setMountFailure({ ...mountFailure, retrying: true });
+    try {
+      const roleWarning = await mountInitialModule(target, selection, () => {
+        if (sessionV2Ref.current !== target) throw new SupersededConnectionAttemptError();
+      });
+      if (sessionV2Ref.current === target) {
+        setMountFailure(undefined);
+        if (roleWarning) setConnectionError(roleWarning);
+      }
+    } catch (cause) {
+      if (sessionV2Ref.current === target) setMountFailure({ session: target, selection, message: String(cause) });
+    }
+  };
+
+  const connect = async (room: RoomRecord, nickname: string, options?: ConnectionOptions) => {
+    const initialModuleSelection = options?.initializeTable && room.localRole === "host" && options.initialModuleSelection
+      ? { ...options.initialModuleSelection } : undefined;
     const state = useAppStore.getState();
     if (state.currentRoom || !state.previousRoom) previousNickname.current = sessionV2Ref.current?.localSeat?.displayName ?? nickname;
     state.setPreviousRoom(state.currentRoom ?? state.previousRoom ?? state.rooms.find(saved => saved.id === room.id) ?? state.rooms[0]);
@@ -442,6 +495,10 @@ export function App() {
           if (active && sessionV2Ref.current === next) {
             setWorldV2(world);
             const state = useAppStore.getState();
+            if (world.activeModule) setMountFailure(undefined);
+            const upgrade = state.roomModuleUpgrade;
+            if (upgrade && (world.activeModule?.moduleId !== upgrade.selection.moduleId
+              || world.activeModule.revision !== upgrade.baseRevision || !next.canKeep)) state.setRoomModuleUpgrade(undefined);
             state.setRooms(state.rooms.map((savedRoom) => savedRoom.id === room.id
               ? { ...savedRoom, lastSeq: world.lastSequence }
               : savedRoom));
@@ -486,8 +543,19 @@ export function App() {
         if (soloRuntime) await soloRuntime.start();
         else await next.start({ waitForAuthentication: true });
         assertAttemptOwner();
+        let failedMount: typeof mountFailure;
+        let roleWarning: string | undefined;
         if (finishSetup) {
           await next.initializeSharedTable();
+          assertAttemptOwner();
+          if (initialModuleSelection && next.isHost) {
+            try { roleWarning = await mountInitialModule(next, initialModuleSelection, assertAttemptOwner); }
+            catch (cause) {
+              assertAttemptOwner();
+              failedMount = { session: next, selection: initialModuleSelection, message: String(cause) };
+            }
+            assertAttemptOwner();
+          }
           await repository.setSetting(setupKey, "ready");
           assertAttemptOwner();
         }
@@ -566,6 +634,8 @@ export function App() {
         setSessionV2(next);
         useAppStore.getState().setRooms(refreshedRooms);
         enterRoom(room);
+        setMountFailure(failedMount);
+        if (roleWarning) setConnectionError(roleWarning);
         useAppStore.getState().setRelayConnected(latestRelayConnected);
         setRelayIngress(latestRelayIngress);
         for (const [peerId, path] of Object.entries(latestPaths)) useAppStore.getState().setPath(peerId, path);
@@ -820,7 +890,7 @@ export function App() {
                 key={id}
                 title={label}
                 aria-current={activeView === id ? "page" : undefined}
-                onClick={() => setActiveView(id)}
+                onClick={() => navigate(id)}
                 className={cn(
                   "flex h-11 items-center gap-3 rounded-lg px-3 text-left text-sm text-zinc-500 transition hover:bg-zinc-800 hover:text-ink",
                   activeView === id && "bg-zinc-800 text-brass",
@@ -882,7 +952,13 @@ export function App() {
                 </div>}
               {tableAi.failure && <p role="alert" className="px-4 py-1 text-sm text-red-300">{tableAi.failure}
                 <button className="ml-3 underline" onClick={tableAi.retry}>{tableAi.engine ? "重试本回合" : "重新连接 AI"}</button></p>}
-              {tableAi.needsModule && <p className="px-4 py-1 text-sm text-brass">在房间菜单的「本桌模组」中选择剧本，AI KP 就能主持。</p>}
+              {mountFailure && mountFailure.session === sessionV2 && !worldV2.activeModule &&
+                <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 bg-amber-950/30 px-4 py-2 text-sm text-amber-200">
+                  模组挂载失败，房间已保留。{mountFailure.message}
+                  <button type="button" className="underline" disabled={mountFailure.retrying}
+                    onClick={() => void retryMount()}>重试挂载模组</button>
+                </div>}
+              {tableAi.needsModule && !mountFailure && <p className="px-4 py-1 text-sm text-brass">在房间菜单的「本桌模组」中选择剧本，AI KP 就能主持。</p>}
 
               <div className="min-h-0 flex-1"><RoomViewV2
                 aiControls={tableAi.engine && tableAi.turnStatus === "idle" ? <SoloKeeperControls shared engine={tableAi.engine} /> : undefined}
@@ -961,7 +1037,7 @@ export function App() {
       </main>
       <nav aria-label="主导航" className={cn("fixed inset-x-0 bottom-0 z-50 grid h-16 border-t border-zinc-800 bg-zinc-950/95 px-1 backdrop-blur md:hidden", visibleNavigation.length === 4 ? "grid-cols-4" : "grid-cols-5")}>
         {visibleNavigation.map(({ id, label, icon: Icon }) => {
-          return <button key={id} type="button" aria-current={activeView === id ? "page" : undefined} onClick={() => setActiveView(id)} className={cn("grid place-items-center content-center gap-1 text-[10px] text-zinc-500", activeView === id && "text-brass")}><Icon className="h-5 w-5" /><span>{label}</span></button>;
+          return <button key={id} type="button" aria-current={activeView === id ? "page" : undefined} onClick={() => navigate(id)} className={cn("grid place-items-center content-center gap-1 text-[10px] text-zinc-500", activeView === id && "text-brass")}><Icon className="h-5 w-5" /><span>{label}</span></button>;
         })}
       </nav>
     </div>

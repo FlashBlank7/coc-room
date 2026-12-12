@@ -1,6 +1,8 @@
 import {
   EventViewReplicaV2,
   HostEventSequencerV2,
+  MAX_RELAY_MESSAGE_BYTES,
+  MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES,
   createRoomCommandV2,
   isAudienceMemberV2,
   isKeeperV2,
@@ -24,6 +26,7 @@ import {
   sanitizePublicChargenPreview,
   type ActiveModuleSelectionV2,
   createPublicPregenDirectoryV2,
+  asModulePackageV1View,
   extractModuleV2Blueprint,
   moduleSwitchedEventV2Schema,
   encodeLegacyChargenViewV2,
@@ -80,6 +83,21 @@ const MAX_SYNC_PAGE_RETRIES = 3;
 // sessions sharing the same repository so an old attempt cannot roll back a
 // newer authenticated join while finalizing its room and vault writes.
 const guestRoomPersistence = new WeakMap<LocalRepository, Map<string, Promise<void>>>();
+// KP 私密升级只传 V2 蓝图；超长原文仅从网络副本省略，保留本机完整资料。
+function keeperModuleForWire({ package: pkg, sourceText }: StoredModule) {
+  const encoder = new TextEncoder();
+  const wireSource = encoder.encode(sourceText).byteLength > MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES
+    ? undefined : sourceText;
+  const module = { package: extractModuleV2Blueprint(pkg) ?? pkg, sourceText: wireSource };
+  // JSON 转义也占网络容量；给固定消息封装留 1 KiB，超限先省原文，包本体超限则明示原因。
+  const payloadLimit = MAX_RELAY_MESSAGE_BYTES - 1024;
+  if (encoder.encode(JSON.stringify(module)).byteLength > payloadLimit) module.sourceText = undefined;
+  if (module.sourceText === undefined && encoder.encode(JSON.stringify(module)).byteLength > payloadLimit) {
+    throw new Error("主持模组包超过网络容量，请精简附件或模组资料后重试。");
+  }
+  return module;
+}
+
 type ModulePregenClaim = NonNullable<Extract<RoomEventV2, { type: "chat.message" }>["payload"]["pregenClaim"]>;
 
 interface RoomTransportV2Like {
@@ -371,16 +389,17 @@ export class RoomSessionV2 {
   /** Explicitly supply the selected local revision to the room authority. */
   async provideKeeperModule(module: StoredModule): Promise<void> {
     if (!this.canKeep) throw new Error("只有 KP 可以提供主持模组资料");
-    if (this.isHost) { await this.repository.saveModule(module); return; }
+    if (this.isHost) { await this.repository.saveModule(module, "restore"); return; }
     await this.requestKeeperModule(module);
   }
 
   private requestKeeperModule(module?: StoredModule): Promise<StoredModule | undefined> {
     const requestId = globalThis.crypto.randomUUID();
+    const wireModule = module && keeperModuleForWire(module);
     return new Promise((resolve, reject) => {
       const timer = globalThis.setTimeout(() => { this.keeperModuleRequests.delete(requestId); reject(new Error("等待房间模组资料超时")); }, 30_000);
       this.keeperModuleRequests.set(requestId, { resolve, reject, timer, offer: module !== undefined });
-      const sent = this.transport.sendToHost(module ? { kind: "v2.keeper.module.offer", requestId, module } : { kind: "v2.keeper.module.request", requestId });
+      const sent = this.transport.sendToHost(wireModule ? { kind: "v2.keeper.module.offer", requestId, module: wireModule } : { kind: "v2.keeper.module.request", requestId });
       if (!sent) { globalThis.clearTimeout(timer); this.keeperModuleRequests.delete(requestId); reject(new Error("房主当前离线")); }
     });
   }
@@ -452,13 +471,16 @@ export class RoomSessionV2 {
     await this.submitConfirmed({ type: "table.member.updated", audience: { kind: "room" }, payload: { seatId: this.localSeat.seatId, gameRole } });
   }
 
-  async switchModule(selection: ActiveModuleSelectionV2 | null): Promise<void> {
-    await this.submitConfirmed(selection === null
+  async switchModule(selection: ActiveModuleSelectionV2 | null, expectedModuleRevision?: number): Promise<void> {
+    if (selection === null && expectedModuleRevision !== undefined) throw new Error("升级模组时必须指定目标版本。");
+    const proposal: RoomEventProposalV2 = selection === null
       ? { type: "module.unmounted", audience: { kind: "room" }, payload: {} }
       : { type: "module.switched", audience: { kind: "room" },
           payload: { moduleId: selection.moduleId, revision: selection.revision, title: selection.title,
             ...(selection.era !== undefined && { era: selection.era }),
-            ...(selection.publicIntro !== undefined && { publicIntro: selection.publicIntro }) } });
+            ...(selection.publicIntro !== undefined && { publicIntro: selection.publicIntro }) } };
+    if (expectedModuleRevision === undefined) await this.submitConfirmed(proposal);
+    else await this.submitConfirmed(proposal, undefined, undefined, expectedModuleRevision);
   }
 
   async removeTableSeat(tableSeatId: string): Promise<void> {
@@ -740,13 +762,10 @@ export class RoomSessionV2 {
     proposal: RoomEventProposalV2,
     commandId = globalThis.crypto.randomUUID(),
     timeoutMs = 30_000,
+    expectedModuleRevision?: number,
   ): Promise<string> {
     if (!this.isAuthenticated) await this.waitForCommandAuthentication(commandId);
     this.requireCommandConnection(commandId);
-    if (this.isHost) {
-      await this.submit(proposal, commandId);
-      return commandId;
-    }
     proposal = this.proposalForHost(proposal);
     const command = createRoomCommandV2(
       this.room.id,
@@ -755,7 +774,11 @@ export class RoomSessionV2 {
       commandId,
       this.clock().toISOString(),
     );
-    return this.awaitCommandAck(command, timeoutMs);
+    if (this.isHost) {
+      await this.enqueueCommand(command, this.localSeat, undefined, expectedModuleRevision);
+      return commandId;
+    }
+    return this.awaitCommandAck(command, timeoutMs, expectedModuleRevision);
   }
 
   /** Old hosts parse command payloads strictly; only negotiated hosts accept guards. */
@@ -802,7 +825,7 @@ export class RoomSessionV2 {
     return this.awaitCommandAck(command, timeoutMs);
   }
 
-  private awaitCommandAck(command: RoomCommandV2, timeoutMs: number): Promise<string> {
+  private awaitCommandAck(command: RoomCommandV2, timeoutMs: number, expectedModuleRevision?: number): Promise<string> {
     const { commandId } = command;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) throw new RangeError("命令确认超时必须在 1 到 120 秒之间");
     if (this.pendingCommandConfirmations.has(commandId)) throw new Error("命令 ID 正在等待确认");
@@ -819,7 +842,7 @@ export class RoomSessionV2 {
         reject,
         timer,
       });
-      try { this.sendCommandToHost(command); } catch (error) {
+      try { this.sendCommandToHost(command, expectedModuleRevision); } catch (error) {
         globalThis.clearTimeout(timer);
         this.pendingCommandConfirmations.delete(commandId);
         this.uploadLeases.delete(commandId);
@@ -872,7 +895,7 @@ export class RoomSessionV2 {
     this.directRetries.clear();
   }
 
-  private sendCommandToHost(command: RoomCommandV2): void {
+  private sendCommandToHost(command: RoomCommandV2, expectedModuleRevision?: number): void {
     const { commandId } = command;
     this.requireCommandConnection(commandId);
     const unsupported = command.type === "dice.roll" && command.payload.chargenMeta ? "车卡骰组记录" : undefined;
@@ -881,7 +904,8 @@ export class RoomSessionV2 {
     }
     let sent: boolean;
     const canRetry = this.hostPath === "direct" && this.transport.fallBackFromDirect !== undefined;
-    const frame = { kind: "v2.command" as const, command: canRetry ? structuredClone(command) : command };
+    const frame = { kind: "v2.command" as const, command: canRetry ? structuredClone(command) : command,
+      ...(expectedModuleRevision !== undefined && { expectedModuleRevision }) };
     if (canRetry) {
       this.cancelDirectRetry(commandId);
       // Arm before send: a local transport can deliver the ACK synchronously.
@@ -1455,14 +1479,22 @@ export class RoomSessionV2 {
         try {
           if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("只有 KP 可以使用主持模组资料");
           if (message.kind === "v2.keeper.module.offer") {
-            await this.repository.saveModule(message.module);
+            const pkg = asModulePackageV1View(message.module.package);
+            // 网络省略原文不代表删除；同版重送沿用房主已有原文，缺省值满足存储契约。
+            const existing = message.module.sourceText === undefined
+              ? await this.repository.getModule(pkg.moduleId, pkg.revision) : undefined;
+            if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("KP 身份已经变更");
+            // 确认消息丢失后允许原样重试，同版不同内容仍由仓库拒绝。
+            await this.repository.saveModule({
+              package: pkg, sourceText: message.module.sourceText ?? existing?.sourceText ?? "",
+            }, "restore");
             this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true });
           } else {
             const ref = this.authorityWorld.activeModule;
             const module = ref && await this.repository.getModule(ref.moduleId, ref.revision);
             // Recheck after I/O in case the requester changed role meanwhile.
             if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("KP 身份已经变更");
-            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true, ...(module ? { module } : {}) });
+            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true, ...(module ? { module: keeperModuleForWire(module) } : {}) });
           }
         } catch (error) {
           this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: false, message: safeCommandError(error) });
@@ -1470,7 +1502,7 @@ export class RoomSessionV2 {
         return;
       }
       case "v2.command":
-        await this.prepareRemoteCommand(message.command, seat, peerId);
+        await this.prepareRemoteCommand(message.command, seat, peerId, message.expectedModuleRevision);
         return;
       case "v2.sync.request":
         this.negotiateChargenPreview(peerId, seat, message.seat);
@@ -1511,7 +1543,9 @@ export class RoomSessionV2 {
         if (!pending.offer && message.module && (selected?.moduleId !== message.module.package.moduleId || selected.revision !== message.module.package.revision)) {
           pending.reject(new Error("房间当前模组已经变化")); return;
         }
-        pending.resolve(message.module);
+        pending.resolve(message.module && {
+          package: asModulePackageV1View(message.module.package), sourceText: message.module.sourceText ?? "",
+        });
         return;
       }
       case "v2.event":
@@ -1539,12 +1573,12 @@ export class RoomSessionV2 {
     }
   }
 
-  private enqueueCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string): Promise<void> {
-    return this.queueAuthorityOperation(() => this.commitCommand(command, seat, peerId));
+  private enqueueCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string, expectedModuleRevision?: number): Promise<void> {
+    return this.queueAuthorityOperation(() => this.commitCommand(command, seat, peerId, expectedModuleRevision));
   }
 
   /** Slow uploads run outside the global authority queue after a pure check. */
-  private async prepareRemoteCommand(command: RoomCommandV2, seat: SeatV2, peerId: string): Promise<void> {
+  private async prepareRemoteCommand(command: RoomCommandV2, seat: SeatV2, peerId: string, expectedModuleRevision?: number): Promise<void> {
     try {
       const { duplicate } = this.requireSequencer().preflightCommand(command, seat);
       if (!duplicate) {
@@ -1562,7 +1596,7 @@ export class RoomSessionV2 {
       });
       return;
     }
-    await this.enqueueCommand(command, seat, peerId);
+    await this.enqueueCommand(command, seat, peerId, expectedModuleRevision);
   }
 
   /** Even legacy rooms must reject a delayed clear or replacement of an occupied seat. */
@@ -1576,13 +1610,23 @@ export class RoomSessionV2 {
     }
   }
 
-  private async commitCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string): Promise<void> {
+  private async commitCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string, expectedModuleRevision?: number): Promise<void> {
     try {
       const sequencer = this.requireSequencer();
       if (command.type === "event.submit" && command.proposal.type === "module.switched" && command.proposal.audience.kind === "room"
         && !sequencer.preflightCommand(command, this.effectiveSeat(seat)).duplicate) {
         const selection = moduleSwitchedEventV2Schema.shape.payload.parse(command.proposal.payload);
+        // 来源端确认到房主提交之间可能又换了模组。串行队列内只放行仍在原版本的真人 KP 升级。
+        if (expectedModuleRevision !== undefined) {
+          const active = sequencer.world.activeModule;
+          if (!isKeeperV2(this.effectiveSeat(seat)) || seat.seatId.startsWith("ai:")
+            || active?.moduleId !== selection.moduleId || active.revision !== expectedModuleRevision
+            || selection.revision <= expectedModuleRevision) {
+            throw new RoomCommandRejectedError("本桌模组版本或 KP 身份已变更，请重新查看备团资料。", "CONFLICT");
+          }
+        }
         const stored = await this.repository.getModule(selection.moduleId, selection.revision);
+        if (expectedModuleRevision !== undefined && !stored) throw new RoomCommandRejectedError("房主未保存目标版本。", "CONFLICT");
         if (stored) {
           const blueprint = extractModuleV2Blueprint(stored.package);
           const { era, publicIntro, originTier } = stored.package.extensions;

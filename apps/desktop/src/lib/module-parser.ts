@@ -15,6 +15,8 @@ import { sha256HexUtf8 } from "../ai/module-retrieval/hybrid-graph-rag";
 export interface ParseModuleInput {
   /** New parses use V2 unless a caller explicitly requests the legacy V1 parser. */
   schemaVersion?: 1 | 2;
+  /** 默认只对实时解析中尚有歧义的实体做一次裁决。 */
+  enableAiAdjudication?: boolean;
   sourceText?: string;
   sourcePath?: string;
   /** Browser-only in-memory upload. It is sent to the same-origin Vite bridge and never persisted. */
@@ -215,6 +217,22 @@ export class ModuleParserCancelledError extends Error {
 }
 
 export const PARSER_PROVENANCE_NAMESPACE = "org.coc-room.parser";
+export const PARSER_ADJUDICATION_EXTENSION_KEY = "org.coc-room.parser-adjudication.v1" as const;
+
+// V2 蓝图和 V1 视图共用 extensions。展示时只读取有版本的结论，不回显模型原始回复。
+export function extractParserAdjudicationSummary(modulePackage: unknown): string[] {
+  if (!isRecord(modulePackage) || !isRecord(modulePackage.extensions)) return [];
+  const report = modulePackage.extensions[PARSER_ADJUDICATION_EXTENSION_KEY];
+  if (!isRecord(report) || report.version !== 1 || !Array.isArray(report.entries)) return [];
+  const lines = new Set<string>();
+  for (const entry of report.entries) {
+    const text = isRecord(entry) ? entry.summary : entry;
+    if (typeof text !== "string" || !/\p{Script=Han}/u.test(text) || isValidationDump(text)) continue;
+    const line = cleanParserText(text);
+    if (line) lines.add(line);
+  }
+  return [...lines];
+}
 
 export interface ModuleParserProvenanceIssue {
   severity?: string;
@@ -294,6 +312,9 @@ export async function parseModule(
 ): Promise<ParserMessage[]> {
   throwIfModuleParserCancelled(signal);
   const schemaVersion = input.schemaVersion === undefined ? 2 : input.schemaVersion;
+  // 两条桥共用同一默认值，兼容重试也必须保留显式 false。
+  const enableAiAdjudication = input.enableAiAdjudication === undefined ? true : input.enableAiAdjudication;
+  if (typeof enableAiAdjudication !== "boolean") throw new Error("AI 消歧开关必须是布尔值");
   if (schemaVersion !== 1 && schemaVersion !== 2) throw new Error("模组解析版本只能是 1 或 2");
   if (!window.__TAURI_INTERNALS__) {
     if (input.mock) {
@@ -316,6 +337,7 @@ export async function parseModule(
       messages = await fetchBridgeMessages(`${LOCAL_AI_BRIDGE_PREFIX}/parse-module`, {
         id: crypto.randomUUID(),
         schemaVersion,
+        enableAiAdjudication,
         sourceText: input.sourceText,
         sourceFile,
         sourceName: input.sourceName,
@@ -345,6 +367,7 @@ export async function parseModule(
     const request = {
       id: requestId,
       action: "parse_module",
+      enable_ai_adjudication: enableAiAdjudication,
       source_text: input.sourceText,
       source_path: input.sourcePath,
       source_name: input.sourceName,
@@ -516,17 +539,55 @@ export function getModuleParserProvenance(modulePackage: ModulePackageV1): Modul
   };
 }
 
+const parserKinds = new Map(Object.entries({
+  scenes: "场景", locations: "地点", items: "物品", npcs: "人物", pregenCharacters: "预设调查员",
+  checks: "检定", clues: "线索", locationEdges: "地点连接", sentinelRules: "主持提醒", endings: "结局", condition: "条件",
+}));
+
+function isValidationDump(text: string): boolean {
+  return /validation errors?\b|pydantic|input_(?:value|type)=|\[type=|Traceback \(most recent call/i.test(text);
+}
+
+// 诊断原件留在蓝图中。面向 KP 的警告只展示可读名称和原因，避免泄露校验输入及调用栈。
+function cleanParserText(text: string, names?: ReadonlyMap<string, string>): string {
+  if (isValidationDump(text)) return "部分字段缺失或格式有误，请对照原文复核。";
+  return text.replace(/v2_[a-z0-9_-]+|(?:check|clue|rule|edge|end|sentinel|variant|path)-[a-f0-9]{24}/gi,
+    id => names?.get(id) ?? "相关对象")
+    .replace(/required target was quarantined: /gu, "依赖的内容未能导入：")
+    .replace(/unknown or ambiguous [\w/]+ reference: /gu, "无法唯一确定引用：")
+    .replace(/unsupported co-reference: (.+?) \(P\d+\)/gu, "缺少指向同一对象的证据：$1")
+    .replace(/\s+/gu, " ").trim();
+}
+
+function parserEntityNames(module: ModulePackageV2): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const row of [...module.scenes, ...module.locations, ...module.items, ...module.npcs,
+    ...module.pregenCharacters, ...module.clues, ...module.sentinelRules, ...module.endings, ...module.checks]) {
+    const name = "trueName" in row ? row.trueName : "name" in row ? row.name
+      : "title" in row ? row.title : row.primarySkill;
+    names.set(row.id, cleanParserText(name));
+  }
+  for (const edge of module.locationEdges) {
+    names.set(edge.id, cleanParserText(edge.publicLabel || `${names.get(edge.fromLocationId)}至${names.get(edge.toLocationId)}`));
+  }
+  return names;
+}
+
 function withParserProvenance(result: WireParserResult, input: ParseModuleInput): ParserResult {
   const module = anyModulePackageSchema.parse(result.module);
   const diagnostics = isModulePackageV2(module) ? module.diagnostics : undefined;
+  const names = isModulePackageV2(module) ? parserEntityNames(module) : new Map<string, string>();
+  const clean = (text: string) => cleanParserText(text, names);
   const v2Issues: ParserIssue[] = diagnostics ? [
     ...diagnostics.quarantinedItems.map(item => ({ severity: "warning", code: "V2_QUARANTINED_ITEM",
-      stage: item.stage, entityId: item.rawId, message: `${item.rawKind}${item.rawId ? ` (${item.rawId})` : ""}：${item.reason}` })),
+      stage: item.stage, entityId: item.rawId,
+      message: `${parserKinds.get(item.rawKind) ?? "条目"}${item.rawId ? `「${names.get(item.rawId) ?? clean(item.rawId)}」` : ""}：${clean(item.reason)}` })),
     ...diagnostics.ambiguousAliases.map(alias => ({ severity: "warning", code: "V2_AMBIGUOUS_ALIAS",
-      message: `别名「${alias.alias}」${alias.scope ? `（${alias.scope}）` : ""}对应多个实体：${alias.candidateEntityIds.join("、")}` })),
-    ...diagnostics.warnings.map(message => ({ severity: "warning", code: "V2_WARNING", message })),
+      message: `别名「${clean(alias.alias)}」可能指向多个对象：${alias.candidateEntityIds.map(id => names.get(id) ?? "待核对对象").join("、")}` })),
+    ...diagnostics.warnings.map(message => ({ severity: "warning", code: "V2_WARNING", message: clean(message) })),
   ] : [];
-  const parserIssues = [...(result.issues ?? []), ...v2Issues];
+  const parserIssues = [...(result.issues ?? []).map(issue => typeof issue.message === "string"
+    ? { ...issue, message: clean(issue.message) } : issue), ...v2Issues];
   const issues = parserIssues.map(sanitizeIssue).filter(isDefined);
   const status = result.parseStatus
     ?? (issues.some((issue) => issue.severity === "error" || issue.severity === "warning") ? "needs_review" : "ready_for_review");
@@ -541,9 +602,10 @@ function withParserProvenance(result: WireParserResult, input: ParseModuleInput)
   };
   return {
     ...result,
-    ...(diagnostics ? { diagnostics, issues: parserIssues,
-      warnings: [...new Set([...(result.warnings ?? []), ...v2Issues.flatMap(issue => issue.message ?? [])])],
-      parseStatus: status,
+    ...(diagnostics ? { diagnostics, parseStatus: status } : {}),
+    ...(diagnostics || result.issues ? { issues: parserIssues } : {}),
+    ...(diagnostics || result.warnings ? {
+      warnings: [...new Set([...(result.warnings ?? []).map(clean), ...v2Issues.flatMap(issue => issue.message ?? [])])],
     } : {}),
     module: asModulePackageV1View({
       ...module,

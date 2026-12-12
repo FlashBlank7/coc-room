@@ -6,7 +6,9 @@ import { createRoomWorldStateV2, reduceRoomWorldStateV2, roomEventV2Schema, type
 import { miniHostSeat, miniPlayerSeat, miniInvestigator, miniModule } from "../../../test/scenarios/mini-investigation";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
-import { TableClueSharing, TableStoryTools } from "./TableStoryTools";
+import { StoryEventCard, TableClueSharing, TableStoryTools } from "./TableStoryTools";
+import { TableActivityCanvas } from "./TableActivities";
+import { SeatInventoryDrawerV2 } from "./SeatInventoryDrawerV2";
 
 afterEach(cleanup);
 
@@ -30,6 +32,131 @@ function setup() {
 }
 
 describe("TableStoryTools event-based keeper flow", () => {
+  it("cleans clue seeds and publication while preserving manual editing until confirmation", async () => {
+    const t = setup();
+    t.module.locations.push({ id: "v2_location_007", name: "图书馆", description: "秘密", aliases: [], sourceRefs: [] });
+    const clue = t.module.clues[0]!;
+    clue.name = "[VISIBLE_TEXT]公开线索 v2_location_007[/VISIBLE_TEXT]<!-- coc-room-pdf-page -->";
+    clue.revealText = "find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
+    render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: /公开线索/ }));
+    await screen.findByLabelText("线索名");
+    expect(screen.getByLabelText("线索名")).toHaveValue("公开线索 图书馆");
+    expect(screen.getByLabelText("玩家可见描述（可空）")).toHaveValue("find 图书馆, ask 相关对象");
+    const edited = "手写 find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
+    fireEvent.change(screen.getByLabelText("线索名"), { target: { value: edited } });
+    fireEvent.change(screen.getByLabelText("玩家可见描述（可空）"), { target: { value: edited } });
+    expect(screen.getByLabelText("线索名")).toHaveValue(edited);
+    expect(screen.getByLabelText("玩家可见描述（可空）")).toHaveValue(edited);
+    fireEvent.click(screen.getByRole("button", { name: "确认发布线索" }));
+    await waitFor(() => expect(t.events).toHaveLength(1));
+    expect(t.events[0]).toMatchObject({ payload: { action: { title: "手写 find 图书馆, ask 相关对象", body: "手写 find 图书馆, ask 相关对象" } } });
+    expect(clue.revealText).toContain("v2_npc_001");
+  });
+
+  it("cleans historical public clue and ending cards without resolving private package names", async () => {
+    const t = setup();
+    const raw = "find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
+    await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.clue.publish", artifactId: "public-clue", title: raw, body: raw, characterIds: [] } } });
+    const event = t.events[0]!;
+    if (event.type !== "table.action") throw new Error("Expected table action");
+    const ui = render(<StoryEventCard session={t.player} world={t.world} modulePackage={t.module} event={event} />);
+    expect(screen.getByRole("heading")).toHaveTextContent("获得线索 · find 相关对象, ask 相关对象");
+    expect(ui.container.textContent).not.toMatch(/v2_location|v2_npc|coc-room-pdf/u);
+    expect(t.world.artifacts.get("public-clue")?.body).toBe(raw);
+    ui.rerender(<StoryEventCard session={t.player} world={t.world} modulePackage={t.module} event={{ ...event, payload: { action: { kind: "story.ending", causeEventId: event.eventId, title: raw, text: raw } } }} />);
+    expect(ui.container.textContent).not.toMatch(/v2_location|v2_npc|coc-room-pdf/u);
+  });
+
+  it("cleans historical inventory cards and drawer labels without changing the stored item", () => {
+    const t = setup();
+    const location = { locationId: "hall", name: "[VISIBLE_TEXT]大厅 v2_location_007[/VISIBLE_TEXT]", text: "", position: { x: 0, y: 0 } };
+    const item = { itemId: "key", name: "钥匙 v2_item_001", description: "<!-- coc-room-pdf-page:3 -->刻着 v2_item_002", holder: { kind: "location" as const, locationId: "hall" } };
+    const world = { ...t.world, tableActivities: { ...t.world.tableActivities, locations: { hall: location } },
+      tableInventory: { ...t.world.tableInventory, items: { key: item } } };
+    const event = roomEventV2Schema.parse({ protocolVersion: 2, roomId: world.roomId, eventId: crypto.randomUUID(), sequence: 1,
+      occurredAt: new Date().toISOString(), sender: miniHostSeat, type: "table.action", audience: { kind: "room" },
+      payload: { action: { kind: "inventory.item.publish", ...item } } });
+    if (event.type !== "table.action") throw new Error("Expected table action");
+    const ui = render(<StoryEventCard session={t.player} world={t.world} event={event} />);
+    expect(screen.getByLabelText("物品事件：钥匙 相关对象")).toHaveTextContent("刻着 相关对象");
+    ui.rerender(<StoryEventCard session={t.player} world={world} event={event} />);
+    expect(screen.getByText("当前放置地点：大厅 相关对象")).toBeInTheDocument();
+    const seat = { tableSeatId: "chair", keeperSeatId: miniHostSeat.seatId, name: "座位", characterId: miniInvestigator.id };
+    const held = { ...item, holder: { kind: "seat" as const, tableSeatId: seat.tableSeatId } };
+    const heldWorld = { ...world, tableSeats: new Map([[seat.tableSeatId, seat]]),
+      latestCharacters: new Map([[miniInvestigator.id, { ...miniInvestigator, name: "[VISIBLE_TEXT]夏 v2_npc_001[/VISIBLE_TEXT]" }]]),
+      tableActivities: { ...world.tableActivities, characterLocations: { [miniInvestigator.id]: location.locationId } },
+      tableInventory: { ...world.tableInventory, items: { key: held } } };
+    ui.rerender(<StoryEventCard session={t.player} world={heldWorld} event={event} />);
+    expect(screen.getByText("当前持有人：夏 相关对象 · 当前所在地：大厅 相关对象")).toBeInTheDocument();
+    expect(screen.getByText("公开至：大厅 相关对象")).toBeInTheDocument();
+    render(<SeatInventoryDrawerV2 session={t.host} world={world} onClose={vi.fn()}
+      moduleItems={[{ name: item.name, description: item.description, sourceItemId: "key", sourceModuleId: "book", sourceRevision: 1 }]} />);
+    expect(screen.getByLabelText("公开道具：钥匙 相关对象")).toHaveTextContent("大厅 相关对象");
+    expect(screen.getByLabelText("模组道具：钥匙 相关对象")).toBeInTheDocument();
+    expect(screen.getByLabelText("公开外观")).toHaveValue("刻着 相关对象");
+    expect(document.body.textContent).not.toMatch(/v2_item|v2_location|v2_npc|coc-room-pdf|VISIBLE_TEXT/u);
+    expect(world.tableInventory.items.key.name).toBe("钥匙 v2_item_001");
+  });
+
+  it("cleans public canvas descriptions without resolving private module labels", () => {
+    const t = setup();
+    const secret = { id: "v2_location_private_123", name: "KEEPER_PRIVATE_LOCATION_NAME" };
+    t.module.locations.push({ ...secret, aliases: [], description: "", sourceRefs: [] });
+    const world = { ...t.world, tableActivities: { ...t.world.tableActivities, locations: {
+      public: { locationId: "public", name: "[VISIBLE_TEXT]前厅[/VISIBLE_TEXT]", text: `<!-- coc-room-pdf-page:4 -->公开描述 ${secret.id}`, position: { x: 100, y: 100 } },
+    } } };
+    const ui = render(<TableActivityCanvas session={t.player} world={world} modulePackage={t.module} />);
+    fireEvent.click(screen.getByRole("button", { name: "地点：前厅" }));
+    expect(screen.getByText("公开描述 相关资料")).toBeInTheDocument();
+    expect(ui.container.textContent).not.toContain("VISIBLE_TEXT");
+    expect(ui.container.textContent).not.toContain("coc-room-pdf-page");
+    expect(ui.container.textContent).not.toContain(secret.name);
+    expect(ui.container.textContent).not.toContain(secret.id);
+    expect(world.tableActivities.locations.public.text).toContain(secret.id);
+  });
+
+  it("shows human fact labels and strips markers while retaining the submitted cause ID", async () => {
+    const t = setup();
+    const scene = t.module.scenes[0]!;
+    await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: `[VISIBLE_TEXT]前往 ${scene.id}；npc_unresolved_123[/VISIBLE_TEXT]` } } });
+    const cause = t.events[0]!.eventId;
+    const ui = render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} events={t.events} focusCause={{ eventId: cause, request: 1 }} />);
+    await waitFor(() => expect(screen.getByLabelText("触发剧情的事件")).toHaveValue(cause));
+    expect(screen.getByRole("option", { name: `前往 ${scene.name}；已记录事件` })).toHaveValue(cause);
+    expect(ui.container.textContent).not.toContain("VISIBLE_TEXT");
+    expect(ui.container.textContent).not.toContain("npc_unresolved_123");
+    fireEvent.click(screen.getByRole("button", { name: "确认调整天数" }));
+    await waitFor(() => expect(t.events[1]).toMatchObject({ payload: { action: { causeEventId: cause } } }));
+    expect(t.events[0]).toMatchObject({ payload: { action: { text: expect.stringContaining(scene.id) } } });
+  });
+
+  it("shows whole-passage source text, page badges and names while keeping it out of publication", async () => {
+    const t = setup();
+    const sourceId = "source-private";
+    const excerpt = "😀KEEPER_PASSAGE_ONLY";
+    const sourceText = `<!-- coc-room-pdf-page:7 -->\n${excerpt}`;
+    const start = sourceText.indexOf(excerpt);
+    t.module.sourceDocuments = [{ id: sourceId, name: "剧院原稿.pdf", mediaType: "text/plain" }];
+    t.module.clues[0]!.sourceRefs = [{ sourceId, start, end: sourceText.length }];
+    const jump = vi.fn();
+    render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} sourceTextBySourceId={new Map([[sourceId, sourceText]])} onJumpToSource={jump} />);
+    fireEvent.click(screen.getByText("线索与剧情裁定"));
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await waitFor(() => expect(screen.getByLabelText("线索名")).toHaveValue("倒放的曲序"));
+    expect(screen.getByText(excerpt)).toBeInTheDocument();
+    expect(screen.getByText("剧院原稿.pdf · 第 7 页")).toBeInTheDocument();
+    expect(screen.queryByText(sourceId)).toBeNull();
+    fireEvent.click(screen.getByText("模组原文 · 仅 KP 可见"));
+    fireEvent.click(screen.getByRole("button", { name: "📖 在原文中定位" }));
+    expect(jump).toHaveBeenCalledWith(expect.objectContaining({ sourceId, start, end: sourceText.length }));
+    fireEvent.click(screen.getByRole("button", { name: "确认发布线索" }));
+    await waitFor(() => expect(t.world.artifacts.size).toBe(1));
+    expect(JSON.stringify(t.events)).not.toContain("KEEPER_PASSAGE_ONLY");
+    expect(JSON.stringify(t.events)).not.toContain(sourceId);
+  });
+
   it("embeds directly in a director drawer and still opens the requested event controls", async () => {
     const t = setup();
     await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "当前事件" } } });

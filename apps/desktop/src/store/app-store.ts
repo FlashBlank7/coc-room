@@ -16,6 +16,25 @@ export interface PendingRoomModule {
   title: string;
 }
 
+// 仅备团台发起的新桌携带选角意图。大厅改选模组后不继承，重连也不重放。
+export type RoomCreationModule = PendingRoomModule & { initialGameRole?: "keeper" };
+
+// 升级只对当前房间的指定基线有效，不把 KP 私密包放进全局导航状态。
+export interface RoomModuleUpgrade {
+  roomId: string;
+  baseRevision: number;
+  selection: PendingRoomModule;
+  applying?: boolean;
+  error?: string;
+}
+
+export interface ConnectionOptions {
+  initializeTable?: boolean;
+  initialModuleSelection?: RoomCreationModule;
+  seatSecret?: string;
+  forceRelay?: boolean;
+}
+
 export interface LobbyFormDraft {
   mode?: "local" | "online";
   roomName?: string;
@@ -54,7 +73,11 @@ interface AppState {
   deepseekTeammateModel: DeepseekTeammateModel;
   rooms: RoomRecord[];
   modules: ModulePackageV1[];
-  pendingRoomModule?: PendingRoomModule;
+  pendingRoomModule?: RoomCreationModule;
+  keeperPreparationTarget?: PendingRoomModule;
+  openKeeperPreparation(target?: PendingRoomModule): void;
+  roomModuleUpgrade?: RoomModuleUpgrade;
+  setRoomModuleUpgrade(upgrade?: RoomModuleUpgrade): void;
   characterTableTarget?: { roomId: string; tableSeatId: string };
   currentRoom?: RoomRecord;
   events: RoomEventV1[];
@@ -73,7 +96,7 @@ interface AppState {
   setDeepseekTeammateModel(value: DeepseekTeammateModel): void;
   setRooms(value: RoomRecord[]): void;
   setModules(value: ModulePackageV1[]): void;
-  setPendingRoomModule(value?: PendingRoomModule): void;
+  setPendingRoomModule(value?: RoomCreationModule): void;
   beginConnection(): void;
   enterRoom(room: RoomRecord, connectionPhase?: Exclude<ConnectionPhase, "connecting">): void;
   leaveRoom(): void;
@@ -133,7 +156,12 @@ export const useAppStore = create<AppState>((set) => ({
   paths: {},
   relayConnected: false,
   connectionPhase: "idle",
-  setActiveView: (activeView) => set({ activeView, ...(activeView === "characters" ? { characterTableTarget: undefined } : {}) }),
+  setActiveView: (activeView) => set({ activeView, keeperPreparationTarget: undefined, ...(activeView === "characters" ? { characterTableTarget: undefined } : {}) }),
+  // 从桌内只传精确版本，和大厅为下一次建房预选的模组分开。
+  openKeeperPreparation: target => set({ activeView: "modules", keeperPreparationTarget: target && {
+    moduleId: target.moduleId, revision: target.revision, title: target.title,
+  } }),
+  setRoomModuleUpgrade: roomModuleUpgrade => set({ roomModuleUpgrade }),
   openTableCharacter: (roomId, tableSeatId) => set({ activeView: "characters", characterTableTarget: { roomId, tableSeatId } }),
   setRelayUrl: (relayUrl) => { if (!isBrowserTrial) set({ relayUrl }); },
   setParserProvider: (parserProvider) => { if (!isBrowserTrial) set({ parserProvider }); },
@@ -144,9 +172,10 @@ export const useAppStore = create<AppState>((set) => ({
   setRooms: (rooms) => set({ rooms }),
   setModules: (modules) => set({ modules }),
   setPendingRoomModule: (pendingRoomModule) => set({ pendingRoomModule }),
-  beginConnection: () => set({ ...emptyLateApprovedCandidates(), currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "connecting", connectionError: undefined }),
-  enterRoom: (currentRoom, connectionPhase = "live") => set({ ...emptyLateApprovedCandidates(), currentRoom, previousRoom: undefined, activeView: "room", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase, connectionError: undefined }),
-  leaveRoom: () => set({ ...emptyLateApprovedCandidates(), currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "idle", connectionError: undefined }),
+  // 切换连接时同时释放预选、查阅目标和升级任务，旧桌回调不能再接管新桌。
+  beginConnection: () => set({ ...emptyLateApprovedCandidates(), pendingRoomModule: undefined, keeperPreparationTarget: undefined, roomModuleUpgrade: undefined, currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "connecting", connectionError: undefined }),
+  enterRoom: (currentRoom, connectionPhase = "live") => set({ ...emptyLateApprovedCandidates(), pendingRoomModule: undefined, keeperPreparationTarget: undefined, roomModuleUpgrade: undefined, currentRoom, previousRoom: undefined, activeView: "room", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase, connectionError: undefined }),
+  leaveRoom: () => set({ ...emptyLateApprovedCandidates(), pendingRoomModule: undefined, keeperPreparationTarget: undefined, roomModuleUpgrade: undefined, currentRoom: undefined, activeView: "lobby", events: [], participants: [], paths: {}, relayConnected: false, connectionPhase: "idle", connectionError: undefined }),
   setEvents: (events) => set({ events }),
   setParticipants: (participants) => set({ participants }),
   setPath: (peerId, path) => set((state) => ({ paths: { ...state.paths, [peerId]: path } })),

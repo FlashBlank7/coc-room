@@ -462,6 +462,53 @@ ROW_MODELS: dict[str, type[StrictV2Model]] = {
 }
 
 
+def _bounded_truth(parts: list[str]) -> str:
+    # 拼接与跨窗合并共用 UTF-16 上限，末尾截断不能切开代理对。
+    text = "\n\n".join(dict.fromkeys(part.strip() for part in parts if part.strip()))
+    return text.encode("utf-16-le")[:40_000].decode("utf-16-le", "ignore").rstrip()
+
+
+class CandidateRowV2(StrictV2Model):
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_candidate(cls, value: Any) -> Any:
+        # 只在两阶段的候选行消化已知模型旁注。未知字段、错误类型和最终蓝图仍严格校验。
+        if not isinstance(value, dict):
+            return value
+        row = value.copy()
+        for key in ("comment", "comments", "commentary", "note", "notes", "reason", "reasoning",
+                    "rationale", "explanation", "confidence", "confidenceReason", "evidenceNote"):
+            if key not in cls.model_fields:
+                row.pop(key, None)
+        # NPC 秘密只进入主持约束，顺序不受 JSON 键顺序影响。
+        if "coreTruthConstraint" in cls.model_fields:
+            keys = ("coreTruthConstraint", "keeperTruth", "keeperNotes", "secret")
+            if any(key in row for key in keys) and all(isinstance(row.get(k, ""), str) for k in keys):
+                row["coreTruthConstraint"] = _bounded_truth([row.pop(k, "") for k in keys])
+        return row
+
+
+# 消歧回复只有票号、结论与引用。模型无权直接提交实体、引用映射或展示文案。
+class AdjudicationResolutionV2(StrictV2Model):
+    ticketId: Id
+    resolution: Literal["same_entity", "distinct_entities", "uncertain"]
+    evidencePassageIds: Annotated[list[Id], Field(max_length=12)] = Field(
+        default_factory=list,
+        description="Cite at least one passage from this ticket for same_entity or distinct_entities.",
+    )
+
+    @model_validator(mode="after")
+    def require_evidence(self) -> AdjudicationResolutionV2:
+        # 缺证据只让本票退回未决，保留同批其他票据的有效裁定。
+        if self.resolution != "uncertain" and not self.evidencePassageIds:
+            self.resolution = "uncertain"
+        return self
+
+
+class AdjudicationBatchV2(StrictV2Model):
+    resolutions: Annotated[list[AdjudicationResolutionV2], Field(max_length=16)]
+
+
 def _input_model(collection: str, model: type[StrictV2Model]) -> type[StrictV2Model]:
     fields = {name: (field.annotation, deepcopy(field)) for name, field in model.model_fields.items()
               if name not in {"anchors", "sourceRefs"}}
@@ -472,7 +519,7 @@ def _input_model(collection: str, model: type[StrictV2Model]) -> type[StrictV2Mo
     validators = {name: model_validator(mode=decorator.info.mode)(decorator.func)
                   for name, decorator in model.__pydantic_decorators__.model_validators.items()
                   if name != "reject_null"}
-    return create_model(f"{model.__name__}Input", __base__=StrictV2Model,
+    return create_model(f"{model.__name__}Input", __base__=CandidateRowV2,
                         __validators__=validators, **fields)
 
 
@@ -536,7 +583,7 @@ def stage2_input_schema(collection: str) -> dict[str, Any]:
     return STAGE2_MODELS[collection].model_json_schema()
 
 
-class CandidateEvidenceV2(StrictV2Model):
+class CandidateEvidenceV2(CandidateRowV2):
     rawId: _string(1, 240) | None = None
     scope: _string(1, 1_000) | None = None
     passageIds: Annotated[list[Id], Field(min_length=1, max_length=100)]
@@ -612,7 +659,8 @@ def _passage_map(passages: Any) -> dict[str, Any]:
 
 
 def merge_world_ontology(batches: Any, passages: Any, *,
-                         declared_handles: set[tuple[str, str, str]] | None = None) -> dict[str, Any]:
+                         declared_handles: set[tuple[str, str, str]] | None = None,
+                         explicit_links: list[tuple[list[str], list[str]]] | None = None) -> dict[str, Any]:
     """Merge only supported identity claims, independently of batch/row order.
 
     NPCs, items, locations and pregenerated characters require an exact explicit
@@ -643,14 +691,15 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                 if isinstance(value, dict) and isinstance(value.get("scope"), str) and isinstance(value.get("rawId"), str):
                     handles.add((collection, value["scope"], value["rawId"]))
                 try:
-                    row = model.model_validate(value).model_dump(exclude_none=True)
+                    candidate = model.model_validate(value)
+                    row = candidate.model_dump(exclude_none=True)
                     if any(pid not in passage_map for pid in row["passageIds"]):
                         raise ValueError("unknown evidence passage")
                     if any(pid not in passage_map for pid in row["coReferenceEvidencePassageIds"]):
                         warnings.append(f"unknown co-reference evidence for {row.get('trueName', row.get('name', 'entity'))}")
                         row["coReferenceEvidencePassageIds"] = []
                     row["_collection"] = collection
-                    row["_provided"] = sorted(value)
+                    row["_provided"] = sorted(candidate.model_fields_set)
                     rows.append(row)
                 except (ValueError, TypeError) as exc:
                     raw = value if isinstance(value, dict) else {}
@@ -747,12 +796,15 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         return elsewhere or local
 
     unsupported_claims = []
+    # 记录警告对应的提及集合，后续只撤销被有效裁决完整覆盖的警告。
+    claim_warnings: list[tuple[str, list[int]]] = []
     for i, row in enumerate(rows):
         evidence = row["coReferenceEvidencePassageIds"]
         if row["sameAs"] and not evidence:
-            warnings.append(f"unsupported co-reference: {name(row)} ({scope(row)})")
+            warning = f"unsupported co-reference: {name(row)} ({scope(row)})"
             for ref in row["sameAs"]:
                 targets = mention_targets(row["_collection"], scope(row), ref, i)
+                claim_warnings.append((warning, [i, *targets]))
                 if targets:
                     unsupported_claims.append((ref, [i, *targets]))
             continue
@@ -769,43 +821,70 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                     successful_evidence[i].update(evidence)
                     successful_evidence[target].update(evidence)
                 else:
-                    warnings.append(f"rejected subspace co-reference: {name(row)} -> {ref}")
+                    claim_warnings.append((f"rejected subspace co-reference: {name(row)} -> {ref}", [i, target]))
             elif targets:
-                warnings.append(f"ambiguous co-reference: {name(row)} -> {ref}")
+                claim_warnings.append((f"ambiguous co-reference: {name(row)} -> {ref}", [i, *targets]))
             else:
                 warnings.append(f"unknown co-reference: {name(row)} -> {ref}")
-    groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for i, row in enumerate(rows):
-        groups[find(i)].append(row)
+    # 票据引用第一次确定性合并的稳定 ID，不用可能重复的 rawId 或名称定位目标。
+    def identify_groups():
+        groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for i, row in enumerate(rows):
+            groups[find(i)].append(row)
+        id_for_root: dict[int, str] = {}
+        fingerprints: dict[int, Any] = {}
+        roots_by_id: dict[str, list[int]] = defaultdict(list)
+        for root, members in sorted(groups.items()):
+            kind = members[0]["_collection"]
+            # IDs deliberately conceal names. Include sorted identity evidence,
+            # never traversal position, provider batch index, or dictionary order.
+            fingerprint = sorted({(scope(row), _normalized(name(row)), row.get("parentLocationId", ""),
+                                   tuple(sorted(set(row["passageIds"])))) for row in members})
+            entity_id = "v2_" + hashlib.sha256(_stable([kind, fingerprint]).encode()).hexdigest()[:32]
+            fingerprints[root] = fingerprint
+            roots_by_id[entity_id].append(root)
+            id_for_root[root] = entity_id
+        # Preserve established IDs unless conservative identity decisions leave
+        # multiple independent groups with exactly the same legacy fingerprint.
+        for colliding_roots in roots_by_id.values():
+            if len(colliding_roots) < 2:
+                continue
+            for root in colliding_roots:
+                members = groups[root]
+                kind = members[0]["_collection"]
+                discriminator = [sorted({row.get("rawId", "") for row in members}),
+                                 sorted({_stable(row) for row in members if "rawId" not in row})]
+                id_for_root[root] = "v2_" + hashlib.sha256(
+                    _stable([kind, fingerprints[root], discriminator]).encode()).hexdigest()[:32]
+        return groups, id_for_root
+
+    groups, id_for_root = identify_groups()
+    warning_targets: dict[str, list[list[str]]] = defaultdict(list)
+    for warning, mentions in claim_warnings:
+        warnings.append(warning)
+        warning_targets[warning].append(sorted({id_for_root[find(i)] for i in mentions}))
+    if explicit_links:
+        # 仅接受已经检查过传递关系的整组链接。重新检查原始提及，防止代表行掩盖父子冲突。
+        roots = {entity_id: root for root, entity_id in id_for_root.items()}
+        for ids, proof in explicit_links:
+            targets = [roots[key] for key in ids]
+            if not proof or not set(proof).issubset(passage_map):
+                raise ValueError("invalid adjudication evidence")
+            for pos, left in enumerate(targets):
+                for right in targets[pos + 1:]:
+                    if any(not compatible(a, b) for a in groups[left] for b in groups[right]):
+                        raise ValueError("incompatible adjudication targets")
+            for target in targets[1:]:
+                union(targets[0], target)
+            successful_evidence[targets[0]].update(proof)
+        groups, id_for_root = identify_groups()
     evidence_by_root: dict[int, set[str]] = defaultdict(set)
     for i, evidence in successful_evidence.items():
         evidence_by_root[find(i)].update(evidence)
     result: dict[str, Any] = {key: [] for key in CANDIDATE_MODELS}
-    id_for_root: dict[int, str] = {}
-    fingerprints: dict[int, Any] = {}
-    roots_by_id: dict[str, list[int]] = defaultdict(list)
-    for root, members in sorted(groups.items()):
-        kind = members[0]["_collection"]
-        # IDs deliberately conceal names. Include sorted identity evidence,
-        # never traversal position, provider batch index, or dictionary order.
-        fingerprint = sorted({(scope(row), _normalized(name(row)), row.get("parentLocationId", ""),
-                               tuple(sorted(set(row["passageIds"])))) for row in members})
-        entity_id = "v2_" + hashlib.sha256(_stable([kind, fingerprint]).encode()).hexdigest()[:32]
-        fingerprints[root] = fingerprint
-        roots_by_id[entity_id].append(root)
-        id_for_root[root] = entity_id
-    # Preserve established IDs unless conservative identity decisions leave
-    # multiple independent groups with exactly the same legacy fingerprint.
-    for colliding_roots in roots_by_id.values():
-        if len(colliding_roots) < 2:
-            continue
-        for root in colliding_roots:
-            members = groups[root]
-            kind = members[0]["_collection"]
-            discriminator = [sorted({row.get("rawId", "") for row in members}),
-                             sorted({_stable(row) for row in members if "rawId" not in row})]
-            id_for_root[root] = "v2_" + hashlib.sha256(
-                _stable([kind, fingerprints[root], discriminator]).encode()).hexdigest()[:32]
+    result["_claimWarnings"] = dict(warning_targets)
+    if explicit_links:
+        result["_remappedIds"] = {key: id_for_root[find(root)] for key, root in roots.items()}
     local_targets: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     global_targets: dict[tuple[str, str], set[str]] = defaultdict(set)
     for i, row in enumerate(rows):
@@ -847,6 +926,7 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         # Richer rows win deterministic scalar conflicts. Arrays are unioned.
         ranked = sorted(members, key=lambda row: (-len(_stable(row)), _stable(row)))
         emitted = deepcopy(ranked[0])
+        scopes_by_field: dict[str, list[str]] = {}
         for key in ("rawId", "sameAs", "coReferenceEvidencePassageIds", "quote", "_collection", "_provided"):
             emitted.pop(key, None)
         # A default on the representative mention cannot erase an explicit
@@ -857,6 +937,9 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             for member in ranked:
                 if key in member["_provided"]:
                     emitted[key] = member[key]
+                    # 代表行可能没有提供父地点或持有者，保留实际提供该引用的窗口。
+                    if key in ("parentLocationId", "initialHolder"):
+                        scopes_by_field[key] = [scope(member)]
                     break
         if kind == "npcs":
             # Public identity follows the first documented appearance, even
@@ -872,17 +955,22 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             passage_ids.update(evidence_by_root[root])
         emitted["passageIds"] = sorted(
             passage_ids, key=passage_order.__getitem__ if kind == "scenes" else None)
-        emitted["evidenceQuotes"] = [quote for _, quote in sorted({_stable({"passageId": pid, "quote": row["quote"]}):
-            {"passageId": pid, "quote": row["quote"]} for row in members if row.get("quote")
-            for pid in row["passageIds"]}.items())]
-        for key in ("aliases", "roleplayHooks", "initialItemIds", "sceneIds", "locationIds", "npcIds",
-                    "clueIds", "itemIds", "handoutIds", "suggestedCheckIds", "mergeEvidencePassageIds"):
+        # 保留每次提及自己的引用集合，合并后仍按原来的全部段落判断引文唯一性。
+        emitted["evidenceQuotes"] = [{"passageIds": row["passageIds"], "quote": row["quote"]}
+                                     for row in members if row.get("quote")]
+        for key in ("aliases", "roleplayHooks", "sceneIds", "mergeEvidencePassageIds"):
             if any(key in row for row in members):
                 emitted[key] = sorted({value for row in members for value in row.get(key, [])})
-        for key in ("conditionalVariants", "dialogueTopics"):
+        # 子项的局部句柄只能在其来源窗口内消解。同名句柄不能在解析前按字符串去重。
+        for key in ("conditionalVariants", "dialogueTopics", "clueIds", "suggestedCheckIds",
+                    "handoutIds", "locationIds", "npcIds", "itemIds", "initialItemIds"):
             if key in emitted:
-                emitted[key] = [value for _, value in sorted({_stable(value): value
-                    for row in members for value in row.get(key, [])}.items())]
+                scoped_values = {(_stable(value), scope(row)): value
+                                 for row in members for value in row.get(key, [])}
+                ordered = sorted(scoped_values)
+                emitted[key] = [scoped_values[pair] for pair in ordered]
+                scopes_by_field[key] = [local_scope for _, local_scope in ordered]
+        emitted["_subScopes"] = scopes_by_field
         if "aliases" in emitted:
             emitted["aliases"] = sorted(set(emitted["aliases"]) | {name(row) for row in members if name(row) != name(emitted)})
         if kind == "npcs":
@@ -903,7 +991,14 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             warnings.append(f"conflicting initial holders: {name(emitted)}")
         for key in ("keeperOverview", "keeperTruth", "coreTruthConstraint", "role", "description", "synopsis", "keeperNotes", "notes"):
             if key in emitted:
-                emitted[key] = "\n\n".join(sorted({row[key] for row in members if row.get(key)}))
+                parts = sorted({row[key] for row in members if row.get(key)})
+                if key == "coreTruthConstraint":
+                    emitted[key] = _bounded_truth(parts)
+                elif key == "role":
+                    # 多次有效提及的身份描述也可能共同超出单行协议上限。
+                    emitted[key] = "\n\n".join(parts).encode("utf-16-le")[:2_000].decode("utf-16-le", "ignore").rstrip()
+                else:
+                    emitted[key] = "\n\n".join(parts)
         result[kind].append(emitted)
     scoped: dict[tuple[str, str], set[str]] = defaultdict(set)
     refs: dict[str, set[str]] = defaultdict(set)

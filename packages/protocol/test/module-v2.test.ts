@@ -5,6 +5,7 @@ import {
   anyModulePackageSchema,
   asModulePackageV1View,
   checkBlueprintV2Schema,
+  cleanSourceMarkersForDisplay,
   clueBlueprintV2Schema,
   diagnosticsQuarantineV2Schema,
   endingBlueprintV2Schema,
@@ -21,6 +22,7 @@ import {
   npcBlueprintV2Schema,
   passageBlockV2Schema,
   pregenCharacterBlueprintV2Schema,
+  resolveKeeperGuideText,
   sentinelRuleV2Schema,
   validateModulePackageV2TextSpans,
   validateUtf16SpanInText,
@@ -686,6 +688,51 @@ describe("version dispatch and loss-safe V1 views", () => {
     expect(view.extensions["test.namespace"]).toEqual({ preserved: true });
   });
 
+  it.each(["", ":1", ":appendix"])("strips PDF page and vision comments with suffix %s", suffix => {
+    expect(cleanSourceMarkersForDisplay(`<!-- coc-room-pdf-page${suffix} -->原文<!-- coc-room-pdf-vision${suffix} -->`)).toBe("原文");
+  });
+
+  it("merges humanized stat keys by maximum and strips legacy source coordinates", () => {
+    const pkg = moduleV2Fixture();
+    pkg.sourceDocuments[0]!.name = "src-001 · 字符 20–80";
+    pkg.metadata.source = "旅馆 v2_source_01.pdf • 字符 2—8";
+    const stats = pkg.npcs[0]!.statBlock!;
+    stats.skills = { "check-wall": 71, 侦查检定: 50, v2_check_123: 82, "src-missing": 43 };
+    stats.characteristics = { v2_unknown: 40, POW: 60 };
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(view.npcs[0]?.character).toMatchObject({ skills: { 侦查检定: 71, 待核对技能: 82 }, characteristics: { 待核对技能: 40, POW: 60 } });
+    expect(view.sourceDocuments[0]?.name).toBe("模组原文");
+    expect(view.metadata.source).toBe("旅馆");
+  });
+
+  it("projects public labels and keeper identities separately without rewriting raw V2 evidence", () => {
+    const pkg = moduleV2Fixture();
+    const ask = "<!-- coc-room-pdf-page -->ask npc-caretaker";
+    const find = "find location-hall<!-- coc-room-pdf-vision:2 -->";
+    pkg.sourceDocuments[0]!.name = "v2_source_001";
+    pkg.metadata.source = "src-abc12345";
+    pkg.keeperNotes[0]!.title = "隐秘身份";
+    pkg.keeperNotes[0]!.content = ask;
+    Object.assign(pkg.scenes[0]!, { name: ask, description: find, synopsis: ask, playerDescription: find, keeperNotes: ask });
+    Object.assign(pkg.locations[0]!, { keeperOverview: ask, publicFirstImpression: ask });
+    Object.assign(pkg.npcs[0]!, { role: ask, coreTruthConstraint: find, publicAppearance: find, roleplayHooks: [ask] });
+    Object.assign(pkg.clues[0]!, { publicTitle: ask, publicDraft: find + " / note-pacing / v2_unknown_001" });
+    const original = modulePackageV2Schema.parse(pkg);
+    const before = structuredClone(original);
+    const view = asModulePackageV1View(original);
+    expect(view.sourceDocuments[0]?.name).toBe("模组原文");
+    expect(view.metadata.source).toBe("模组原文");
+    expect(view.scenes[0]).toMatchObject({ name: "ask 看门人", description: "find 门厅", synopsis: "ask 看门人",
+      playerDescription: "find 门厅", keeperNotes: "ask 教团首领", sourceRefs: sourceRefs() });
+    expect(view.locations[0]).toMatchObject({ description: "ask 看门人", playerDescription: "ask 看门人" });
+    expect(view.npcs[0]).toMatchObject({ role: "ask 看门人", motivation: "find 祭祀入口",
+      playerDescription: "find 门厅", traits: ["ask 教团首领"] });
+    expect(view.clues[0]).toMatchObject({ name: "ask 看门人", revealText: "find 门厅 / 相关对象 / 相关对象" });
+    expect(view.keeperNotes[0]?.content).toBe("ask 教团首领");
+    expect(extractModuleV2Blueprint(view)).toBe(original);
+    expect(original).toEqual(before);
+  });
+
   it("uses only explicit safe drafts for legacy player-facing fields", () => {
     const pkg = moduleV2Fixture();
     const view = asModulePackageV1View(pkg);
@@ -748,6 +795,122 @@ describe("version dispatch and loss-safe V1 views", () => {
     }
   });
 
+  it("renders serialized ending conditions and guide prose without exposing IDs or changing references", () => {
+    const pkg = moduleV2Fixture();
+    const clueId = "v2_abc12345";
+    pkg.clues.push({ ...pkg.clues[0]!, id: clueId, title: "地下室的脚印",
+      discoveryPaths: [{ ...pkg.clues[0]!.discoveryPaths[0]!, id: "path-footprints" }] });
+    const condition = JSON.stringify({ kind: "all", items: [
+      { kind: "has_clue", clueId },
+      { kind: "not", item: { kind: "at_location", locationId: "location-hall" } },
+    ] });
+    pkg.keeperGuide = {
+      ...pkg.keeperGuide!, truth: "[VISIBLE_TEXT]询问 npc-caretaker，核对 v2_deadbeef 和 src-01234567。[/VISIBLE_TEXT]",
+      clueTrail: [{ sceneId: "scene-1", title: "scene-1", goal: "找到" + clueId, leadIn: "", ifStuck: "",
+        keyClues: [{ clueId, summary: "查找 clue-door", pointsTo: "item-key" }] }],
+      endings: [
+        { title: "平安离开", condition, outcome: "带走 item-key" },
+        { title: "追查", condition: JSON.stringify([{ description: "调查", targetId: clueId, notes: "趁天亮" }]), outcome: "" },
+      ],
+    };
+    const original = modulePackageV2Schema.parse(pkg);
+    const view = asModulePackageV1View(original);
+    const guide = view.keeperGuide!;
+    expect(guide.truth).toBe("询问 教团首领，核对 待核对条目 和 待核对条目。");
+    expect(guide.clueTrail[0]).toMatchObject({ sceneId: "scene-1", title: "进入旧宅", goal: "找到地下室的脚印",
+      keyClues: [{ clueId, summary: "查找 墙后的门", pointsTo: "献祭钥匙" }] });
+    expect(guide.endings[0]!.condition).toMatch(/已获得.*地下室的脚印.*且.*不.*祭祀入口/u);
+    expect(guide.endings[0]!.outcome).toBe("带走 献祭钥匙");
+    expect(guide.endings[1]!.condition).toMatch(/调查.*地下室的脚印.*趁天亮/u);
+    expect(JSON.stringify(guide.endings)).not.toMatch(/v2_|clueId|locationId|kind|targetId/u);
+    expect(extractModuleV2Blueprint(view)?.keeperGuide?.endings[0]?.condition).toBe(condition);
+  });
+
+  it("resolves known targets and hides opaque references only in the V1 keeper copy", () => {
+    const pkg = moduleV2Fixture();
+    const check = pkg.checks[0]!;
+    check.triggerAction = "询问 npc-caretaker，查看 clue-door。";
+    check.precondition = { kind: "not", item: { kind: "any", items: [
+      { kind: "quarantined_ref", rawRef: "location-hall", reason: "位置待核对" },
+      { kind: "quarantined_ref", rawRef: "v2_missing_1234", reason: "见 src-1234" },
+    ] } };
+    pkg.keeperNotes[0]!.content = "转到 scene-1，核对 evt-1234。";
+    pkg.locationEdges[0]!.keeperNote = "[VISIBLE_TEXT]询问 npc-caretaker[/VISIBLE_TEXT]，核对 win-abcd";
+    const original = modulePackageV2Schema.parse(pkg);
+    const view = asModulePackageV1View(original);
+    const purpose = view.suggestedChecks[0]!.purpose;
+    expect(purpose).toContain("询问 看门人，查看 墙后的门。");
+    expect(purpose).toContain("门厅(位置待核对)");
+    expect(purpose).toContain("待核对条件(见 关联条目)");
+    expect(view.keeperNotes[0]).toMatchObject({ content: "转到 进入旧宅，核对 关联条目。", relatedEntityIds: ["scene-1", "edge-door"] });
+    expect(view.keeperNotes.find(note => note.id === "edge-door")?.content).toBe("询问 教团首领，核对 关联条目");
+    expect(extractModuleV2Blueprint(view)?.checks[0]?.precondition).toEqual(check.precondition);
+  });
+
+  it("humanizes serialized guide objects using keeper names while retaining public drafts and source evidence", () => {
+    const pkg = moduleV2Fixture();
+    pkg.overview = "询问 npc-caretaker，核对 v2_deadbeef。";
+    const note = { title: "询问 npc-caretaker", text: "前往 location-hall", kind: "source" as const,
+      sources: [{ sourceId: "source-pdf", excerpt: "原文 npc-caretaker" }] };
+    pkg.keeperGuide = { ...pkg.keeperGuide!,
+      truth: JSON.stringify({ kind: "custom", description: "追查", targetId: "npc-caretaker",
+        entityId: "location-hall", clueId: "clue-door", eventId: "sentinel-leave", rawRef: "v2_deadbeef",
+        notes: ["保留证据", { description: "核对 src-01234567" }] }),
+      hook: '条件：{"kind":"has_clue","clueId":"clue-door"}；保持 [雨声]。',
+      preparation: { truth: note, hook: note, essentials: [note], playerBriefing: note,
+        timeline: [], endings: [], cast: [{ npcId: "npc-caretaker", notes: [note] }],
+        scenes: [{ sceneId: "scene-1", purpose: note, openingDraft: "npc-caretaker 在 location-hall",
+          publicEntities: [{ kind: "npc", entityId: "npc-caretaker", name: "npc-caretaker", text: "npc-caretaker", when: note }],
+          actions: [{ intent: "询问 npc-caretaker", response: note, checkId: "check-wall" }], exits: [note], pitfalls: [note] }] },
+    };
+    const original = modulePackageV2Schema.parse(pkg);
+    const before = structuredClone(original);
+    const view = modulePackageSchema.parse(asModulePackageV1View(original));
+    expect(view.overview).toBe("询问 教团首领，核对 待核对条目。");
+    const guide = view.keeperGuide!;
+    for (const expected of ["追查", "教团首领", "祭祀入口", "墙后的门", "离场", "待核对条目", "保留证据"]) {
+      expect(guide.truth).toContain(expected);
+    }
+    expect(guide.truth).not.toMatch(/targetId|entityId|clueId|eventId|rawRef|kind|v2_|src-/u);
+    expect(guide.hook).toBe("条件：已获得线索「墙后的门」；保持 [雨声]。");
+    expect(guide.preparation!.truth).toMatchObject({ title: "询问 教团首领", text: "前往 祭祀入口", sources: note.sources });
+    expect(guide.preparation!.cast[0]).toMatchObject({ npcId: "npc-caretaker", notes: [{ text: "前往 祭祀入口" }] });
+    expect(guide.preparation!.playerBriefing.text).toBe("前往 门厅");
+    expect(guide.preparation!.scenes[0]).toMatchObject({ sceneId: "scene-1", openingDraft: "看门人 在 门厅",
+      publicEntities: [{ kind: "npc", entityId: "npc-caretaker", name: "看门人", text: "看门人", when: { text: "前往 祭祀入口" } }],
+      actions: [{ intent: "询问 教团首领", checkId: "check-wall" }] });
+    expect(original).toEqual(before);
+    expect(asModulePackageV1View(original).keeperGuide).toEqual(guide);
+  });
+
+  it.each([
+    ['[{"kind":"event","description":"追查","eventId":"evt-00112233","notes":"核对 src-01234567"}]',
+      "类型：事件；说明：追查；事件：离场；备注：核对 待核对条目"],
+    ['{"kind":"flag","key":"door_open","equals":false}', "「door_open」为否"],
+    ['{"kind":"day_range","minDay":0,"maxDay":3}', "从第 0 天起，至第 3 天"],
+    ['{"kind":"has_clue","clueId":', "待核对条件"],
+    ['[第一幕] 条件：{"targetId":}。', "[第一幕] 条件：待核对条件。"],
+    ['[雨声] 原文含 \\"引号\\"', '[雨声] 原文含 \\"引号\\"'],
+    ['{"description":"他说：\\"离开\\"，再看 {门}"}', '说明：他说："离开"，再看 {门}'],
+    ['{"constructor":"普通备注","__proto__":{"notes":"保留"}}', "补充信息：普通备注；补充信息：备注：保留"],
+    ["", "待核对条目"],
+  ])("formats JSON guide scalars without executing or leaking raw field names: %s", (raw, expected) => {
+    expect(resolveKeeperGuideText(raw, new Map([["evt-00112233", "离场"]]))).toBe(expected);
+  });
+
+  it("falls back from blank keeper names and keeps guide text within strict V1 limits", () => {
+    const pkg = moduleV2Fixture();
+    pkg.npcs[0]!.trueName = " ";
+    pkg.locations[0]!.trueName = " ";
+    pkg.items[0]!.trueName = " ";
+    pkg.keeperGuide!.truth = "npc-caretaker location-hall item-key";
+    pkg.keeperGuide!.endings = [{ title: "结束", condition: "location-hall ".repeat(285), outcome: "" }];
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(view.keeperGuide!.truth).toBe("看门人 门厅 铜钥匙");
+    expect(view.keeperGuide!.endings[0]!.condition).not.toContain("location-hall");
+    expect(modulePackageSchema.safeParse(view).success).toBe(true);
+  });
+
   it("projects isolated hidden, locked and check-carrier edges into keeper notes", () => {
     const pkg = moduleV2Fixture();
     const route = {
@@ -761,8 +924,10 @@ describe("version dispatch and loss-safe V1 views", () => {
     pkg.checks[0]!.carrier = { kind: "edge", entityId: "check-carrier" };
     const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
     const notes = new Map(view.keeperNotes.map(note => [note.id, note]));
-    const summary = "[adjacent] location-hall -> location-secret";
-    expect(notes.get("hidden-only")).toMatchObject({ content: summary + " (hidden)", sourceRefs: sourceRefs() });
+    const summary = "[adjacent] 祭祀入口 -> 献祭暗室";
+    expect(notes.get("hidden-only")).toMatchObject({
+      content: summary + " (hidden)", sourceRefs: sourceRefs(), relatedEntityIds: ["location-hall", "location-secret"],
+    });
     expect(notes.get("locked-only")?.content).toBe(summary + " (locked)");
     expect(notes.get("check-carrier")?.content).toBe(summary);
     expect(notes.get("edge-door")?.content).toBe(pkg.locationEdges[0]!.keeperNote);
@@ -770,6 +935,15 @@ describe("version dispatch and loss-safe V1 views", () => {
     expect(view.relations).toContainEqual(expect.objectContaining({
       fromEntityId: "check-wall", toEntityId: "check-carrier", kind: "examines",
     }));
+  });
+
+  it("uses the public location name in a keeper note when the true name is blank", () => {
+    const pkg = moduleV2Fixture();
+    pkg.locations[0]!.trueName = "  ";
+    delete pkg.locationEdges[0]!.keeperNote;
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(view.keeperNotes.find(note => note.id === "edge-door")?.content).toContain("门厅 -> 献祭暗室");
+    expect(view.locations.map(location => location.name)).toEqual(["门厅", "小房间"]);
   });
 
   it("preserves typed topology and check/clue links without dangling legacy endpoints", () => {

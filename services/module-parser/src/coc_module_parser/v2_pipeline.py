@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 import sys
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
@@ -22,7 +22,9 @@ from .passages import (
     CodePointUtf16Index, PassageBlockV2, format_passage, slice_source_to_passages,
 )
 from .text import infer_title
-from .v2_models import merge_world_ontology, utf16_length, validate_row, validate_stage2_input
+from .v2_models import (
+    AdjudicationBatchV2, merge_world_ontology, utf16_length, validate_row, validate_stage2_input,
+)
 
 
 WORLD = ("scenes", "locations", "items", "npcs", "pregenCharacters")
@@ -37,6 +39,9 @@ PREFIX = {"locationEdges": "edge", "sentinelRules": "rule", "endings": "end",
           "checks": "check", "clues": "clue"}
 _LIVE_WINDOW_UTF16 = 16_000
 _MAX_EXTRACTION_WORKERS = 3
+_ADJUDICATION_KEY = "org.coc-room.parser-adjudication.v1"
+_KIND_NAMES = {"locations": "地点", "npcs": "人物", "items": "物品",
+               "scenes": "场景", "pregenCharacters": "预设调查员"}
 Row = dict[str, Any]
 
 
@@ -56,6 +61,9 @@ class V2Window:
     passage_ids: tuple[str, ...]
     blocks: tuple[tuple[PassageBlockV2, str], ...]
     heading_path: tuple[str, ...]
+    # 前文只供理解代词和承接关系，不属于本窗正文、证据或局部句柄空间。
+    context_before: str = ""
+    context_before_passage_ids: tuple[str, ...] = ()
 
 
 class V2StageProvider(Protocol):
@@ -81,10 +89,28 @@ def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index,
     window_path: tuple[str, ...] = ()
     previous_context = None
     budget = _LIVE_WINDOW_UTF16 if batch_sections else 12_000
+    previous_blocks: list[tuple[PassageBlockV2, str]] = []
 
     def window():
+        nonlocal previous_blocks
         ids = tuple(block["passageId"] for block, _ in blocks)
-        return V2Window(ids[0], "\n".join(lines), ids, tuple(blocks), window_path)
+        prompt = "\n".join(lines)
+        # 先按完整正文分窗，仅用剩余预算取上一窗末尾一至两段。裁掉前文时保留最近的字。
+        remaining = min(1_200, budget - utf16_length(prompt))
+        context = []
+        context_ids = []
+        for passage, body in reversed(previous_blocks):
+            if remaining <= 0:
+                break
+            tail = body.encode("utf-16-le")[-2 * remaining:].decode("utf-16-le", "ignore")
+            if not tail:
+                break
+            context.insert(0, tail)
+            context_ids.insert(0, passage["passageId"])
+            remaining -= utf16_length(tail) + 1
+        previous_blocks = blocks[-2:]
+        return V2Window(ids[0], prompt, ids, tuple(blocks), window_path,
+                        "\n".join(context), tuple(context_ids))
 
     for passage, path in _section_paths(passages):
         context = (passage.get("pageNumber"), passage["headingPath"])
@@ -278,26 +304,29 @@ def _anchors(raw: Row, passages: dict[str, PassageBlockV2], index: CodePointUtf1
     quote = raw.get("quote")
     if "quote" in raw and (not isinstance(quote, str) or not quote):
         raise ValueError("quote must be a nonempty string")
-    matches = 0
-    quotes_by_passage = defaultdict(set)
-    if merged:
-        for citation in raw.get("evidenceQuotes", []):
-            quotes_by_passage[citation["passageId"]].add(citation["quote"])
+    # 引文只用于缩小定位范围。重复、缺失或展开后过长时保留整段，不伪造 exactQuote。
+    citations = raw["evidenceQuotes"] if merged else ([raw] if quote else [])
+    spans = defaultdict(set)
+    whole_passages = set()
+    for citation in citations:
+        cited = [passages[pid] for pid in dict.fromkeys(citation["passageIds"])]
+        match = index.resolve_cited_quote(cited, citation["quote"])
+        if match:
+            pid, start, end = match
+            if end - start <= 2_000:
+                spans[pid].add((start, end))
+                continue
+        whole_passages.update(citation["passageIds"])
     for pid in dict.fromkeys(raw["passageIds"]):
         passage = passages[pid]
         anchor = {"sourceId": passage["sourceId"], "passageId": pid,
                   "utf16Start": passage["utf16Start"], "utf16End": passage["utf16End"]}
-        candidates = (quote,) if quote else sorted(quotes_by_passage[pid])
-        exact = []
-        for candidate in candidates:
-            span = index.resolve_quote_in_passage(passage, index.text, candidate)
-            if span:
-                exact.append({**anchor, "utf16Start": span[0], "utf16End": span[1],
-                              "exactQuote": candidate})
-        matches += len(exact)
-        result.extend(exact or [anchor])
-    if quote is not None and matches != 1:
-        raise ValueError("quote must match uniquely in the cited passages")
+        if not spans[pid] or pid in whole_passages:
+            result.append(anchor)
+        for start, end in sorted(spans[pid]):
+            # 始终回切索引原文，保证 JS 的 UTF-16 slice 与引文逐字一致。
+            exact = index.text[index.utf16_to_cp(start):index.utf16_to_cp(end)]
+            result.append({**anchor, "utf16Start": start, "utf16End": end, "exactQuote": exact})
     return result
 
 
@@ -394,20 +423,23 @@ def _condition(expr: Row, resolve) -> Row:
     return expr
 
 
-def _references_in_row(collection: str, row: Row, resolve, soft_resolve):
-    def ref(obj, field, *kinds):
+def _references_in_row(collection: str, row: Row, resolve, soft_resolve, sub_scopes):
+    # 先按来源窗口解析每个子项，再对最终 ID 去重。条件树内的软引用同样使用子项窗口。
+    def ref(obj, field, *kinds, scope=None):
         if field in obj:
-            obj[field] = resolve(obj[field], kinds)
+            obj[field] = resolve(obj[field], kinds, scope)
 
-    def many(obj, field, kind):
+    def many(obj, field, kind, scope=None):
         if field in obj:
             if not isinstance(obj[field], list):
                 raise ValueError(f"{field} must be an array")
-            obj[field] = [resolve(value, (kind,)) for value in obj[field]]
+            origins = sub_scopes.get(field) if obj is row else None
+            obj[field] = list(dict.fromkeys(resolve(value, (kind,), origins[i] if origins else scope)
+                                            for i, value in enumerate(obj[field])))
 
-    def cond(obj, field):
+    def cond(obj, field, scope=None):
         if field in obj:
-            obj[field] = _condition(obj[field], soft_resolve)
+            obj[field] = _condition(obj[field], lambda key, kinds: soft_resolve(key, kinds, scope))
 
     if collection == "scenes":
         for field, target in (("locationIds", "locations"), ("npcIds", "npcs"),
@@ -415,10 +447,11 @@ def _references_in_row(collection: str, row: Row, resolve, soft_resolve):
                               ("handoutIds", "handouts"), ("suggestedCheckIds", "checks")):
             many(row, field, target)
     elif collection == "locations":
-        ref(row, "parentLocationId", "locations")
-        for variant in row.get("conditionalVariants", []):
-            cond(variant, "condition")
-            many(variant, "unlockedClueIds", "clues")
+        ref(row, "parentLocationId", "locations", scope=sub_scopes.get("parentLocationId", [None])[0])
+        for i, variant in enumerate(row.get("conditionalVariants", [])):
+            origin = sub_scopes["conditionalVariants"][i]
+            cond(variant, "condition", origin)
+            many(variant, "unlockedClueIds", "clues", origin)
     elif collection == "locationEdges":
         ref(row, "fromLocationId", "locations")
         ref(row, "toLocationId", "locations")
@@ -428,11 +461,12 @@ def _references_in_row(collection: str, row: Row, resolve, soft_resolve):
         holder = row["initialHolder"]
         kind = holder["kind"]
         if kind != "unplaced":
-            ref(holder, kind + "Id", CARRIER[kind])
+            ref(holder, kind + "Id", CARRIER[kind], scope=sub_scopes.get("initialHolder", [None])[0])
     elif collection == "npcs":
-        for topic in row.get("dialogueTopics", []):
-            ref(topic, "checkId", "checks")
-            many(topic, "revealedClueIds", "clues")
+        for i, topic in enumerate(row.get("dialogueTopics", [])):
+            origin = sub_scopes["dialogueTopics"][i]
+            ref(topic, "checkId", "checks", scope=origin)
+            many(topic, "revealedClueIds", "clues", origin)
     elif collection == "pregenCharacters":
         many(row, "initialItemIds", "items")
     elif collection == "checks":
@@ -476,6 +510,8 @@ def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes,
             raise ValueError("expected evidence in the current window")
         evidence = _anchors(raw, passages, index, merged=entry.world)
         row = deepcopy(raw)
+        # 来源窗口是编译器私有元数据，不能进入严格的最终蓝图。
+        sub_scopes = row.pop("_subScopes") if entry.world else {}
         for key in ("passageIds", "quote"):
             row.pop(key, None)
         if entry.world:
@@ -491,23 +527,27 @@ def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes,
                  **({"excerpt": a["exactQuote"]} if "exactQuote" in a else {})} for a in evidence
             ]
         for field, prefix in (("conditionalVariants", "variant"), ("discoveryPaths", "path")):
-            for child in row.get(field, []):
-                child["id"] = _id(prefix, entry.id, child["id"])
+            # 只有跨窗重名的变体才需要额外区分来源，保留其他子项的既有稳定 ID。
+            origins = sub_scopes.get(field)
+            repeated = Counter(child["id"] for child in row.get(field, []))
+            for i, child in enumerate(row.get(field, [])):
+                salt = [origins[i]] if origins and repeated[child["id"]] > 1 else []
+                child["id"] = _id(prefix, entry.id, *salt, child["id"])
         hard_links = set()
 
-        def hard(key, kinds):
-            target = refs.resolve(key, kinds, entry.scope)
+        def hard(key, kinds, scope=None):
+            target = refs.resolve(key, kinds, scope or entry.scope)
             hard_links.add(target)
             return target
 
-        def soft(key, kinds):
-            target = refs.resolve(key, kinds, entry.scope)
+        def soft(key, kinds, scope=None):
+            target = refs.resolve(key, kinds, scope or entry.scope)
             soft_links[entry.id].add(target)
             if surviving is not None and target not in surviving:
                 raise ValueError(f"quarantined {'/'.join(kinds)} reference: {key}")
             return target
 
-        _references_in_row(entry.collection, row, hard, soft)
+        _references_in_row(entry.collection, row, hard, soft, sub_scopes)
         row = validate_row(entry.collection, row)
         if entry.collection == "checks" and not row["onSuccess"]["narrative"].strip():
             raise ValueError("check needs a success narrative")
@@ -553,6 +593,188 @@ def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes,
     return result
 
 
+def _ambiguity_tickets(world: Row, entities: dict[str, tuple[str, Row]],
+                       passages: dict[str, PassageBlockV2], index: CodePointUtf16Index) -> list[Row]:
+    # 单次请求最多 16 票、每票 6 个对象，所有票据合计不超过 16,000 个 UTF-16 单元。
+    # 不拆分大票，否则模型可能只看见一部分同名对象。
+    tickets: list[Row] = []
+    remaining = 16_000 - 2
+    for ambiguity in world["ambiguousAliases"][:500]:
+        ids = ambiguity["candidateEntityIds"]
+        if not 2 <= len(ids) <= 6:
+            continue
+        candidates = []
+        excerpts = {}
+        for key in ids:
+            kind, row = entities[key]
+            pids = [pid for pid in row["passageIds"] if pid in ambiguity["passageIds"]][:2]
+            if not pids:
+                pids = row["passageIds"][:1]
+            for pid in pids:
+                excerpts[pid] = _bounded(index.passage_text(passages[pid]), 320)
+            detail = next((row[field] for field in ("role", "coreTruthConstraint", "keeperOverview",
+                           "keeperTruth", "synopsis", "occupation") if row.get(field)), "")
+            candidates.append({"entityId": key, "collection": kind,
+                               "name": row.get("trueName") or row["name"],
+                               "summary": _bounded(detail, 160), "passageIds": pids})
+        ticket = {"ticketId": f"ticket-{len(tickets) + 1}", "alias": _bounded(ambiguity["alias"], 240),
+                  "candidates": candidates, "passages": [
+                      {"passageId": pid, "text": text} for pid, text in excerpts.items()]}
+        size = utf16_length(json.dumps(ticket, ensure_ascii=False, separators=(",", ":"))) + 1
+        if size > remaining:
+            break
+        remaining -= size
+        tickets.append(ticket)
+        if len(tickets) == 16:
+            break
+    return tickets
+
+
+def _compatible_group(ids: list[str], entities: dict[str, tuple[str, Row]], proof: set[str]) -> bool:
+    # 验证整个等价类，不能只验证每张票的两端。未知父级、混合类型或跨父级一律不合并。
+    if len({entities[key][0] for key in ids}) != 1:
+        return False
+    kind = entities[ids[0]][0]
+    rows = [entities[key][1] for key in ids]
+    # 合并不能使原本合规的候选因子项数量超限而被隔离。
+    for field, limit in (("dialogueTopics", 60), ("conditionalVariants", 32), ("initialItemIds", 32),
+                         ("locationIds", 100), ("suggestedCheckIds", 100), ("clueIds", 200),
+                         ("npcIds", 200), ("itemIds", 200), ("handoutIds", 200)):
+        if sum(len(row.get(field, ())) for row in rows) > limit:
+            return False
+    if len({pid for row in rows for pid in row["passageIds"]}) > (50 if kind == "pregenCharacters" else 100):
+        return False
+    if kind == "npcs":
+        if len(proof.union(*(row["mergeEvidencePassageIds"] for row in rows))) > 50:
+            return False
+        if len({hook for row in rows for hook in row["roleplayHooks"]}) > 50:
+            return False
+    if "aliases" in rows[0]:
+        aliases = {alias for row in rows for alias in row["aliases"]}
+        if len(aliases | {row["trueName"] for row in rows}) > 51 or len(aliases) > 50:
+            return False
+    if kind == "locations":
+        parents = {row.get("parentLocationId") for row in rows}
+        if len(parents) != 1:
+            return False
+        parent = next(iter(parents))
+        if parent and (parent in ids or parent not in entities or entities[parent][0] != "locations"):
+            return False
+    # 自动裁决不能靠截掉原有真相来满足长度限制。普通确定性合并仍有独立的截断保护。
+    for field, limit in (("coreTruthConstraint", 20_000), ("role", 1_000),
+                         ("keeperOverview", 100_000), ("keeperTruth", 100_000),
+                         ("description", 100_000), ("synopsis", 100_000), ("keeperNotes", 100_000)):
+        if field in rows[0]:
+            parts = {row[field] for row in rows if row[field]}
+            if sum(map(utf16_length, parts)) + 2 * max(0, len(parts) - 1) > limit:
+                return False
+    return True
+
+
+def _adjudicate(world: Row, batches, handles, passages, index, adjudicate) -> tuple[Row, list[tuple[set[str], str]]]:
+    entities = {row["id"]: (kind, row) for kind in WORLD for row in world[kind]}
+    tickets = _ambiguity_tickets(world, entities, passages, index)
+    if not tickets:
+        return world, []
+    # 仅此处允许一次额外模型调用。传输失败或结构不合规时沿用原始歧义，绝不重试。
+    try:
+        response = AdjudicationBatchV2.model_validate(adjudicate(deepcopy(tickets)))
+    except (ValueError, TypeError, RuntimeError, OSError):
+        return world, []
+    counts = Counter(r.ticketId for r in response.resolutions)
+    answers = {r.ticketId: r for r in response.resolutions if counts[r.ticketId] == 1}
+    equal: dict[str, set[str]] = defaultdict(set)
+    evidence: dict[str, set[str]] = defaultdict(set)
+    distinct = []
+    for ticket in tickets:
+        answer = answers.get(ticket["ticketId"])
+        if not answer or answer.resolution == "uncertain":
+            continue
+        proof = set(answer.evidencePassageIds)
+        # 空集也是子集，合并和区分都必须有至少一条本票证据，且不能混入外部段落。
+        if not proof or not proof.issubset(p["passageId"] for p in ticket["passages"]):
+            continue
+        ids = [candidate["entityId"] for candidate in ticket["candidates"]]
+        if answer.resolution == "distinct_entities":
+            distinct.append((ticket, ids))
+        elif answer.resolution == "same_entity":
+            for key in ids:
+                equal[key].update(ids)
+                evidence[key].update(proof)
+
+    # 先求同一实体的传递闭包。若 A=B、B=C 与 A≠C 同时出现，整组退回人工复核。
+    links = []
+    conflicts: set[str] = set()
+    seen: set[str] = set()
+    for first in sorted(equal):
+        if first in seen:
+            continue
+        component: set[str] = set()
+        pending = [first]
+        while pending:
+            key = pending.pop()
+            if key not in component:
+                component.add(key)
+                pending.extend(equal[key] - component)
+        seen.update(component)
+        ids = sorted(component)
+        if any(len(component.intersection(group)) > 1 for _, group in distinct):
+            conflicts.update(component)
+            continue
+        proof = set().union(*(evidence[key] for key in ids))
+        if _compatible_group(ids, entities, proof):
+            links.append((ids, sorted(proof)))
+
+    # 由原始候选重新生成稳定 ID 和全部引用，模型返回值不直接修改蓝图。
+    if links:
+        try:
+            revised = merge_world_ontology(batches, passages, declared_handles=handles, explicit_links=links)
+        except ValueError:
+            return world, []
+    else:
+        revised = world
+    remap = revised.get("_remappedIds", {})
+    final = {row["id"]: row for kind in WORLD for row in revised[kind]}
+    entries = []
+    for ids, _ in links:
+        target = remap[ids[0]]
+        kind = entities[ids[0]][0]
+        row = final[target]
+        name = row.get("trueName") or row["name"]
+        names = {entities[key][1].get("trueName") or entities[key][1]["name"] for key in ids}
+        qualifier = "同名" if len(names) == 1 else ""
+        entries.append(({target}, f"已自动合并{qualifier}{_KIND_NAMES[kind]}：{name}（{len(ids)} 处提及）"))
+    resolved = set()
+    passage_numbers = {pid: number for number, pid in enumerate(passages, 1)}
+    for ticket, ids in distinct:
+        if conflicts.intersection(ids):
+            continue
+        targets = frozenset(remap.get(key, key) for key in ids)
+        if targets in resolved:
+            continue
+        resolved.add(targets)
+        # 区分依据只保存在 KP 的解析扩展中，不给公开名称追加序号或剧透。
+        labels = []
+        for candidate in ticket["candidates"]:
+            pid = candidate["passageIds"][0]
+            path = passages[pid]["headingPath"]
+            where = f"{path[-1]}，" if path and path[-1] != candidate["name"] else ""
+            labels.append(f"{candidate['name']}（{where}原文第 {passage_numbers[pid]} 段）")
+        entries.append((set(targets), f"已确认「{ticket['alias']}」指向不同对象：{'、'.join(labels)}，请分别处理。"))
+    if resolved:
+        revised["ambiguousAliases"] = [
+            a for a in revised["ambiguousAliases"] if frozenset(a["candidateEntityIds"]) not in resolved]
+    # 原始 sameAs 缺证据的警告可能与已解决票据重复；任何未解的同名引用仍保留警告。
+    def settled(keys: list[str]) -> bool:
+        targets = frozenset(remap.get(key, key) for key in keys)
+        return len(keys) > 1 and (len(targets) == 1 or targets in resolved)
+
+    if entries:
+        cleared = {warning for warning, claims in world["_claimWarnings"].items() if all(map(settled, claims))}
+        revised["warnings"] = [warning for warning in revised["warnings"] if warning not in cleared]
+    return revised, entries
+
+
 def _guide(package: Row) -> Row:
     scenes = package["scenes"]
     clues = {c["id"]: c for c in package["clues"]}
@@ -581,7 +803,10 @@ def _guide(package: Row) -> Row:
 def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | None = None,
                       *, keeper_guide: bool = False, source_path: str | Path | None = None,
                       title: str | None = None, workers: int = 1,
+                      enable_ai_adjudication: bool = True,
                       progress: Callable[[Row], None] | None = None) -> Row:
+    if type(enable_ai_adjudication) is not bool:
+        raise ValueError("enable_ai_adjudication must be a boolean")
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     provider = provider if provider is not None else DeterministicV2RuleExtractor()
@@ -627,15 +852,20 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     for window, raw in zip(windows, ontology, strict=True):
         batch: Row = defaultdict(list)
         for collection, row in _envelope(raw, WORLD, window, diagnostics, "stage1", handles):
-            if "quote" in row:
-                try:
-                    _anchors(row, passages, index)
-                except ValueError as exc:
-                    _quarantine(diagnostics, collection, row, "stage1", str(exc))
-                    continue
+            # 只读前文不能给 sameAs 背书；普通 passageIds 仍须全部属于当前窗口。
+            evidence = row.get("coReferenceEvidencePassageIds")
+            if isinstance(evidence, list) and window.context_before_passage_ids:
+                row = {**row, "coReferenceEvidencePassageIds": [
+                    pid for pid in evidence if pid not in window.context_before_passage_ids]}
             batch[collection].append({**row, "scope": window.scope})
         batches.append(dict(batch))
     world = merge_world_ontology(batches, blocks, declared_handles=handles)
+    # 只有真实传输、用户允许且确定性合并仍有歧义时才进入快速消歧；离线或无票均零调用。
+    summaries = []
+    if enable_ai_adjudication is True and live and world["ambiguousAliases"]:
+        adjudicate = getattr(provider, "adjudicate_ambiguities", None)
+        if callable(adjudicate):
+            world, summaries = _adjudicate(world, batches, handles, passages, index, adjudicate)
     for key in diagnostics:
         diagnostics[key].extend(world.get(key, []))
     entries = [_Entry(k, row["scope"], row, row["id"], True)
@@ -693,6 +923,13 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
                "diagnostics": {"warnings": diagnostics["warnings"][:1000],
                                "ambiguousAliases": diagnostics["ambiguousAliases"][:500],
                                "quarantinedItems": diagnostics["quarantinedItems"][:1000]}}
+    # 只汇报通过最终严格校验的实体；成功记录不计入 needs_review。
+    if summaries:
+        surviving = {row["id"] for kind in WORLD for row in entities[kind]}
+        lines = [re.sub(r"v2_[a-zA-Z0-9_-]+", "相关对象", " ".join(line.split()))
+                 for ids, line in summaries if ids <= surviving]
+        if lines:
+            package["extensions"][_ADJUDICATION_KEY] = {"version": 1, "entries": lines}
     if keeper_guide:
         package["keeperGuide"] = _guide(package)
     return package

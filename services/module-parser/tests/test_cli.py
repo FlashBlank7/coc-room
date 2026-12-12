@@ -25,6 +25,42 @@ def events(stream: io.StringIO) -> list[dict]:
     return [json.loads(line) for line in stream.getvalue().splitlines()]
 
 
+@pytest.mark.parametrize("value", ["false", 0, 1, None, {}, []])
+def test_adjudication_rejects_non_boolean_before_parse(value):
+    emitted = []
+    cli_module.process_request({"action": "parse_module", "source_text": "text", "mock": True,
+                                "enable_ai_adjudication": value}, emitted.append)
+    assert len(emitted) == 1
+    assert emitted[0]["error"]["code"] == "INVALID_REQUEST"
+
+
+def test_adjudication_flag_reaches_compiler_on_both_paths(monkeypatch, tmp_path, capsys):
+    from coc_module_parser import v2_pipeline
+    calls = []
+    original = v2_pipeline.compile_module_v2
+
+    def record(*args, **kwargs):
+        calls.append(kwargs["enable_ai_adjudication"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(v2_pipeline, "compile_module_v2", record)
+    request = {"action": "parse_module", "source_text": "NPC: Ada", "mock": True}
+    for option in ({}, {"enable_ai_adjudication": False}, {"payload": {"enable_ai_adjudication": False}}):
+        emitted = []
+        cli_module.process_request({**request, **option}, emitted.append)
+        assert emitted[-1]["type"] == "result"
+        assert emitted[-1]["usage"]["calls"] == 0
+    cli_module.process_request({**request, "enable_ai_adjudication": False,
+                                "payload": {"enable_ai_adjudication": True}}, emitted.append)
+    assert emitted[-1]["error"]["code"] == "INVALID_REQUEST"
+    source = tmp_path / "source.md"
+    source.write_text("NPC: Ada", encoding="utf-8")
+    for opts in ([], ["--no-ai-adjudication"]):
+        assert cli_module.main(["parse-v2", str(source), *opts]) == 0
+        assert json.loads(capsys.readouterr().out)["schemaVersion"] == 2
+    assert calls == [True, False, False, True, False]
+
+
 def test_default_mode_processes_one_line_and_exits() -> None:
     requests = (
         json.dumps({"id": "one", "source_text": "# One", "mock": True})

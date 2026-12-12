@@ -775,6 +775,9 @@ pub(crate) struct ModuleParseRequest {
     action: String,
     #[serde(default, rename = "schemaVersion")]
     pub schema_version: Option<u8>,
+    // 仅协议版本使用驼峰命名。裁决开关沿用 IPC 的下划线字段，保留显式关闭。
+    #[serde(default)]
+    enable_ai_adjudication: Option<bool>,
     source_text: Option<String>,
     source_path: Option<String>,
     source_name: Option<String>,
@@ -791,6 +794,9 @@ struct SidecarParseRequest<'a> {
     action: &'a str,
     #[serde(rename = "schemaVersion", skip_serializing_if = "Option::is_none")]
     schema_version: Option<u8>,
+    // 只省略缺省值，Some(false) 必须传给 Python。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enable_ai_adjudication: Option<bool>,
     source_text: Option<&'a str>,
     source_path: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1035,6 +1041,7 @@ async fn run_permitted_module_parser(
             id: &request.id,
             action: &request.action,
             schema_version: request.schema_version,
+            enable_ai_adjudication: request.enable_ai_adjudication,
             source_text: if source_path.is_some() {
                 None
             } else {
@@ -1260,6 +1267,7 @@ fn validate_parse_request(request: &ModuleParseRequest) -> Result<(), String> {
             || request.source_path.is_none()
             || request.pdf_visual_page_numbers.is_some()
             || request.schema_version.is_some()
+            || request.enable_ai_adjudication.is_some()
             || !request.source_path.as_deref().is_some_and(|path| {
                 Path::new(path)
                     .extension()
@@ -1590,6 +1598,7 @@ mod tests {
             id: "parse-test".to_string(),
             action: "parse_module".to_string(),
             schema_version: None,
+            enable_ai_adjudication: None,
             source_text: Some("# Test".to_string()),
             source_path: None,
             source_name: Some("test.md".to_string()),
@@ -1614,6 +1623,7 @@ mod tests {
             id: "pdf-pages".to_string(),
             action: "render_pdf_pages".to_string(),
             schema_version: None,
+            enable_ai_adjudication: None,
             source_text: None,
             source_path: Some("C:\\module.pdf".to_string()),
             source_name: None,

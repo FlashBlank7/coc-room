@@ -1,6 +1,6 @@
 import { characteristicBandSuffix } from "../../lib/characteristic-bands";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ModulePackageV1, SourceReferenceV1 } from "@coc-room/protocol";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { moduleStatEntries, resolveModuleSourceLabel, type ModulePackageV1 } from "@coc-room/protocol";
 import {
   BookOpen,
   Clapperboard,
@@ -19,7 +19,12 @@ import {
 import { cn } from "../../lib/cn";
 import { getModuleParserProvenance } from "../../lib/module-parser";
 import { buildPreparationReview } from "./module-entity-browser-helpers";
+import { SourceReferences, useSourceReader, type SourceReader, type SourceReaderOptions } from "./ModuleSourceReaderPane";
 import { ModuleAssociationExplorer } from "./ModuleAssociationExplorer";
+import { displayModuleTitle, moduleEntityDisplayNames } from "../../lib/module-source-slicer";
+
+// 详情卡和嵌套正文共用当前修订的名称表，原始实体仍用于定位和检索。
+const EntityNames = createContext<ReadonlyMap<string, string>>(new Map());
 
 export { buildPreparationReview } from "./module-entity-browser-helpers";
 
@@ -72,7 +77,7 @@ const categoryDefinitions: ReadonlyArray<{
   { id: "relations", label: "关系", icon: Waypoints, count: "relations" },
 ];
 
-export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { modulePackage: ModulePackageV1; initialLookupId?: string }) {
+export function ModuleEntityBrowser({ modulePackage, initialLookupId, reader: sharedReader, ...options }: SourceReaderOptions & { modulePackage: ModulePackageV1; initialLookupId?: string; reader?: SourceReader }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [category, setCategory] = useState<Category>(initialLookupId ? "lookup" : "overview");
   const [query, setQuery] = useState("");
@@ -81,11 +86,9 @@ export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { module
   useEffect(() => {
     if (initialLookupId) panelRef.current?.scrollIntoView?.({ block: "start" });
   }, [initialLookupId]);
-  const sourceNames = useMemo(
-    () => new Map(modulePackage.sourceDocuments.map((source) => [source.id, source.name])),
-    [modulePackage.sourceDocuments],
-  );
-  const entityNames = useMemo(() => buildEntityNames(modulePackage), [modulePackage]);
+  const localReader = useSourceReader(sharedReader ? undefined : modulePackage, options);
+  const reader = sharedReader ?? localReader;
+  const entityNames = useMemo(() => moduleEntityDisplayNames(modulePackage), [modulePackage]);
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
 
@@ -111,20 +114,20 @@ export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { module
   }, [category, focusEntityId]);
 
   return (
-    <section className="grid gap-4" aria-label={`${modulePackage.metadata.title}模组内容浏览`}>
+    <section className="grid min-w-0 grid-cols-1 gap-4" aria-label={`${displayModuleTitle(modulePackage.metadata.title, entityNames, "模组")}模组内容浏览`}>
       <header className="rounded-xl border border-amber-900/50 bg-amber-950/20 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs uppercase tracking-[.25em] text-brass">KP 备团资料</p>
-            <h2 className="mt-1 font-serif text-2xl text-ink">{modulePackage.metadata.title}</h2>
+            <h2 className="mt-1 font-serif text-2xl text-ink">{displayModuleTitle(modulePackage.metadata.title, entityNames, "模组")}</h2>
             <p className="mt-1 text-xs text-zinc-500">先确认开场、关键人物和核心线索，再进入房间开团。</p>
           </div>
           <KeeperBadge label="守秘人视图 · 请勿向玩家共享屏幕" />
         </div>
       </header>
 
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="模组内容分类">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-[1_1_32rem] flex-wrap gap-1.5" role="tablist" aria-label="模组内容分类">
           {categoryDefinitions.map((definition) => {
             const Icon = definition.icon;
             const count = definition.count ? modulePackage[definition.count].length : undefined;
@@ -153,7 +156,7 @@ export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { module
           })}
         </div>
 
-        {category !== "lookup" && <label className="relative block min-w-60 xl:w-72">
+        {category !== "lookup" && <label className="relative block min-w-0 flex-[1_1_15rem]">
           <span className="sr-only">搜索当前分类</span>
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" aria-hidden="true" />
           <input
@@ -166,18 +169,19 @@ export function ModuleEntityBrowser({ modulePackage, initialLookupId }: { module
         </label>}
       </div>
 
-      <div id="module-entity-panel" ref={panelRef} role="tabpanel" className="grid gap-3">
-        {category === "lookup" ? <ModuleAssociationExplorer key={lookupId} modulePackage={modulePackage} initialId={lookupId} /> : <CategoryContent
+      <div id="module-entity-panel" ref={panelRef} role="tabpanel" className="grid min-w-0 grid-cols-1 gap-3">
+        {category === "lookup" ? <ModuleAssociationExplorer key={lookupId} modulePackage={modulePackage} initialId={lookupId} reader={reader} /> : <EntityNames.Provider value={entityNames}><CategoryContent
           category={category}
           modulePackage={modulePackage}
           query={normalizedQuery}
-          sourceNames={sourceNames}
+          reader={reader}
           entityNames={entityNames}
           onSelectCategory={selectCategory}
           onSelectEntity={selectEntity}
           onLookup={(id) => { setLookupId(id); setCategory("lookup"); }}
-        />}
+        /></EntityNames.Provider>}
       </div>
+      {!sharedReader && localReader.drawer}
     </section>
   );
 }
@@ -186,7 +190,7 @@ function CategoryContent({
   category,
   modulePackage,
   query,
-  sourceNames,
+  reader,
   entityNames,
   onSelectCategory,
   onSelectEntity,
@@ -195,7 +199,7 @@ function CategoryContent({
   category: Category;
   modulePackage: ModulePackageV1;
   query: string;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
   entityNames: ReadonlyMap<string, string>;
   onSelectCategory: (category: Category) => void;
   onSelectEntity: (category: Category, entityId: string) => void;
@@ -224,7 +228,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.scenes, query)}
         query={query}
-        render={(scene) => <SceneCard key={scene.id} scene={scene} sourceNames={sourceNames} entityNames={entityNames} />}
+        render={(scene) => <SceneCard key={scene.id} scene={scene} reader={reader} entityNames={entityNames} />}
       />
     );
   }
@@ -233,7 +237,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.locations, query)}
         query={query}
-        render={(location) => <LocationCard key={location.id} location={location} sourceNames={sourceNames} onLookup={onLookup} />}
+        render={(location) => <LocationCard key={location.id} location={location} reader={reader} onLookup={onLookup} />}
       />
     );
   }
@@ -242,7 +246,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.npcs, query)}
         query={query}
-        render={(npc) => <NpcCard key={npc.id} npc={npc} sourceNames={sourceNames} />}
+        render={(npc) => <NpcCard key={npc.id} npc={npc} reader={reader} />}
       />
     );
   }
@@ -251,7 +255,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.clues, query)}
         query={query}
-        render={(clue) => <ClueCard key={clue.id} clue={clue} sourceNames={sourceNames} />}
+        render={(clue) => <ClueCard key={clue.id} clue={clue} reader={reader} />}
       />
     );
   }
@@ -260,7 +264,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.handouts, query)}
         query={query}
-        render={(handout) => <HandoutCard key={handout.id} handout={handout} sourceNames={sourceNames} />}
+        render={(handout) => <HandoutCard key={handout.id} handout={handout} reader={reader} />}
       />
     );
   }
@@ -269,7 +273,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.suggestedChecks, query)}
         query={query}
-        render={(check) => <CheckCard key={check.id} check={check} sourceNames={sourceNames} />}
+        render={(check) => <CheckCard key={check.id} check={check} reader={reader} />}
       />
     );
   }
@@ -278,7 +282,7 @@ function CategoryContent({
       <EntityGrid
         items={filterItems(modulePackage.keeperNotes, query)}
         query={query}
-        render={(note) => <KeeperNoteCard key={note.id} note={note} sourceNames={sourceNames} entityNames={entityNames} />}
+        render={(note) => <KeeperNoteCard key={note.id} note={note} reader={reader} entityNames={entityNames} />}
       />
     );
   }
@@ -286,7 +290,7 @@ function CategoryContent({
     <EntityGrid
       items={filterItems(modulePackage.relations, query)}
       query={query}
-      render={(relation) => <RelationCard key={relation.id} relation={relation} sourceNames={sourceNames} entityNames={entityNames} />}
+      render={(relation) => <RelationCard key={relation.id} relation={relation} reader={reader} entityNames={entityNames} />}
     />
   );
 }
@@ -379,7 +383,7 @@ function OverviewCards({
         )}
         <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
           <MetadataRow label="作者" value={modulePackage.metadata.authors.join("、") || "未注明"} />
-          <MetadataRow label="来源" value={modulePackage.metadata.source || modulePackage.sourceDocuments.map((source) => source.name).join("、") || "未注明"} />
+          <MetadataRow label="来源" value={modulePackage.metadata.source || modulePackage.sourceDocuments.map((source) => source.name).join("、") || "未注明"} source />
         </dl>
       </article>
 
@@ -411,12 +415,12 @@ function OverviewCards({
                     <button
                       key={item.id}
                       type="button"
-                      title={item.id}
+                      title={displayModuleTitle(item.name, entityNames)}
                       className="rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-left text-xs text-zinc-300 transition hover:border-brass/50 hover:text-amber-200"
                       aria-controls={item.id}
                       onClick={() => onSelectEntity(category, item.id)}
                     >
-                      {item.name}
+                      {displayModuleTitle(item.name, entityNames)}
                     </button>
                   ))}
                 </div>
@@ -444,7 +448,7 @@ function OverviewCards({
               <MetadataRow label="整理时间" value={formatDate(parserProvenance.parsedAt)} />
               <MetadataRow label="检查状态" value={formatParserStatus(parserProvenance.status)} />
               <MetadataRow label="调用次数" value={parserProvenance.usage.calls?.toString() ?? "未记录"} />
-              <MetadataRow label="原始来源" value={parserProvenance.sourceName} />
+              <MetadataRow label="原始来源" value={parserProvenance.sourceName} source />
               <MetadataRow label="待留意事项" value={`${parserProvenance.issues.length} 条`} />
             </>
           )}
@@ -459,7 +463,7 @@ function OverviewCards({
               .sort((left, right) => left.order - right.order)
               .map((chapter) => (
                 <div key={chapter.id} className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-3">
-                  <h4 className="font-medium text-ink">{chapter.title}</h4>
+                  <h4 className="font-medium text-ink">{displayModuleTitle(chapter.title, entityNames, "章节")}</h4>
                   {chapter.notes && <RichText className="mt-2 text-xs">{chapter.notes}</RichText>}
                   <RelatedIds label="包含场景" ids={chapter.sceneIds} entityNames={entityNames} />
                 </div>
@@ -474,11 +478,7 @@ function OverviewCards({
           {modulePackage.sourceDocuments.length === 0 && <p className="text-sm text-zinc-500">没有来源文档记录。</p>}
           {modulePackage.sourceDocuments.map((source) => (
             <div key={source.id} className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-3 text-sm">
-              <div className="font-medium text-zinc-200">{source.name}</div>
-              <details className="mt-2 text-[11px] text-zinc-600">
-                <summary className="cursor-pointer">技术定位</summary>
-                <div className="mt-1 break-all font-mono">{source.id} · {source.mediaType}</div>
-              </details>
+              <div className="font-medium text-zinc-200">{resolveModuleSourceLabel(source.name, entityNames)}</div>
             </div>
           ))}
         </div>
@@ -489,11 +489,11 @@ function OverviewCards({
 
 function SceneCard({
   scene,
-  sourceNames,
+  reader,
   entityNames,
 }: {
   scene: ModuleScene;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
   entityNames: ReadonlyMap<string, string>;
 }) {
   return (
@@ -512,18 +512,18 @@ function SceneCard({
           <RichText>{scene.keeperNotes}</RichText>
         </SecretBlock>
       )}
-      <SourceReferences references={scene.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={scene.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
 function LocationCard({
   location,
-  sourceNames,
+  reader,
   onLookup,
 }: {
   location: ModuleLocation;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
   onLookup: (id: string) => void;
 }) {
   return (
@@ -533,12 +533,12 @@ function LocationCard({
       </SecretBlock>
       <PlayerVisibleBlock text={location.playerDescription} empty="尚未填写地点的玩家可见说明；点击“检查并修正”，补充并保存后才能一键公开。" />
       {location.aliases.length > 0 && <TagList label="别名" values={location.aliases} />}
-      <SourceReferences references={location.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={location.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
-function NpcCard({ npc, sourceNames }: { npc: ModuleNpc; sourceNames: ReadonlyMap<string, string> }) {
+function NpcCard({ npc, reader }: { npc: ModuleNpc; reader: SourceReader }) {
   return (
     <EntityCard id={npc.id} title={npc.name} subtitle={npc.role} keeper>
       <SecretBlock label="守秘人 NPC 说明">
@@ -559,7 +559,7 @@ function NpcCard({ npc, sourceNames }: { npc: ModuleNpc; sourceNames: ReadonlyMa
           )}
         </div>
       )}
-      <SourceReferences references={npc.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={npc.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
@@ -576,7 +576,7 @@ function PlayerVisibleBlock({ text, empty }: { text?: string; empty: string }) {
   );
 }
 
-function ClueCard({ clue, sourceNames }: { clue: ModuleClue; sourceNames: ReadonlyMap<string, string> }) {
+function ClueCard({ clue, reader }: { clue: ModuleClue; reader: SourceReader }) {
   return (
     <EntityCard
       id={clue.id}
@@ -598,17 +598,17 @@ function ClueCard({ clue, sourceNames }: { clue: ModuleClue; sourceNames: Readon
           <p className="text-xs text-zinc-500">尚无玩家可见文本，不能直接公开。</p>
         )}
       </div>
-      <SourceReferences references={clue.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={clue.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
 function HandoutCard({
   handout,
-  sourceNames,
+  reader,
 }: {
   handout: ModuleHandout;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
 }) {
   return (
     <EntityCard id={handout.id} title={handout.title} subtitle={handout.name} keeper>
@@ -628,12 +628,12 @@ function HandoutCard({
           <p className="text-xs text-zinc-500">手记正文为空，不能直接公开。</p>
         )}
       </div>
-      <SourceReferences references={handout.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={handout.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
-function CheckCard({ check, sourceNames }: { check: ModuleCheck; sourceNames: ReadonlyMap<string, string> }) {
+function CheckCard({ check, reader }: { check: ModuleCheck; reader: SourceReader }) {
   const difficulty = { regular: "普通", hard: "困难", extreme: "极难" }[check.difficulty];
   return (
     <EntityCard id={check.id} title={check.skill} subtitle={`${difficulty}难度`} keeper>
@@ -642,38 +642,38 @@ function CheckCard({ check, sourceNames }: { check: ModuleCheck; sourceNames: Re
         <DetailBlock label="成功" text={check.onSuccess} tone="success" />
         <DetailBlock label="失败" text={check.onFailure} tone="danger" />
       </div>
-      <SourceReferences references={check.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={check.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
 function KeeperNoteCard({
   note,
-  sourceNames,
+  reader,
   entityNames,
 }: {
   note: ModuleKeeperNote;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
   entityNames: ReadonlyMap<string, string>;
 }) {
   return (
-    <EntityCard id={note.id} title={note.title} keeper>
+    <EntityCard id={note.id} title={displayModuleTitle(note.title, entityNames, "主持人笔记")} keeper>
       <SecretBlock label="主持人笔记">
         <RichText>{note.content}</RichText>
       </SecretBlock>
       <RelatedIds label="关联资料" ids={note.relatedEntityIds} entityNames={entityNames} />
-      <SourceReferences references={note.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={note.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
 function RelationCard({
   relation,
-  sourceNames,
+  reader,
   entityNames,
 }: {
   relation: ModuleRelation;
-  sourceNames: ReadonlyMap<string, string>;
+  reader: SourceReader;
   entityNames: ReadonlyMap<string, string>;
 }) {
   return (
@@ -684,14 +684,15 @@ function RelationCard({
         <RelationEndpoint label="关系终点" id={relation.toEntityId} entityNames={entityNames} />
       </div>
       {relation.description && <DetailBlock label="关系说明" text={relation.description} />}
-      <SourceReferences references={relation.sourceRefs} sourceNames={sourceNames} />
+      <SourceReferences references={relation.sourceRefs} reader={reader} />
     </EntityCard>
   );
 }
 
 function EntityGrid<T>({ items, query, render }: { items: readonly T[]; query: string; render: (item: T) => ReactNode }) {
   if (items.length === 0) return <EmptyResult query={query} />;
-  return <div className="grid items-start gap-3 xl:grid-cols-2">{items.map(render)}</div>;
+  // 打开对照栏后，按卡片区实际宽度分列。单张卡片始终占满可用空间。
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))] items-start gap-3">{items.map(render)}</div>;
 }
 
 function EntityCard({
@@ -709,15 +710,16 @@ function EntityCard({
   headerExtra?: ReactNode;
   children: ReactNode;
 }) {
+  const names = useContext(EntityNames);
   return (
-    <article id={id} tabIndex={-1} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 focus:outline-none focus:ring-2 focus:ring-brass/60">
+    <article id={id} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 [overflow-wrap:anywhere] focus:outline-none focus:ring-2 focus:ring-brass/60">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800 pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-serif text-lg text-ink">{title}</h3>
+            <h3 className="font-serif text-lg text-ink">{displayModuleTitle(title, names)}</h3>
             {headerExtra}
           </div>
-          {subtitle && <p className="mt-1 text-xs text-brass">{subtitle}</p>}
+          {subtitle && <p className="mt-1 text-xs text-brass">{displayModuleTitle(subtitle, names)}</p>}
         </div>
         {keeper && <KeeperBadge />}
       </header>
@@ -752,35 +754,6 @@ function RelatedIds({
         {ids.map((id) => <EntityReference key={id} id={id} entityNames={entityNames} />)}
       </div>
     </div>
-  );
-}
-
-function SourceReferences({
-  references,
-  sourceNames,
-}: {
-  references: readonly SourceReferenceV1[];
-  sourceNames: ReadonlyMap<string, string>;
-}) {
-  if (references.length === 0) return null;
-  return (
-    <details className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
-      <summary className="cursor-pointer text-xs font-medium text-zinc-400">
-        核对原文 · {references.length} 处
-      </summary>
-      <div className="mt-2 grid gap-2">
-        {references.map((reference, index) => (
-          <div key={`${reference.sourceId}-${reference.start}-${reference.end}-${index}`} className="border-l-2 border-brass/40 pl-3">
-            <div className="text-[11px] text-zinc-300">{sourceNames.get(reference.sourceId) ?? "未知来源"}</div>
-            {reference.excerpt && <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-zinc-500">{reference.excerpt}</p>}
-            <details className="mt-1 text-[10px] text-zinc-600">
-              <summary className="cursor-pointer">技术定位</summary>
-              <div className="mt-0.5 break-all font-mono">{reference.sourceId} · 字符 {reference.start}–{reference.end}</div>
-            </details>
-          </div>
-        ))}
-      </div>
-    </details>
   );
 }
 
@@ -827,18 +800,19 @@ function SecretBlock({ label, children }: { label: string; children: ReactNode }
 }
 
 function TagList({ label, values }: { label: string; values: readonly string[] }) {
+  const names = useContext(EntityNames);
   return (
     <div>
       <SectionLabel>{label}</SectionLabel>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
-        {values.map((value) => <span key={value} className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300">{value}</span>)}
+        {values.map((value) => <span key={value} className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300">{displayModuleTitle(value, names)}</span>)}
       </div>
     </div>
   );
 }
 
 function StatBlock({ label, values }: { label: string; values: Record<string, number> }) {
-  const entries = Object.entries(values);
+  const entries = moduleStatEntries(values, useContext(EntityNames));
   if (entries.length === 0) return null;
   return (
     <div>
@@ -868,9 +842,10 @@ function RelationEndpoint({
 }
 
 function EntityReference({ id, entityNames }: { id: string; entityNames: ReadonlyMap<string, string> }) {
-  const name = entityNames.get(id);
+  const rawName = entityNames.get(id);
+  const name = rawName && displayModuleTitle(rawName, entityNames);
   return (
-    <span title={id} className={cn(
+    <span title={name ?? "找不到对应资料"} className={cn(
       "inline-flex max-w-full rounded-md border px-2 py-1.5 text-xs",
       name ? "border-zinc-800 bg-zinc-950/60 text-zinc-300" : "border-amber-900/60 bg-amber-950/20 text-amber-300",
     )}>
@@ -879,11 +854,14 @@ function EntityReference({ id, entityNames }: { id: string; entityNames: Readonl
   );
 }
 
-function MetadataRow({ label, value, code }: { label: string; value: string; code?: boolean }) {
+function MetadataRow({ label, value, code, source }: { label: string; value: string; code?: boolean; source?: boolean }) {
+  const names = useContext(EntityNames);
+  // 普通元数据与高级记录使用相同展示规则，原始字段仍用于导出和定位。
+  const displayValue = source ? resolveModuleSourceLabel(value, names) : displayModuleTitle(value, names, code ? "内部编号已隐藏" : "未注明");
   return (
     <div>
       <dt className="text-xs text-zinc-500">{label}</dt>
-      <dd className={cn("mt-1 break-all text-zinc-300", code && "font-mono text-xs")}>{value}</dd>
+      <dd className={cn("mt-1 break-all text-zinc-300", code && "font-mono text-xs")}>{displayValue}</dd>
     </div>
   );
 }
@@ -897,7 +875,8 @@ function SectionLabel({ children }: { children: ReactNode }) {
 }
 
 function RichText({ children, className }: { children: string; className?: string }) {
-  return <p className={cn("whitespace-pre-wrap text-sm leading-6 text-zinc-300", className)}>{children}</p>;
+  const names = useContext(EntityNames);
+  return <p className={cn("whitespace-pre-wrap text-sm leading-6 text-zinc-300", className)}>{displayModuleTitle(children, names, "关联条目")}</p>;
 }
 
 function EmptyResult({ query }: { query: string }) {
@@ -944,18 +923,4 @@ function formatParserStatus(value: string): string {
   if (value === "ready_for_review") return "可供人工复核";
   if (value === "needs_review") return "需要人工修正";
   return value;
-}
-
-function buildEntityNames(modulePackage: ModulePackageV1): Map<string, string> {
-  const names = new Map<string, string>();
-  const add = (id: string, name: string) => names.set(id, name);
-  modulePackage.chapters.forEach((chapter) => add(chapter.id, chapter.title));
-  modulePackage.scenes.forEach((scene) => add(scene.id, scene.name));
-  modulePackage.locations.forEach((location) => add(location.id, location.name));
-  modulePackage.npcs.forEach((npc) => add(npc.id, npc.name));
-  modulePackage.clues.forEach((clue) => add(clue.id, clue.name));
-  modulePackage.handouts.forEach((handout) => add(handout.id, handout.title));
-  modulePackage.suggestedChecks.forEach((check) => add(check.id, `${check.skill}检定`));
-  modulePackage.keeperNotes.forEach((note) => add(note.id, note.title));
-  return names;
 }

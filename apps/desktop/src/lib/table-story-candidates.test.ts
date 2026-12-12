@@ -35,12 +35,47 @@ function setup(proposal?: RoomEventProposalV2) {
 }
 
 describe("keeper event-based story reference candidates", () => {
+  it("resolves candidate labels and bodies without changing IDs or stored evidence", () => {
+    const input = setup();
+    input.modulePackage = structuredClone(module);
+    const fact = input.modulePackage.keeperGuide!.workflow!.evidence!.facts[0]!;
+    fact.note.title = "<!-- coc-room-pdf-page:7 -->[VISIBLE_TEXT]waiting-room[/VISIBLE_TEXT]";
+    fact.note.text = "候车室调查 station-scene；npc_missing_ref";
+    const ending = input.modulePackage.keeperGuide!.endings[0]!;
+    ending.title = "候车室 waiting-room";
+    ending.outcome = "[VISUAL_DESCRIPTION]前往 waiting-room；npc_missing_ref[/VISUAL_DESCRIPTION]";
+    const before = JSON.stringify(input.modulePackage);
+    const result = selectTableStoryCandidates(input);
+    expect(result.candidates.find(item => item.id === "fact:station-fact")).toMatchObject({ title: "候车室", text: "候车室调查 车站；相关资料" });
+    expect(result.candidates.find(item => item.id === "ending:0")).toMatchObject({ title: "候车室 候车室", text: "前往 候车室；相关资料", outcome: "前往 候车室；相关资料" });
+    expect(JSON.stringify(result.candidates)).not.toContain("npc_missing_ref");
+    expect(JSON.stringify(input.modulePackage)).toBe(before);
+    expect(result.candidates.find(item => item.kind === "fact")?.sources[0]?.sourceId).toBe("original");
+  });
+
+  it("slices and coalesces whole-passage entity anchors without requiring saved excerpts", () => {
+    const input = setup();
+    const modulePackage = structuredClone(module);
+    const sourceText = "😀候车室的电话响起，调查仍在继续。";
+    modulePackage.locations[0]!.sourceRefs = [
+      { sourceId: "original", start: 2, end: 10 },
+      { sourceId: "original", start: 10, end: sourceText.length },
+    ];
+    const result = selectTableStoryCandidates({ ...input, modulePackage, sourceTextBySourceId: new Map([["original", sourceText]]) });
+    const ending = result.candidates.find(candidate => candidate.kind === "ending")!;
+    expect(ending.sources.filter(ref => ref.canLocate)).toEqual([
+      expect.objectContaining({ sourceId: "original", start: 2, end: sourceText.length, excerpt: sourceText.slice(2), canLocate: true }),
+    ]);
+    expect(selectTableStoryCandidates({ ...input, modulePackage, isHost: false, sourceTextBySourceId: new Map([["original", sourceText]]) }).candidates).toEqual([]);
+    expect(modulePackage.locations[0]!.sourceRefs[0]).not.toHaveProperty("excerpt");
+  });
+
   it("selects event-related notes and endings without displaying the full module table", () => {
     const result = selectTableStoryCandidates(setup());
     expect(result.candidates.map((item) => item.id).sort()).toEqual(["ending:0", "fact:station-fact"]);
     expect(result.omittedCount).toBe(3);
     const ending = result.candidates.find((item) => item.kind === "ending")!;
-    expect(ending.sources).toContainEqual(source);
+    expect(ending.sources).toContainEqual(expect.objectContaining(source));
     expect(ending.unmetConditions.some((item) => item.includes("第 1 天"))).toBe(true);
     expect(ending.unmetConditions.some((item) => item.includes("实际持有“旧日记”"))).toBe(true);
     expect(ending.uncertainConditions.some((item) => item.includes("完整触发条件"))).toBe(true);
@@ -94,7 +129,7 @@ describe("keeper event-based story reference candidates", () => {
     expect(selectTableStoryCandidates(focused).candidates).toEqual([]);
     const result = selectTableStoryCandidates({ ...focused, locationReferenceIds: new Map([[publicRef, "waiting-room"]]) });
     expect(result.candidates.map((candidate) => candidate.id).sort()).toEqual(["ending:0", "fact:station-fact"]);
-    expect(result.candidates.find((candidate) => candidate.kind === "ending")?.reasons).toContain("所选事件关联候车室（waiting-room）");
+    expect(result.candidates.find((candidate) => candidate.kind === "ending")?.reasons).toContain("所选事件关联候车室");
   });
 
   it("matches distinctive exact phrases and marks missing source/conditions as uncertain", () => {

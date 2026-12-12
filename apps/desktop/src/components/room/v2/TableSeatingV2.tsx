@@ -187,12 +187,38 @@ export function TableModulePicker({ session, world, disabled, run: externalRun, 
   };
   disabled = disabled || busy;
   const [modules, setModules] = useState<ModulePackageV1[]>([]);
-  const pending = useAppStore((state) => state.pendingRoomModule);
   const [selection, setSelection] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   useEffect(() => { let alive = true; void getRepository().then(repository => repository.listModules({ latestOnly: false })).then(stored => { if (alive) setModules(stored.map(item => item.package)); }).catch(cause => { if (alive) setLoadError(String(cause)); }); return () => { alive = false; }; }, []);
   const key = (item: { moduleId: string; revision: number }) => `${item.moduleId}:${item.revision}`;
-  const proposed = pending ?? world.activeModule;
+  // 桌内选择器只反映当前房间，不消费大厅的建房预选。
+  const proposed = world.activeModule;
   const selected = selection ?? (proposed && modules.some(item => key(item) === key(proposed)) ? key(proposed) : "");
-  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", async () => { const item = modules.find(module => key(module) === selected); if (!item) return; const { era, publicIntro } = item.extensions; await session.switchModule(moduleSwitchedEventV2Schema.shape.payload.parse({ moduleId: item.moduleId, revision: item.revision, title: item.metadata.title, ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }) })); const current = useAppStore.getState().pendingRoomModule; if (current && key(current) === selected) useAppStore.getState().setPendingRoomModule(undefined); onApplied?.(); })}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">模组列表读取失败：{loadError}</p>}{error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}{busy && <p role="status" className="mt-2 text-xs text-brass">正在更换本桌模组…</p>}</div>;
+  const applySelection = async () => {
+    const item = modules.find(module => key(module) === selected);
+    if (!item) return;
+    const { era, publicIntro } = item.extensions;
+    const payload = moduleSwitchedEventV2Schema.shape.payload.parse({
+      moduleId: item.moduleId, revision: item.revision, title: item.metadata.title,
+      ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }),
+    });
+    if (session.isHost) {
+      await session.switchModule(payload);
+    } else {
+      // 远程 KP 读取与交付私密包期间其他 KP 也能切换模组，按点击时的桌面核对。
+      const { moduleId: baselineModuleId, revision: baselineRevision } = session.world.activeModule ?? {};
+      const stored = await (await getRepository()).getModule(item.moduleId, item.revision);
+      if (!stored) throw new Error("本机找不到要提供给房主的模组版本。");
+      await session.provideKeeperModule(stored);
+      const current = session.world.activeModule;
+      if (current?.moduleId !== baselineModuleId || current?.revision !== baselineRevision) {
+        throw new Error("本桌模组已变更，请核对后重新选择。");
+      }
+      if (payload.moduleId === baselineModuleId && baselineRevision !== undefined && payload.revision > baselineRevision) {
+        await session.switchModule(payload, baselineRevision);
+      } else await session.switchModule(payload);
+    }
+    onApplied?.();
+  };
+  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", applySelection)}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">模组列表读取失败：{loadError}</p>}{error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}{busy && <p role="status" className="mt-2 text-xs text-brass">正在更换本桌模组…</p>}</div>;
 }

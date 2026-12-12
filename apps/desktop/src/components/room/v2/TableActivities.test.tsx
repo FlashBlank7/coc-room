@@ -32,6 +32,61 @@ function sharedSetup() {
   return t;
 }
 
+it("sanitizes location public seeds and edited publication without using private labels", async () => {
+  const t = setup();
+  const raw = "find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
+  t.module.locations[0]!.name = "[VISIBLE_TEXT]公开门厅[/VISIBLE_TEXT]<!-- coc-room-pdf-page -->";
+  t.module.locations[0]!.playerDescription = raw;
+  render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "公开门厅" }));
+  await screen.findByLabelText("公开地点名称");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("公开门厅");
+  expect(screen.getByLabelText("公开地点描述")).toHaveValue("find 相关对象, ask 相关对象");
+  fireEvent.change(screen.getByLabelText("公开地点名称"), { target: { value: raw } });
+  fireEvent.change(screen.getByLabelText("公开地点描述"), { target: { value: raw } });
+  expect(screen.getByLabelText("公开地点描述")).toHaveValue(raw);
+  fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledOnce());
+  expect(t.host.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ payload: { action: expect.objectContaining({ name: "find 相关对象, ask 相关对象", text: "find 相关对象, ask 相关对象" }) } }));
+  expect(t.module.locations[0]!.playerDescription).toBe(raw);
+});
+
+it("copies sanitized clue prose into reveal drafts and cleans the final manual edit", async () => {
+  const t = setup();
+  const raw = "find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
+  t.module.scenes[0]!.locationIds = ["loc"];
+  t.module.clues[0]!.revealText = raw;
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "loc", name: "图书馆", text: "", sourceLocationId: "loc", position: { x: 300, y: 300 } } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.open", activityId: "investigation", locationId: "loc", tableSeatIds: ["chair"] } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.start", activityId: "investigation", force: true } } });
+  render(<TableActivityCard session={t.host} world={t.world} event={opening("activity.investigation.open", "investigation")} modulePackage={t.module} />);
+  fireEvent.click(screen.getByText("此地点关联的模组线索草稿"));
+  fireEvent.click(screen.getByRole("button", { name: "加入揭示草稿" }));
+  expect(screen.getByLabelText("调查公开揭示")).toHaveValue("find 相关对象, ask 相关对象");
+  fireEvent.change(screen.getByLabelText("调查公开揭示"), { target: { value: raw } });
+  expect(screen.getByLabelText("调查公开揭示")).toHaveValue(raw);
+  await waitFor(() => expect(screen.getByRole("button", { name: "确认并公开揭示" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "确认并公开揭示" }));
+  await waitFor(() => expect(t.world.tableActivities.investigations.investigation?.revelation?.text).toBe("find 相关对象, ask 相关对象"));
+  expect(t.module.clues[0]!.revealText).toBe(raw);
+});
+
+it("sanitizes reveal and start location labels without resolving private module names for players", async () => {
+  const t = setup();
+  t.module.locations[0]!.id = "v2_location_private_1234";
+  t.module.locations[0]!.name = "KEEPER_SECRET_TRUE_NAME";
+  const name = "[VISIBLE_TEXT]门口 v2_location_private_1234[/VISIBLE_TEXT]<!-- coc-room-pdf-page:2 -->";
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "loc", name, text: "", position: { x: 300, y: 300 } } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.open", activityId: "investigation", locationId: "loc", tableSeatIds: ["chair"] } } });
+  const reveal = tableEvent({ kind: "activity.investigation.reveal", activityId: "investigation", text: "<!-- coc-room-pdf-vision:2 -->[VISIBLE_TEXT]门锁已开[/VISIBLE_TEXT]", clueIds: [] });
+  const start = tableEvent({ kind: "activity.investigation.start", activityId: "investigation" });
+  const view = render(<><TableActivityCard session={t.player} world={t.world} modulePackage={t.module} event={reveal} /><TableActivityCard session={t.player} world={t.world} modulePackage={t.module} event={start} /></>);
+  expect(screen.getByText("门锁已开")).toBeTruthy();
+  expect(view.container.textContent).toContain("门口");
+  expect(view.container.textContent).not.toMatch(/v2_location|KEEPER_SECRET|VISIBLE_TEXT|coc-room-pdf/u);
+  expect(t.world.tableActivities.locations.loc!.name).toBe(name);
+});
+
 it("opens an inline shared-table location palette and confirms a clicked central placement privately", async () => {
   const t = sharedSetup();
   render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);

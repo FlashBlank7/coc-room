@@ -47,6 +47,18 @@ afterEach(() => {
 });
 
 describe("LobbyView saved rooms", () => {
+  it("shows the exact pending historical revision alongside the latest option", () => {
+    const pendingRoomModule = { moduleId: miniModule.moduleId, revision: 1, title: "旧版剧场" };
+    useAppStore.setState({ pendingRoomModule, modules: [{ ...miniModule, revision: 3 }] });
+    render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
+    const select = screen.getByLabelText<HTMLSelectElement>("预选本团模组");
+    expect(select.value).toBe(`${miniModule.moduleId}:1`);
+    expect(select.selectedOptions[0]?.textContent).toBe("《旧版剧场》 · 第 1 版");
+    expect(select.options).toHaveLength(3);
+    fireEvent.change(select, { target: { value: `${miniModule.moduleId}:3` } });
+    expect(screen.getByLabelText("新房间待用模组").textContent).toContain("第 3 版");
+  });
+
   it("opens a default empty shared room in one click when the nickname is already known", async () => {
     localStorage.setItem("coc-room.nickname", "雨子");
     const onConnect = vi.fn(async () => undefined);
@@ -183,8 +195,8 @@ describe("LobbyView saved rooms", () => {
     expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:8787/v1/rooms", expect.objectContaining({ method: "POST" }));
   });
 
-  it("keeps a preselected module for confirmation at the table", async () => {
-    const pendingRoomModule = { moduleId: "module-ready", revision: 3, title: "见世之蝶" };
+  it("binds the selected revision to the new room connection", async () => {
+    const pendingRoomModule = { moduleId: "module-ready", revision: 3, title: "见世之蝶", initialGameRole: "keeper" as const };
     const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string) => undefined);
     useAppStore.setState({ pendingRoomModule });
     const fetchMock = vi.fn();
@@ -192,18 +204,17 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     const selectedModule = screen.getByLabelText("新房间待用模组");
-    expect(within(selectedModule).getByText(/入座后可以选用这份模组/)).not.toBeNull();
+    expect(within(selectedModule).getByText(/建房后自动挂载此版本/)).not.toBeNull();
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ relayUrl: "local://table", inviteToken: "", joinToken: undefined }), "守秘人", { initializeTable: true });
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ relayUrl: "local://table", inviteToken: "", joinToken: undefined }), "守秘人", { initializeTable: true, initialModuleSelection: pendingRoomModule });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(useAppStore.getState().pendingRoomModule).toEqual(pendingRoomModule);
   });
 
-  it("does not offer to create a second room when an existing host room still awaits module confirmation", () => {
+  it("does not prompt for a second confirmation inside a live room", () => {
     const hostRoom = { ...modernRoom, localRole: "host" as const };
     useAppStore.setState({
       currentRoom: hostRoom,
@@ -212,10 +223,8 @@ describe("LobbyView saved rooms", () => {
     });
     render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
 
-    expect(screen.getByLabelText("待确认房间模组").textContent).toContain("模组还没有带入");
-    expect(screen.queryByRole("form", { name: "创建调查房间" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "继续确认模组" }));
-    expect(useAppStore.getState().activeView).toBe("modules");
+    expect(screen.queryByLabelText("待确认房间模组")).toBeNull();
+    expect(screen.queryByRole("button", { name: "继续确认模组" })).toBeNull();
   });
 
   it.each([

@@ -1,4 +1,4 @@
-import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
+import { sessionCanKeep, sessionCanUseHumanKeeperWorkbench } from "../components/room/v2/table-authority-ui";
 import { InvestigationPartiesV2 } from "../components/room/v2/InvestigationPartiesV2";
 import { TableActivityCard, TableActivityCanvas, TableActivityLauncher } from "../components/room/v2/TableActivities";
 import { TableCheckComposer, TABLE_SKILL_DRAG_MIME, parseTableCheckDrop, type TableCheckComposerHandle, type TableCheckPreset, type WeaponAttackCheckPreset } from "../components/room/v2/TableCheckComposer";
@@ -8,6 +8,7 @@ import { PublicEventReferenceV2 } from "../components/room/v2/PublicEventReferen
 import { publicReferenceForEvent, readPublicEventReferenceDrop, resolvePublicEventReference, ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
 import type { InventoryModuleItemV2 } from "../components/room/v2/SeatInventoryDrawerV2";
 import { TableSageV2 } from "../components/room/v2/TableSageV2";
+import { useSourceReader } from "../components/module/ModuleSourceReaderPane";
 import { StoryEventCard, TableClueSharing, TableStoryTools } from "../components/room/v2/TableStoryTools";
 import { isActivityAction, isTableCheckAction, tableActionLabel } from "@coc-room/protocol";
 import { characteristicBandSuffix } from "../lib/characteristic-bands";
@@ -16,6 +17,7 @@ import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useSta
 import { createPortal } from "react-dom";
 import { ArrowDown, Check, Clapperboard, Copy, Dices, Download, FileText, FolderKanban, ImagePlus, Loader2, LogOut, Map, MoreHorizontal, Music, Play, Plus, RefreshCw, Send, Sparkles, Square, UserRound, UsersRound, Volume2, VolumeX, Wrench, X } from "lucide-react";
 import {
+  createPublicTextResolver,
   extractModuleV2Blueprint,
   characterBriefingSchema,
   chatEventReferenceV2Schema,
@@ -118,7 +120,7 @@ import { TitleBadgesBar } from "../components/characters/badges/TitleBadgesBar";
 import { DirectCheckComposer, type DirectCheckPreset } from "../components/room/v2/DirectCheckComposer";
 import { SharedTableSeatsReadOnlyV2, SharedTableSeatsV2, TableModulePicker, TableSeatingV2 } from "../components/room/v2/TableSeatingV2";
 import { RoomTaskDialog } from "../components/room/v2/RoomTaskDialog";
-import { PreGameSetupTable } from "../components/room/v2/PreGameSetupTable";
+import { PreGameSetupTable, RoomModuleUpgradeBanner } from "../components/room/v2/PreGameSetupTable";
 import { RoomCharacterWorkbench } from "../components/characters/wizard/RoomCharacterWorkbench";
 import { MessageContextActions } from "../components/room/v2/MessageContextActions";
 import { archivePersonalSessionEntry, personalSessionSnapshot, sessionEntryCharacters, tableCharacters } from "../lib/table-seating";
@@ -170,6 +172,7 @@ type ExportState =
 type AudioOperation = "idle" | "selecting" | "waiting" | "starting" | "stopping";
 
 const AUDIO_FADE_MS = 1_000;
+const publicSceneText = createPublicTextResolver();
 const sessionSuccessLabel = { regular: "常规", hard: "困难", extreme: "极难", critical: "大成功" };
 
 function settlementSeatsForArchive(world: RoomWorldStateV2, events: readonly RoomEventV2[], sessionId: string) {
@@ -321,7 +324,8 @@ export function RoomViewV2({
   const characterAi = useContext(CharacterAiRequestsContext);
   const [directCheckPreset, setDirectCheckPreset] = useState<DirectCheckPreset>();
   const setActiveView = useAppStore((state) => state.setActiveView);
-  const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
+  // 所有桌内备团入口都携带当前精确修订，不依赖资料库上次打开的模组。
+  const openPreparation = () => useAppStore.getState().openKeeperPreparation(world.activeModule);
   // Keep the original storage key so existing players do not see old clues as
   // new again. It now covers every public case-file item, not just clues.
   const caseFileSeenStorageKey = `coc-room:v2:seen-public-clue:${room.id}:${session?.localSeat.seatId ?? room.localSeatId ?? room.localPeerId}`;
@@ -502,12 +506,16 @@ export function RoomViewV2({
   const npcStatsAbortRef = useRef<AbortController>();
   const npcStatsTargetIdRef = useRef("");
   npcStatsTargetIdRef.current = npcStatsTargetId;
-  const [keeperModule, setKeeperModule] = useState<{ package: ModulePackageV1; inventoryItems: InventoryModuleItemV2[] }>();
-  const activeModulePackage = keeperModule?.package;
-  const settlementModulePackage = activeModulePackage?.moduleId === world.activeModule?.moduleId
-    && activeModulePackage?.revision === world.activeModule?.revision ? activeModulePackage : undefined;
+  const [keeperModule, setKeeperModule] = useState<{ session: RoomSessionV2; package: ModulePackageV1; sourceText: string; inventoryItems: InventoryModuleItemV2[] }>();
+  const activeKeeperModule = !readOnly && sessionCanKeep(session) && keeperModule?.session === session
+    && keeperModule.package.moduleId === world.activeModule?.moduleId
+    && keeperModule.package.revision === world.activeModule.revision ? keeperModule : undefined;
+  const activeModulePackage = activeKeeperModule?.package;
+  // 只有当前桌、当前修订且有 KP 权限的本机原文可进入阅读器。
+  const keeperSourceReader = useSourceReader(activeModulePackage, { sourceText: activeKeeperModule?.sourceText });
+  const keeperSourceOptions = { sourceTextBySourceId: keeperSourceReader.texts, onJumpToSource: keeperSourceReader.jump };
   const settlementOrigin = moduleSourceTierSchema.safeParse(world.activeModule?.originTier
-    ?? settlementModulePackage?.extensions.originTier ?? settlementModulePackage?.extensions.sourceTier);
+    ?? activeModulePackage?.extensions.originTier ?? activeModulePackage?.extensions.sourceTier);
   const [focusCharacterRequest, setFocusCharacterRequest] = useState<{ characterId: string; nonce: number }>();
   const [activeModuleLoading, setActiveModuleLoading] = useState(false);
   const [activeModuleLoadError, setActiveModuleLoadError] = useState<string>();
@@ -515,8 +523,7 @@ export function RoomViewV2({
   const activeModuleHasScenes = Boolean(activeModulePackage && activeModulePackage.scenes.length > 0);
   const activeModuleHasNoScenes = Boolean(activeModulePackage && activeModulePackage.scenes.length === 0);
   const activeModuleImageAssets = useMemo(() => moduleImageAssets(activeModulePackage), [activeModulePackage]);
-  const moduleInventoryItems = keeperModule && keeperModule.package.moduleId === world.activeModule?.moduleId
-    && keeperModule.package.revision === world.activeModule.revision ? keeperModule.inventoryItems : undefined;
+  const moduleInventoryItems = activeKeeperModule?.inventoryItems;
   const activeBoardCandidate = world.activeBoardId
     ? world.boards.get(world.activeBoardId)
     : undefined;
@@ -534,10 +541,14 @@ export function RoomViewV2({
     : [];
   const activeSceneLocation = world.activeSceneEntityId ? world.tableActivities.locations[world.activeSceneEntityId] : undefined;
   const activeSceneCandidate = activeSceneLocation
-    ? { schemaVersion: 2 as const, entityId: activeSceneLocation.locationId, revision: 1, kind: "location" as const,
-      name: activeSceneLocation.name, description: activeSceneLocation.text, artifactIds: [], audience: { kind: "room" as const }, data: {}, extensions: {} }
+    ? { kind: "location" as const, entityId: activeSceneLocation.locationId,
+      name: activeSceneLocation.name, description: activeSceneLocation.text }
     : world.activeSceneEntityId ? world.entities.get(world.activeSceneEntityId) : undefined;
-  const activeScene = activeSceneCandidate?.kind === "scene" || activeSceneCandidate?.kind === "location" ? activeSceneCandidate : undefined;
+  // 旧桌的公开场景不查 KP 模组。标题、提示和两种横幅共用同一个展示副本。
+  const activeScene = activeSceneCandidate?.kind === "scene" || activeSceneCandidate?.kind === "location"
+    ? { entityId: activeSceneCandidate.entityId, name: publicSceneText(activeSceneCandidate.name) || "当前场景",
+      description: publicSceneText(activeSceneCandidate.description) }
+    : undefined;
   const playStarted = Boolean(activeScene);
   const preGame = sharedRoom && !playStarted;
   const workbenchSeat = workbench ? world.tableSeats.get(workbench.tableSeatId) : undefined;
@@ -569,8 +580,8 @@ export function RoomViewV2({
   const activeSceneNamesakes = activeSceneLocation
     ? Object.values(world.tableActivities.locations).filter(location => location.name === activeSceneLocation.name)
     : [];
-  const activeSceneLabel = session && sessionCanKeep(session) && activeSceneLocation && activeSceneNamesakes.length > 1
-    ? `${activeSceneLocation.name} #${activeSceneNamesakes.findIndex(location => location.locationId === activeSceneLocation.locationId) + 1}`
+  const activeSceneLabel = session && sessionCanKeep(session) && activeScene && activeSceneLocation && activeSceneNamesakes.length > 1
+    ? `${activeScene.name} #${activeSceneNamesakes.findIndex(location => location.locationId === activeSceneLocation.locationId) + 1}`
     : activeScene?.name;
   const activeScenePresentations = activeScene
     ? [...world.entities.values()].filter((entity) => entity.entityId !== activeScene.entityId && entityPresentedInScene(entity, activeScene.entityId))
@@ -978,12 +989,12 @@ export function RoomViewV2({
     void session.getKeeperModule()
       .then(async (stored) => {
         if (cancelled) return;
-        if (!stored) {
+        if (!stored || stored.package.moduleId !== world.activeModule?.moduleId || stored.package.revision !== world.activeModule.revision) {
           setActiveModuleLoadError(`本机找不到《${world.activeModule!.title}》正在使用的版本。`);
           return;
         }
         const inventoryItems = await prepareModuleInventory(stored.package);
-        if (!cancelled) setKeeperModule({ package: stored.package, inventoryItems });
+        if (!cancelled) setKeeperModule({ session, package: stored.package, sourceText: stored.sourceText, inventoryItems });
       })
       .catch((error) => {
         if (!cancelled) setActiveModuleLoadError(error instanceof Error ? error.message : String(error));
@@ -992,7 +1003,7 @@ export function RoomViewV2({
         if (!cancelled) setActiveModuleLoading(false);
       });
     return () => { cancelled = true; };
-  }, [activeModuleLoadAttempt, readOnly, sessionCanKeep(session), world.activeModule?.moduleId, world.activeModule?.revision]);
+  }, [activeModuleLoadAttempt, readOnly, session, sessionCanKeep(session), world.activeModule?.moduleId, world.activeModule?.revision]);
 
   const run = async (operation: () => Promise<unknown>) => {
     try {
@@ -2054,7 +2065,7 @@ export function RoomViewV2({
   const backgroundPanel = <RoomBackgroundPanel
     key={moduleKey}
     open={backgroundOpen} world={world} session={readOnly ? undefined : session}
-    modulePackage={settlementModulePackage} disabled={commandsDisabled}
+    modulePackage={activeModulePackage} disabled={commandsDisabled}
     onOpenCharacters={readOnly ? undefined : () => setActiveView("characters")}
     offerIntroReplacement={offerIntroReplacement}
     onDismissIntroReplacement={() => setOfferIntroReplacement(false)}
@@ -2073,11 +2084,12 @@ export function RoomViewV2({
       {quickOpeningScene && <Button type="button" variant="ghost" disabled={commandsDisabled} onClick={openSetupManualOpening}>手动开场</Button>}
     </div>
     {openingForm}
-    {activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2 moduleTitle={world.activeModule?.title ?? "当前模组"} onManual={openSetupManualOpening} onRepair={() => setActiveView("modules")} />}
+    {activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2 moduleTitle={world.activeModule?.title ?? "当前模组"} onManual={openSetupManualOpening} onRepair={openPreparation} />}
   </> : <p className="text-right text-xs text-zinc-400">等待 KP 呈现开场</p>;
   const roomMenuItem = "flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 focus-visible:outline-brass";
   return (
     <div style={{ "--room-tools-width": `${toolsWidth}px` } as CSSProperties} className="relative grid h-full min-h-0 grid-cols-1 grid-rows-1">
+      {activeKeeperModule && keeperSourceReader.drawer}
       <section aria-hidden={mobileToolsOpen ? true : undefined} className="flex min-h-0 flex-col lg:border-r lg:border-zinc-800">
         {roomDialog === "settlement" && session && <SessionSettlementModal
           key={settlementSessionId} session={session} world={world} sessionId={settlementSessionId} settlementId={settlementId}
@@ -2088,7 +2100,7 @@ export function RoomViewV2({
             sourceTier: settlementOrigin.success ? settlementOrigin.data : undefined,
           }}
           publicEnding={settlementEnding?.action.text ?? ""} publicFacts={publicSettlementFacts}
-          sanRewardFormula={sessionCanKeep(session) ? moduleEndingSanRewardFormula(settlementModulePackage, settlementEnding?.action.title) : undefined}
+          sanRewardFormula={sessionCanKeep(session) ? moduleEndingSanRewardFormula(activeModulePackage, settlementEnding?.action.title) : undefined}
           disabled={commandsDisabled} onClose={closeSettlement} executeTitleAssist={characterAi?.assist}
           onArchiveOwn={saveOwnSettlement}
           onCollectTeammate={async snapshot => {
@@ -2168,6 +2180,8 @@ export function RoomViewV2({
             <div className="flex items-center gap-2">
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${sessionCanKeep(session) ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{sessionCanKeep(session) ? "KP" : session?.gameRole === "unassigned" ? "未分工" : "调查员"}</span>
               <h1 className="truncate font-serif text-xl text-ink">{room.name}</h1>
+              {!readOnly && world.activeModule && sessionCanUseHumanKeeperWorkbench(session, world) &&
+                <Button type="button" variant="ghost" className="h-7 shrink-0 px-2 text-xs" onClick={openPreparation}>查看备团资料</Button>}
             </div>
             <p className="mt-1 text-xs text-zinc-500">{readOnly
               ? "正在查看本机保存的记录"
@@ -2180,6 +2194,7 @@ export function RoomViewV2({
                     : "正在确认你的邀请…"}</p>
             {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId}
               title={activeSceneLabel} className="mt-1 w-fit max-w-full truncate rounded-full border border-brass/30 bg-brass/10 px-2 py-0.5 text-[11px] text-brass">当前场景：<b>{activeSceneLabel}</b></p>}
+            {!readOnly && session && <RoomModuleUpgradeBanner session={session} disabled={commandsDisabled} />}
           </div>
           <div className="flex shrink-0 items-center gap-1">
           {!readOnly && session && <LiveRoomConnectionDetails
@@ -2255,12 +2270,6 @@ export function RoomViewV2({
           })}
           {!world.tableSeats.size && playerSeats.map(seat=><span key={seat.seatId} className="rounded-lg border border-zinc-700 px-3 py-1 text-sm">{seat.displayName}</span>)}
         </div>}
-        {sharedRoom && !readOnly && session?.isHost && room.relayUrl === "local://table" && pendingRoomModule
-          && (world.activeModule?.moduleId !== pendingRoomModule.moduleId || world.activeModule.revision !== pendingRoomModule.revision)
-          && <section role="status" aria-label="已选模组待用于本桌" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-brass/25 bg-brass/5 px-4 py-2 text-xs text-zinc-300 sm:px-5">
-            <p className="min-w-0 break-words">已选择《{pendingRoomModule.title}》第 {pendingRoomModule.revision} 版，确认后即可用于本桌。</p>
-            <Button variant="secondary" onClick={() => openRoomTask("module")}>选择本桌模组</Button>
-          </section>}
         <nav aria-label="现场视图" className="flex shrink-0 overflow-x-auto whitespace-nowrap border-b border-zinc-800 bg-zinc-950/40 px-1 sm:px-5">
           {([
             ["scene", "现场", Clapperboard, roomActionCount],
@@ -2333,7 +2342,7 @@ export function RoomViewV2({
                       {activeModuleHasScenes && quickOpeningScene && <Button onClick={() => setOpeningPreview(quickOpeningScene.playerDescription ?? activeModulePackage?.keeperGuide?.preparation?.scenes.find((scene) => scene.sceneId === quickOpeningScene.id)?.openingDraft ?? "")}><Play className="mr-2 h-4 w-4" />准备开场：{quickOpeningScene.name}</Button>}
                       {activeModuleHasScenes && <Button variant="secondary" onClick={openKeeperSceneWorkbench}><Clapperboard className="mr-2 h-4 w-4" />选择并呈现开场</Button>}
                       {activeModuleLoadError && <Button onClick={openManualScenePresenter}><Clapperboard className="mr-2 h-4 w-4" />先用临时开场继续</Button>}
-                      {activeModuleLoadError && <Button variant="secondary" onClick={() => setActiveView("modules")}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>}
+                      {activeModuleLoadError && <Button variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>}
                     </div>
                     {openingPreview !== undefined && <section aria-label="开场公开预览" className="mt-4 grid gap-3 rounded-xl border border-emerald-900/60 bg-zinc-950 p-4">
                       <p className="text-sm text-emerald-200">确认调查员此刻看到、听到的内容</p>
@@ -2347,7 +2356,7 @@ export function RoomViewV2({
                     <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">没有模组也能直接开场：只写调查员此刻能看见、听见或感受到的内容。也可以先去备团，再从结构化场景开始。</p>
                     <div className="mt-4 flex flex-wrap gap-2">
                       <Button onClick={openManualScenePresenter}><Clapperboard className="mr-2 h-4 w-4" />临时开场（不使用模组）</Button>
-                      <Button variant="secondary" onClick={() => setActiveView("modules")}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>
+                      <Button variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>
                     </div>
                   </> : <>
                     <h2 className="mt-2 font-serif text-2xl text-zinc-300">等待 KP 呈现开场</h2>
@@ -2357,7 +2366,7 @@ export function RoomViewV2({
                 {!readOnly && sessionCanKeep(session) && activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2
                   moduleTitle={world.activeModule?.title ?? activeModulePackage?.metadata.title ?? "当前模组"}
                   onManual={openManualScenePresenter}
-                  onRepair={() => setActiveView("modules")}
+                  onRepair={openPreparation}
                 />}
             </div>}
           </div>
@@ -2441,15 +2450,15 @@ export function RoomViewV2({
           <section ref={liveStorySectionRef} aria-labelledby="live-story" className="mx-auto max-w-4xl scroll-mt-12">
             <div className="mb-3 flex items-center justify-between"><h2 id="live-story" className="font-serif text-lg text-ink">{preGame ? "💬 桌边闲聊" : "房间聊天"}</h2></div>
             {!sharedRoom && !readOnly && session && <div className="mb-3 grid gap-2">
-              {!sharedRoom && !Object.keys(world.tableActivities.entries).length && <details className="rounded-lg border border-zinc-800 px-3 py-2"><summary className="cursor-pointer text-sm text-brass">共享画布</summary><TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled}/></details>}
-              <TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} disabled={commandsDisabled}/>
+              {!sharedRoom && !Object.keys(world.tableActivities.entries).length && <details className="rounded-lg border border-zinc-800 px-3 py-2"><summary className="cursor-pointer text-sm text-brass">共享画布</summary><TableActivityCanvas session={session} world={world} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} disabled={commandsDisabled}/></details>}
+              <TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} disabled={commandsDisabled}/>
             </div>}
             <div className="grid gap-2">{liveStoryEvents.length === 0 ? <p className="py-8 text-center text-sm text-zinc-500">还没有消息</p> : liveStoryEvents.map((event) => {
               let card: React.ReactNode = <V2EventCard live event={event} views={views} resolveAsset={resolveAsset}/>;
               if (session && event.type === "table.action") {
                 const action = event.payload.action;
                 if (isActivityAction(action)) {
-                  const activityProps = {session, world, modulePackage: sessionCanKeep(session) ? activeModulePackage : undefined, disabled: commandsDisabled};
+                  const activityProps = {session, world, modulePackage: activeModulePackage, sourceText: activeKeeperModule?.sourceText, disabled: commandsDisabled};
                   card = <><TableActivityCard {...activityProps} event={event}/>{action.kind === "activity.entry.open" && <div className="rounded-b-xl border border-t-0 border-zinc-700 px-3 py-2">
                     <button type="button" aria-expanded={expandedBoardMessage === event.eventId} className="text-sm text-brass" onClick={()=>setExpandedBoardMessage(expandedBoardMessage === event.eventId ? undefined : event.eventId)}>{expandedBoardMessage === event.eventId ? "收起入场画布" : "展开入场画布"}</button>
                     {expandedBoardMessage === event.eventId && <TableActivityCanvas {...activityProps}/>}
@@ -2477,7 +2486,7 @@ export function RoomViewV2({
           </>}
 
           {activeRoomTab === "canvas" && sharedRoom && session && <section aria-label="共享画布" className="mx-auto max-w-5xl">
-            <TableActivityCanvas session={session} world={world} modulePackage={sessionCanKeep(session) ? activeModulePackage : undefined} disabled={commandsDisabled} focusCharacterRequest={focusCharacterRequest}/>
+            <TableActivityCanvas session={session} world={world} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} disabled={commandsDisabled} focusCharacterRequest={focusCharacterRequest}/>
           </section>}
           {activeRoomTab === "clues" && <div className="mx-auto grid max-w-6xl gap-5">
             <PublicClueBoardV2
@@ -2708,11 +2717,11 @@ export function RoomViewV2({
           </ToolDisclosure>;
         })}
         {sharedRoom && sessionCanKeep(session) && <>
-          <ToolDisclosure title="入场与调查" icon={Clapperboard}><TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} disabled={commandsDisabled}/></ToolDisclosure>
+          <ToolDisclosure title="入场与调查" icon={Clapperboard}><TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} disabled={commandsDisabled}/></ToolDisclosure>
         </>}
         {!readOnly && sessionCanKeep(session) && <>
           <Button variant="secondary" className="mb-4 w-full" onClick={() => { setDirectCheckPreset(undefined); setMobileToolsOpen(false); setRoomDialog("directCheck"); }}>KP 直接发起检定</Button>
-          <ToolDisclosure title="线索与剧情裁定" icon={FileText} detailsRef={storyToolsRef}><TableStoryTools presentation="embedded" session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={activeModulePackage} disabled={commandsDisabled} onOpenSettlement={openSettlement}/></ToolDisclosure>
+          <ToolDisclosure title="线索与剧情裁定" icon={FileText} detailsRef={storyToolsRef}><TableStoryTools {...keeperSourceOptions} presentation="embedded" session={session} world={world} events={liveStoryEvents} focusCause={focusCause} modulePackage={activeModulePackage} disabled={commandsDisabled} onOpenSettlement={openSettlement}/></ToolDisclosure>
         </>}
         {mobileToolsOpen && !readOnly && session && !sessionCanKeep(session) && (primaryOwnReadyCheck && primaryOwnReadyRequest || playerClosureHandoff) && <PlayerCheckHandoffBanner
           readyAuthorization={primaryOwnReadyCheck}
@@ -2729,15 +2738,15 @@ export function RoomViewV2({
               {activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2
                 moduleTitle={world.activeModule?.title ?? activeModulePackage?.metadata.title ?? "当前模组"}
                 onManual={openManualScenePresenter}
-                onRepair={() => setActiveView("modules")}
+                onRepair={openPreparation}
                 compact
               />}
               <ManualScenePresenterV2 world={world} session={session} readOnly={readOnly} onError={setConnectionError} />
-              {!world.activeModule && <div className="rounded-lg bg-zinc-950 p-3"><p className="text-xs leading-5 text-zinc-500">也可以先把模组整理成场景、人物与线索，再从导演台逐步公开。</p><Button className="mt-3 h-8 text-xs" variant="secondary" onClick={() => setActiveView("modules")}><FolderKanban className="mr-2 h-3.5 w-3.5" />去 KP 备团</Button></div>}
+              {!world.activeModule && <div className="rounded-lg bg-zinc-950 p-3"><p className="text-xs leading-5 text-zinc-500">也可以先把模组整理成场景、人物与线索，再从导演台逐步公开。</p><Button className="mt-3 h-8 text-xs" variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-3.5 w-3.5" />去 KP 备团</Button></div>}
             </>}
             {world.activeModule && activeModuleLoading && <p role="status" className="rounded-lg bg-zinc-950 p-3 text-sm text-zinc-400"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />正在打开《{world.activeModule.title}》的备团资料…</p>}
             {world.activeModule && !activeModuleLoading && activeModuleHasScenes && <p className="rounded-lg bg-emerald-950/20 p-3 text-sm text-emerald-200">已打开《{world.activeModule.title}》。从下面选择当前场景，并只公开玩家此刻应该知道的内容。</p>}
-            {world.activeModule && !activeModuleLoading && activeModuleLoadError && <div role="alert" className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-100">这局引用了《{world.activeModule.title}》，但本机暂时打不开对应的备团资料。</p><p className="mt-1 text-xs leading-5 text-zinc-400">玩家已经收到的内容和记录不受影响。可以重新读取，或去模组库重新导入/换用正确版本。</p><div className="mt-3 flex flex-wrap gap-2"><Button className="h-8 text-xs" variant="secondary" onClick={() => setActiveModuleLoadAttempt((attempt) => attempt + 1)}><RefreshCw className="mr-2 h-3.5 w-3.5" />重新读取</Button><Button className="h-8 text-xs" variant="ghost" onClick={() => setActiveView("modules")}><FolderKanban className="mr-2 h-3.5 w-3.5" />去模组库处理</Button></div><details className="mt-2 text-[11px] text-zinc-600"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{activeModuleLoadError}</p></details></div>}
+            {world.activeModule && !activeModuleLoading && activeModuleLoadError && <div role="alert" className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-100">这局引用了《{world.activeModule.title}》，但本机暂时打不开对应的备团资料。</p><p className="mt-1 text-xs leading-5 text-zinc-400">玩家已经收到的内容和记录不受影响。可以重新读取，或去模组库重新导入/换用正确版本。</p><div className="mt-3 flex flex-wrap gap-2"><Button className="h-8 text-xs" variant="secondary" onClick={() => setActiveModuleLoadAttempt((attempt) => attempt + 1)}><RefreshCw className="mr-2 h-3.5 w-3.5" />重新读取</Button><Button className="h-8 text-xs" variant="ghost" onClick={openPreparation}><FolderKanban className="mr-2 h-3.5 w-3.5" />去模组库处理</Button></div><details className="mt-2 text-[11px] text-zinc-600"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{activeModuleLoadError}</p></details></div>}
             {playerSeats.length === 0 && <p className="text-xs leading-5 text-amber-300">{sharedRoom ? "从房间菜单可以邀请朋友入座。" : "还没有邀请玩家。第一份专属邀请已经放在现场顶部，生成并复制后直接发给对方即可。"}</p>}
             {pendingCheckRequests.length > 0 && <p className="text-xs text-amber-200">有 {pendingCheckRequests.length} 个行动等你裁定，可打开「当前行动」处理。</p>}
             {playerSeats.length > 0 && <p className="text-xs text-zinc-500">{playerSeats.filter(({ peerId }) => peerId).length}/{playerSeats.length} 位{world.sharedTable ? "朋友" : "调查员"}在线 · {world.latestCharacters.size} 张房间角色卡</p>}
@@ -2748,6 +2757,7 @@ export function RoomViewV2({
           <ToolDisclosure title="玩家与邀请" icon={UsersRound} hint={playerSeats.length ? `已邀请 ${playerSeats.length} 位调查员` : "先邀请第一位调查员"}>{invitationControls}</ToolDisclosure>}
 
         {!readOnly && sessionCanKeep(session) && activeModulePackage && activeModuleHasScenes && <KeeperModuleWorkbenchV2
+          {...keeperSourceOptions}
           modulePackage={activeModulePackage}
           world={world}
           board={board}
@@ -2776,7 +2786,7 @@ export function RoomViewV2({
 
         {!readOnly && sessionCanKeep(session) && activeModulePackage?.keeperGuide && <ToolDisclosure title="主持参考" icon={FileText} hint="真相 · 人物 · 调查去向 · 原文依据">
           <Panel className="max-h-[70vh] overflow-y-auto p-4">
-            <KeeperGuideContentV2 guide={activeModulePackage.keeperGuide} modulePackage={activeModulePackage} />
+            <KeeperGuideContentV2 {...keeperSourceOptions} guide={activeModulePackage.keeperGuide} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} />
           </Panel>
         </ToolDisclosure>}
 
@@ -3616,18 +3626,24 @@ function offlineMediaExportNote(
   return ` 离线媒体已嵌入 ${embedded} 个${omitted > 0 ? `，另有 ${omitted} 个在网页中标明未嵌入原因` : ""}。`;
 }
 
+// 公开称呼可能比引用 ID 长，按道具协议上限截断后不保留半个 UTF-16 代理对。
+function inventoryText(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 export async function prepareModuleInventory(modulePackage: ModulePackageV1): Promise<InventoryModuleItemV2[]> {
   const { moduleId, revision } = modulePackage;
   const v2 = extractModuleV2Blueprint(modulePackage);
+  const publicText = createPublicTextResolver(modulePackage);
   const items = v2 ? v2.items.filter(item => item.portable).map(item => ({
-    id: item.id, name: item.publicName, description: item.publicAppearance,
+    id: item.id, name: inventoryText(publicText(item.publicName), 240) || "道具", description: publicText(item.publicAppearance),
   })) : modulePackage.items ?? [];
   return Promise.all(items.map(async item => {
     // Use an opaque source reference to find the same published item after reloads.
     const bytes = new TextEncoder().encode(JSON.stringify([moduleId, revision, item.id]));
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     const reference = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-    return { name: item.name, description: item.description.slice(0, 8000), sourceItemId: `module-item-${reference}`,
+    return { name: item.name, description: inventoryText(item.description, 8000), sourceItemId: `module-item-${reference}`,
       legacySourceItemId: item.id, sourceModuleId: moduleId, sourceRevision: revision };
   }));
 }

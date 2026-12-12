@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { CHARACTER } from "./fixtures.js";
 
 import {
+  MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES,
   boardV1Schema,
+  modulePackageV2Schema,
+  peerMessageSchema,
   deriveRoomWorldStateFromViewsV2,
   deriveRoomWorldStateV2,
   npcInteractionSessionV1Schema,
@@ -21,6 +24,46 @@ import {
   type NpcInteractionSessionV1,
   type SeatV2,
 } from "../src";
+
+describe("KP private module wire", () => {
+  it.each(["offer", "result"])("keeps V2 passages, anchors and source on %s only", kind => {
+    const sourceText = "旧宅门后有密室";
+    const anchor = { passageId: "P1", sourceId: "doc", utf16Start: 0, utf16End: sourceText.length };
+    const timestamp = "2026-12-01T00:00:00.000Z";
+    const blueprint = modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: "house", revision: 2,
+      metadata: { title: "旧宅", authors: [], language: "zh", summary: "", createdAt: timestamp, updatedAt: timestamp },
+      overview: "", extensions: { private: { notes: ["秘密"] } },
+      sourceDocuments: [{ id: "doc", name: "旧宅.txt", mediaType: "text/plain", fileSha256: "a".repeat(64),
+        normalizedTextSha256: "b".repeat(64), utf16Length: sourceText.length }],
+      passages: [{ ...anchor, headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+      locations: [{ id: "hall", trueName: "密室", safePublicName: "门厅", aliases: [], keeperOverview: "",
+        conditionalVariants: [], anchors: [{ ...anchor, exactQuote: sourceText }] }],
+      chapters: [], scenes: [], locationEdges: [], items: [], npcs: [], checks: [], clues: [], handouts: [],
+      pregenCharacters: [], sentinelRules: [], endings: [], keeperNotes: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    });
+    const message = { kind: `v2.keeper.module.${kind}`, requestId: crypto.randomUUID(),
+      ...(kind === "result" && { ok: true }), module: { package: blueprint, sourceText } };
+    expect(peerMessageSchema.parse(JSON.parse(JSON.stringify(message)))).toEqual(message);
+    expect(MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES).toBe(6_000_000);
+    const atLimit = "汉".repeat(MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES / 3);
+    const acceptsSource = (value: unknown) => peerMessageSchema.safeParse({
+      ...message, module: { package: blueprint, sourceText: value },
+    }).success;
+    expect(acceptsSource(atLimit)).toBe(true);
+    expect(acceptsSource(atLimit + "a")).toBe(false);
+    expect(acceptsSource("a".repeat(4_000_001))).toBe(true);
+    expect(acceptsSource("a".repeat(6_000_000))).toBe(true);
+    expect(acceptsSource("a".repeat(6_000_001))).toBe(false);
+    expect(acceptsSource(null)).toBe(false);
+    expect(acceptsSource(42)).toBe(false);
+    expect(acceptsSource(undefined)).toBe(true);
+    const withoutSource = { ...message, module: { package: blueprint } };
+    expect(peerMessageSchema.parse(withoutSource)).toStrictEqual(withoutSource);
+    expect(peerMessageSchema.safeParse({ ...message, module: { sourceText, package: { ...blueprint, passages: [] } } }).success).toBe(false);
+  });
+});
 
 const HOST: SeatV2 = {
   seatId: "seat-host",

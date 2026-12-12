@@ -151,6 +151,7 @@ interface WireSourceFile {
 interface BridgeParseRequest {
   id?: string;
   schemaVersion?: 1 | 2;
+  enableAiAdjudication?: boolean;
   sourceText?: string;
   sourceFile?: WireSourceFile;
   sourceName?: string;
@@ -300,6 +301,8 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
                   id: parsed.id,
                   action: "parse_module",
                   schemaVersion: parsed.schemaVersion,
+                  // 兼容重试只移除版本选择器，不能丢掉用户关闭裁决的选择。
+                  enable_ai_adjudication: parsed.enableAiAdjudication,
                   source_text: parsed.sourceText,
                   source_path: sourcePath,
                   source_name: parsed.sourceName,
@@ -582,10 +585,12 @@ function isMatchingSessionToken(candidate: string | undefined, expected: string)
   return timingSafeEqual(Buffer.from(candidate, "utf8"), Buffer.from(expected, "utf8"));
 }
 
-export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "schemaVersion" | "sourceName" | "provider" | "model" | "mock">>
+export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseRequest, "id" | "schemaVersion" | "enableAiAdjudication" | "sourceName" | "provider" | "model" | "mock">>
   & Pick<BridgeParseRequest, "sourceText" | "sourceFile" | "pdfVisualPageNumbers"> {
   const value = requireRecord(raw);
-  assertExactKeys(value, ["id", "schemaVersion", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  assertExactKeys(value, ["id", "schemaVersion", "enableAiAdjudication", "sourceText", "sourceFile", "sourceName", "provider", "model", "pdfVisualPageNumbers", "mock"]);
+  // 缺省才启用，拒绝字符串和数字，避免把 "false" 当作真值。
+  const enableAiAdjudication = value.enableAiAdjudication === undefined ? true : requireBoolean(value.enableAiAdjudication);
   const schemaVersion = value.schemaVersion === undefined ? 2 : value.schemaVersion;
   if (schemaVersion !== 1 && schemaVersion !== 2) {
     throw new BridgeHttpError(400, "INVALID_SCHEMA_VERSION", "模组解析版本只能是 1 或 2");
@@ -620,6 +625,7 @@ export function validateParseRequest(raw: unknown): Required<Pick<BridgeParseReq
   return {
     id: validateRequestId(value.id),
     schemaVersion,
+    enableAiAdjudication,
     sourceName,
     provider,
     model,
