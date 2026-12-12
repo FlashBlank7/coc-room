@@ -12,17 +12,25 @@ import {
   roomEventViewV2Schema,
   roomInvitationPayloadV2Schema,
   tableSeatCharacterAssignedEventV2Schema,
+  tableSeatAiAssignedEventV2Schema,
+  tableSeatRemovedEventV2Schema,
   CHARGEN_PREVIEW_CAPABILITY,
+  ROOM_SLICE1_CAPABILITY,
+  roomSlice1CapabilitySchema,
+  slice1CompatibilityReasonV2,
   CHARGEN_PREVIEW_TTL_MS,
   chargenPreviewCapabilitySchema,
   chargenPreviewMessageSchema,
-  createPublicChargenPreviewDto,
+  sanitizePublicChargenPreview,
+  type ActiveModuleSelectionV2,
   createPublicPregenDirectoryV2,
   extractModuleV2Blueprint,
   moduleSwitchedEventV2Schema,
   encodeLegacyChargenViewV2,
   normalizeLegacyChargenViewV2,
   type ChargenPreviewMessage,
+  type PublicChargenPreviewWireDto,
+  characteristicKeySchema,
   type AudienceTargetV2,
   type AudienceV2,
   type AssetDescriptorV1,
@@ -41,6 +49,10 @@ import {
 import type { LocalRepository, RoomRecord, RoomSeatRecordV2, StoredModule } from "../data/repository";
 import {
   computeSeatProof,
+  loadHostSeatCredential,
+  saveHostSeatCredential,
+  type HostSeatCredential,
+  type SeatInvitationOptions,
   randomSeatCredential,
   registerHostSeatVerifier,
   verifySeatProof,
@@ -79,6 +91,9 @@ interface RoomTransportV2Like {
   onError?: (message: string) => void;
   start(): Promise<void>;
   stop(): void;
+  fallBackFromDirect?(peerId: string): void;
+  setForceRelay?(enabled: boolean): void;
+  isForceRelay?(): boolean;
   sendToHost(message: RoomWireMessage): boolean;
   sendToPeer(peerId: string, message: RoomWireMessage): boolean;
 }
@@ -88,11 +103,13 @@ export interface RoomSessionV2Options {
   displayName: string;
   repository: LocalRepository;
   relayUrl?: string;
+  forceRelay?: boolean;
   transport?: RoomTransportV2Like;
   clock?: () => Date;
   /** Deterministic test seam; production omits this and uses secure randomness. */
   rng?: RandomIntSource;
   syncPageTimeoutMs?: number;
+  directCommandFailoverMs?: number;
   /** Candidate invitation credential, kept out of durable storage until proof succeeds. */
   seatSecret?: string;
 }
@@ -167,10 +184,16 @@ export class RoomSessionV2 {
   private checkPhaseTimer?: ReturnType<typeof globalThis.setTimeout>;
   private readonly rng?: RandomIntSource;
   private readonly syncPageTimeoutMs: number;
+  private readonly directCommandFailoverMs: number;
+  private hostPath?: ConnectionPath;
+  private relayConnected = false;
+  private syncThroughSequence = 0;
+  private readonly directRetries = new Map<string, ReturnType<typeof globalThis.setTimeout>>();
   private readonly replica: EventViewReplicaV2;
   private sequencer?: HostEventSequencerV2;
-  private seats = new Map<string, RoomSeatRecordV2>();
+  private seats = new Map<string, HostSeatCredential>();
   private readonly authenticatedByPeer = new Map<string, SeatV2>();
+  private readonly protocolUpdateNotices = new Map<string, string>();
   private readonly peerBySeat = new Map<string, string>();
   private readonly challenges = new Map<string, PendingChallenge>();
   private readonly syncByPeer = new Map<string, PendingSync>();
@@ -199,8 +222,10 @@ export class RoomSessionV2 {
   private stopped = false;
   private readonly sceneChangeDelivery = new SceneChangeDeliveryWindow();
   private hostChargenConnectionId?: string;
+  private hostSlice1ConnectionId?: string;
+  private hostDicePreviewSupported = false;
   private hostChargenClockOffsetMs = 0;
-  private readonly chargenConnections = new Map<string, { connectionId: string; negotiated: boolean }>();
+  private readonly chargenConnections = new Map<string, { connectionId: string; negotiated: boolean; dicePreview?: boolean; slice1?: boolean; ready?: boolean }>();
   private readonly chargenCache = new Map<string, ChargenPreviewMessage>();
   private readonly chargenReceivedRevisions = new Map<string, number>();
   private readonly chargenSentRevisions = new Map<string, number>();
@@ -235,6 +260,10 @@ export class RoomSessionV2 {
     this.clock = options.clock ?? (() => new Date());
     this.rng = options.rng;
     this.stagedSeatSecret = options.seatSecret;
+    this.directCommandFailoverMs = options.directCommandFailoverMs ?? 1200;
+    if (!Number.isInteger(this.directCommandFailoverMs) || this.directCommandFailoverMs < 1 || this.directCommandFailoverMs > 60_000) {
+      throw new RangeError("直连命令回退超时必须在 1 到 60000 毫秒之间");
+    }
     this.syncPageTimeoutMs = options.syncPageTimeoutMs ?? SYNC_PAGE_TIMEOUT_MS;
     if (!Number.isInteger(this.syncPageTimeoutMs) || this.syncPageTimeoutMs < 10 || this.syncPageTimeoutMs > 60_000) {
       throw new RangeError("同步页超时必须在 10 到 60000 毫秒之间");
@@ -258,11 +287,20 @@ export class RoomSessionV2 {
         role: options.room.localRole,
       },
       hostPeerId: options.room.hostPeerId,
+      forceRelay: options.forceRelay,
     });
   }
 
   get isHost(): boolean {
     return this.room.localRole === "host";
+  }
+
+  setForceRelay(enabled: boolean): void {
+    this.transport.setForceRelay?.(enabled);
+  }
+
+  isForceRelay(): boolean {
+    return this.transport.isForceRelay?.() ?? false;
   }
 
   get chargenPreviews(): ReadonlyMap<string, ChargenPreviewMessage> {
@@ -271,9 +309,9 @@ export class RoomSessionV2 {
 
   /** Builds the public whitelist before any data reaches a transport. */
   sendChargenPreview(tableSeatId: string, input: unknown): boolean {
-    const preview = createPublicChargenPreviewDto(input);
+    const preview = sanitizePublicChargenPreview(input);
     if (preview.seatId !== this.localSeat.seatId) return false;
-    return this.sendChargenPreviewMessage(tableSeatId, preview);
+    return this.sendChargenPreviewMessage(tableSeatId, this.witnessedPreview(preview, this.localSeat, tableSeatId));
   }
 
   clearChargenPreview(tableSeatId: string): boolean {
@@ -282,6 +320,7 @@ export class RoomSessionV2 {
 
   private sendChargenPreviewMessage(tableSeatId: string, preview?: ChargenPreviewMessage["preview"]): boolean {
     if (this.stopped || !this.isAuthenticated) return false;
+    if (!this.isHost && !this.hostDicePreviewSupported) return false;
     const world = this.sequencer?.world ?? this.replica.deriveWorld();
     const tableSeat = world.tableSeats.get(tableSeatId);
     if (tableSeat?.occupantKind !== "human" || tableSeat.occupantSeatId !== this.localSeat.seatId) return false;
@@ -401,7 +440,7 @@ export class RoomSessionV2 {
       for (const seat of ordered) {
         if (this.authorityWorld.members.has(seat.seatId)) continue;
         await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
-          type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+          type: "table.member.joined", audience: { kind: "room" }, payload: this.joinedMemberPayload(seat),
         }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
       }
     });
@@ -411,6 +450,21 @@ export class RoomSessionV2 {
 
   async selectGameRole(gameRole: GameRoleV2): Promise<void> {
     await this.submitConfirmed({ type: "table.member.updated", audience: { kind: "room" }, payload: { seatId: this.localSeat.seatId, gameRole } });
+  }
+
+  async switchModule(selection: ActiveModuleSelectionV2 | null): Promise<void> {
+    await this.submitConfirmed(selection === null
+      ? { type: "module.unmounted", audience: { kind: "room" }, payload: {} }
+      : { type: "module.switched", audience: { kind: "room" },
+          payload: { moduleId: selection.moduleId, revision: selection.revision, title: selection.title,
+            ...(selection.era !== undefined && { era: selection.era }),
+            ...(selection.publicIntro !== undefined && { publicIntro: selection.publicIntro }) } });
+  }
+
+  async removeTableSeat(tableSeatId: string): Promise<void> {
+    this.requireHost();
+    await this.submitConfirmed({ type: "table.seat.removed", audience: { kind: "room" },
+      payload: { tableSeatId, expectedEpoch: this.authorityWorld.seatEpochs.get(tableSeatId) ?? 0, removedBySeatId: this.localSeat.seatId } });
   }
 
   async createEmptyTableSeat(name: string): Promise<string> {
@@ -447,11 +501,24 @@ export class RoomSessionV2 {
     return commandId;
   }
 
+  private joinedMemberPayload(seat: SeatV2) {
+    const member = { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" as const };
+    const reserved = this.seats.get(seat.seatId)?.reservedTableSeatId;
+    const chairs = this.authorityWorld.tableSeats;
+    if (reserved && chairs.has(reserved) && !chairs.get(reserved)?.occupantSeatId) {
+      return { ...member, preferredTableSeatId: reserved };
+    }
+    const empty = [...chairs.values()].filter(chair => !chair.occupantSeatId);
+    if (!empty.some(chair => this.pendingReservation(chair.tableSeatId))) return member;
+    const available = empty.find(chair => !this.pendingReservation(chair.tableSeatId));
+    return available ? { ...member, preferredTableSeatId: available.tableSeatId } : { ...member, createNewSeat: true };
+  }
+
   private ensureHumanTableSeat(seat: SeatV2): Promise<void> {
     const operation = this.commandQueue.then(async () => {
       if (!this.requireSequencer().world.sharedTable || this.requireSequencer().world.members.has(seat.seatId)) return;
       await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
-        type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+        type: "table.member.joined", audience: { kind: "room" }, payload: this.joinedMemberPayload(seat),
       }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
     });
     this.commandQueue = operation.catch(() => undefined);
@@ -469,10 +536,13 @@ export class RoomSessionV2 {
       const authority = await this.repository.listAuthorityEventsV2(this.room.id);
       this.sequencer = new HostEventSequencerV2(this.room.id, {
         initialEvents: authority,
+        isSeatCredentialDisabled: seatId => this.seats.get(seatId)?.disabled === true,
         clock: this.clock,
         ...(this.rng ? { rng: this.rng } : {}),
       });
-      this.seats = new Map((await this.repository.listSeatsV2(this.room.id)).map((record) => [record.seat.seatId, record]));
+      const records = await this.repository.listSeatsV2(this.room.id);
+      const credentials = await Promise.all(records.map(record => loadHostSeatCredential(this.repository, record)));
+      this.seats = new Map(credentials.map(record => [record.seat.seatId, record]));
       await this.ensureHostSeat();
       this.authenticatedByPeer.set(this.room.localPeerId, this.localSeat);
       this.peerBySeat.set(this.localSeat.seatId, this.room.localPeerId);
@@ -483,7 +553,10 @@ export class RoomSessionV2 {
       void this.handleWireMessage(fromPeerId, message).catch((error) => this.reportError(error));
     };
     this.transport.onPresence = (participants) => this.handlePresence(participants);
-    this.transport.onPathChange = (peerId, path) => this.onPathChange?.(peerId, path);
+    this.transport.onPathChange = (peerId, path) => {
+      if (peerId === this.room.hostPeerId) this.hostPath = path;
+      this.onPathChange?.(peerId, path);
+    };
     this.transport.onRelayStateChange = (connected, ingress) => this.handleRelayConnectionState(connected, ingress);
     this.transport.onError = (message) => this.onError?.(message);
     this.emitProjection();
@@ -497,11 +570,15 @@ export class RoomSessionV2 {
 
   stop(): void {
     this.stopped = true;
+    this.clearDirectRetries();
+    this.hostPath = undefined;
+    this.relayConnected = false;
     this.authenticationGeneration += 1;
     this.stagedSeatSecret = undefined;
     this.authenticatingResult = undefined;
     this.resetChargenPreviews();
     this.chargenConnections.clear();
+    this.protocolUpdateNotices.clear();
     for (const pending of this.keeperModuleRequests.values()) { globalThis.clearTimeout(pending.timer); pending.reject(new Error("房间连接已关闭")); }
     this.keeperModuleRequests.clear();
     this.sceneChangeDelivery.clear();
@@ -683,6 +760,10 @@ export class RoomSessionV2 {
 
   /** Old hosts parse command payloads strictly; only negotiated hosts accept guards. */
   private proposalForHost(proposal: RoomEventProposalV2): RoomEventProposalV2 {
+    const unsupported = slice1CompatibilityReasonV2(proposal);
+    if (!this.isHost && !this.hostSlice1ConnectionId && unsupported) {
+      throw new Error(`房主版本不支持${unsupported}；请更新房主后重试，命令未发送`);
+    }
     if (!this.isHost && !this.hostChargenConnectionId && proposal.type === "module.switched") {
       const { moduleId, revision, title } = proposal.payload;
       return { ...proposal, payload: { moduleId, revision, title } };
@@ -728,6 +809,7 @@ export class RoomSessionV2 {
     if (command.type === "event.submit") this.createUploadLease(command);
     return new Promise<string>((resolve, reject) => {
       const timer = globalThis.setTimeout(() => {
+        this.cancelDirectRetry(commandId);
         this.pendingCommandConfirmations.delete(commandId);
         this.uploadLeases.delete(commandId);
         reject(new ActionError("ack_timeout", "等待房主确认超时", { commandId, committedUnknown: true }));
@@ -780,11 +862,43 @@ export class RoomSessionV2 {
     this.requireCommandConnection(commandId);
   }
 
+  private cancelDirectRetry(commandId: string): void {
+    globalThis.clearTimeout(this.directRetries.get(commandId));
+    this.directRetries.delete(commandId);
+  }
+
+  private clearDirectRetries(): void {
+    for (const timer of this.directRetries.values()) globalThis.clearTimeout(timer);
+    this.directRetries.clear();
+  }
+
   private sendCommandToHost(command: RoomCommandV2): void {
     const { commandId } = command;
     this.requireCommandConnection(commandId);
+    const unsupported = command.type === "dice.roll" && command.payload.chargenMeta ? "车卡骰组记录" : undefined;
+    if (!this.hostSlice1ConnectionId && unsupported) {
+      throw new ActionError("offline", `房主版本不支持${unsupported}；请更新房主后重试，命令未发送`, { commandId, committedUnknown: false });
+    }
     let sent: boolean;
-    try { sent = this.transport.sendToHost({ kind: "v2.command", command }); } catch (error) {
+    const canRetry = this.hostPath === "direct" && this.transport.fallBackFromDirect !== undefined;
+    const frame = { kind: "v2.command" as const, command: canRetry ? structuredClone(command) : command };
+    if (canRetry) {
+      this.cancelDirectRetry(commandId);
+      // Arm before send: a local transport can deliver the ACK synchronously.
+      this.directRetries.set(commandId, globalThis.setTimeout(() => {
+        this.directRetries.delete(commandId);
+        if (this.stopped || !this.isAuthenticated || !this.relayConnected) return;
+        try {
+          this.transport.fallBackFromDirect!(this.room.hostPeerId);
+          this.transport.sendToHost(frame);
+        } catch (error) {
+          // The first copy may already be committed. Its ACK timeout still applies.
+          this.reportError(error);
+        }
+      }, this.directCommandFailoverMs));
+    }
+    try { sent = this.transport.sendToHost(frame); } catch (error) {
+      this.cancelDirectRetry(commandId);
       this.uploadLeases.delete(commandId);
       if (error instanceof DOMException && error.name === "InvalidStateError") {
         throw new ActionError("offline", "房间连接已关闭，命令未发送", { commandId, committedUnknown: false });
@@ -794,6 +908,7 @@ export class RoomSessionV2 {
       throw new ActionError("ack_timeout", "发送命令时连接异常，尚未收到房主确认", { commandId, committedUnknown: true });
     }
     if (!sent) {
+      this.cancelDirectRetry(commandId);
       this.uploadLeases.delete(commandId);
       throw new ActionError("offline", "房主当前离线，命令未发送", { commandId, committedUnknown: false });
     }
@@ -839,15 +954,55 @@ export class RoomSessionV2 {
     return this.transport.sendToPeer(peerId, message);
   }
 
-  async issueSeatInvitation(displayName: string, seatId: string = globalThis.crypto.randomUUID()): Promise<RoomInvitationPayloadV2> {
+  private pendingReservation(tableSeatId: string): HostSeatCredential | undefined {
+    return [...this.seats.values()].find(record => !record.disabled && record.reservedTableSeatId === tableSeatId
+      && !this.authorityWorld.members.has(record.seat.seatId));
+  }
+
+  getSeatInvitationForTableSeat(tableSeatId: string): HostSeatCredential | undefined {
+    this.requireHost();
+    const chair = this.authorityWorld.tableSeats.get(tableSeatId);
+    if (!chair) return;
+    const credential = chair.occupantSeatId ? this.seats.get(chair.occupantSeatId) : this.pendingReservation(tableSeatId);
+    if (credential && !credential.disabled && credential.seat.role === "player") return structuredClone(credential);
+  }
+
+  isSeatCredentialDisabled(seatId: string): boolean {
+    this.requireHost();
+    return this.seats.get(seatId)?.disabled === true;
+  }
+
+  private checkInvitationCapacity(): void {
+    if ([...this.seats.values()].filter(record => !record.disabled).length >= 8) throw new Error("房间最多支持 8 个席位");
+  }
+
+  private queueAuthorityOperation<T>(action: () => Promise<T>): Promise<T> {
+    const operation = this.commandQueue.then(action);
+    this.commandQueue = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  issueSeatInvitation(displayName: string, options?: SeatInvitationOptions | string): Promise<RoomInvitationPayloadV2> {
+    return this.queueAuthorityOperation(() => this.createInvitation(displayName, options));
+  }
+
+  private async createInvitation(displayName: string, options?: SeatInvitationOptions | string): Promise<RoomInvitationPayloadV2> {
+    const seatId = typeof options === "string" ? options : globalThis.crypto.randomUUID();
+    const reservedTableSeatId = typeof options === "object" ? options.reservedTableSeatId : undefined;
     this.requireHost();
     if (!this.room.joinToken) throw new Error("房间缺少玩家中继令牌");
-    if (this.seats.size >= 8 && !this.seats.has(seatId)) throw new Error("房间最多支持 8 个席位");
+    this.checkInvitationCapacity();
+    if (reservedTableSeatId !== undefined) {
+      const chair = this.authorityWorld.tableSeats.get(reservedTableSeatId);
+      if (!chair || chair.occupantSeatId) throw new Error("只能邀请朋友进入现有空座");
+      if (this.pendingReservation(reservedTableSeatId)) throw new Error("这个座位已有邀请，请换新或撤销");
+    }
     if (this.seats.has(seatId)) throw new Error("席位已经存在；请使用轮换邀请");
     const secret = randomSeatCredential();
     const now = this.clock().toISOString();
     const seat: SeatV2 = { seatId, role: "player", displayName: displayName.trim(), extensions: {} };
-    const record: RoomSeatRecordV2 = {
+    const record: HostSeatCredential = {
+      ...(reservedTableSeatId !== undefined && { reservedTableSeatId }),
       roomId: this.room.id,
       seat,
       credentialVersion: 1,
@@ -856,7 +1011,7 @@ export class RoomSessionV2 {
       updatedAt: now,
     };
     await registerHostSeatVerifier(this.room.id, seatId, secret);
-    await this.repository.saveSeatV2(record);
+    await saveHostSeatCredential(this.repository, record);
     this.seats.set(seatId, record);
     this.emitPresence();
     return roomInvitationPayloadV2Schema.parse({
@@ -874,20 +1029,25 @@ export class RoomSessionV2 {
     });
   }
 
-  async rotateSeatInvitation(seatId: string): Promise<RoomInvitationPayloadV2> {
+  rotateSeatInvitation(seatId: string): Promise<RoomInvitationPayloadV2> {
+    return this.queueAuthorityOperation(() => this.rotateInvitation(seatId));
+  }
+
+  private async rotateInvitation(seatId: string): Promise<RoomInvitationPayloadV2> {
     this.requireHost();
     if (!this.room.joinToken) throw new Error("房间缺少玩家中继令牌");
     const current = this.seats.get(seatId);
     if (!current || current.seat.role !== "player") throw new Error("找不到可轮换的玩家席位");
     const secret = randomSeatCredential();
-    const next: RoomSeatRecordV2 = {
+    if (current.disabled) this.checkInvitationCapacity();
+    const next: HostSeatCredential = {
       ...current,
       credentialVersion: current.credentialVersion + 1,
       disabled: false,
       updatedAt: this.clock().toISOString(),
     };
     await registerHostSeatVerifier(this.room.id, seatId, secret);
-    await this.repository.saveSeatV2(next);
+    await saveHostSeatCredential(this.repository, next);
     this.seats.set(seatId, next);
     const oldPeer = this.peerBySeat.get(seatId);
     if (oldPeer) {
@@ -914,11 +1074,30 @@ export class RoomSessionV2 {
     });
   }
 
-  async disableSeat(seatId: string): Promise<void> {
+  disableSeat(seatId: string): Promise<void> {
+    return this.queueAuthorityOperation(async () => {
+      await this.revokeCredential(seatId);
+      await this.reclaimDisabledChairs(seatId);
+    });
+  }
+
+  private async reclaimDisabledChairs(seatId: string): Promise<void> {
+    for (const chair of this.authorityWorld.tableSeats.values()) {
+      if (chair.occupantSeatId !== seatId || chair.occupantKind === "ai") continue;
+      await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
+        type: "table.seat.removed", audience: { kind: "room" },
+        payload: { tableSeatId: chair.tableSeatId, expectedEpoch: this.authorityWorld.seatEpochs.get(chair.tableSeatId) ?? 0,
+          removedBySeatId: this.localSeat.seatId },
+      }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+    }
+  }
+
+  private async revokeCredential(seatId: string): Promise<void> {
     this.requireHost();
     const current = this.seats.get(seatId);
     if (!current || current.seat.role !== "player") throw new Error("找不到玩家席位");
-    const next = { ...current, disabled: true, updatedAt: this.clock().toISOString() };
+    const { reservedTableSeatId: _reservation, ...credential } = current;
+    const next = { ...credential, disabled: true, updatedAt: this.clock().toISOString() };
     await this.repository.saveSeatV2(next);
     this.seats.set(seatId, next);
     const peerId = this.peerBySeat.get(seatId);
@@ -928,6 +1107,7 @@ export class RoomSessionV2 {
     } else {
       this.emitPresence();
     }
+    this.onSeatCredentialRotated?.(seatId);
   }
 
   private async ensureHostSeat(): Promise<void> {
@@ -952,6 +1132,9 @@ export class RoomSessionV2 {
     for (const peerId of [...this.authenticatedByPeer.keys()]) {
       if (peerId !== this.room.localPeerId && !this.relayParticipants.has(peerId)) this.forgetAuthenticatedPeer(peerId);
     }
+    for (const peerId of this.protocolUpdateNotices.keys()) {
+      if (!this.relayParticipants.has(peerId)) this.protocolUpdateNotices.delete(peerId);
+    }
     for (const peerId of [...this.challenges.keys()]) {
       if (!this.relayParticipants.has(peerId)) this.challenges.delete(peerId);
     }
@@ -967,11 +1150,14 @@ export class RoomSessionV2 {
     // presence snapshot after checking surviving DataChannels. handlePresence
     // invalidates only peers absent from that snapshot, keeping authenticated
     // direct play and pending command confirmations alive through relay loss.
+    this.relayConnected = connected;
     this.onRelayStateChange?.(connected, connected ? ingress : undefined);
   }
 
   private resetPlayerAuthentication(state: "waiting" | "failed" = "waiting"): void {
     if (this.isHost || this.stopped) return;
+    this.clearDirectRetries();
+    this.syncThroughSequence = 0;
     this.authenticationGeneration += 1;
     this.authenticatingResult = undefined;
     this.resetChargenPreviews();
@@ -1011,7 +1197,13 @@ export class RoomSessionV2 {
         return this.handleAuthProof(fromPeerId, message);
       }
       const seat = this.authenticatedByPeer.get(fromPeerId);
-      if (!seat) return;
+      if (!seat) {
+        // Revocation forgets seat authority immediately. A lost update notice
+        // must still be recoverable by the same live connection's sync retry.
+        const notice = this.protocolUpdateNotices.get(fromPeerId);
+        if (message.kind === "v2.sync.request" && notice) this.sendProtocolUpdateNotice(fromPeerId, notice);
+        return;
+      }
       return this.handleAuthenticatedHostMessage(fromPeerId, seat, message);
     }
 
@@ -1132,17 +1324,29 @@ export class RoomSessionV2 {
       this.seats.set(seat.seatId, nextRecord);
       if (this.authorityWorld.sharedTable && !this.authorityWorld.members.has(seat.seatId)) {
         await this.commitCommand(createRoomCommandV2(this.room.id, this.localSeat, {
-          type: "table.member.joined", audience: { kind: "room" }, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" },
+          type: "table.member.joined", audience: { kind: "room" }, payload: this.joinedMemberPayload(seat),
         }, globalThis.crypto.randomUUID(), this.clock().toISOString()), this.localSeat);
+      } else if (!this.authorityWorld.sharedTable && current.reservedTableSeatId) {
+        const chairs = this.authorityWorld.tableSeats;
+        const chair = chairs.get(current.reservedTableSeatId);
+        if (chair && !chair.occupantSeatId && ![...chairs.values()].some(item => item.occupantSeatId === seat.seatId)) {
+          await this.commitCommand(createRoomCommandV2(this.room.id, seat, {
+            type: "table.seat.claimed", audience: { kind: "room" }, payload: { tableSeatId: chair.tableSeatId },
+          }, globalThis.crypto.randomUUID(), this.clock().toISOString()), seat);
+        }
       }
       this.authenticatedByPeer.set(peerId, seat);
+      this.protocolUpdateNotices.delete(peerId);
       this.peerBySeat.set(seat.seatId, peerId);
       const connectionId = globalThis.crypto.randomUUID();
       this.chargenConnections.set(peerId, { connectionId, negotiated: false });
       // Legacy readers already accept arbitrary seat.extensions. Do not add
       // fields to hello/challenge/proof: those old envelopes are strict.
       this.transport.sendToPeer(peerId, { kind: "v2.auth.result", protocolVersion: 2, ok: true,
-        seat: { ...seat, extensions: { ...seat.extensions, [CHARGEN_PREVIEW_CAPABILITY]: { version: 1, connectionId, serverTime: this.clock().toISOString() } } } });
+        seat: { ...seat, extensions: { ...seat.extensions,
+          [CHARGEN_PREVIEW_CAPABILITY]: { version: 2, connectionId, serverTime: this.clock().toISOString() },
+          [ROOM_SLICE1_CAPABILITY]: { version: 1, connectionId },
+        } } });
       this.emitPresence();
       this.onSeatAuthenticated?.(seat.seatId);
     });
@@ -1211,6 +1415,9 @@ export class RoomSessionV2 {
       this.stagedSeatSecret = undefined;
       const capability = chargenPreviewCapabilitySchema.safeParse(message.seat!.extensions[CHARGEN_PREVIEW_CAPABILITY]);
       this.hostChargenConnectionId = capability.success ? capability.data.connectionId : undefined;
+      this.hostDicePreviewSupported = capability.success && capability.data.version === 2;
+      const slice1 = roomSlice1CapabilitySchema.safeParse(message.seat!.extensions[ROOM_SLICE1_CAPABILITY]);
+      this.hostSlice1ConnectionId = slice1.success ? slice1.data.connectionId : undefined;
       this.hostChargenClockOffsetMs = capability.success && capability.data.serverTime
         ? Date.parse(capability.data.serverTime) - this.clock().getTime() : 0;
       this.setAuthenticationState("authenticated");
@@ -1333,9 +1540,7 @@ export class RoomSessionV2 {
   }
 
   private enqueueCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string): Promise<void> {
-    const operation = this.commandQueue.then(() => this.commitCommand(command, seat, peerId));
-    this.commandQueue = operation.catch(() => undefined);
-    return operation;
+    return this.queueAuthorityOperation(() => this.commitCommand(command, seat, peerId));
   }
 
   /** Slow uploads run outside the global authority queue after a pure check. */
@@ -1381,11 +1586,12 @@ export class RoomSessionV2 {
         if (stored) {
           const blueprint = extractModuleV2Blueprint(stored.package);
           const { era, publicIntro, originTier } = stored.package.extensions;
+          const { era: _remoteEra, publicIntro: _remoteIntro, ...selectionWithoutIntro } = selection;
           const payload = moduleSwitchedEventV2Schema.shape.payload.parse({
+            ...selectionWithoutIntro, title: stored.package.metadata.title,
             ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }),
             ...(originTier !== undefined && { originTier }),
             ...(blueprint && { pregenDirectory: createPublicPregenDirectoryV2(blueprint.pregenCharacters) }),
-            ...selection,
           });
           command = { ...command, proposal: { ...command.proposal, payload } };
         }
@@ -1399,6 +1605,20 @@ export class RoomSessionV2 {
         if (!duplicate) {
           this.requireCharacterWriteConditions(command);
           await this.verifyCommandSeatImages(command);
+        }
+      }
+      if (command.type === "event.submit" && command.proposal.type === "table.seat.removed"
+        && !sequencer.preflightCommand(command, this.effectiveSeat(seat)).duplicate) {
+        // Validation (including epoch and authority) must precede revocation.
+        const { tableSeatId } = tableSeatRemovedEventV2Schema.shape.payload.parse(command.proposal.payload);
+        const pending = this.pendingReservation(tableSeatId);
+        if (pending) await this.revokeCredential(pending.seat.seatId);
+      }
+      if (command.type === "event.submit" && command.proposal.type === "table.seat.ai.assigned"
+        && !sequencer.preflightCommand(command, this.effectiveSeat(seat)).duplicate) {
+        const { tableSeatId } = tableSeatAiAssignedEventV2Schema.shape.payload.parse(command.proposal.payload);
+        if (this.getSeatInvitationForTableSeat(tableSeatId)) {
+          throw new RoomCommandRejectedError("该席位已为受邀朋友预留，请先撤销邀请或改选其他空座", "CONFLICT");
         }
       }
       const { event, duplicate } = sequencer.commitCommand(command, this.effectiveSeat(seat));
@@ -1511,20 +1731,22 @@ export class RoomSessionV2 {
     const sequencer = this.requireSequencer();
     seat = this.effectiveSeat(seat);
     const boundedSequence = Math.min(lastSequence, sequencer.lastSequence);
-    for (const event of sequencer.eventsAfter(0).filter(({ sequence }) => sequence <= boundedSequence)) {
-      const view = projectRoomEventV2(
-        event,
-        seat,
-        sequencer.world.eventAudiences.get(event.eventId),
-      );
+      // Validate and paginate the same snapshot, including history behind the cursor.
+      const history = sequencer.viewsAfter(seat, 0);
+      if (!this.chargenConnections.get(peerId)?.slice1 && history.some(view => !this.ensurePeerCanReadView(peerId, view))) return;
+      const views: RoomEventViewV2[] = [];
+      for (const view of history) {
+        if ((view.view === "full" ? view.event.sequence : view.sequence) > boundedSequence) {
+          views.push(this.wireEventViewForPeer(peerId, view));
+          continue;
+        }
       await this.persistDeliveredAssetGrants(seat, view);
       // A reconnect cursor can already be past an audience expansion. Replay
       // redacted-to-full upgrades independently of the forward-only cursor.
-      if (view.view === "full" && (!isAudienceMemberV2(event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
+        if (view.view === "full" && (!isAudienceMemberV2(view.event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
         this.sendEventViewToPeer(peerId, view);
       }
     }
-    const views = sequencer.viewsAfter(seat, boundedSequence).map(view => this.wireEventViewForPeer(peerId, view));
     const pages = paginateRoomEventViewsV2(views);
     const previous = this.syncByPeer.get(peerId);
     if (previous?.timer) globalThis.clearTimeout(previous.timer);
@@ -1621,7 +1843,7 @@ export class RoomSessionV2 {
     this.recentSyncAck = { requestId: message.requestId, pageIndex: message.pageIndex, lastSequence, expiresAt: Date.now() + this.syncPageTimeoutMs * (MAX_SYNC_PAGE_RETRIES + 1) };
     if (message.pageIndex + 1 >= message.pageCount) {
       this.activeSyncRequest = undefined;
-      if (this.replica.missingSequences().length > 0) this.scheduleRepair();
+      if (this.replica.lastContiguousSequence < this.syncThroughSequence || this.replica.missingSequences().length > 0) this.scheduleRepair();
     } else {
       active.nextPageIndex += 1;
       this.armClientSyncTimeout(active);
@@ -1646,8 +1868,10 @@ export class RoomSessionV2 {
       kind: "v2.sync.request",
       requestId,
       lastSequence: this.replica.lastContiguousSequence,
-      ...(this.hostChargenConnectionId ? { seat: { ...this.localSeat, extensions: {
-        ...this.localSeat.extensions, [CHARGEN_PREVIEW_CAPABILITY]: { version: 1 as const, connectionId: this.hostChargenConnectionId },
+      ...(this.hostDicePreviewSupported || this.hostSlice1ConnectionId ? { seat: { ...this.localSeat, extensions: {
+        ...this.localSeat.extensions,
+        ...(this.hostDicePreviewSupported ? { [CHARGEN_PREVIEW_CAPABILITY]: { version: 2 as const, connectionId: this.hostChargenConnectionId } } : {}),
+        ...(this.hostSlice1ConnectionId ? { [ROOM_SLICE1_CAPABILITY]: { version: 1 as const, connectionId: this.hostSlice1ConnectionId } } : {}),
       } } } : {}),
     })) this.activeSyncRequest = undefined;
     else this.armClientSyncTimeout(active);
@@ -1657,7 +1881,27 @@ export class RoomSessionV2 {
     return this.chargenConnections.get(peerId)?.negotiated ? view : encodeLegacyChargenViewV2(view);
   }
 
+  private ensurePeerCanReadView(peerId: string, view: RoomEventViewV2): boolean {
+    if (this.chargenConnections.get(peerId)?.slice1 || view.view !== "full") return true;
+    const reason = slice1CompatibilityReasonV2(view.event);
+    if (!reason) return true;
+    const message = `客户端版本不支持本桌的${reason}；请更新客户端后重新加入`;
+    this.protocolUpdateNotices.set(peerId, message);
+    this.sendProtocolUpdateNotice(peerId, message);
+    this.forgetAuthenticatedPeer(peerId);
+    this.onError?.(message);
+    return false;
+  }
+
+  private sendProtocolUpdateNotice(peerId: string, message: string): void {
+    this.transport.sendToPeer(peerId, { kind: "v2.auth.result", protocolVersion: 2, ok: false, message });
+  }
+
   private sendEventViewToPeer(peerId: string, view: RoomEventViewV2): void {
+    // The first sync supplies capability echoes and catches up events emitted
+    // while the successful authentication result was being persisted.
+    if (!this.chargenConnections.get(peerId)?.ready) return;
+    if (!this.ensurePeerCanReadView(peerId, view)) return;
     this.transport.sendToPeer(peerId, { kind: "v2.event", view: this.wireEventViewForPeer(peerId, view) });
   }
 
@@ -1680,9 +1924,45 @@ export class RoomSessionV2 {
 
   private negotiateChargenPreview(peerId: string, seat: SeatV2, advertised?: SeatV2): void {
     const connection = this.chargenConnections.get(peerId);
-    if (!connection || advertised?.seatId !== seat.seatId) return;
+    if (!connection) return;
+    connection.ready = true;
+    if (advertised?.seatId !== seat.seatId) return;
     const capability = chargenPreviewCapabilitySchema.safeParse(advertised.extensions[CHARGEN_PREVIEW_CAPABILITY]);
-    if (capability.success && capability.data.connectionId === connection.connectionId) connection.negotiated = true;
+    if (capability.success && capability.data.connectionId === connection.connectionId) {
+      connection.negotiated = true;
+      connection.dicePreview = capability.data.version === 2;
+    }
+    const slice1 = roomSlice1CapabilitySchema.safeParse(advertised.extensions[ROOM_SLICE1_CAPABILITY]);
+    if (slice1.success && slice1.data.connectionId === connection.connectionId) connection.slice1 = true;
+  }
+
+  private witnessedPreview(preview: PublicChargenPreviewWireDto, seat: SeatV2, tableSeatId: string): PublicChargenPreviewWireDto {
+    const { characteristics, recentRoll, ...step } = preview;
+    const confirmed: NonNullable<typeof characteristics> = {};
+    let confirmedRoll: typeof recentRoll;
+    if (characteristics || recentRoll) {
+      const epoch = (this.sequencer?.world ?? this.replica.deriveWorld()).seatEpochs.get(tableSeatId) ?? 0;
+      for (const view of this.replica.orderedViews()) {
+        if (view.view !== "full" || view.event.type !== "dice.result") continue;
+        const event = view.event;
+        if (event.sequence <= epoch || event.sender.seatId !== seat.seatId || event.audience.kind !== "room") continue;
+        const { result, chargenMeta, reason } = event.payload;
+        if (result.kind !== "standard" || result.sides !== 6) continue;
+        // Older witnessed chargen commands identified the stat in their reason.
+        const key = characteristicKeySchema.safeParse(chargenMeta?.characteristic.toLowerCase()
+          ?? /^车卡 · .+ (STR|CON|SIZ|DEX|APP|INT|POW|EDU|LUCK)$/.exec(reason)?.[1]?.toLowerCase());
+        if (!key.success || (chargenMeta?.rollSetNumber ?? 1) !== preview.rollSetNumber) continue;
+        const twoDice = ["siz", "int", "edu"].includes(key.data);
+        if (result.count !== (twoDice ? 2 : 3) || result.modifier !== (twoDice ? 6 : 0)) continue;
+        const total = result.total * 5;
+        if (characteristics?.[key.data] === total) confirmed[key.data] = total;
+        if (recentRoll?.source === "table_witnessed" && recentRoll.roomDiceEventId === event.eventId
+          && recentRoll.characteristic === key.data && recentRoll.total === total
+          && recentRoll.dice.every((die, index) => die === result.rolls[index])) confirmedRoll = recentRoll;
+      }
+    }
+    return { ...step, displayName: seat.displayName, ...(Object.keys(confirmed).length > 0 && { characteristics: confirmed }),
+      ...(confirmedRoll && { recentRoll: confirmedRoll }) };
   }
 
   private acceptChargenPreview(peerId: string, seat: SeatV2, candidate: ChargenPreviewMessage): boolean {
@@ -1691,7 +1971,7 @@ export class RoomSessionV2 {
     const message = parsed.data;
     const connection = this.chargenConnections.get(peerId);
     const expectedConnection = peerId === this.room.localPeerId ? this.localChargenConnectionId
-      : connection?.negotiated ? connection.connectionId : undefined;
+      : connection?.dicePreview ? connection.connectionId : undefined;
     if (!expectedConnection || message.connectionId !== expectedConnection || message.seatId !== seat.seatId) return false;
     const world = this.requireSequencer().world;
     const tableSeat = world.tableSeats.get(message.tableSeatId);
@@ -1708,7 +1988,10 @@ export class RoomSessionV2 {
     this.chargenSourceRevisions.set(key, message.revision);
     if (message.preview) this.chargenDraftSequences.set(draftKey, { draftId: message.preview.draftId, seq: message.preview.seq });
     else this.chargenDraftSequences.delete(draftKey);
-    const forwarded = chargenPreviewMessageSchema.parse({ ...message, revision: ++this.chargenRevision, connectionId: this.localChargenConnectionId });
+    const forwarded = chargenPreviewMessageSchema.parse({
+      ...message, revision: ++this.chargenRevision, connectionId: this.localChargenConnectionId,
+      ...(message.preview && { preview: this.witnessedPreview(sanitizePublicChargenPreview(message.preview), seat, message.tableSeatId) }),
+    });
     if (forwarded.preview) this.chargenCache.set(seat.seatId, forwarded);
     else this.chargenCache.delete(seat.seatId);
     this.emitChargenPreviews();
@@ -1718,13 +2001,13 @@ export class RoomSessionV2 {
 
   private sendChargenPreviewToPeer(peerId: string, message: ChargenPreviewMessage): void {
     const connection = this.chargenConnections.get(peerId);
-    if (!connection?.negotiated || !this.authenticatedByPeer.has(peerId)) return;
+    if (!connection?.dicePreview || !this.authenticatedByPeer.has(peerId)) return;
     this.transport.sendToPeer(peerId, { ...message, connectionId: connection.connectionId });
   }
 
   private receiveChargenPreview(candidate: ChargenPreviewMessage): void {
     const parsed = chargenPreviewMessageSchema.safeParse(candidate);
-    if (!parsed.success || !this.hostChargenConnectionId) return;
+    if (!parsed.success || !this.hostChargenConnectionId || !this.hostDicePreviewSupported) return;
     const message = parsed.data;
     if (message.connectionId !== this.hostChargenConnectionId) return;
     const world = this.replica.deriveWorld();
@@ -1782,6 +2065,8 @@ export class RoomSessionV2 {
 
   private resetChargenPreviews(): void {
     this.hostChargenConnectionId = undefined;
+    this.hostSlice1ConnectionId = undefined;
+    this.hostDicePreviewSupported = false;
     this.hostChargenClockOffsetMs = 0;
     this.chargenCache.clear();
     this.chargenReceivedRevisions.clear();
@@ -2102,6 +2387,11 @@ export class RoomSessionV2 {
   private settleCommandConfirmation(
     message: Extract<RoomWireMessage, { kind: "v2.command.result" }>,
   ): void {
+    this.cancelDirectRetry(message.commandId);
+    if (message.ok && message.sequence !== undefined && message.sequence > this.replica.lastContiguousSequence) {
+      this.syncThroughSequence = Math.max(this.syncThroughSequence, message.sequence);
+      this.requestSync();
+    }
     this.uploadLeases.delete(message.commandId);
     const pending = this.pendingCommandConfirmations.get(message.commandId);
     if (!pending) return;
@@ -2115,6 +2405,7 @@ export class RoomSessionV2 {
     if (!this.isHost) return;
     this.sequencer = new HostEventSequencerV2(this.room.id, {
       initialEvents: await this.repository.listAuthorityEventsV2(this.room.id),
+      isSeatCredentialDisabled: seatId => this.seats.get(seatId)?.disabled === true,
       clock: this.clock,
       ...(this.rng ? { rng: this.rng } : {}),
     });
@@ -2318,6 +2609,7 @@ function safeCommandError(error: unknown): string {
 }
 
 function classifyCommandError(error: unknown): "FORBIDDEN" | "CONFLICT" | "INVALID" | "INTERNAL" {
+  if (error instanceof RoomCommandRejectedError && error.code === "CONFLICT") return "CONFLICT";
   const message = error instanceof Error ? error.message : String(error);
   if (/only the host|cannot submit|cannot see|visible|locked|own character/i.test(message)) return "FORBIDDEN";
   if (/revision|conflict|already|sequence|duplicate/i.test(message)) return "CONFLICT";

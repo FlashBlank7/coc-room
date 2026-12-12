@@ -10,6 +10,8 @@ import {
   roomCommandV2Schema,
   roomEventV2Schema,
   tableSeatV2Schema,
+  encodeLegacyChargenViewV2,
+  normalizeLegacyChargenViewV2,
   type AudienceV2,
   type BoardItemV1,
   type BoardV1,
@@ -2086,3 +2088,84 @@ function investigator(ownerPeerId: string): Coc7Character {
     extensions: {},
   };
 }
+
+
+describe("room management authority", () => {
+  function fixture(isSeatCredentialDisabled?: (seatId: string) => boolean) {
+    const sequencer = new HostEventSequencerV2(ROOM_ID, { isSeatCredentialDisabled, rng: () => 0 });
+    let next = 9000;
+    const command = (sender: SeatV2, proposal: RoomEventProposalV2) => createRoomCommandV2(ROOM_ID, sender, proposal, commandId(next++));
+    const commit = (sender: SeatV2, proposal: RoomEventProposalV2) => sequencer.commitCommand(command(sender, proposal), sender).event;
+    commit(HOST, { type: "table.opened", audience: ROOM, payload: {} });
+    for (const seat of [HOST, ALICE]) commit(HOST, { type: "table.member.joined", audience: ROOM, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" } });
+    return { sequencer, command, commit };
+  }
+
+  it("requires trusted disabled credentials before host removal of a human, checks preflight and epoch", () => {
+    let disabled = false;
+    const { sequencer, command } = fixture(seatId => disabled && seatId === ALICE.seatId);
+    const payload = { tableSeatId: `human:${ALICE.seatId}`, expectedEpoch: sequencer.world.seatEpochs.get(`human:${ALICE.seatId}`), removedBySeatId: HOST.seatId };
+    const removal = command(HOST, { type: "table.seat.removed", audience: ROOM, payload });
+    const before = sequencer.lastSequence;
+    expect(() => sequencer.preflightCommand(removal, HOST)).toThrow();
+    expect(() => sequencer.commitCommand(removal, HOST)).toThrow();
+    expect(sequencer.lastSequence).toBe(before);
+    disabled = true;
+    expect(sequencer.preflightCommand(removal, HOST).duplicate).toBe(false);
+    const stale = command(HOST, { type: "table.seat.removed", audience: ROOM, payload: { ...payload, expectedEpoch: 0 } });
+    expect(() => sequencer.commitCommand(stale, HOST)).toThrow(/epoch/);
+    sequencer.commitCommand(removal, HOST);
+    expect(sequencer.world.tableSeats.has(payload.tableSeatId)).toBe(false);
+    expect(sequencer.world.removedTableSeatIds.has(payload.tableSeatId)).toBe(true);
+    const restored = new HostEventSequencerV2(ROOM_ID, { initialEvents: sequencer.eventsAfter(0) });
+    expect(restored.world.removedTableSeatIds).toEqual(sequencer.world.removedTableSeatIds);
+  });
+
+  it("denies self removal and guest keeper removal, and removes AI assignments without credential access", () => {
+    const { sequencer, commit } = fixture(() => true);
+    commit(ALICE, { type: "table.member.updated", audience: ROOM, payload: { seatId: ALICE.seatId, gameRole: "keeper" } });
+    const remove = { type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: `human:${HOST.seatId}` } } as const;
+    expect(() => commit(HOST, remove)).toThrow();
+    expect(() => commit(ALICE, remove)).toThrow(/authority/);
+    commit(HOST, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "bot-chair", name: "Bot" } });
+    commit(HOST, { type: "table.seat.ai.assigned", audience: ROOM, payload: { tableSeatId: "bot-chair", gameRole: "investigator", displayName: "Bot" } });
+    commit(HOST, { type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: "bot-chair" } });
+    expect([...sequencer.world.tableSeats.values()].some(seat => seat.occupantSeatId === "ai:bot-chair")).toBe(false);
+  });
+
+  it("allows authenticated unassigned public chat and blocks private chat, persona, rolls and gameplay", () => {
+    const { sequencer, commit } = fixture();
+    expect(commit(ALICE, { type: "chat.message", audience: ROOM, payload: { message: "Hello", format: "plain" } }).type).toBe("chat.message");
+    expect(() => commit(BOB, { type: "chat.message", audience: ROOM, payload: { message: "Not joined", format: "plain" } })).toThrow();
+    expect(() => commit(ALICE, { type: "chat.message", audience: { kind: "host" }, payload: { message: "Private", format: "plain" } })).toThrow();
+    expect(() => commit(ALICE, { type: "chat.message", audience: ROOM, payload: { message: "NPC", format: "plain", persona: { name: "NPC" } } })).toThrow();
+    expect(() => commit(ALICE, { type: "table.action", audience: ROOM, payload: { action: { kind: "story.incident", text: "No" } } })).toThrow();
+    const roll = roomCommandV2Schema.parse({ protocolVersion: 2, roomId: ROOM_ID, commandId: commandId(9990), sender: ALICE, sentAt: "2026-08-29T00:00:00.000Z", type: "dice.roll", audience: ROOM, payload: { expression: "3d6", reason: "test", bonusDice: 0, penaltyDice: 0 } });
+    expect(() => sequencer.commitCommand(roll, ALICE)).toThrow();
+  });
+
+  it("allows guest keepers to unmount and rejects investigators", () => {
+    const { sequencer, commit } = fixture();
+    commit(HOST, { type: "module.switched", audience: ROOM, payload: { moduleId: "module-a", revision: 1, title: "A" } });
+    commit(ALICE, { type: "table.member.updated", audience: ROOM, payload: { seatId: ALICE.seatId, gameRole: "investigator" } });
+    expect(() => commit(ALICE, { type: "module.unmounted", audience: ROOM, payload: {} })).toThrow();
+    commit(ALICE, { type: "table.member.updated", audience: ROOM, payload: { seatId: ALICE.seatId, gameRole: "keeper" } });
+    commit(ALICE, { type: "module.unmounted", audience: ROOM, payload: { reason: "Free play" } });
+    expect(sequencer.world.activeModule).toBeUndefined();
+  });
+
+  it("preserves chargen roll metadata from command to result and legacy view round-trip", () => {
+    const sequencer = deterministicSequencer(() => 0);
+    const base = { protocolVersion: 2, roomId: ROOM_ID, commandId: commandId(9991), sender: ALICE, sentAt: "2026-08-29T00:00:00.000Z", type: "dice.roll", audience: ROOM,
+      payload: { expression: "3d6", reason: "STR", bonusDice: 0, penaltyDice: 0, chargenMeta: { rollSetNumber: 2, characteristic: "STR" } } };
+    const command = roomCommandV2Schema.parse(base);
+    const event = sequencer.commitCommand(command, ALICE).event;
+    expect(event).toMatchObject({ type: "dice.result", payload: { chargenMeta: { rollSetNumber: 2, characteristic: "STR" } } });
+    const legacy = encodeLegacyChargenViewV2({ view: "full", event });
+    if (legacy.view !== "full") throw new Error("full view required");
+    expect(legacy.event.payload).not.toHaveProperty("chargenMeta");
+    expect(normalizeLegacyChargenViewV2(legacy)).toEqual({ view: "full", event });
+    for (const invalid of [0, -1, 1.5]) expect(roomCommandV2Schema.safeParse({ ...base, payload: { ...base.payload, chargenMeta: { rollSetNumber: invalid, characteristic: "STR" } } }).success).toBe(false);
+    expect(roomCommandV2Schema.safeParse({ ...base, payload: { ...base.payload, chargenMeta: { rollSetNumber: 1, characteristic: "STR", extra: true } } }).success).toBe(false);
+  });
+});

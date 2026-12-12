@@ -7,7 +7,15 @@ import type { RoomRecord } from "../data/repository";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
 import { ROOM_EVENT_REFERENCE_MIME } from "../lib/public-event-reference-v2";
 import { TABLE_SKILL_DRAG_MIME } from "../components/room/v2/TableCheckComposer";
+import type { RoomCharacterWorkbenchProps } from "../components/characters/wizard/RoomCharacterWorkbench";
+import { useAppStore } from "../store/app-store";
 import { RoomViewV2 } from "./RoomViewV2";
+
+vi.mock("../components/characters/wizard/RoomCharacterWorkbench", () => ({
+  RoomCharacterWorkbench: ({ open, tableSeatId, onZoomOut }: RoomCharacterWorkbenchProps) => <section role="dialog" aria-label="原位车卡台" hidden={!open}>
+    <p>正在车卡的席位 {tableSeatId}</p><button onClick={onZoomOut}>暂收起回桌面</button>
+  </section>,
+}));
 
 afterEach(() => {cleanup();localStorage.clear();sessionStorage.clear();});
 function fixture(keeper = true, views: RoomEventViewV2[] = []) {
@@ -55,6 +63,58 @@ it("attaches a dropped skill without opening tools and leaves the sentence edita
   expect(screen.getByRole("combobox",{name:"附加检定项目"})).toHaveValue("侦查");
   expect(screen.getByLabelText("附加检定难度")).toHaveValue("hard");
   expect(input).toHaveValue("我寻找窗边的足迹。");
+});
+
+it("lets an unassigned player chat from setup and keeps the same composer through the first act", async () => {
+  const props = fixture(false);
+  const world = {
+    ...props.world, sharedTable: true,
+    members: new Map([["player", { seatId: "player", displayName: "森川", gameRole: "unassigned" as const }]]),
+    tableSeats: new Map([["chair", { tableSeatId: "chair", keeperSeatId: "host", occupantSeatId: "player", occupantKind: "human" as const, gameRole: "unassigned" as const, name: "森川" }]]),
+  };
+  const view = render(<RoomViewV2 {...props} world={world} />);
+  expect(screen.getByRole("heading", { name: /桌边闲聊/ })).toBeTruthy();
+  expect(screen.getByText(/守秘人尚未选定模组/)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "目标时空" })).toBeNull();
+  const input = screen.getByRole("textbox", { name: "现场发言" });
+  fireEvent.change(input, { target: { value: "我还在选调查员。" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await waitFor(() => expect(props.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ type: "chat.message", payload: { message: "我还在选调查员。", format: "plain" } })));
+  await waitFor(() => expect(input).toHaveValue(""));
+  fireEvent.change(input, { target: { value: "这句还没发。" } });
+
+  const scene = { schemaVersion: 2 as const, entityId: "first-act", revision: 1, kind: "scene" as const,
+    name: "第一幕", description: "", artifactIds: [], audience: { kind: "room" as const }, data: {}, extensions: {} };
+  view.rerender(<RoomViewV2 {...props} world={{ ...world, activeSceneEntityId: scene.entityId, entities: new Map([[scene.entityId, scene]]) }} />);
+  expect(screen.getByRole("textbox", { name: "现场发言" })).toBe(input);
+  expect(input).toHaveValue("这句还没发。");
+});
+
+it("zooms an own investigator's live draft in place and can resume it after chatting", async () => {
+  const props = fixture(false);
+  const world = {
+    ...props.world, sharedTable: true,
+    tableSeats: new Map([["chair", { tableSeatId: "chair", keeperSeatId: "host", occupantSeatId: "player", occupantKind: "human" as const, gameRole: "investigator" as const, name: "森川" }]]),
+  };
+  Object.assign(props.session, { chargenPreviews: new Map([["player", {
+    kind: "chargen.preview", connectionId: "connection", expiresAt: "2026-12-11T01:00:00Z", revision: 1,
+    seatId: "player", tableSeatId: "chair", seatEpoch: 0,
+    preview: { seatId: "player", draftId: "draft", seq: 1, mode: "classic_dice", stepIndex: 1, stepLabel: "属性设定", rollSetNumber: 1 },
+  }]]) });
+  const previousView = useAppStore.getState().activeView;
+  render(<RoomViewV2 {...props} world={world} />);
+  fireEvent.click(screen.getByRole("button", { name: /正在锚定身份.*我的座位/ }));
+  const workbench = screen.getByRole("dialog", { name: "原位车卡台" });
+  expect(within(workbench).getByText("正在车卡的席位 chair")).toBeTruthy();
+  expect(useAppStore.getState().activeView).toBe(previousView);
+  fireEvent.click(within(workbench).getByRole("button", { name: "暂收起回桌面" }));
+  expect(screen.queryByRole("dialog", { name: "原位车卡台" })).toBeNull();
+  const input = screen.getByRole("textbox", { name: "现场发言" });
+  fireEvent.change(input, { target: { value: "我刚投了九十！" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+  await waitFor(() => expect(props.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ type: "chat.message", payload: { message: "我刚投了九十！", format: "plain" } })));
+  fireEvent.click(screen.getByRole("button", { name: /车卡台已暂收起.*继续车卡/ }));
+  expect(screen.getByRole("dialog", { name: "原位车卡台" })).toBe(workbench);
 });
 
 it("allows sending a public reference alone with its visible title", async () => {

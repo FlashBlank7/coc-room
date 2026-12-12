@@ -37,7 +37,6 @@ export const cocrulesPackSchema = z.object({
   });
 });
 export type CocrulesPack = z.infer<typeof cocrulesPackSchema>;
-export type CocRulesPack = CocrulesPack;
 
 export interface RulesCatalogs {
   readonly weapons: readonly WeaponCatalogEntry[];
@@ -116,17 +115,6 @@ export function mergeCocrulesPack(input: unknown, registry: RulesCatalogs = crea
     return additional.length ? weaponCatalogEntrySchema.parse({ ...weapon, recommendedForOccupations: [...recommendations] }) : weapon;
   });
   return { weapons: linkedWeapons, occupations: mergedOccupations, officialModules: mergedModules, packs: [...packs, pack] };
-}
-
-/** Multiple imports remain atomic: no intermediate result escapes if a later pack fails. */
-export function mergeCocrulesPacks(packs: readonly unknown[], registry: RulesCatalogs = createRulesCatalogs()): RulesCatalogs {
-  return packs.reduce<RulesCatalogs>((result, pack) => mergeCocrulesPack(pack, result), registry);
-}
-
-export function exportCocrulesPack(pack: unknown): Uint8Array {
-  const output = new TextEncoder().encode(JSON.stringify(importCocrulesPack(pack), null, 2));
-  if (output.byteLength > MAX_COCRULES_BYTES) throw new Error("Exported rules pack exceeds the byte limit");
-  return output;
 }
 
 export const parseCocrulesPack = importCocrulesPack;

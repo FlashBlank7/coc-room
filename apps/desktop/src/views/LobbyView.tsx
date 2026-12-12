@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, BookOpen, DoorOpen, History, Play, Users } from "lucide-react";
 import { createRelayRoom, localTableUrl } from "../lib/room-relay";
 import { classifyActionError } from "../lib/action-error";
 import { isLoopbackRelayUrl, validateRelayOrigin } from "../lib/relay-url";
+import { readForceRelayPreference, writeForceRelayPreference } from "../network/RoomTransport";
 import type { RoomRecord } from "../data/repository";
 import { decodeInvitation } from "../lib/invitation";
 import { isBrowserTrial, useAppStore } from "../store/app-store";
@@ -13,7 +14,7 @@ import { LocalRecordArchives } from "../components/room/LocalRecordArchives";
 
 interface LobbyViewProps {
   sharedTable?: boolean;
-  onConnect(room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string }): Promise<void>;
+  onConnect(room: RoomRecord, nickname: string, options?: { initializeTable?: boolean; seatSecret?: string; forceRelay?: boolean }): Promise<void>;
   onOpenLocalRecord(room: RoomRecord): Promise<void>;
 }
 
@@ -68,7 +69,8 @@ function ErrorNotice({ error }: { error?: LobbyError }) {
 export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }: LobbyViewProps) {
   const relayUrl = useAppStore((state) => state.relayUrl);
   const rooms = useAppStore((state) => state.rooms);
-  const moduleCount = useAppStore((state) => state.modules.length);
+  const modules = useAppStore((state) => state.modules);
+  const moduleCount = modules.length;
   const currentRoom = useAppStore((state) => state.currentRoom);
   const connectionPhase = useAppStore((state) => state.connectionPhase);
   const pendingRoomModule = useAppStore((state) => state.pendingRoomModule);
@@ -77,6 +79,8 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
   const [restoredDraft] = useState(readLobbyDraft);
   const [intent, setIntent] = useState<LobbyIntent>(pendingRoomModule && !currentRoom ? "host" : restoredDraft.intent ?? "choose");
   const [mode, setMode] = useState<TableMode>(restoredDraft.mode ?? (isBrowserTrial ? "online" : "local"));
+  const [forceRelay, setForceRelay] = useState(readForceRelayPreference);
+  const forceRelayHintId = useId();
   const [nickname, setNickname] = useState(restoredDraft.nickname ?? localStorage.getItem("coc-room.nickname") ?? "");
   const [roomName, setRoomName] = useState(restoredDraft.roomName ?? "周末调查局");
   const [invite, setInvite] = useState(restoredDraft.invite ?? "");
@@ -88,6 +92,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
   const inviteInputRef = useRef<HTMLTextAreaElement>(null);
   const operationBusy = busy || connectionPhase === "connecting";
   const loopbackRelay = isLoopbackRelayUrl(relayUrl);
+  const quickCreate = Boolean(nickname.trim() && roomName.trim() && !currentRoom && mode === "local");
   const completed = useRef(false);
 
   useEffect(() => {
@@ -102,7 +107,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
     : rooms;
 
   const hasPreviousInvestigation = Boolean(currentRoom || rooms.length > 0);
-  const showLibrary = intent === "choose" && !currentRoom && moduleCount > 0;
+  const showLibrary = intent === "choose" && !currentRoom && modules.length > 0;
   const rememberNickname = () => {
     completed.current = true;
     try { sessionStorage.removeItem(LOBBY_DRAFT_KEY); } catch { /* Already connected. */ }
@@ -152,7 +157,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
         relayUrl: created.websocketUrl, lastSeq: 0, createdAt: now, updatedAt: now,
         protocolVersion: 2, localSeatId: hostSeatId, hostSeatId, seatCredentialVersion: 1,
       };
-      await onConnect(room, nickname.trim(), { initializeTable: true });
+      await onConnect(room, nickname.trim(), requestedMode === "online" ? { initializeTable: true, forceRelay } : { initializeTable: true });
       rememberNickname();
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
@@ -233,7 +238,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
         protocolVersion: 2, localSeatId: parsed.seatId, hostSeatId: parsed.hostSeatId,
         seatCredentialVersion: parsed.credentialVersion,
       };
-      await onConnect(room, nickname.trim(), { seatSecret: parsed.seatSecret });
+      await onConnect(room, nickname.trim(), { seatSecret: parsed.seatSecret, forceRelay });
       rememberNickname();
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
@@ -284,6 +289,21 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
       setBusy(false);
     }
   };
+
+  const forceRelayControl = (
+    <div className="rounded-md border border-zinc-700 p-3 text-sm">
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1 accent-brass" checked={forceRelay} disabled={operationBusy} aria-describedby={forceRelayHintId}
+          onChange={(event) => {
+            const enabled = event.currentTarget.checked;
+            setForceRelay(enabled);
+            writeForceRelayPreference(enabled);
+          }} />
+        🛡️ 跨国稳健模式（跳过 P2P，全程走 443 中继防丢包）
+      </label>
+      <p id={forceRelayHintId} className="mt-1 pl-5 text-xs leading-5 text-zinc-400">适合跨国/开 VPN 联机，彻底避开 UDP 丢包与 30 秒卡顿</p>
+    </div>
+  );
 
   return (
     <div className="h-full overflow-y-auto">
@@ -392,11 +412,11 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
             <h2 id="new-investigation" className="mt-1 font-serif text-2xl">进入房间</h2>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
-            <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
+            <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); if (quickCreate) void createRoom(); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><Users className="h-5 w-5" /></span>
               <span className="mt-5 block font-serif text-2xl text-ink">创建房间</span>
               <span className="mt-2 block text-sm leading-6 text-zinc-400">在本机独自试团，或联机邀请朋友。进房后可以选择分工和安排 AI。</span>
-              <span className="mt-5 block text-sm font-semibold text-brass">开始建房 →</span>
+              <span className="mt-5 block text-sm font-semibold text-brass">{quickCreate ? `${mode === "local" ? "本机桌" : "联机桌"} · ${roomName} · 直接进入 →` : "开始建房 →"}</span>
             </button>
             <button type="button" disabled={operationBusy} onClick={() => { setPendingRoomModule(undefined); setIntent("join"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-sky-700 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-sky-950 text-sky-300"><DoorOpen className="h-5 w-5" /></span>
@@ -405,6 +425,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
               <span className="mt-5 block text-sm font-semibold text-sky-300">粘贴邀请 →</span>
             </button>
           </div>
+          {quickCreate && <Button type="button" variant="ghost" disabled={operationBusy} className="justify-self-start" onClick={() => { setIntent("host"); clearError(); }}>建房选项 · 房间名、联机、模组</Button>}
           {!showLibrary && <button type="button" disabled={operationBusy} onClick={() => setActiveView("modules")} className="flex items-center gap-3 justify-self-start rounded-lg px-2 py-2 text-sm text-zinc-500 transition hover:bg-zinc-900 hover:text-ink disabled:opacity-50">
             <BookOpen className="h-4 w-4" /><span>还不开团，先为 KP 准备模组</span>
           </button>}
@@ -431,6 +452,18 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
               <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：阿岚" /></Field>
               <Field label="这次调查叫什么"><Input ref={roomNameInputRef} aria-label="房间名" aria-required="true" disabled={operationBusy} value={roomName} onChange={(event) => { setRoomName(event.target.value); clearError(); }} maxLength={120} /></Field>
             </div>
+            {moduleCount > 0 && <details className="rounded-lg border border-zinc-800 px-3 py-2 text-sm">
+              <summary className="cursor-pointer text-brass">预选模组（可选）</summary>
+              <select aria-label="预选本团模组" disabled={operationBusy} className="mt-2 w-full rounded bg-zinc-900 p-2"
+                value={pendingRoomModule ? `${pendingRoomModule.moduleId}:${pendingRoomModule.revision}` : ""}
+                onChange={event => {
+                  const choice = modules.find(item => `${item.moduleId}:${item.revision}` === event.target.value);
+                  setPendingRoomModule(choice ? { moduleId: choice.moduleId, revision: choice.revision, title: choice.metadata.title } : undefined);
+                }}>
+                <option value="">先进入空桌</option>
+                {modules.map(item => <option key={`${item.moduleId}:${item.revision}`} value={`${item.moduleId}:${item.revision}`}>{item.metadata.title} · 第 {item.revision} 版</option>)}
+              </select>
+            </details>}
             <fieldset disabled={operationBusy} className="grid gap-2">
               <legend className="mb-2 text-sm font-medium">选择开桌方式</legend>
               <label className="flex items-center gap-2 rounded-md border border-zinc-700 p-3 text-sm">
@@ -442,6 +475,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
                 联机开桌（邀请朋友）
               </label>
             </fieldset>
+            {mode === "online" && forceRelayControl}
             {mode === "online" && loopbackRelay && (
               <section role="note" aria-label="本机回环地址提示" className="rounded-md border border-amber-800/60 bg-amber-950/20 p-3 text-sm text-amber-100">
                 <p>当前中继地址 {relayUrl} 只指向这台电脑（127.0.0.1 / localhost 等回环地址）。异地朋友无法用它加入；如果是在本机联调，仍可继续。</p>
@@ -465,6 +499,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord, sharedTable = false }:
             <Field label="房间邀请" hint="完整粘贴即可。如果复制时缺了开头或结尾，这里会提醒你重新复制。">
               <Textarea ref={inviteInputRef} aria-label="房间邀请" aria-required="true" disabled={operationBusy} spellCheck={false} value={invite} onChange={(event) => { setInvite(event.target.value); setJoinRecoveryRoom(undefined); clearError(); }} className="min-h-32 font-mono text-xs" placeholder="在这里粘贴整段邀请…" />
             </Field>
+            {forceRelayControl}
             <ErrorNotice error={error} />
             {joinRecoveryRoom && <section role="status" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
               <p className="font-medium">“{joinRecoveryRoom.name}”和你的加入位置已经保存在本机</p>

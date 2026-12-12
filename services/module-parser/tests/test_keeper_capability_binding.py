@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from coc_module_parser.client import InvalidStructureError
-from coc_module_parser.keeper_economy_v2 import INSTRUCTIONS, build_economy_request, bind_economy_output, unwrap_context
+from coc_module_parser.keeper_economy.capability_binding import INSTRUCTIONS, build_economy_request, bind_economy_output, unwrap_context
 
 EVENT = "11111111-1111-4111-8111-111111111111"
 ROLL = "22222222-2222-4222-8222-222222222222"

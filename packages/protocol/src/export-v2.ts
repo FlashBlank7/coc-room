@@ -1,4 +1,5 @@
 import { tableActionLabel } from "./table-action.js";
+import { escapeHtml, escapeMarkdown, escapeMarkdownBlock, signed } from "./transcript-format.js";
 import type { DiceRollResult } from "./dice.js";
 import type { Coc7Character } from "./schemas/character.js";
 import {
@@ -260,6 +261,8 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
       return { ...base, label: "玩家入座", paragraphs: [], fields: [["座位", event.payload.tableSeatId]] };
     case "table.seat.released":
       return { ...base, label: "空出桌上座位", paragraphs: [], fields: [["座位", event.payload.tableSeatId]] };
+    case "table.seat.removed":
+      return { ...base, label: "移除桌上座位", paragraphs: [], fields: [["座位", event.payload.tableSeatId]] };
     case "table.seat.character.assigned":
       return { ...base, label: event.payload.character ? "放置座位角色卡" : "取下座位角色卡", paragraphs: [], fields: event.payload.character ? [...characterFields(event.payload.character), ...(event.payload.portrait ? [["角色立绘", assetSummary(event.payload.portrait)] as const] : [])] : [], ...(event.payload.character && event.payload.portrait ? { assets: [event.payload.portrait] } : {}) };
     case "table.seat.image.updated":
@@ -339,6 +342,8 @@ function renderFullEvent(event: RoomEventV2): RenderedEventV2 {
         paragraphs: [`${event.payload.characterName} 不再将这条公开线索标记为个人重点。`],
         fields: [["线索资料", event.payload.artifactId], ["角色", event.payload.characterId]],
       };
+    case "module.unmounted":
+      return { ...base, label: "卸下模组", paragraphs: event.payload.reason ? [event.payload.reason] : [], fields: [] };
     case "module.switched":
       return {
         ...base,
@@ -759,31 +764,6 @@ function formatUnknown(value: unknown): string {
   } catch {
     return "[无法序列化]";
   }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function escapeMarkdown(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/([\\`*_[\]{}()#+\-.!|])/g, "\\$1");
-}
-
-function escapeMarkdownBlock(value: string): string[] {
-  return value.split(/\r?\n/).map(escapeMarkdown);
-}
-
-function signed(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
 }
 
 function assertNever(value: never): never {

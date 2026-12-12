@@ -2,13 +2,13 @@ import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowLeft, Download, Loader2, LockKeyhole, Plus, Save, Sparkles, Trash2, Upload, UserRound } from "lucide-react";
 import {
-  coc7CharacterSchema, createPublicChargenPreviewDto, extractModuleV2Blueprint, isRetiredCharacter,
-  readChargenExtension, sessionSkillSuccessKey, writeChargenExtension, type Coc7Character, type RoomEventProposalV2, type RoomWorldStateV2, type TableSeatV2,
+  coc7CharacterSchema, extractModuleV2Blueprint, isRetiredCharacter,
+  readChargenExtension, sessionSkillSuccessKey, writeChargenExtension, type Coc7Character, type RoomWorldStateV2,
 } from "@coc-room/protocol";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile, writeFile } from "@tauri-apps/plugin-fs";
-import { characterDraftStorageScope, characterDraftStorageKey, readRecoverableCharacterDraft, readCharacterDraftCheckpoint, writeRecoverableCharacterDraft as writeStoredCharacterDraft, discardCharacterDraftCheckpoint, clearSavedCharacterDraftCheckpoint, type CharacterDraftScope, type CharacterWizardSession, type RecoverableCharacterDraftV1, type RoomEditConditions } from "../data/character-draft-storage";
-import { createWizardSession, discardTransientCharacterDraft, readTransientCharacterDraft, retainTransientCharacterDraft } from "../components/characters/wizard/wizard-session";
+import { characterDraftStorageScope, characterDraftStorageKey, readRecoverableCharacterDraft, discardCharacterDraftCheckpoint, clearSavedCharacterDraftCheckpoint, type CharacterDraftScope, type CharacterWizardSession, type RecoverableCharacterDraftV1, type RoomEditConditions } from "../data/character-draft-storage";
+import { createWizardSession, discardTransientCharacterDraft, readTransientCharacterDraft } from "../components/characters/wizard/wizard-session";
 import { getRepository, type PersonalCharacterV2 } from "../data/repository";
 import type { RoomSession } from "../network/RoomSession";
 import { RoomSessionV2 } from "../network/RoomSessionV2";
@@ -23,14 +23,16 @@ import { CharacterCreationGuidance } from "../components/characters/CharacterCre
 import { CharacterSkillAllocationFields, CharacterSkillBudgetEditor } from "../components/characters/CharacterSkillAllocation";
 import { allocateExistingSkillValues, applyOccupationProfile, enableSkillAllocation, occupationProfiles, recalculateAllocatedSkills, updateLinkedSkillBases } from "../lib/character-skill-allocation";
 import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing, evaluateCharacterReadiness } from "../lib/character-creation-guidance";
-import { archivePersonalSessionEntry, assertTableSeatUnchanged, characterAssignmentConditions, libraryCardForTable, prepareGeneratedCharacter } from "../lib/table-seating";
-import { captureChargenBaseline, cloneAsFreshInvestigator } from "../lib/rules/chargen-rules-engine";
+import { characterAssignmentConditions, prepareGeneratedCharacter } from "../lib/table-seating";
+import { cloneAsFreshInvestigator } from "../lib/rules/chargen-rules-engine";
 import { convertModuleV2PregenToCharacter } from "../lib/rules/template-characters";
 import { resolveModuleSourceTier } from "../lib/rules/official-modules";
 import { finalizeCharacterWeapons } from "../components/characters/weapons/CarriedWeaponsList";
-import { extractRoomPublicScenarioContext } from "../ai/scoped-character-completion";
+import { characterDraftSnapshot, createWorkbenchCharacter as createCharacter, placeWorkbenchCharacter, prepareWorkbenchCharacter,
+  readViewCharacterDraft, useCharacterWorkbench, useWorkbenchDraftSession, workbenchScenarioLines,
+  writeRecoverableCharacterDraft, type PendingPlacement, type WorkbenchSeatBaseline as PlacementBaseline } from "../components/characters/wizard/useCharacterWorkbench";
 import { GuidedCharacterWizard, type WizardPreviewState } from "../components/characters/wizard/GuidedCharacterWizard";
-import { ScopedAiCompletionPanel } from "../components/characters/wizard/ScopedAiCompletionPanel";
+import { discardScopedAiCompletion, hasScopedAiCompletion, ScopedAiCompletionPanel } from "../components/characters/wizard/ScopedAiCompletionPanel";
 import { ApplicableRulesBanner } from "../components/characters/wizard/ApplicableRulesBanner";
 import { recordManualCharacteristicChanges } from "../components/characters/wizard/ClassicDiceRollerPanel";
 import { TitleBadgesBar } from "../components/characters/badges/TitleBadgesBar";
@@ -100,9 +102,6 @@ const currentResourceMaximum: Record<CurrentResourceKey, keyof Coc7Character["de
 
 type CharacterRoomSession = RoomSession | RoomSessionV2;
 
-type SeatAssignment = Extract<RoomEventProposalV2, { type: "table.seat.character.assigned" }>;
-type PendingPlacement = { scope: string; sessionId: string; revisionKey: string; privateNotes: string; commandId: ReturnType<typeof crypto.randomUUID>; proposal: SeatAssignment };
-type PlacementBaseline = { seat: TableSeatV2; conditions: ReturnType<typeof characterAssignmentConditions> };
 const skillSuccessLabels = { regular: "常规", hard: "困难", extreme: "极难", critical: "大成功" };
 
 function liveEditConditions(world: RoomWorldStateV2 | undefined, characterId: string | undefined): RoomEditConditions | undefined {
@@ -133,6 +132,7 @@ export function CharactersView({
   hostCharacterRequests = [],
   onApproveHostCharacterRequest,
   onRejectHostCharacterRequest,
+  workbench,
 }: {
   session?: CharacterRoomSession;
   worldV2?: RoomWorldStateV2;
@@ -143,15 +143,17 @@ export function CharactersView({
   hostCharacterRequests?: readonly HostCharacterDraftRequest[];
   onApproveHostCharacterRequest?: (jobId: string) => void;
   onRejectHostCharacterRequest?: (jobId: string) => void;
+  workbench?: { tableSeatId: string; onAbandon?: () => void; onCompleted?: (characterId: string) => void };
 }) {
   const events = useAppStore((state) => state.events);
-  const currentRoom = useAppStore((state) => state.currentRoom);
+  const storeRoom = useAppStore((state) => state.currentRoom);
+  const currentRoom = workbench && session instanceof RoomSessionV2 ? session.room : storeRoom;
   const lateApprovedScopedDraft = useAppStore(state => state.lateApprovedScopedDraft);
   const consumeLateApprovedScopedDraft = useAppStore(state => state.consumeLateApprovedScopedDraft);
   const lateApprovedCharacterAssist = useAppStore(state => state.lateApprovedCharacterAssist);
   const setLateApprovedCharacterAssist = useAppStore(state => state.setLateApprovedCharacterAssist);
   const characterTableTarget = useAppStore((state) => state.characterTableTarget);
-  const targetTableId = characterTableTarget?.roomId === currentRoom?.id ? characterTableTarget?.tableSeatId : undefined;
+  const targetTableId = workbench?.tableSeatId ?? (characterTableTarget?.roomId === currentRoom?.id ? characterTableTarget?.tableSeatId : undefined);
   const targetTableSeat = targetTableId ? worldV2?.tableSeats?.get(targetTableId) : undefined;
   // Older rooms keep their full-sheet live calculations. Shared tables use explicit chargen adjustments.
   const legacyRoomEditor = Boolean(currentRoom && !targetTableId && !worldV2?.sharedTable);
@@ -238,15 +240,9 @@ export function CharactersView({
   );
   const [roomEditBaseConditions, setRoomEditBaseConditions] = useState(() => liveEditConditions(worldV2, ownRoomCharacter?.id));
   const [creationEntry, setCreationEntry] = useState<"wizard" | "direct">(() => targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
-  const [wizardState, setWizardState] = useState<CharacterWizardSession>(() => ({ ...createWizardSession(wizardScope), entry: targetTableId && !targetTableSeat?.characterId ? "selector" : "full" }));
-  const wizardRevision = useRef({ fingerprint: "", revision: 0 });
-  const wizardFingerprint = characterDraftSnapshot(draft, privateNotes);
-  const wizardCharacterChanged = wizardRevision.current.fingerprint !== wizardFingerprint;
-  if (wizardCharacterChanged) wizardRevision.current = { fingerprint: wizardFingerprint, revision: Math.max(wizardState.editRevision, wizardRevision.current.revision) + 1 };
-  const wizardSession = { ...wizardState, editRevision: Math.max(wizardState.editRevision, wizardRevision.current.revision),
-    aiDraftState: wizardCharacterChanged ? { ...wizardState.aiDraftState, candidatePreview: null } : wizardState.aiDraftState };
-  useEffect(() => { if (wizardCharacterChanged) setWizardState(current => current.aiDraftState.candidatePreview ? { ...current, aiDraftState: { ...current.aiDraftState, candidatePreview: null } } : current); }, [wizardFingerprint]);
-  const wizardSessionRef = useRef(wizardSession); wizardSessionRef.current = wizardSession;
+  const { wizardSession, wizardState, setWizardState, wizardSessionRef, wizardRevision, wizardFingerprint } = useWorkbenchDraftSession(
+    wizardScope, Boolean(targetTableId && !targetTableSeat?.characterId), draft, privateNotes,
+  );
   const aiAbort = useRef<AbortController>();
   const checkpointRef = useRef<() => void>();
   const [aiPhase, setAiPhase] = useState<"awaiting_approval" | "queued" | "running">("awaiting_approval");
@@ -406,10 +402,8 @@ export function CharactersView({
   const characterBriefing = currentCharacterBriefing(worldV2);
   const characterAudit = auditCharacterCreation(draft, characterBriefing);
   const activeModule = targetTableId ? worldV2?.activeModule : undefined;
-  const publicScenarioContext = useMemo(() => extractRoomPublicScenarioContext({
-    activeModule, publishedBriefing: targetTableId ? characterBriefing : undefined,
-    connected: Boolean(sessionV2?.isAuthenticated),
-  }), [activeModule, characterBriefing, sessionV2?.isAuthenticated, targetTableId]);
+  const connectedRoom = Boolean(currentRoom && sessionV2?.room.id === currentRoom.id && sessionV2.isAuthenticated
+    && (!worldV2?.roomId || worldV2.roomId === currentRoom.id));
   const startedEmpty = targetAtEntry.current ? !targetAtEntry.current.seat.characterId : !targetTableSeat?.characterId;
   const showWizard = creationEntry === "wizard" && !recoverableDraft && draftContextScope === draftStorageScope
     && (!targetTableId || startedEmpty)
@@ -419,12 +413,17 @@ export function CharactersView({
     && targetTableSeat?.occupantKind === "human" && (!targetTableSeat.characterId || targetTableSeat.characterId === draft.id)
     && (!worldV2?.sharedTable || targetTableSeat.gameRole === "investigator")
     ? targetTableSeat.tableSeatId : undefined;
-  const nextPreview = useRef<{ step: WizardPreviewState; character: Coc7Character }>();
-  nextPreview.current = broadcastTableSeatId ? {
-    character: draft,
-    step: showWizard ? previewStep ?? { mode: "guided", stepIndex: 0, stepLabel: "选择车卡方式" }
+  const { briefing: roomAiBriefing, context: publicScenarioContext, rollOnTable, clearPreview } = useCharacterWorkbench({
+    session: sessionV2, world: worldV2, connected: connectedRoom, previewSeatId: broadcastTableSeatId, inRoomOverlay: Boolean(workbench),
+    draft, seatBaseline: targetAtEntry,
+    previewStep: showWizard ? previewStep ?? { mode: "guided", stepIndex: 0, stepLabel: "选择车卡方式" }
       : { mode: "manual", stepIndex: 0, stepLabel: "编辑卡面" },
-  } : undefined;
+  });
+  const scenarioLines = workbenchScenarioLines(publicScenarioContext);
+  const scenarioBanner = scenarioLines.length ? <aside aria-label="本团时空背景与车卡指引" className="rounded-xl border border-brass/30 bg-zinc-950/55 p-4">
+    <h2 className="font-serif text-brass">🌌 本团时空背景与车卡指引</h2>
+    {scenarioLines.map((line, index) => <p key={index} className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">{line}</p>)}
+  </aside> : null;
   const characterReady = identityReady && attributesReady && skillsReady && characterAudit.issues.length === 0;
   const backgroundStarted = Object.values(draft.background).some((value) => value.trim().length > 0);
   const hasActiveStatus = Object.values(draft.status).some(Boolean);
@@ -481,44 +480,6 @@ export function CharactersView({
     return () => { active = false; };
   }, [activeModule?.moduleId, activeModule?.revision, activeModule?.pregenDirectory, sessionV2, showWizard]);
 
-  useEffect(() => {
-    if (!broadcastTableSeatId || !sessionV2) return;
-    const draftId = crypto.randomUUID();
-    let sequence = 0;
-    let lastSnapshot = "";
-    let lastSentAt = 0;
-    let sent = false;
-    const send = () => {
-      const snapshot = nextPreview.current;
-      if (!snapshot) return;
-      const { character, step } = snapshot;
-      const extension = readChargenExtension(character);
-      const preview = createPublicChargenPreviewDto({
-        ...step, draftId, seq: 0, seatId: sessionV2.localSeat.seatId,
-        ...(character.name === "新调查员" ? {} : { name: character.name }),
-        occupation: character.occupation, ...(character.age >= 15 && character.age <= 120 && Number.isInteger(character.age) ? { age: character.age } : {}),
-        characteristics: character.characteristics,
-        weapons: extension?.weapons,
-        recentRoll: extension?.characteristicRolls?.at(-1),
-        publicBackstory: character.background.personalDescription,
-      });
-      const encoded = JSON.stringify(preview);
-      const now = Date.now();
-      if (encoded === lastSnapshot && now - lastSentAt < 10_000) return;
-      if (!sessionV2.sendChargenPreview(broadcastTableSeatId, { ...preview, seq: sequence + 1 })) return;
-      lastSnapshot = encoded;
-      lastSentAt = now;
-      sequence++;
-      sent = true;
-    };
-    send();
-    const timer = window.setInterval(send, 250);
-    return () => {
-      window.clearInterval(timer);
-      if (sent) sessionV2.clearChargenPreview(broadcastTableSeatId);
-    };
-  }, [broadcastTableSeatId, sessionV2, draft.id]);
-
   const refreshPersonalLibrary = async () => {
     const repository = await getRepository();
     const records = await repository.listPersonalCharactersV2();
@@ -570,7 +531,8 @@ export function CharactersView({
 
   useEffect(() => {
     if (
-      (!dirty && creationEntry !== "wizard" && !wizardState.aiDraftState.prompt && !wizardState.aiDraftState.candidatePreview)
+      (!dirty && creationEntry !== "wizard" && !wizardState.aiDraftState.prompt && !wizardState.aiDraftState.candidatePreview
+        && !hasScopedAiCompletion(wizardSessionRef.current.draftId))
       || !hasEditPermission
       || recoverableDraft
       || finishedCard
@@ -594,6 +556,7 @@ export function CharactersView({
 
   useEffect(() => {
     const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (workbench) return;
       if (previous.activeView === "characters" && state.activeView !== "characters" && saveInFlightRef.current) {
         useAppStore.setState({ activeView: "characters", characterTableTarget: previous.characterTableTarget });
         return;
@@ -688,11 +651,14 @@ export function CharactersView({
 
   const confirmDiscardChanges = (action: string) => (
     !saveInFlightRef.current
-      && ((!dirty && creationEntry !== "wizard" && !wizardSession.aiDraftState.prompt && !wizardSession.aiDraftState.candidatePreview) || window.confirm(`“${draft.name}”还有未保存的修改。确定放弃这些修改并${action}吗？`))
+      && ((!dirty && creationEntry !== "wizard" && !wizardSession.aiDraftState.prompt && !wizardSession.aiDraftState.candidatePreview
+        && !hasScopedAiCompletion(wizardSession.draftId)) || window.confirm(`“${draft.name}”还有未保存的修改或 AI 任务。确定放弃并${action}吗？`))
   );
 
   const clearCurrentRecovery = () => {
+    clearPreview();
     aiAbort.current?.abort(); aiAbort.current = undefined; setAiBusy(false);
+    discardScopedAiCompletion(recoverableDraft?.wizardSession?.draftId ?? wizardSessionRef.current.draftId);
     const scope = recoverableDraft?.scope ?? draftStorageScope;
     const wasTransient = discardTransientCharacterDraft(scope);
     if (!wasTransient) discardCharacterDraftCheckpoint(scope);
@@ -712,7 +678,8 @@ export function CharactersView({
 
   const checkpointCurrentDraft = () => {
     if (recoverableDraft || finishedCard || !hasEditPermission || draftContextScope !== draftStorageScope
-      || (!dirtyRef.current && creationEntry !== "wizard" && !wizardSessionRef.current.aiDraftState.prompt && !wizardSessionRef.current.aiDraftState.candidatePreview)) return;
+      || (!dirtyRef.current && creationEntry !== "wizard" && !wizardSessionRef.current.aiDraftState.prompt
+        && !wizardSessionRef.current.aiDraftState.candidatePreview && !hasScopedAiCompletion(wizardSessionRef.current.draftId))) return;
     writeRecoverableCharacterDraft(
       draftStorageScope,
       draft,
@@ -746,6 +713,16 @@ export function CharactersView({
     setRecoverableDraft(undefined);
     setError(undefined);
   };
+
+  useEffect(() => {
+    const session = recoverableDraft?.wizardSession;
+    if (session && hasEditPermission && draftContextScope === draftStorageScope
+      && characterDraftStorageScope(session.scope) === draftStorageScope && hasScopedAiCompletion(session.draftId)) {
+      // A sidebar round trip continues the same in-memory job and its exact
+      // checkpoint. Abandoned drafts without a live job still need a decision.
+      restoreRecoveredDraft();
+    }
+  }, [recoverableDraft, hasEditPermission, draftContextScope, draftStorageScope]);
 
   const loadCleanDraft = (character: Coc7Character) => {
     const notes = personalCharacters.find((record) => record.characterId === (character.ownerPeerId === localOwnerId ? libraryCardId(character, worldV2) : character.id))?.privateNotes ?? "";
@@ -886,11 +863,9 @@ export function CharactersView({
     saveInFlightRef.current = true;
     setSavingTarget("personal");
     try {
-      const prepared = finalizeCharacterWeapons(candidate);
-      const character = captureChargenBaseline(coc7CharacterSchema.parse({
-        ...prepared, ownerPeerId: effectiveLocalOwnerId, updatedAt: new Date().toISOString(),
-      }), { replace: true });
+      const character = prepareWorkbenchCharacter(candidate, effectiveLocalOwnerId);
       await persistPersonalCharacter(character, privateNotes);
+      clearPreview();
       clearSavedRecovery(savedSession);
       setDraft(character);
       setCleanSnapshot(characterDraftSnapshot(character, privateNotes));
@@ -912,107 +887,22 @@ export function CharactersView({
     if (isRetiredCharacter(candidate)) throw new Error("退场角色须以模板新建后才能入座。");
     const finishedRecord = personalCharacters.find(record => record.characterId === finishedCard.id);
     if (!finishedRecord) throw new Error("个人角色库中尚未找到这张成品卡。");
-    let libraryRecord = finishedRecord;
-    const revisionKey = JSON.stringify(finishedCard);
     saveInFlightRef.current = true;
     setSavingTarget("room");
     try {
-      const project = () => sessionV2.projectForSeat(sessionV2.localSeat.seatId);
-      const findAssignment = (request: PendingPlacement, projection = project()) => projection.views.flatMap(view =>
-        view.view === "full" && view.event.type === "table.seat.character.assigned" && view.event.causedByCommandId === request.commandId
-          ? [view.event] : []).at(-1);
-      const submitPlacement = async (request: PendingPlacement) => {
-        if (!findAssignment(request)) {
-          try { await sessionV2.submitConfirmed(request.proposal, request.commandId); }
-          catch (cause) {
-            const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
-            const localValidationError = cause instanceof Error && (cause.name === "ZodError" || cause.message === "单个 V2 事件视图及同步封包超过 4 MiB 上限");
-            if (code === "CONFLICT" || code === "FORBIDDEN" || code === "INVALID" || code === "INTERNAL" || localValidationError) placementRef.current = undefined;
-            throw cause;
-          }
-        }
-      };
-      const archiveEntry = async (character: Coc7Character, request: PendingPlacement) => {
-        const repository = await getRepository();
-        const saved = await archivePersonalSessionEntry(repository, { ...libraryRecord, privateNotes: request.privateNotes }, character, request.sessionId);
-        libraryRecord = saved;
-        setPersonalCharacters(records => records.map(record => record.characterId === saved.characterId ? saved : record));
-      };
-      let placement = placementRef.current?.scope === draftStorageScope ? placementRef.current : undefined;
-      if (placement && placement.revisionKey !== revisionKey) {
-        // Resolve the previous command against its original payload before preparing a new revision.
-        try { await submitPlacement(placement); }
-        catch (cause) { if (placementRef.current) throw cause; }
-        if (placementRef.current) {
-          let projection = project();
-          let event = findAssignment(placement, projection);
-          for (let attempt = 0; !event && attempt < 30; attempt++) {
-            await new Promise(resolve => window.setTimeout(resolve, 100));
-            projection = project();
-            event = findAssignment(placement, projection);
-          }
-          if (!event) throw new Error("上一版入座已经确认，正在等待卡面同步。请稍后重试新版入座。");
-          const previous = event.payload.character;
-          const originalSeat = targetAtEntry.current?.seat;
-          if (!previous || !originalSeat || projection.world.characterRevisions.get(previous.id) !== event.sequence) {
-            throw new Error("上一版入座后已在房间发生变化。请读取最新卡面，个人角色库已保存新版。");
-          }
-          const seat = assertTableSeatUnchanged({ ...originalSeat, characterId: previous.id }, projection.world);
-          await archiveEntry(previous, placement);
-          reconciledPlacement.current = { seat, conditions: characterAssignmentConditions(projection.world, seat) };
-        }
-        placementRef.current = undefined;
-        placement = undefined;
-      }
-      if (!placement) {
-        const baseline = reconciledPlacement.current ?? targetAtEntry.current;
-        if (!canManageTarget || !baseline) throw new Error("席位已变动。角色已保存在个人库。");
-        const liveWorld = sessionV2.isAuthenticated ? project().world : worldV2;
-        const seat = assertTableSeatUnchanged(baseline.seat, liveWorld, baseline.conditions);
-        const sourceCardRef = seat.characterId && readChargenExtension(liveWorld.latestCharacters.get(seat.characterId) ?? finishedCard)?.sourceCardRef;
-        const character = reconciledPlacement.current && seat.characterId
-          ? coc7CharacterSchema.parse(writeChargenExtension({ ...finishedCard, id: seat.characterId, ownerPeerId: seat.occupantSeatId ?? seat.keeperSeatId }, extension => ({ ...extension, sourceCardRef: sourceCardRef || undefined })))
-          : libraryCardForTable(libraryRecord, seat, liveWorld);
-        placement = { scope: draftStorageScope, sessionId: liveWorld.sessionId ?? liveWorld.roomId ?? sessionV2.room.id, revisionKey,
-          privateNotes: libraryRecord.privateNotes, commandId: crypto.randomUUID(), proposal: {
-          type: "table.seat.character.assigned", audience: { kind: "room" },
-          payload: { tableSeatId: targetTableId, character, ...characterAssignmentConditions(liveWorld, seat, character.id) },
-        } };
-        placementRef.current = placement;
-      }
-      await submitPlacement(placement);
-      if (placement.proposal.payload.character) await archiveEntry(placement.proposal.payload.character, placement);
-      placementRef.current = undefined;
+      const id = await placeWorkbenchCharacter({
+        sessionV2, worldV2, targetTableId, draftStorageScope, finishedCard, finishedRecord, placementRef,
+        reconciledPlacement, targetAtEntry, canManageTarget,
+        onArchive: saved => setPersonalCharacters(records => records.map(record => record.characterId === saved.characterId ? saved : record)),
+      });
       saveInFlightRef.current = false;
       setSavingTarget(undefined);
-      useAppStore.getState().setActiveView("room");
+      if (workbench) workbench.onCompleted?.(id);
+      else useAppStore.getState().setActiveView("room");
     } finally {
       saveInFlightRef.current = false;
       setSavingTarget(undefined);
     }
-  };
-
-  const rollOnTable = async (key: CharacteristicKey) => {
-    if (!sessionV2 || !targetTableId || !targetAtEntry.current) throw new Error("房间尚未确认当前席位。");
-    const { seat, conditions } = targetAtEntry.current;
-    assertTableSeatUnchanged(seat, sessionV2.world, conditions);
-    const commandId: ReturnType<typeof crypto.randomUUID> = crypto.randomUUID();
-    await sessionV2.rollDiceConfirmed({
-      expression: ["siz", "int", "edu"].includes(key) ? "2d6+6" : "3d6",
-      reason: `车卡 · ${characteristicLabels[key]}`, bonusDice: 0, penaltyDice: 0,
-    }, { kind: "room" }, commandId);
-    // The ACK may arrive before the corresponding event through a different channel.
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const { views, world } = sessionV2.projectForSeat(sessionV2.localSeat.seatId);
-      assertTableSeatUnchanged(seat, world, conditions);
-      for (const view of views) {
-        if (view.view !== "full" || view.event.type !== "dice.result" || view.event.causedByCommandId !== commandId) continue;
-        if (view.event.payload.result.kind === "standard") return { dice: view.event.payload.result.rolls, eventId: view.event.eventId };
-        throw new Error("房间返回了意外的骰型。");
-      }
-      await new Promise(resolve => window.setTimeout(resolve, 100));
-    }
-    throw new Error("房间尚未收到这次投骰结果。请先查看房间骰子记录。");
   };
 
   const saveToPersonalLibrary = async () => {
@@ -1079,6 +969,7 @@ export function CharactersView({
         setError("房间已经接受较早的版本，但保存期间出现了新修改；新修改仍保留在表单和恢复草稿中，请再次保存。");
         return;
       }
+      clearPreview();
       clearSavedRecovery(savedSession);
       setDraft(character);
       setCleanSnapshot(characterDraftSnapshot(character, privateNotes));
@@ -1089,7 +980,8 @@ export function CharactersView({
       if (!canKeep || targetTableSeat) {
         saveInFlightRef.current = false;
         setSavingTarget(undefined);
-        useAppStore.getState().setActiveView("room");
+        if (workbench) workbench.onCompleted?.(character.id);
+        else useAppStore.getState().setActiveView("room");
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -1147,7 +1039,9 @@ export function CharactersView({
     try {
       checkpointCurrentDraft();
       setAiBusy(true); setAiPhase("awaiting_approval"); setError(undefined); setAiDraftNotice(undefined);
-      const generated = prepareGeneratedCharacter(await requestCharacterDraft(characterPromptWithBriefing(aiPrompt, characterBriefing), displayName, {
+      const scenarioPrompt = workbenchScenarioLines(publicScenarioContext && { ...publicScenarioContext, briefingText: undefined }).join("\n");
+      const prompt = [aiPrompt, scenarioPrompt].filter(Boolean).join("\n");
+      const generated = prepareGeneratedCharacter(await requestCharacterDraft(characterPromptWithBriefing(prompt, characterBriefing), displayName, {
         signal: controller.signal, onPhase: phase => { if (!controller.signal.aborted && aiAbort.current === controller) setAiPhase(phase); }, draftId: baseline.draftId, baselineRevision: baseline.revision,
       }), characterBriefing);
       if (controller.signal.aborted || wizardSessionRef.current.draftId !== baseline.draftId
@@ -1298,6 +1192,12 @@ export function CharactersView({
     return { character, privateNotes: secretHook };
   };
   const directChargen = Boolean(targetTableId && targetAtEntry.current && !targetAtEntry.current.seat.characterId);
+  const directScopedAi = Boolean(characterAi?.complete && canEdit
+    && (!selectedRoomCharacter || draft.ownerPeerId === localOwnerId));
+  const visibleJobEntry = !showWizard ? directScopedAi ? "full-ai" : undefined
+    : wizardSession.entry !== "guided" ? undefined
+      : wizardSession.method === "ai" ? "full-ai"
+        : wizardSession.method !== "template" && wizardSession.step === 6 ? "step7-backstory" : undefined;
   const skillSuccesses = selectedRoomCharacter && readChargenExtension(selectedRoomCharacter)?.sessionSkillSuccesses;
   const roomSessionId = worldV2?.sessionId ?? worldV2?.roomId;
   const directReadiness = evaluateCharacterReadiness(draft, characterBriefing);
@@ -1307,10 +1207,11 @@ export function CharactersView({
   };
 
   const lateApprovalNotices = <>
-    <ScopedAiCompletionPanel candidateOnly character={draft} onChange={character => editDraft(() => character)}
+    <ScopedAiCompletionPanel key={wizardSession.draftId} candidateOnly showBackgroundJob visibleJobEntry={visibleJobEntry}
+      character={draft} onChange={character => editDraft(() => character)}
       draftId={wizardSession.draftId} baselineRevision={wizardSession.editRevision}
       draftState={{ ...wizardSession.aiDraftState, candidatePreview: null }}
-      briefing={targetTableId ? characterBriefing : undefined} publicScenarioContext={publicScenarioContext}
+      briefing={roomAiBriefing ?? (targetTableId ? characterBriefing : undefined)} publicScenarioContext={publicScenarioContext}
       disabled={!canEdit} lateApprovedCompletion={lateApprovedScopedDraft}
       onConsumeLateApprovedCompletion={consumeLateApprovedScopedDraft} />
     {lateApprovedCharacterAssist && <aside aria-label="刚审批完成的角色辅助候选" className="grid gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/15 p-3">
@@ -1329,12 +1230,18 @@ export function CharactersView({
     <div className="mx-auto grid max-w-5xl gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-serif text-3xl">{targetTableId ? "现场车卡" : "新建调查员"}</h1>
-        <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
+        {workbench && !finishedCard && <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
+          if (!confirmDiscardChanges("返回席位")) return;
+          clearCurrentRecovery();
+          workbench.onAbandon?.();
+        }}>放弃当前草稿</Button>}
+        {!workbench && <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
           checkpointCurrentDraft();
           if (targetTableId) useAppStore.getState().setActiveView("room");
           else { setRecoverableDraft(readViewCharacterDraft(wizardScope, targetTableId)); setCreationEntry("direct"); }
-        }}>{targetTableId ? "暂回现场" : "返回角色库"}</Button>
+        }}>{targetTableId ? "暂回现场" : "返回角色库"}</Button>}
       </header>
+      {scenarioBanner}
       {lateApprovalNotices}
       <GuidedCharacterWizard
         key={draftStorageScope}
@@ -1355,9 +1262,10 @@ export function CharactersView({
           setError(undefined);
         }}
         onComplete={completeChargen}
+        briefingInContextBanner={Boolean(publicScenarioContext?.briefingText)}
         onAssign={targetTableId ? placeCompletedCharacter : undefined}
         onDirectEdit={() => { setWizardState(current => ({ ...current, entry: "full" })); setCreationEntry("direct"); }}
-        briefing={targetTableId ? characterBriefing : undefined}
+        briefing={roomAiBriefing ?? (targetTableId ? characterBriefing : undefined)}
         inRoom={Boolean(targetTableId)}
         partyOccupations={targetTableId ? [...(worldV2?.tableSeats.values() ?? [])].flatMap(seat => {
           const occupation = seat.tableSeatId !== targetTableId && seat.characterId
@@ -1373,7 +1281,9 @@ export function CharactersView({
         onTemplatePrivateNotes={setPrivateNotes}
         roomRollCharacteristic={targetTableId && sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId ? rollOnTable : undefined}
         onPreviewChange={(step, status) => setPreviewStep(status === "finished" ? undefined : step)}
-        aiCompletionProps={{ publicScenarioContext, requestCompletion: characterAi?.complete }}
+        aiCompletionProps={{ publicScenarioContext, requestCompletion: characterAi?.complete, onBusyChange: busy => {
+          if (busy) checkpointCurrentDraft();
+        } }}
       />
       {!personalLibraryReady && (personalLibraryReadError
         ? <p role="alert">读取个人角色库失败。<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重试读取角色库</Button></p>
@@ -1397,7 +1307,7 @@ export function CharactersView({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {currentRoom && <Button disabled={Boolean(savingTarget)} variant="ghost" onClick={() => useAppStore.getState().setActiveView("room")}><ArrowLeft className="mr-2 h-4 w-4" />回到现场</Button>}
+              {currentRoom && !workbench && <Button disabled={Boolean(savingTarget)} variant="ghost" onClick={() => useAppStore.getState().setActiveView("room")}><ArrowLeft className="mr-2 h-4 w-4" />回到现场</Button>}
               {canEdit && !selectedRoomCharacter && !selectedPersonalRecord && (!targetTableId || directChargen)
                 && <Button variant="secondary" onClick={() => { setWizardState(current => ({ ...current, entry: "guided" })); setCreationEntry("wizard"); }}>切换车卡方式</Button>}
               <input ref={browserImportRef} type="file" accept=".cocchar,application/zip" className="hidden" onChange={(event) => void importBrowserCocchar(event)} />
@@ -1407,6 +1317,7 @@ export function CharactersView({
           </div>
         </header>
 
+        {scenarioBanner}
         {lateApprovalNotices}
         {recoverableDraft && <section aria-label="发现未保存的角色草稿" className="rounded-xl border border-amber-700/60 bg-amber-950/25 p-4">
           <p className="text-xs font-semibold uppercase tracking-[.18em] text-amber-300">发现这次编辑留下的草稿</p>
@@ -1505,17 +1416,34 @@ export function CharactersView({
               </div>
             )}
 
-            {isV2 && currentRoom && sessionV2 && requestCharacterDraft && draft.ownerPeerId === localOwnerId && !targetTableId && (
+            {directScopedAi && <details open={hasScopedAiCompletion(wizardSession.draftId) || undefined}
+              className="rounded-xl border border-zinc-800 bg-zinc-950/35 px-4 py-3">
+              <summary className="cursor-pointer font-medium text-zinc-200">AI 自动 / 补全车卡</summary>
+              <div className="mt-3">
+                <ScopedAiCompletionPanel key={wizardSession.draftId} character={draft} onChange={character => editDraft(() => character)}
+                  draftId={wizardSession.draftId} baselineRevision={wizardSession.editRevision}
+                  briefing={roomAiBriefing ?? (targetTableId ? characterBriefing : undefined)} publicScenarioContext={publicScenarioContext}
+                  draftState={wizardSession.aiDraftState} onDraftStateChange={aiDraftState => setWizardState(current =>
+                    current.draftId === wizardSession.draftId && JSON.stringify(current.aiDraftState) !== JSON.stringify(aiDraftState)
+                      ? { ...current, aiDraftState } : current)}
+                  onBusyChange={busy => { if (busy) checkpointCurrentDraft(); }} />
+              </div>
+            </details>}
+
+            {isV2 && currentRoom && sessionV2 && requestCharacterDraft && draft.ownerPeerId === localOwnerId && !targetTableId
+              && (!characterAi?.complete || lateApprovedDraft) && (
               <details className="rounded-xl border border-zinc-800 bg-zinc-950/35 px-4 py-3">
-                <summary className="cursor-pointer font-medium text-zinc-200">想快速起步？用一句话生成草稿（可选）</summary>
+                <summary className="cursor-pointer font-medium text-zinc-200">{characterAi?.complete ? "查看此前的 AI 车卡草稿" : "想快速起步？用一句话生成草稿（可选）"}</summary>
                 <p className="mt-2 text-sm leading-6 text-zinc-400">描述年代、职业、性格和擅长的事。生成结果只会填入当前表单，确认前不会进入房间。</p>
                 <div className="grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
+                  {!characterAi?.complete && <>
                   <Textarea disabled={aiBusy || roomPaused} maxLength={100_000} className="min-h-28" value={aiPrompt} onChange={(event) => { setAiPrompt(event.target.value); setWizardState(current => ({ ...current, aiDraftState: { ...current.aiDraftState, prompt: event.target.value } })); }} placeholder="例如：1920 年代东京的谨慎女记者，擅长图书馆使用、心理学与摄影，害怕深海。" />
                   <Button className="justify-self-start" disabled={aiBusy || roomPaused || !aiPrompt.trim()} onClick={() => void generateCharacterDraft()}>
                     {aiBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}用 AI 生成草稿
                   </Button>
                   {aiBusy && <p role="status" className="text-xs leading-5 text-zinc-400">{aiPhase === "running" ? "正在生成角色草稿…" : aiPhase === "queued" ? "已获同意，排队等待生成…" : aiDraftStage ?? "等待房主同意…"}</p>}
                   {aiBusy && <Button variant="ghost" onClick={() => { aiAbort.current?.abort(); aiAbort.current = undefined; setAiBusy(false); }}>停止生成，保留草稿</Button>}
+                  </>}
                   {!aiBusy && lateApprovedDraft && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/15 p-3">
                     <p className="text-xs leading-5 text-emerald-200">你此前申请的 AI 车卡已生成完毕：“{lateApprovedDraft.name}”。</p>
                     <Button variant="secondary" onClick={() => {
@@ -1960,59 +1888,6 @@ function createInventoryItem(): InventoryItem {
   };
 }
 
-function createCharacter(ownerPeerId: string, playerName: string): Coc7Character {
-  const now = new Date().toISOString();
-  const characteristics: Coc7Character["characteristics"] = {
-    str: 50,
-    con: 50,
-    siz: 50,
-    dex: 50,
-    app: 50,
-    int: 50,
-    pow: 50,
-    edu: 50,
-    luck: 50,
-  };
-  const skills: Coc7Character["skills"] = [];
-  return {
-    schemaVersion: 1,
-    id: crypto.randomUUID(),
-    ownerPeerId,
-    name: "新调查员",
-    playerName,
-    occupation: "",
-    age: 25,
-    residence: "",
-    birthplace: "",
-    characteristics,
-    derived: deriveCoc7Stats({ characteristics, age: 25, skills }),
-    skills,
-    status: {
-      temporaryInsanity: false,
-      indefiniteInsanity: false,
-      majorWound: false,
-      dying: false,
-      unconscious: false,
-    },
-    inventory: [],
-    background: {
-      personalDescription: "",
-      ideologyAndBeliefs: "",
-      significantPeople: "",
-      meaningfulLocations: "",
-      treasuredPossessions: "",
-      traits: "",
-      injuriesAndScars: "",
-      phobiasAndManias: "",
-      arcaneTomesSpellsAndArtifacts: "",
-      encountersWithStrangeEntities: "",
-    },
-    notes: "",
-    updatedAt: now,
-    extensions: {},
-  };
-}
-
 function clampInteger(value: number, minimum: number, maximum: number): number {
   const finite = Number.isFinite(value) ? Math.trunc(value) : minimum;
   return Math.min(maximum, Math.max(minimum, finite));
@@ -2023,41 +1898,6 @@ function safeCharacterFileName(value: string): string {
   return safe || "investigator";
 }
 
-function characterDraftSnapshot(character: Coc7Character, privateNotes: string): string {
-  return JSON.stringify({ character, privateNotes });
-}
-
 function roomCharacterSnapshot(character: Coc7Character): string {
   return JSON.stringify({ ...character, updatedAt: "" });
-}
-
-
-
-/** An unreadable checkpoint remains available to a newer app or manual recovery. */
-function writeRecoverableCharacterDraft(...args: Parameters<typeof writeStoredCharacterDraft>) {
-  const [binding, character, privateNotes, baseRoomUpdatedAt, conditions, wizardSession] = args;
-  const scope = typeof binding === "string" ? binding : characterDraftStorageScope(binding);
-  const status = readCharacterDraftCheckpoint(scope).status;
-  const result = status === "invalid" || status === "unsupported_version" || status === "unavailable"
-    ? undefined : writeStoredCharacterDraft(...args);
-  if (result?.ok) {
-    discardTransientCharacterDraft(scope);
-  } else {
-    retainTransientCharacterDraft({
-      version: 2, scope, character, privateNotes, baseRoomUpdatedAt, savedAt: new Date().toISOString(), wizardSession,
-      baseRoomRevision: conditions?.expectedCharacterRevision, baseSeatEpoch: conditions?.expectedSeatEpoch,
-    });
-  }
-  return result;
-}
-
-function readViewCharacterDraft(scope: CharacterDraftScope, targetTableId?: string): RecoverableCharacterDraftV1 | undefined {
-  const transient = readTransientCharacterDraft(scope);
-  if (transient) return transient;
-  const current = readCharacterDraftCheckpoint(scope);
-  if (current.status === "ok" || current.status === "legacy_candidate") return current.draft;
-  if (readCharacterDraftCheckpoint(characterDraftStorageScope(scope)).status !== "empty" || scope.kind !== "room") return;
-  const legacyScope = characterDraftStorageScope(scope.roomId, scope.seatId);
-  const legacy = readRecoverableCharacterDraft(targetTableId ? `${legacyScope}:table:${targetTableId}` : legacyScope);
-  if (legacy && (legacy.baseSeatEpoch === undefined || legacy.baseSeatEpoch === scope.seatEpoch)) return legacy;
 }

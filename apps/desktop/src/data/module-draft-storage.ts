@@ -77,7 +77,6 @@ export const moduleWorkspaceCheckpointSchema = checkpointFieldsSchema.superRefin
 
 export type ModuleWorkspaceCheckpoint = z.infer<typeof moduleWorkspaceCheckpointSchema>;
 export type ModuleWorkspaceIdentity = Pick<ModuleWorkspaceCheckpoint, "moduleId" | "draftId">;
-export type ModuleStagedSource = z.infer<typeof moduleStagedSourceSchema>;
 export type ModuleGuideNoteDraft = z.infer<typeof moduleGuideNoteDraftSchema>;
 
 export function moduleWorkspaceKey(identity: ModuleWorkspaceIdentity): string {

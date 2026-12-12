@@ -1,16 +1,18 @@
-"""Preserve directly addressed questions from all active seats in one Keeper decision."""
+"""负责选择器 8–12 的公开观察、私密证词与完整裁定路由。
+
+各档位只切换已定义的对话阶段，不能把私密问话转成公开答复。"""
 import json
 import os
 
-from . import keeper_economy_v2 as v2
-from . import keeper_economy_v5 as v5
-from . import keeper_economy_v7 as v7
-from .client import InvalidStructureError, ProviderResponseError
-from .keeper_decision_cli import execute_decision
-from .keeper_turn_provider import _KeeperMeasurement, parse_keeper_turn_output
-from .keeper_witness_questions import earlier_conversation, witness_questions
-from .keeper_public_observation import PUBLIC_INSTRUCTIONS, public_observation
-from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+from . import capability_binding
+from . import outcome_composition
+from . import consequence_selection
+from ..client import InvalidStructureError, ProviderResponseError
+from ..keeper_decision_cli import execute_decision
+from ..keeper_turn_provider import _KeeperMeasurement, parse_keeper_turn_output
+from ..keeper_witness_questions import earlier_conversation, witness_questions
+from ..keeper_public_observation import PUBLIC_INSTRUCTIONS, public_observation
+from ..table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
 
 
 DIALOGUE = (
@@ -37,44 +39,46 @@ def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, st
                                 initiative=False, compact=False, **kwargs):
     if task.provider != "codex":
         raise ProviderResponseError("This experiment uses Codex.", retryable=False)
-    context = v2.unwrap_context(task.context)
+    context = capability_binding.unwrap_context(task.context)
     questions = witness_questions(context)
-    grants = {g["eventId"]: g for g in v2._rows(context["world"].get("hearingAuthorizations", []))}
+    grants = {g["eventId"]: g for g in capability_binding._rows(context["world"].get("hearingAuthorizations", []))}
     pending_private = [q for q in questions if q["eventId"] == context["trigger"].get("eventId") and q["eventId"] in grants]
-    exchange = v5._current_private_exchange(context) if pending_private else None
+    # 本轮有明确授权的私语时先保住它的听闻范围，不进入公开观察支路。
+    exchange = outcome_composition._current_private_exchange(context) if pending_private else None
     remaining = None if exchange else public_observation(context)
     agenda = None
     if story_wait and not exchange:
-        from .keeper_story_wait import wait_scene, WAIT_INSTRUCTIONS, separate_fact_locations
+        from ..keeper_story_wait import wait_scene, WAIT_INSTRUCTIONS, separate_fact_locations
         agenda = wait_scene(context)
     questions = [q for q in questions if q["eventId"] not in grants]
     turn_order = None
     if initiative and not exchange:
-        from .keeper_initiative import initiative_evidence, INSTRUCTIONS as ORDER_INSTRUCTIONS
+        from ..keeper_initiative import initiative_evidence, INSTRUCTIONS as ORDER_INSTRUCTIONS
         turn_order = initiative_evidence(context)
         if turn_order:
             remaining = None
     directory = os.environ.get(KEEPER_METRICS_DIRECTORY_ENV)
     has_short_route = bool(exchange and len(pending_private) == 1 or remaining is not None and not agenda)
+    # 可用短答路径优先；其余按档位直接用完整材料，或先裁剪再按需补取。
     packets = (True,) if (turn_order or full_first) and not has_short_route else (False, True)
     for attempt, full in enumerate(packets):
         current_id = request_id + ":full-materials" if attempt and request_id else request_id
         usage = _KeeperMeasurement(directory, task, current_id) if directory else None
         error = None
         try:
-            request = v7.build_economy_request(context, full=full)
-            instructions = "" if compact else v7.instructions(request, full=full)
+            request = consequence_selection.build_economy_request(context, full=full)
+            instructions = "" if compact else consequence_selection.instructions(request, full=full)
             if questions:
                 packet = json.loads(request.prompt)
                 packet["concurrentQuestions"] = questions
-                request.prompt = v2._dump(packet)
+                request.prompt = capability_binding._dump(packet)
                 instructions += "\n" + DIALOGUE
             if agenda:
                 separate_fact_locations(request)
-                request.prompt = v2._dump({**json.loads(request.prompt), "waitScene": agenda})
+                request.prompt = capability_binding._dump({**json.loads(request.prompt), "waitScene": agenda})
                 instructions += "\n" + WAIT_INSTRUCTIONS
             if turn_order:
-                request.prompt = v2._dump({**json.loads(request.prompt), "initiative": turn_order})
+                request.prompt = capability_binding._dump({**json.loads(request.prompt), "initiative": turn_order})
                 instructions += "\n" + ORDER_INSTRUCTIONS
             if usage:
                 version = 12 if compact else 11 if initiative else 10 if full_first else 9 if story_wait else 8
@@ -84,21 +88,21 @@ def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, st
             fast_private = not full and exchange and len(pending_private) == 1
             fast_public = not full and remaining is not None and not agenda
             if fast_private:
-                prompt = v2._dump({"question": pending_private[0], "priorKeeperLines":
+                prompt = capability_binding._dump({"question": pending_private[0], "priorKeeperLines":
                                    earlier_conversation(context, pending_private[0], exchange[0])})
                 instructions, schema = PRIVATE_INSTRUCTIONS, PRIVATE_SCHEMA
             elif fast_public:
-                prompt, instructions, schema = v2._dump(remaining[1]), PUBLIC_INSTRUCTIONS, PRIVATE_SCHEMA
+                prompt, instructions, schema = capability_binding._dump(remaining[1]), PUBLIC_INSTRUCTIONS, PRIVATE_SCHEMA
             else:
                 prompt = request.prompt
-                schema = v5.decision_schema(request) if full else v7.decision_schema(request)
+                schema = outcome_composition.decision_schema(request) if full else consequence_selection.decision_schema(request)
                 if context["world"].get("pendingPublicStatements"):
                     instructions += "本次只接住尚待公开回复的行动；场内另一段私语已处理，勿重新让证人答话或补发以前的卡。"
-                    prompt = v2._dump({**json.loads(prompt), "pendingPublicStatements": [
-                        e["payload"].get("message") for e in v2._records(context)
+                    prompt = capability_binding._dump({**json.loads(prompt), "pendingPublicStatements": [
+                        e["payload"].get("message") for e in capability_binding._records(context)
                         if e["eventId"] in context["world"]["pendingPublicStatements"] and e.get("type") == "chat.message"]})
                 if compact:
-                    from .keeper_compact import presentation
+                    from ..keeper_compact import presentation
                     prompt, guidance = presentation(request, prompt)
                     instructions = guidance + instructions
             if usage:
@@ -109,20 +113,21 @@ def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, st
             if fast_private or fast_public:
                 if decision["choice"] == "answer" and decision["text"].strip():
                     place, scope = exchange if fast_private else (remaining[0], {})
-                    return parse_keeper_turn_output(v2._dump({"narration": "", "operations": [
+                    return parse_keeper_turn_output(capability_binding._dump({"narration": "", "operations": [
                         {"kind": "observe", "location": place, "perceivedAt": place, "text": decision["text"], **scope}]}))
                 if decision["choice"] != "full" or decision["text"]:
                     raise InvalidStructureError("Expected one private answer or an empty request for fuller materials")
                 if usage:
                     usage.record["economy_selection"]["complete_materials_retry"] = True
                 continue
+            # 补取材料与发布操作互斥，第二次裁定仍用完整绑定校验。
             if not full and decision.get("needFullMaterials"):
                 if decision.get("speech") or decision.get("actions"):
                     raise InvalidStructureError("A request for full materials cannot publish a provisional answer")
                 if usage:
                     usage.record["economy_selection"]["complete_materials_retry"] = True
                 continue
-            return v5.bind_economy_output(raw, request) if full else v7.bind_economy_output(raw, request)
+            return outcome_composition.bind_economy_output(raw, request) if full else consequence_selection.bind_economy_output(raw, request)
         except BaseException as exc:
             error = exc
             raise

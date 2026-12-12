@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CHARACTER } from "./fixtures.js";
 
 import {
   boardV1Schema,
@@ -10,6 +11,7 @@ import {
   reduceRoomWorldStateV2,
   roomEntityV2Schema,
   roomEventV2Schema,
+  rollPercentile,
   type AudienceV2,
   type BoardItemV1,
   type BoardV1,
@@ -803,3 +805,227 @@ function eventId(sequence: number): string {
 function timestamp(sequence: number): string {
   return `2026-08-29T12:00:${String(sequence).padStart(2, "0")}.000Z`;
 }
+
+
+describe("seat removal and module selection replay", () => {
+  function seatedInvestigators() {
+    const history: RoomEventV2[] = [];
+    const append = (body: Pick<RoomEventV2, "type" | "audience" | "payload">, sender: SeatV2 = HOST) => {
+      const next = event(history.length + 1, body, sender);
+      history.push(next);
+      return next;
+    };
+    const cards = [ALICE, BOB].map(seat => ({ ...CHARACTER, id: `card-${seat.seatId}`, name: seat.displayName, ownerPeerId: seat.seatId }));
+    append({ type: "table.opened", audience: ROOM, payload: {} });
+    for (const [index, seat] of [ALICE, BOB].entries()) {
+      append({ type: "table.member.joined", audience: ROOM, payload: { seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned" } });
+      append({ type: "table.member.updated", audience: ROOM, payload: { seatId: seat.seatId, gameRole: "investigator" } }, seat);
+      append({ type: "table.seat.character.assigned", audience: ROOM, payload: { tableSeatId: `human:${seat.seatId}`, character: cards[index] } }, seat);
+    }
+    const remove = () => append({ type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: `human:${ALICE.seatId}` } });
+    return { history, append, cards, remove };
+  }
+
+  it.each([ROOM, ALICE_ONLY])("cancels pending seat requests with audience %j and preserves closed, rolled and unrelated checks", audience => {
+    const { history, append, cards, remove } = seatedInvestigators();
+    const request = (requestId: string, index = 0) => append({ type: "check.requested", audience: index ? ROOM : audience,
+      payload: { requestId, characterId: cards[index]!.id, characterName: cards[index]!.name, skillName: "图书馆使用", reason: "Search" } }, index ? BOB : ALICE);
+    const authorize = (requestId: string) => append({ type: "check.authorized", audience,
+      payload: { requestId, target: 70, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "Proceed" } });
+    request("pending");
+    request("authorized"); authorize("authorized");
+    request("closed");
+    append({ type: "check.closed", audience, payload: { requestId: "closed", outcome: "declined", note: "No roll needed" } });
+    request("rolled"); authorize("rolled");
+    append({ type: "dice.result", audience, payload: { checkRequestId: "rolled", reason: "Search", result: rollPercentile({ target: 70, requiredDifficulty: "regular", rng: () => 2 }) } }, ALICE);
+    request("bob", 1);
+    const before = deriveRoomWorldStateV2(history);
+    const removal = remove();
+    const after = reduceRoomWorldStateV2(before, removal);
+    for (const requestId of ["pending", "authorized"]) expect(after.checkClosures.get(requestId)).toMatchObject({ requestId, outcome: "cancelled", closedBySeatId: HOST.seatId, closedAt: removal.occurredAt });
+    expect(after.checkClosures.get("closed")).toEqual(before.checkClosures.get("closed"));
+    expect(after.checkAuthorizations.get("rolled")).toEqual(before.checkAuthorizations.get("rolled"));
+    expect(after.checkClosures.has("rolled")).toBe(false);
+    expect(after.checkClosures.has("bob")).toBe(false);
+    expect(after.tableChecks.inbox).toEqual(["bob"]);
+    expect(after.tableSeats.has(`human:${ALICE.seatId}`)).toBe(false);
+    expect(after.members.has(ALICE.seatId)).toBe(false);
+    expect(after.latestCharacters.get(cards[0]!.id)?.ownerPeerId).toBe(HOST.seatId);
+    expect(after.tableSeats.get(`human:${BOB.seatId}`)).toEqual(before.tableSeats.get(`human:${BOB.seatId}`));
+    expect(after.latestCharacters.get(cards[1]!.id)).toEqual(before.latestCharacters.get(cards[1]!.id));
+    expect(before.checkClosures.has("pending")).toBe(false);
+    expect(deriveRoomWorldStateV2(history)).toEqual(after);
+    for (const viewer of [ALICE, BOB]) {
+      const projected = deriveRoomWorldStateFromViewsV2(history.map(item => projectRoomEventV2(item, viewer)));
+      expect(projected.tableSeats.has(`human:${ALICE.seatId}`)).toBe(false);
+      expect(projected.latestCharacters.get(cards[0]!.id)?.ownerPeerId).toBe(HOST.seatId);
+      expect(projected.checkClosures.has("pending")).toBe(audience.kind === "room" || viewer === ALICE);
+      expect(projected.checkRequests.has("pending")).toBe(audience.kind === "room" || viewer === ALICE);
+      expect(projected.tableChecks.inbox).toEqual(["bob"]);
+    }
+    const lateAuthorization = event(history.length + 1, { type: "check.authorized", audience,
+      payload: { requestId: "pending", target: 70, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "Late" } });
+    expect(() => reduceRoomWorldStateV2(after, lateAuthorization)).toThrow(/closed/);
+    const lateRoll = event(history.length + 1, { type: "dice.result", audience, payload: { checkRequestId: "authorized", reason: "Late roll",
+      result: rollPercentile({ target: 70, requiredDifficulty: "regular", rng: () => 2 }) } }, ALICE);
+    expect(() => reduceRoomWorldStateV2(after, lateRoll)).toThrow(/closed/);
+  });
+
+  it.each(["queued", "ready", "choosing", "rolling"] as const)("cancels a removed participant's %s table checks and advances only the remaining queue", phase => {
+    const { history, append, cards, remove } = seatedInvestigators();
+    const create = (id: string, indexes: number[], direct = true) => append({ type: "table.action", audience: ROOM,
+      payload: { action: { kind: "checkTable.create", id, skill: "图书馆使用", reason: "Search", ...(direct ? { orderSelection: "direct" } : {}),
+        participants: indexes.map(index => ({ seatId: cards[index]!.ownerPeerId, characterId: cards[index]!.id, characterName: cards[index]!.name, target: 70, difficulty: "regular", bonusDice: 0, penaltyDice: 0 })) } } });
+    create("complete", [0]);
+    append({ type: "table.action", audience: ROOM, payload: { action: { kind: "checkTable.skip", id: "complete", note: "Already done" } } });
+    create("cancelled", [0]);
+    append({ type: "table.action", audience: ROOM, payload: { action: { kind: "checkTable.cancel", id: "cancelled" } } });
+    if (phase === "queued") create("bob-active", [1]);
+    create("affected", phase === "ready" || phase === "choosing" ? [0, 1] : [0], phase !== "ready");
+    create("affected-queued", [0]);
+    create("bob-next", [1]);
+    const before = deriveRoomWorldStateV2(history);
+    expect(before.tableChecks.checks.get("affected")?.phase).toBe(phase);
+    const removal = remove();
+    const after = reduceRoomWorldStateV2(before, removal);
+    for (const id of ["affected", "affected-queued"]) expect(after.tableChecks.checks.get(id)).toMatchObject({ phase: "cancelled", deadline: undefined });
+    for (const id of ["complete", "cancelled", ...(phase === "queued" ? ["bob-active"] : [])]) expect(after.tableChecks.checks.get(id)).toEqual(before.tableChecks.checks.get(id));
+    expect(after.tableChecks.checks.get("bob-next")?.phase).toBe(phase === "queued" ? "queued" : "rolling");
+    expect(before.tableChecks.checks.get("affected")?.phase).toBe(phase);
+    expect(deriveRoomWorldStateV2(history)).toEqual(after);
+    expect(deriveRoomWorldStateFromViewsV2(history.map(item => projectRoomEventV2(item, BOB)))).toEqual(after);
+  });
+
+  it("retains recorded rolls when removal cancels a partially rolled group check", () => {
+    const { history, append, cards, remove } = seatedInvestigators();
+    append({ type: "table.action", audience: ROOM, payload: { action: { kind: "checkTable.create", id: "partial", skill: "图书馆使用", reason: "Search", orderSelection: "direct",
+      participants: cards.map(card => ({ seatId: card.ownerPeerId, characterId: card.id, characterName: card.name, target: 70, difficulty: "regular", bonusDice: 0, penaltyDice: 0 })) } } });
+    for (const [index, seat] of [ALICE, BOB].entries()) append({ type: "table.action", audience: ROOM,
+      payload: { action: { kind: "checkTable.choose", id: "partial", position: index + 1 } } }, seat);
+    append({ type: "table.action", audience: ROOM, payload: { action: { kind: "checkTable.advance", id: "partial", lottery: [ALICE.seatId, BOB.seatId] } } });
+    append({ type: "dice.result", audience: ROOM, payload: { tableCheckId: "partial", reason: "Search",
+      result: rollPercentile({ target: 70, requiredDifficulty: "regular", rng: () => 2 }) } }, ALICE);
+    const before = deriveRoomWorldStateV2(history);
+    const after = reduceRoomWorldStateV2(before, remove());
+    expect(after.tableChecks.checks.get("partial")).toEqual({ ...before.tableChecks.checks.get("partial"), phase: "cancelled", deadline: undefined });
+    expect(after.tableChecks.checks.get("partial")?.rolls).toHaveLength(1);
+    expect(deriveRoomWorldStateV2(history)).toEqual(after);
+  });
+
+  it("preserves another investigator's check initiated by a removed co-KP", () => {
+    const { history, append, cards, remove } = seatedInvestigators();
+    append({ type: "table.member.updated", audience: ROOM, payload: { seatId: ALICE.seatId, gameRole: "keeper" } }, ALICE);
+    const coKeeper = { ...ALICE, gameRole: "keeper" as const };
+    for (const [index, card] of cards.entries()) append({ type: "check.requested", audience: index ? BOB_ONLY : ALICE_ONLY,
+      payload: { requestId: index ? "co-keeper-for-bob" : "co-keeper-own", characterId: card.id, characterName: card.name, skillName: "图书馆使用", reason: "Search" } }, coKeeper);
+    append({ type: "check.authorized", audience: BOB_ONLY, payload: { requestId: "co-keeper-for-bob", target: 70, requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "Proceed" } }, coKeeper);
+    const before = deriveRoomWorldStateV2(history);
+    const after = reduceRoomWorldStateV2(before, remove());
+    expect(after.checkClosures.get("co-keeper-own")?.outcome).toBe("cancelled");
+    expect(after.checkClosures.has("co-keeper-for-bob")).toBe(false);
+    expect(after.checkRequests.get("co-keeper-for-bob")).toEqual(before.checkRequests.get("co-keeper-for-bob"));
+    expect(after.checkAuthorizations.get("co-keeper-for-bob")).toEqual(before.checkAuthorizations.get("co-keeper-for-bob"));
+    expect(deriveRoomWorldStateV2(history)).toEqual(after);
+    const projected = deriveRoomWorldStateFromViewsV2(history.map(item => projectRoomEventV2(item, BOB)));
+    expect(projected.checkClosures.has("co-keeper-for-bob")).toBe(false);
+    expect(projected.checkAuthorizations.get("co-keeper-for-bob")).toEqual(before.checkAuthorizations.get("co-keeper-for-bob"));
+  });
+
+  it.each(["empty", "ai"] as const)("preserves the existing pending-roll guard when manually removing an %s seat", occupantKind => {
+    const { history, append } = seatedInvestigators();
+    append({ type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "manual", name: "Manual" } });
+    if (occupantKind === "ai") append({ type: "table.seat.ai.assigned", audience: ROOM, payload: { tableSeatId: "manual", displayName: "AI", gameRole: "investigator" } });
+    const card = { ...CHARACTER, id: "manual-card", ownerPeerId: occupantKind === "ai" ? "ai:manual" : HOST.seatId };
+    append({ type: "table.seat.character.assigned", audience: ROOM, payload: { tableSeatId: "manual", character: card } });
+    append({ type: "check.requested", audience: ROOM, payload: { requestId: "manual-pending", characterId: card.id, characterName: card.name, skillName: "图书馆使用", reason: "Search" } });
+    const before = deriveRoomWorldStateV2(history);
+    const removal = append({ type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: "manual" } });
+    expect(() => reduceRoomWorldStateV2(before, removal)).toThrow(/未完成的检定/);
+    expect(before.checkClosures.has("manual-pending")).toBe(false);
+    expect(before.tableSeats.has("manual")).toBe(true);
+  });
+
+  it("physically removes chairs, preserves tombstones across replay and rejects late updates", () => {
+    const created = event(1, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "old-chair", name: "Old" } });
+    const removed = event(2, { type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: "old-chair", expectedEpoch: 1, removedBySeatId: HOST.seatId } });
+    const state = deriveRoomWorldStateV2([created, removed]);
+    expect(state.tableSeats.has("old-chair")).toBe(false);
+    expect(state.removedTableSeatIds.has("old-chair")).toBe(true);
+    expect(state.seatEpochs.get("old-chair")).toBe(2);
+    const stale = event(3, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "old-chair", name: "Late rename" } });
+    expect(() => reduceRoomWorldStateV2(state, stale)).toThrow();
+    const replay = deriveRoomWorldStateV2([created, removed, stale]);
+    expect(replay.lastSequence).toBe(3);
+    expect(replay.tableSeats.has("old-chair")).toBe(false);
+    expect(() => reduceRoomWorldStateV2(state, event(3, { type: "table.seat.claimed", audience: ROOM, payload: { tableSeatId: "old-chair" } }, ALICE))).toThrow();
+  });
+
+  it("uses an empty preferred chair, falls back from an occupied preference and preserves reservations", () => {
+    const setup = [
+      event(1, { type: "table.opened", audience: ROOM, payload: {} }),
+      event(2, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "reserved", name: "Reserved" } }),
+      event(3, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: "preferred", name: "Preferred" } }),
+      event(4, { type: "table.member.joined", audience: ROOM, payload: { seatId: ALICE.seatId, displayName: "Alice", gameRole: "unassigned", preferredTableSeatId: "preferred" } }),
+      event(5, { type: "table.member.joined", audience: ROOM, payload: { seatId: BOB.seatId, displayName: "Bob", gameRole: "unassigned", preferredTableSeatId: "preferred", createNewSeat: true } }),
+    ];
+    const state = deriveRoomWorldStateV2(setup);
+    expect(state.tableSeats.get("preferred")?.occupantSeatId).toBe(ALICE.seatId);
+    expect(state.tableSeats.get(`human:${BOB.seatId}`)?.occupantSeatId).toBe(BOB.seatId);
+    expect(state.tableSeats.get("reserved")?.occupantSeatId).toBeUndefined();
+    const fallback = deriveRoomWorldStateV2([...setup.slice(0, 4), event(5, { type: "table.member.joined", audience: ROOM, payload: { seatId: BOB.seatId, displayName: "Bob", gameRole: "unassigned", preferredTableSeatId: "missing" } })]);
+    expect(fallback.tableSeats.get("reserved")?.occupantSeatId).toBe(BOB.seatId);
+  });
+
+  it("does not synthesize a tombstoned human chair on a later member join", () => {
+    const chair = `human:${ALICE.seatId}`;
+    const state = deriveRoomWorldStateV2([
+      event(1, { type: "table.opened", audience: ROOM, payload: {} }),
+      event(2, { type: "table.seat.updated", audience: ROOM, payload: { tableSeatId: chair, name: "Reserved" } }),
+      event(3, { type: "table.seat.removed", audience: ROOM, payload: { tableSeatId: chair } }),
+      event(4, { type: "table.member.joined", audience: ROOM, payload: { seatId: ALICE.seatId, displayName: "Alice", gameRole: "unassigned", preferredTableSeatId: chair } }),
+    ]);
+    expect(state.tableSeats.has(chair)).toBe(false);
+    expect(state.tableSeats.get(`${chair}:1`)?.occupantSeatId).toBe(ALICE.seatId);
+  });
+
+  it("retains custom briefing on switch and unmount while clearing stale module-scoped guidance", () => {
+    const briefing = { text: "Custom guidance", recommendedSkills: [] };
+    const settings = event(1, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: briefing } });
+    const switched = event(2, { type: "module.switched", audience: ROOM, payload: { moduleId: "module-b", revision: 2, title: "B" } });
+    const unmounted = event(3, { type: "module.unmounted", audience: ROOM, payload: {} });
+    const custom = deriveRoomWorldStateV2([settings, switched, unmounted]);
+    expect(custom.activeModule).toBeUndefined();
+    expect(custom.characterBriefing).toEqual(briefing);
+    const scopedSettings = event(1, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: { ...briefing, moduleId: "module-a", moduleRevision: 1 } } });
+    expect(deriveRoomWorldStateV2([scopedSettings, switched]).characterBriefing).toBeUndefined();
+    const matching = event(1, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: { ...briefing, moduleId: "module-b", moduleRevision: 2 } } });
+    expect(deriveRoomWorldStateV2([matching, switched]).characterBriefing?.moduleId).toBe("module-b");
+    expect(deriveRoomWorldStateV2([matching, switched, unmounted]).characterBriefing).toBeUndefined();
+  });
+
+  it.each(["switch", "revision", "unmount"] as const)("restores unscoped briefing and latest house rules after module intro %s", (transition) => {
+    const original = { text: "All investigators know one another.", recommendedSkills: ["Library Use"], allowFullSetRerolls: 0, allowAttributeRerolls: 0, allowAttributeSwap: false };
+    const published = { ...original, moduleId: "module-a", moduleRevision: 1, text: "Module A introduction", characteristicMin: 15, characteristicBudget: 480, enforceLimits: true };
+    const history = [
+      event(1, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: original } }),
+      event(2, { type: "module.switched", audience: ROOM, payload: { moduleId: "module-a", revision: 1, title: "A" } }),
+      event(3, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: published } }),
+    ];
+    const before = deriveRoomWorldStateV2(history);
+    const changed = transition === "unmount"
+      ? event(4, { type: "module.unmounted", audience: ROOM, payload: {} })
+      : event(4, { type: "module.switched", audience: ROOM, payload: { moduleId: transition === "revision" ? "module-a" : "module-b", revision: 2, title: "Next" } });
+    const { moduleId: _moduleId, moduleRevision: _moduleRevision, ...expected } = published;
+    expected.text = original.text;
+    expect(reduceRoomWorldStateV2(before, changed).characterBriefing).toEqual(expected);
+    expect(deriveRoomWorldStateV2([...history, changed]).characterBriefing).toEqual(expected);
+    expect(before.characterBriefing).toEqual(published);
+  });
+
+  it("preserves explicitly zero rerolls and false rules when a scoped intro has no earlier unscoped text", () => {
+    const rules = { recommendedSkills: [], allowFullSetRerolls: 0, allowAttributeRerolls: 0, allowAttributeSwap: false, enforceLimits: false };
+    const settings = event(1, { type: "room.settings.updated", audience: ROOM, payload: { defaultVisibility: "public", characterBriefing: { ...rules, text: "Module-only intro", moduleId: "module-a", moduleRevision: 1 } } });
+    const unmounted = event(2, { type: "module.unmounted", audience: ROOM, payload: {} });
+    expect(deriveRoomWorldStateV2([settings, unmounted]).characterBriefing).toEqual({ ...rules, text: "" });
+  });
+});

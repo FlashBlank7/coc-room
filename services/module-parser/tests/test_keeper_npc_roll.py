@@ -16,8 +16,8 @@ def test_npc_roll_cannot_choose_mechanics_or_claim_dice(extra):
 
 
 def test_existing_public_attack_selects_the_exact_actor_and_reads_back_the_authority_hit():
-    from coc_module_parser.keeper_economy_v5 import build_economy_request, bind_economy_output
-    from test_keeper_economy_v2 import scenario, output
+    from coc_module_parser.keeper_economy.outcome_composition import build_economy_request, bind_economy_output
+    from test_keeper_capability_binding import scenario, output
     value = scenario()
     value["world"]["pendingNpcMelee"] = {"npcId":"construct", "name":"守卫的塑像", "opponent":"梅", "skill":"斗殴",
                                         "declaration":"塑像对梅发起本轮挥拳攻击。", "sourceQuote":"战斗 63%(31/12)"}

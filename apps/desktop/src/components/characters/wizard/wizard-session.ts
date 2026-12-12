@@ -2,6 +2,7 @@ import { characterDraftStorageScope, type CharacterDraftCheckpoint, type Charact
 import type { ScopedAiCompletionMask } from "../../../ai/scoped-character-completion";
 
 export type WizardAiEntry = "full-ai" | "step7-backstory";
+export type WorkbenchWizardSession = CharacterWizardSession & { rollSetNumber?: number };
 
 export function defaultWizardAiScope(entry: WizardAiEntry): ScopedAiCompletionMask {
   const full = entry === "full-ai";
@@ -25,8 +26,9 @@ export function discardTransientCharacterDraft(scope: string | CharacterDraftSco
   return transientDrafts.delete(typeof scope === "string" ? scope : characterDraftStorageScope(scope));
 }
 
-export function createWizardSession(scope: CharacterDraftScope): CharacterWizardSession {
+export function createWizardSession(scope: CharacterDraftScope): WorkbenchWizardSession {
   return { draftId: crypto.randomUUID(), editRevision: 0, entry: "selector", method: "guided", step: 0, returnStep: null,
+    rollSetNumber: 1,
     aiDraftState: { prompt: "", eraHint: "", gender: "", randomMode: true,
       scopeMask: defaultWizardAiScope("full-ai"), candidatePreview: null },
     appliedRollEventIds: [], scope };

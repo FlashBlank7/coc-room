@@ -387,15 +387,27 @@ export function KeeperModuleWorkbenchV2({
           {guideStep.ifStuck && <p className="rounded bg-amber-950/25 p-2 text-[11px] leading-4 text-amber-200/85"><span className="font-semibold">卡关补救：</span>{guideStep.ifStuck}</p>}
           {isLastGuideStep && keeperGuide.endings.length > 0 && <p className="text-[11px] leading-4 text-zinc-500">已是线索链最后一步 · 可选结局：{keeperGuide.endings.map((ending) => ending.title).join(" / ")}（详见侧栏「运行指引」）</p>}
         </section>}
-        {(relatedLocations.length > 0 || relatedNpcs.length > 0) && <section aria-label="整理本幕登场介绍" className="grid gap-2 rounded border border-zinc-700 p-3">
-          <p className="text-xs leading-5 text-zinc-400">人物与地点的介绍按这一幕单独准备。整理会参考原文和已有资料，区分现在可说的内容、需满足的条件与后续剧情；手写草稿会保留。</p>
-          <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={busy || readOnly || !publicationDrafts.ready || Boolean(scenePublications.runningSceneId)} onClick={() => void scenePublications.generate(selectedScene.id)}>{scenePublications.runningSceneId ? "正在整理登场条件与介绍…" : phaseEntries.length ? "重新整理本幕人物与地点介绍" : "整理本幕人物与地点介绍"}</Button>{scenePublications.runningSceneId && <Button variant="ghost" onClick={scenePublications.stop}>停止整理</Button>}</div>
-          {scenePublications.runningSceneId && <p role="status" className="text-xs text-brass">整理的是《{modulePackage.scenes.find((scene) => scene.id === scenePublications.runningSceneId)?.name}》；完成后只保存到本机，不会自动公开。</p>}
-        </section>}
         <section className="grid gap-2 rounded-lg border border-brass/30 bg-brass/5 p-3" aria-label="向玩家呈现场景">
-          <div>
-            <h3 className="text-sm font-semibold text-zinc-100">玩家现在看见什么？</h3>
-            <p className="mt-1 text-xs leading-5 text-zinc-400">只会发送你在这里写下的文字。上方模组摘要与主持人笔记不会自动带入。</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-100">玩家现在看见什么？</h3>
+              <p className="mt-1 text-xs leading-5 text-zinc-400">直接填写并点下方按钮即可把这一幕呈现给全桌（无需先做 AI 整理）。</p>
+            </div>
+            {(selectedScene.playerDescription || selectedScene.synopsis || selectedScene.description) && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-7 px-2 text-xs text-brass"
+                disabled={readOnly || busy || !publicationDrafts.ready}
+                onClick={() => {
+                  const seed = selectedScene.playerDescription || selectedScene.synopsis || selectedScene.description || "";
+                  publicationDrafts.setText(sceneOpeningDraftKey(selectedScene.id), seed);
+                  setPresentationPreview(false);
+                }}
+              >
+                填入本幕文本到草稿
+              </Button>
+            )}
           </div>
           <Textarea
             aria-label="玩家可见的开场描述"
@@ -443,6 +455,14 @@ export function KeeperModuleWorkbenchV2({
             <Button variant="ghost" onClick={() => setPresentationPreview(false)}>返回选择</Button>
           </section>}
         </section>
+        {(relatedLocations.length > 0 || relatedNpcs.length > 0) && <details open={Boolean(scenePublications.runningSceneId)} className="rounded border border-zinc-800 p-3">
+          <summary className="cursor-pointer text-xs font-medium text-zinc-400">可选：AI 整理本幕人物与地点介绍（不整理也能直接呈现场景）</summary>
+          <section aria-label="整理本幕登场介绍" className="mt-2 grid gap-2">
+            <p className="text-xs leading-5 text-zinc-400">按这一幕让 AI 区分现在可说的内容、需满足的条件与后续剧情；手写草稿会保留。</p>
+            <div className="flex flex-wrap gap-2"><Button variant="secondary" disabled={busy || readOnly || !publicationDrafts.ready || Boolean(scenePublications.runningSceneId)} onClick={() => void scenePublications.generate(selectedScene.id)}>{scenePublications.runningSceneId ? "正在整理登场条件与介绍…" : phaseEntries.length ? "重新整理本幕人物与地点介绍" : "整理本幕人物与地点介绍"}</Button>{scenePublications.runningSceneId && <Button variant="ghost" onClick={scenePublications.stop}>停止整理</Button>}</div>
+            {scenePublications.runningSceneId && <p role="status" className="text-xs text-brass">整理的是《{modulePackage.scenes.find((scene) => scene.id === scenePublications.runningSceneId)?.name}》；完成后只保存到本机，不会自动公开（超过 90 秒会自动停止）。</p>}
+          </section>
+        </details>}
         {board && !sceneItem && <Button disabled={busy || readOnly} variant="secondary" onClick={() => void run(async () => {
           await placeModuleSceneOnBoardV2(session, modulePackage, selectedScene, board.boardId, boardCenter(board));
         })}><PackagePlus className="mr-2 h-4 w-4" />放到当前地图中央</Button>}

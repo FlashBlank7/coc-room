@@ -53,13 +53,15 @@ const revisionText = (value: unknown): string | undefined => typeof value === "n
  * Only the provider-supported public fields are projected. Package summaries and keeper preparation are private.
  */
 export function extractRoomPublicScenarioContext(input: { activeModule?: unknown; publishedBriefing?: unknown; connected?: boolean }): PublicScenarioContext | undefined {
-  if (input.connected === false || !input.activeModule) return undefined;
+  if (input.connected === false) return undefined;
   const active = object(input.activeModule);
   const moduleId = text(active.moduleId);
   const moduleRevision = revisionText(active.revision ?? active.moduleRevision);
-  function publishedText(value: unknown) {
+  function publishedText(value: unknown, allowUnscoped = false) {
     const briefing = object(value);
-    if (!moduleId || !moduleRevision || briefing.published === false || briefing.moduleId !== moduleId
+    if (briefing.published === false) return undefined;
+    if (allowUnscoped && briefing.moduleId === undefined && briefing.moduleRevision === undefined) return text(briefing.text);
+    if (!moduleId || !moduleRevision || briefing.moduleId !== moduleId
       || revisionText(briefing.moduleRevision) !== moduleRevision) return undefined;
     return text(briefing.text);
   }
@@ -67,7 +69,7 @@ export function extractRoomPublicScenarioContext(input: { activeModule?: unknown
   const moduleTitle = text(active.title) ?? text(metadata.title);
   const era = text(active.era) ?? text(metadata.era);
   const publicIntro = text(active.publicIntro) ?? text(metadata.publicIntro);
-  const briefingText = publishedText(input.publishedBriefing) ?? publishedText(active.publishedPlayerBriefing);
+  const briefingText = publishedText(input.publishedBriefing, true) ?? publishedText(active.publishedPlayerBriefing);
   const context = {
     ...(moduleId ? { moduleId } : {}), ...(moduleRevision ? { moduleRevision } : {}),
     ...(moduleTitle ? { moduleTitle } : {}),

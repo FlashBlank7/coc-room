@@ -6,6 +6,11 @@ import { localAiBridgePlugin } from "./dev/local-ai-bridge";
 const developmentPort = parseDevelopmentPort(process.env.COC_ROOM_WEB_PORT);
 const developmentOrigin = `http://127.0.0.1:${developmentPort}`;
 const localAiBridgeEnabled = parseLocalAiBridgeEnabled(process.env.COC_ROOM_LOCAL_AI_BRIDGE);
+const tunnelHostEnabled = parseOptionalToggle("COC_ROOM_TUNNEL_HOST", process.env.COC_ROOM_TUNNEL_HOST);
+const tunnelHmrWssEnabled = parseOptionalToggle("COC_ROOM_TUNNEL_HMR_WSS", process.env.COC_ROOM_TUNNEL_HMR_WSS);
+if ((tunnelHostEnabled || tunnelHmrWssEnabled) && localAiBridgeEnabled) {
+  throw new Error("COC_ROOM_TUNNEL_HOST / COC_ROOM_TUNNEL_HMR_WSS require COC_ROOM_LOCAL_AI_BRIDGE=disabled");
+}
 
 export default defineConfig(({ mode }) => ({
   // Keeper and player are separate Vite processes. Their optimized dependency
@@ -35,11 +40,13 @@ export default defineConfig(({ mode }) => ({
     host: "127.0.0.1",
     port: developmentPort,
     strictPort: true,
+    ...(tunnelHostEnabled ? { allowedHosts: true as const } : {}),
+    ...(tunnelHmrWssEnabled ? { hmr: { clientPort: 443, protocol: "wss" as const } } : {}),
     // Native build artifacts contain tens of thousands of files; scanning them
     // in both browser processes delays even HTML requests. Tauri watches its
     // native sources separately.
     watch: {
-      ignored: ["**/src-tauri/**", "**/dist/**", "**/.tmp/**", "**/qa/**"],
+      ignored: ["**/src-tauri/**", "**/dist/**", "**/.tmp/**", "**/qa/**", "**/*.test.ts", "**/*.test.tsx"],
     },
   },
   envPrefix: ["VITE_", "TAURI_"],
@@ -66,4 +73,10 @@ function parseLocalAiBridgeEnabled(candidate: string | undefined): boolean {
   if (candidate === undefined || candidate === "enabled") return true;
   if (candidate === "disabled") return false;
   throw new Error("COC_ROOM_LOCAL_AI_BRIDGE must be either enabled or disabled");
+}
+
+function parseOptionalToggle(name: string, candidate: string | undefined): boolean {
+  if (candidate === undefined || candidate === "disabled") return false;
+  if (candidate === "enabled") return true;
+  throw new Error(`${name} must be either enabled or disabled`);
 }

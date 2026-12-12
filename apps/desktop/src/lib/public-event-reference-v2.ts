@@ -26,9 +26,6 @@ export function inboxReferenceForEvent(event: RoomEventV2): ChatEventReferenceV2
   return kind ? { kind, eventId: event.eventId } : undefined;
 }
 
-export function publicReferenceEvents(views: readonly RoomEventViewV2[]): RoomEventV2[] {
-  return referenceLog(views, false).events.filter(event=>!!publicReferenceForEvent(event));
-}
 export function inboxReferenceEvents(views: readonly RoomEventViewV2[]): RoomEventV2[] { return referenceLog(views, true).events.filter(event=>!!inboxReferenceForEvent(event)); }
 
 /** No world/module access: the host's world may contain newer secret revisions.
@@ -170,10 +167,12 @@ function resolveReference(reference: ChatEventReferenceV2, views: readonly RoomE
     }
     case "table.seat.updated": content.title = "设置座位"; text(event.payload.name); break;
     case "table.seat.claimed": content.title = "入座"; text(`${event.sender.displayName} 已入座。`); break;
+    case "table.seat.removed": content.title = "移除桌上座位"; field("座位", event.payload.tableSeatId); break;
     case "table.seat.released": content.title = "离开座位"; text(`${event.sender.displayName} 已离座。`); break;
     case "table.seat.image.updated": content.title = event.payload.slot === "avatar" ? "更新座位头像" : "更新座位封面"; text(event.payload.asset ? "已更新共享座位图片。" : "已移除共享座位图片。"); break;
     case "clue.claimed": case "clue.unclaimed": content.title = event.type === "clue.claimed" ? "标记线索重点" : "取消线索重点"; text(event.payload.characterName); break;
     case "module.switched": content.title = "更换模组"; text(event.payload.title); field("版本", event.payload.revision); break;
+    case "module.unmounted": content.title = "卸下模组"; text(event.payload.reason); break;
     case "room.settings.updated": content.title = "房间设置更新"; text(event.payload.characterBriefing?.text); field("新内容默认可见性", event.payload.defaultVisibility === "public" ? "公开" : "私密"); break;
     case "board.created": case "board.updated": content.title = event.payload.board.name; field("标记数", event.payload.board.items.length); field("关系线数", event.payload.board.edges.length); break;
     case "board.activated": content.title = "切换当前画面"; break;

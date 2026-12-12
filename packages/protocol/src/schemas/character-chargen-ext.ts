@@ -301,41 +301,84 @@ export const publicChargenWeaponV1Schema = z.object({
   snapshot: publicChargenWeaponSnapshotV1Schema,
 }).strict();
 
-/** Public preview is intentionally separate from the extensible persistent character model. */
+export const PUBLIC_CHARGEN_STEP_LABELS = [
+  "构想或选模板", "属性设定", "年龄调整", "选择职业", "分配技能", "随身武器", "背景与心爱之物", "完成车卡", "车卡中", "选择车卡方式", "AI 自动 / 补全车卡",
+] as const;
+
+/** Dice metadata has no free text supplied by a character draft. */
+export const publicChargenRollV1Schema = characteristicRollRecordV1Schema.extend({
+  formula: z.enum(["3D6×5", "(2D6+6)×5"]),
+  dice: z.array(z.number().int().min(1).max(6)).min(2).max(3),
+  source: z.enum(["local", "table_witnessed"]),
+}).superRefine((roll, context) => {
+  const twoDice = roll.characteristic === "siz" || roll.characteristic === "int" || roll.characteristic === "edu";
+  const expectedFormula = twoDice ? "(2D6+6)×5" : "3D6×5";
+  const expectedTotal = (roll.dice.reduce((sum, die) => sum + die, 0) + (twoDice ? 6 : 0)) * 5;
+  if (roll.dice.length !== (twoDice ? 2 : 3) || roll.formula !== expectedFormula || roll.total !== expectedTotal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["total"], message: "characteristic roll must match its d6 results" });
+  }
+  if (roll.source === "table_witnessed" && !roll.roomDiceEventId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["roomDiceEventId"], message: "witnessed rolls require an authoritative event id" });
+  }
+});
+
+/** Strict dice-only wire contract, separate from the extensible persistent character model. */
+const publicStepLabel = z.enum(PUBLIC_CHARGEN_STEP_LABELS);
 export const publicChargenPreviewDtoSchema = z.object({
   seatId: entityIdSchema,
   draftId: entityIdSchema,
+  displayName: z.string().max(160).optional(),
   seq: z.number().int().nonnegative(),
   mode: chargenMethodSchema,
   stepIndex: z.number().int().min(0).max(100),
-  stepLabel: z.string().max(160),
-  name: z.string().max(160).optional(),
-  occupation: z.string().max(160).optional(),
-  age: z.number().int().min(15).max(120).optional(),
+  stepLabel: publicStepLabel,
+  rollSetNumber: z.number().int().positive().default(1),
   characteristics: partialCharacteristicsSchema.optional(),
-  weapons: z.array(publicChargenWeaponV1Schema).max(500).optional(),
-  publicBackstory: z.string().max(12_000).optional(),
-  recentRoll: characteristicRollRecordV1Schema.optional(),
+  recentRoll: publicChargenRollV1Schema.optional(),
 }).strict();
-export type PublicChargenPreviewDto = z.infer<typeof publicChargenPreviewDtoSchema>;
+export type PublicChargenPreviewWireDto = z.infer<typeof publicChargenPreviewDtoSchema>;
+
+/** Legacy UI input/read compatibility only. None of the deprecated fields can cross the wire. */
+export type PublicChargenPreviewDto = Omit<PublicChargenPreviewWireDto, "stepLabel" | "recentRoll"> & {
+  stepLabel: string;
+  recentRoll?: CharacteristicRollRecordV1;
+  name?: string;
+  occupation?: string;
+  age?: number;
+  weapons?: z.infer<typeof publicChargenWeaponV1Schema>[];
+  publicBackstory?: string;
+};
 
 function pickPublicFields(input: unknown, fields: readonly string[]): unknown {
   if (!isObject(input)) return input;
   const output: Record<string, unknown> = {};
-  for (const key of fields) if (Object.hasOwn(input, key)) output[key] = input[key];
+  for (const key of fields) {
+    const property = Object.getOwnPropertyDescriptor(input, key);
+    if (property && "value" in property) output[key] = property.value;
+  }
   return output;
 }
 
-/** Positive selection never traverses unknown input, including non-cloneable UI state. */
-export function createPublicChargenPreviewDto(input: unknown): PublicChargenPreviewDto {
-  const selected = pickPublicFields(input, ["seatId", "draftId", "seq", "mode", "stepIndex", "stepLabel", "name", "occupation", "age", "characteristics", "weapons", "publicBackstory", "recentRoll"]);
+/** Positive selection never traverses removed fields, including private or non-cloneable UI state. */
+export function sanitizePublicChargenPreview(input: unknown): PublicChargenPreviewWireDto {
+  const selected = pickPublicFields(input, ["seatId", "draftId", "displayName", "seq", "mode", "stepIndex", "stepLabel", "rollSetNumber", "characteristics", "recentRoll"]);
   if (!isObject(selected)) return publicChargenPreviewDtoSchema.parse(selected);
+  const label = publicStepLabel.safeParse(selected.stepLabel);
+  selected.stepLabel = label.success ? label.data
+    : typeof selected.stepIndex === "number" && selected.stepIndex < 8 ? PUBLIC_CHARGEN_STEP_LABELS[selected.stepIndex] : "车卡中";
   if (selected.characteristics !== undefined) selected.characteristics = pickPublicFields(selected.characteristics, characteristicKeySchema.options);
-  if (Array.isArray(selected.weapons)) selected.weapons = selected.weapons.map((weapon) => {
-    const publicWeapon = pickPublicFields(weapon, ["instanceId", "snapshot"]);
-    if (isObject(publicWeapon)) publicWeapon.snapshot = pickPublicFields(publicWeapon.snapshot, ["name", "category", "skillKey", "skillId", "damage", "halfDb", "range", "attacksPerRound", "capacity", "ammo", "malfunction", "era"]);
-    return publicWeapon;
-  });
-  if (selected.recentRoll !== undefined) selected.recentRoll = pickPublicFields(selected.recentRoll, ["attemptId", "characteristic", "formula", "dice", "total", "source", "roomDiceEventId", "rolledAt", "rerollIndex", "swappedWith"]);
+  if (selected.recentRoll !== undefined) {
+    const roll = pickPublicFields(selected.recentRoll, ["attemptId", "characteristic", "dice", "total", "source", "roomDiceEventId", "rolledAt", "rerollIndex", "swappedWith"]);
+    if (isObject(roll) && roll.source === "manual") delete selected.recentRoll;
+    else {
+      if (isObject(roll)) roll.formula = roll.characteristic === "siz" || roll.characteristic === "int" || roll.characteristic === "edu" ? "(2D6+6)×5" : "3D6×5";
+      selected.recentRoll = roll;
+    }
+  }
   return publicChargenPreviewDtoSchema.parse(selected);
+}
+
+/** Kept as an alias for existing callers; always returns the strict wire DTO. */
+export function createPublicChargenPreviewDto(input: unknown): PublicChargenPreviewWireDto {
+  return sanitizePublicChargenPreview(input);
 }

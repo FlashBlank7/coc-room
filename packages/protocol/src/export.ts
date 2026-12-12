@@ -2,6 +2,7 @@ import type { DiceRollResult } from "./dice.js";
 import type { Coc7Character } from "./schemas/character.js";
 import type { RoomEventV1 } from "./schemas/room.js";
 import { roomEventSchema } from "./schemas/room.js";
+import { escapeHtml, escapeMarkdown, escapeMarkdownBlock, signed } from "./transcript-format.js";
 
 export interface TranscriptExportOptions {
   readonly title?: string;
@@ -405,29 +406,4 @@ function markdownContinuation(value: string): string[] {
 
 function definitionList(pairs: ReadonlyArray<readonly [string, string]>): string {
   return `<dl>${pairs.map(([term, value]) => `<dt>${escapeHtml(term)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl>`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function escapeMarkdown(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/([\\`*_[\]{}()#+\-.!|])/g, "\\$1");
-}
-
-function escapeMarkdownBlock(value: string): string[] {
-  return value.split(/\r?\n/).map((line) => escapeMarkdown(line));
-}
-
-function signed(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
 }

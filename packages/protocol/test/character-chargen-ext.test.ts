@@ -6,6 +6,7 @@ import {
   characterRetirementV1Schema,
   characterTitleV1Schema,
   characterWeaponInstanceV1Schema,
+  characterBriefingSchema,
   characteristicRollRecordV1Schema,
   CHARGEN_EXTENSION_NAMESPACE,
   coc7CharacterSchema,
@@ -25,6 +26,9 @@ import {
   type SeatV2,
   isRetiredCharacter,
   publicChargenPreviewDtoSchema,
+  chargenPreviewMessageSchema,
+  resolveFullSetRerollLimit,
+  sanitizePublicChargenPreview,
   readChargenExtension,
   sessionSkillSuccessV1Schema,
   settlementCausalOpV1Schema,
@@ -78,7 +82,7 @@ function withExtension(extension: unknown) {
   return { ...structuredClone(CHARACTER), extensions: { "other.namespace": { preserved: true }, [CHARGEN_EXTENSION_NAMESPACE]: extension } };
 }
 const preview = (): PublicChargenPreviewDto => ({
-  seatId: "seat-1", draftId: "draft-1", seq: 1, mode: "classic_dice", stepIndex: 2, stepLabel: "Attributes",
+  seatId: "seat-1", draftId: "draft-1", seq: 1, mode: "classic_dice", stepIndex: 2, stepLabel: "Attributes", rollSetNumber: 1,
   name: "Reporter", occupation: "Journalist", age: 28, characteristics: { str: 60, con: 55 },
   publicBackstory: "Seeking the truth", recentRoll: roll(),
 });
@@ -264,7 +268,7 @@ describe("non-destructive chargen accessors", () => {
 });
 
 describe("public chargen preview whitelist", () => {
-  it("selects public top-level and nested fields without traversing private UI state", () => {
+  it("selects dice-only top-level and nested fields without traversing private UI state", () => {
     const snapshot = { ...weapon().snapshot, privateNotes: "snapshot secret", secretHook: "snapshot hook" };
     Object.defineProperty(snapshot, "uiState", { enumerable: true, get: () => { throw new Error("must not read unknown fields"); } });
     const input = {
@@ -275,11 +279,14 @@ describe("public chargen preview whitelist", () => {
       nonCloneableUiState: () => {},
     };
     Object.defineProperty(input, "unknownGetter", { enumerable: true, get: () => { throw new Error("must not traverse input"); } });
+    for (const key of ["name", "occupation", "age", "weapons", "publicBackstory", "stepLabel"]) {
+      Object.defineProperty(input, key, { enumerable: true, get: () => { throw new Error(`must not read removed field ${key}`); } });
+    }
     const dto = createPublicChargenPreviewDto(input);
-    const publicSnapshot = { ...weapon().snapshot };
-    delete publicSnapshot.source;
-    delete publicSnapshot.notes;
-    expect(dto).toEqual({ ...preview(), weapons: [{ instanceId: "weapon-1", snapshot: publicSnapshot }] });
+    expect(dto).toEqual({
+      seatId: "seat-1", draftId: "draft-1", seq: 1, mode: "classic_dice", stepIndex: 2, stepLabel: "年龄调整", rollSetNumber: 1,
+      characteristics: { str: 60, con: 55 }, recentRoll: { ...roll(), formula: "3D6×5" },
+    });
     expect(publicChargenPreviewDtoSchema.parse(dto)).toEqual(dto);
     expect(JSON.stringify(dto)).not.toMatch(/secret|private|provenance|annotation|nonCloneable|unknownGetter/);
     expect(dto === input).toBe(false);
@@ -287,12 +294,70 @@ describe("public chargen preview whitelist", () => {
   });
 
   it("rejects secret fields on the wire and validates the retained public data", () => {
-    expect(publicChargenPreviewDtoSchema.safeParse({ ...preview(), privateNotes: "secret" }).success).toBe(false);
-    expect(publicChargenPreviewDtoSchema.safeParse({ ...preview(), weapons: [weapon()] }).success).toBe(false);
+    const dto = sanitizePublicChargenPreview(preview());
+    for (const [field, value] of Object.entries({ privateNotes: "secret", name: "Draft name", occupation: "Journalist", age: 28,
+      weapons: [weapon()], publicBackstory: "private concept", background: { privateNotes: "secret" }, extensions: {} })) {
+      expect(publicChargenPreviewDtoSchema.safeParse({ ...dto, [field]: value }).success).toBe(false);
+    }
+    expect(publicChargenPreviewDtoSchema.safeParse({ ...dto, stepLabel: "secret draft text" }).success).toBe(false);
+    expect(publicChargenPreviewDtoSchema.safeParse({ ...dto, characteristics: { str: 60, privateNotes: "secret" } }).success).toBe(false);
+    expect(publicChargenPreviewDtoSchema.safeParse({ ...dto, recentRoll: { ...dto.recentRoll, privateNotes: "secret" } }).success).toBe(false);
     expect(() => createPublicChargenPreviewDto({ ...preview(), seq: -1 })).toThrow();
     expect(() => createPublicChargenPreviewDto({ ...preview(), characteristics: { str: 101 } })).toThrow();
-    expect(() => createPublicChargenPreviewDto({ ...preview(), weapons: [{ instanceId: "x", snapshot: { ...weapon().snapshot, ammo: 20 } }] })).toThrow();
+    expect(() => createPublicChargenPreviewDto({ ...preview(), characteristics: { str: "60" } })).toThrow();
+    expect(() => createPublicChargenPreviewDto({ ...preview(), recentRoll: { ...roll(), total: 65 } })).toThrow();
+    expect(() => createPublicChargenPreviewDto({ ...preview(), recentRoll: { ...roll(), dice: [0, 6, 6] } })).toThrow();
     expect(() => createPublicChargenPreviewDto(null)).toThrow();
+  });
+
+  it("normalizes labels and formulas, excludes manual rolls, and keeps roll-set numbers positive", () => {
+    const manual = { ...roll(), source: "manual", formula: "private description", dice: [] };
+    const sanitized = sanitizePublicChargenPreview({ ...preview(), displayName: "Player", rollSetNumber: 2, recentRoll: manual });
+    expect(sanitized).toMatchObject({ displayName: "Player", rollSetNumber: 2, stepLabel: "年龄调整" });
+    expect(sanitized).not.toHaveProperty("recentRoll");
+    expect(sanitizePublicChargenPreview({ ...preview(), recentRoll: { ...roll(), formula: "private draft text" } }).recentRoll?.formula).toBe("3D6×5");
+    expect(sanitizePublicChargenPreview({ ...preview(), stepIndex: 99 }).stepLabel).toBe("车卡中");
+    for (const rollSetNumber of [0, -1, 1.5, "2"]) {
+      expect(() => sanitizePublicChargenPreview({ ...preview(), rollSetNumber })).toThrow();
+    }
+    const { rollSetNumber: _number, ...withoutNumber } = sanitized;
+    expect(publicChargenPreviewDtoSchema.parse(withoutNumber).rollSetNumber).toBe(1);
+  });
+
+  it("enforces the dice whitelist inside the relay envelope and preserves legacy input typing", () => {
+    const legacy: PublicChargenPreviewDto = preview();
+    const dto = sanitizePublicChargenPreview(legacy);
+    const message = {
+      kind: "chargen.preview", seatId: dto.seatId, tableSeatId: "chair", seatEpoch: 0,
+      connectionId: "00000000-0000-4000-8000-000000000001", revision: 1, expiresAt: time, preview: dto,
+    };
+    expect(chargenPreviewMessageSchema.parse(message).preview?.rollSetNumber).toBe(1);
+    expect(chargenPreviewMessageSchema.safeParse({ ...message, preview: { ...dto, publicBackstory: "secret" } }).success).toBe(false);
+    expect(chargenPreviewMessageSchema.safeParse({ ...message, preview: { ...dto, seatId: "other-seat" } }).success).toBe(false);
+  });
+});
+
+describe("full-set reroll briefing policy", () => {
+  it("defaults unconfigured tables to one while preserving explicit legacy limits", () => {
+    expect(resolveFullSetRerollLimit()).toBe(1);
+    expect(resolveFullSetRerollLimit({})).toBe(1);
+    for (const limit of [-1, 0, 2, 10]) {
+      expect(resolveFullSetRerollLimit({ allowAttributeRerolls: limit })).toBe(limit);
+      expect(resolveFullSetRerollLimit({ allowFullSetRerolls: limit })).toBe(limit);
+    }
+    expect(resolveFullSetRerollLimit({ allowAttributeRerolls: -1, allowFullSetRerolls: 0 })).toBe(0);
+    expect(resolveFullSetRerollLimit({ allowAttributeRerolls: 0, allowFullSetRerolls: 1 })).toBe(1);
+  });
+
+  it("stores only explicit full-set limits and validates the supported limit range", () => {
+    const legacy = { text: "Public guidance", recommendedSkills: [] };
+    expect(characterBriefingSchema.parse(legacy)).toEqual(legacy);
+    for (const allowFullSetRerolls of [-1, 0, 1, 10]) {
+      expect(characterBriefingSchema.parse({ ...legacy, allowFullSetRerolls })).toEqual({ ...legacy, allowFullSetRerolls });
+    }
+    for (const allowFullSetRerolls of [-2, 11, 1.5, "1"]) {
+      expect(characterBriefingSchema.safeParse({ ...legacy, allowFullSetRerolls }).success).toBe(false);
+    }
   });
 });
 

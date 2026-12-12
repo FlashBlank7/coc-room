@@ -1219,9 +1219,68 @@ def test_actual_provider_modes_preserve_weapon_identity_receipts_and_resolve_ord
     assert "不作道德说教" in prompt["keeperGuides"][3]
 
 
+@pytest.mark.parametrize(
+    ("selector", "backend", "strategy", "profile"),
+    [
+        (None, "codex", "base", None),
+        ("unknown", "codex", "base", None),
+        ("2", "codex", "capability_binding", None),
+        ("3", "codex", "settlement_evidence", None),
+        ("4", "codex", "roll_ledger_decision", None),
+        ("5", "codex", "outcome_composition", None),
+        ("6", "codex", "scoped_packet", None),
+        ("7", "codex", "consequence_selection", None),
+        ("8", "codex", "dialogue", (False, False, False, False)),
+        ("9", "codex", "dialogue", (True, False, False, False)),
+        ("10", "codex", "dialogue", (True, True, False, False)),
+        ("11", "codex", "dialogue", (True, False, True, False)),
+        ("12", "codex", "dialogue", (True, True, True, True)),
+        ("12", "deepseek", "base", None),
+    ],
+)
+def test_economy_dispatch_preserves_selector_and_dialogue_profile(monkeypatch, selector, backend, strategy, profile):
+    from importlib import import_module
+
+    from coc_module_parser import keeper_economy
+    from coc_module_parser.keeper_turn_provider import generate_keeper_turn
+
+    env = "COC_ROOM_EXPERIMENTAL_KEEPER_VERSION"
+    if selector is None:
+        monkeypatch.delenv(env, raising=False)
+    else:
+        monkeypatch.setenv(env, selector)
+    calls = []
+    strategies = {
+        "base": keeper_economy,
+        **{name: import_module(f"{keeper_economy.__name__}.{name}") for name in (
+            "capability_binding", "settlement_evidence", "roll_ledger_decision",
+            "outcome_composition", "scoped_packet", "consequence_selection", "dialogue",
+        )},
+    }
+
+    def stub(name):
+        def generate(task, *, request_id, **options):
+            flags = ("story_wait", "full_first", "initiative", "compact")
+            observed = tuple(options[key] for key in flags) if name == "dialogue" else None
+            calls.append((name, task.provider, request_id, observed))
+            return parse_keeper_turn_output(json.dumps(OUTPUT))
+        return generate
+
+    for name, module in strategies.items():
+        monkeypatch.setattr(module, "generate_economy_keeper_turn", stub(name))
+    task = GenerateKeeperTurnTask(
+        provider=backend,
+        context=json.dumps({**json.loads(CONTEXT), "keeperInputMode": "economy"}),
+    )
+    turn = generate_keeper_turn(task, request_id="selector")
+    assert turn.narration == OUTPUT["narration"]
+    assert calls == [(strategy, backend, "selector", profile)]
+
+
 @pytest.mark.parametrize("experimental", [None, "12"])
 def test_economy_routes_only_explicit_weapon_work_to_capable_contract(monkeypatch, experimental):
-    from coc_module_parser import keeper_turn_provider as provider, keeper_economy, keeper_economy_dialogue
+    from coc_module_parser import keeper_turn_provider as provider, keeper_economy
+    from coc_module_parser.keeper_economy import dialogue
 
     if experimental:
         monkeypatch.setenv("COC_ROOM_EXPERIMENTAL_KEEPER_VERSION", experimental)
@@ -1240,7 +1299,7 @@ def test_economy_routes_only_explicit_weapon_work_to_capable_contract(monkeypatc
         return parse_keeper_turn_output(json.dumps(OUTPUT))
 
     monkeypatch.setattr(keeper_economy, "generate_economy_keeper_turn", economy)
-    monkeypatch.setattr(keeper_economy_dialogue, "generate_economy_keeper_turn", economy)
+    monkeypatch.setattr(dialogue, "generate_economy_keeper_turn", economy)
     monkeypatch.setattr(provider.CodexKeeperTurnProvider, "generate_turn", full)
     context = json.loads(CONTEXT)
     context["keeperInputMode"] = "economy"

@@ -255,7 +255,7 @@ def test_economy_keeper_honors_smaller_caller_timeout_and_caps_larger_one(monkey
 def test_public_experimental_economy_keeper_bounds_exec_and_keeps_timeout_retryable(
     monkeypatch, requested_timeout, expected_timeout,
 ):
-    from coc_module_parser.keeper_economy_v2 import EconomyCodexProviderV2
+    from coc_module_parser.keeper_economy.capability_binding import EconomyCodexProviderV2
     from coc_module_parser.keeper_turn_provider import generate_keeper_turn
 
     monkeypatch.setenv("COC_ROOM_EXPERIMENTAL_KEEPER_VERSION", "2")

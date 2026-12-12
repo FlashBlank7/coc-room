@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomRecord } from "../data/repository";
 import { encodeInvitationV2 } from "../lib/invitation";
 import { useAppStore } from "../store/app-store";
+import { miniModule } from "../test/scenarios/mini-investigation";
 import { LobbyView } from "./LobbyView";
 
 const room: RoomRecord = {
@@ -30,20 +31,48 @@ const modernRoom: RoomRecord = {
   seatCredentialVersion: 1,
 };
 
+const forceRelayLabel = "🛡️ 跨国稳健模式（跳过 P2P，全程走 443 中继防丢包）";
+
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [room], relayUrl: "http://127.0.0.1:8787", connectionPhase: "idle" });
+  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [room], modules: [], relayUrl: "http://127.0.0.1:8787", connectionPhase: "idle" });
 });
 
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
   vi.unstubAllGlobals();
-  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [], connectionPhase: "idle" });
+  useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined, currentRoom: undefined, rooms: [], modules: [], connectionPhase: "idle" });
 });
 
 describe("LobbyView saved rooms", () => {
+  it("opens a default empty shared room in one click when the nickname is already known", async () => {
+    localStorage.setItem("coc-room.nickname", "雨子");
+    const onConnect = vi.fn(async () => undefined);
+    render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: /建房选项/ })).toBeTruthy();
+    const create = screen.getByRole("button", { name: /创建房间/ });
+    expect(create.textContent).toContain("本机桌 · 周末调查局 · 直接进入");
+    fireEvent.click(create);
+    await waitFor(() => expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ name: "周末调查局", relayUrl: "local://table" }), "雨子", { initializeTable: true }));
+    expect(useAppStore.getState().pendingRoomModule).toBeUndefined();
+  });
+
+  it("makes a module selectable from the optional creation settings before any table exists", () => {
+    localStorage.setItem("coc-room.nickname", "雨子");
+    useAppStore.setState({ modules: [miniModule] });
+    render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /建房选项/ }));
+    fireEvent.click(screen.getByText("预选模组（可选）"));
+    const select = screen.getByRole("combobox", { name: "预选本团模组" });
+    fireEvent.change(select, { target: { value: `${miniModule.moduleId}:${miniModule.revision}` } });
+    expect(useAppStore.getState().pendingRoomModule).toEqual({ moduleId: miniModule.moduleId, revision: miniModule.revision, title: miniModule.metadata.title });
+    fireEvent.change(select, { target: { value: "" } });
+    expect(useAppStore.getState().pendingRoomModule).toBeUndefined();
+  });
+
   it("prioritizes returning to the active investigation instead of reconnecting it", () => {
     useAppStore.setState({ currentRoom: room, connectionPhase: "live" });
     render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
@@ -106,7 +135,7 @@ describe("LobbyView saved rooms", () => {
   });
 
   it("creates a host room with separate host and player credentials", async () => {
-    const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string) => undefined);
+    const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string, _options?: { forceRelay?: boolean }) => undefined);
     const hostToken = "h".repeat(43);
     const joinToken = `host-peer-placeholder.${"j".repeat(43)}`;
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -124,7 +153,13 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
+    expect(screen.queryByRole("checkbox", { name: forceRelayLabel })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
+    const forceRelay = screen.getByRole<HTMLInputElement>("checkbox", { name: forceRelayLabel });
+    expect(forceRelay.checked).toBe(false);
+    expect(screen.getByText("适合跨国/开 VPN 联机，彻底避开 UDP 丢包与 30 秒卡顿")).toBeTruthy();
+    fireEvent.click(forceRelay);
+    expect(localStorage.getItem("coc-room:force-relay-mode")).toBe("true");
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.change(screen.getByLabelText("房间名"), { target: { value: "周五夜谈" } });
     expect(screen.getByRole("note", { name: "本机回环地址提示" }).textContent).toContain("异地朋友无法");
@@ -132,8 +167,9 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: "继续本机联调并进入" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    const [createdRoom, nickname] = onConnect.mock.calls[0]!;
+    const [createdRoom, nickname, options] = onConnect.mock.calls[0]!;
     expect(nickname).toBe("守秘人");
+    expect(options).toEqual({ initializeTable: true, forceRelay: true });
     expect(createdRoom).toMatchObject({
       id: "created-room-id-1234",
       name: "周五夜谈",
@@ -234,7 +270,7 @@ describe("LobbyView saved rooms", () => {
   });
 
   it("joins from an invitation as a new player without receiving the host credential", async () => {
-    const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string) => undefined);
+    const onConnect = vi.fn(async (_room: RoomRecord, _nickname: string, _options?: { seatSecret?: string; forceRelay?: boolean }) => undefined);
     const invitation = encodeInvitationV2({
       protocolVersion: 2,
       roomId: "joined-room-id-12345",
@@ -251,14 +287,15 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: forceRelayLabel }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "调查员" } });
     fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: invitation } });
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
-    const [joinedRoom, nickname, connectOptions] = onConnect.mock.calls[0]! as unknown as [RoomRecord, string, { seatSecret?: string } | undefined];
+    const [joinedRoom, nickname, connectOptions] = onConnect.mock.calls[0]!;
     expect(nickname).toBe("调查员");
-    expect(connectOptions).toEqual({ seatSecret: "x".repeat(48) });
+    expect(connectOptions).toEqual({ seatSecret: "x".repeat(48), forceRelay: true });
     expect(joinedRoom).toMatchObject({
       id: "joined-room-id-12345",
       name: "雾港来信",
@@ -442,7 +479,7 @@ describe("LobbyView saved rooms", () => {
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
     const [rejoinedRoom, , rejoinOptions] = onConnect.mock.calls[0]! as unknown as [RoomRecord, string, { seatSecret?: string } | undefined];
-    expect(rejoinOptions).toEqual({ seatSecret: "y".repeat(48) });
+    expect(rejoinOptions).toEqual({ seatSecret: "y".repeat(48), forceRelay: false });
     expect(rejoinedRoom).toMatchObject({
       id: priorRecord.id,
       localRole: "player",

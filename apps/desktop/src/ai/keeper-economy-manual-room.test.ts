@@ -117,7 +117,7 @@ describe("manual reward execution in the authoritative room", () => {
     expect(host.world.latestCharacters.get(other.id)!.derived.sanity).toBe(30);
   });
 
-  it.skipIf(!existsSync(python))("runs the composable V3 guard on the next real room turn and removes a model's repeat-paid claim", async () => {
+  it.skipIf(!existsSync(python))("runs the Python settlement guard on the next real room turn and removes a model's repeat-paid claim", async () => {
     const { repository, host, reward } = await fixture();
     delete (reward.operations[0] as Extract<SoloKeeperTurnOutput["operations"][number], { kind: "sanityReward" }>).delivery;
     let calls = 0;
@@ -127,7 +127,7 @@ describe("manual reward execution in the authoritative room", () => {
       const input = { turn: { narration: "你再次获得本项奖励，将SAN再加5点。", operations: [] }, context: { module: {},
         world: { investigators: [{ id: card.id, name: card.name }], settlement: { receipts: keeperRewardReceipts(card) } },
         recentPublicEvents: [], trigger: { kind: "continue" } } };
-      const code = "import json,sys; from coc_module_parser.keeper_economy_v3 import guard_keeper_settlement; v=json.load(sys.stdin); print(guard_keeper_settlement(v['turn'],v['context']).model_dump_json(exclude_none=True))";
+      const code = "import json,sys; from coc_module_parser.keeper_economy.settlement_evidence import guard_keeper_settlement; v=json.load(sys.stdin); print(guard_keeper_settlement(v['turn'],v['context']).model_dump_json(exclude_none=True))";
       const result = spawnSync(python, ["-c", code], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true,
         env: { ...process.env, PYTHONUTF8: "1", PYTHONPATH: resolve(workspace, "services/module-parser/src"),
           TEMP: "F:/CodexData/tmp", TMP: "F:/CodexData/tmp", TMPDIR: "F:/CodexData/tmp", PYTHONPYCACHEPREFIX: "F:/CodexData/user-cache/python-pycache" } });

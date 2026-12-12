@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
+import { createRoomWorldStateV2, reduceRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getRepository, type RoomRecord } from "../data/repository";
@@ -29,7 +29,7 @@ function openCurrentAction() {
 
 function locateDrawerTool(tool: HTMLElement) {
   vi.spyOn(tool, "getBoundingClientRect").mockReturnValue({ ...tool.getBoundingClientRect(), top: 280 });
-  return tool.closest("aside")!;
+  return tool.closest<HTMLElement>("[data-room-tools-scroll]")!;
 }
 
 const { generateNpcStatsDraft, draftSceneNpcReply } = vi.hoisted(() => ({
@@ -50,6 +50,8 @@ vi.mock("../lib/browser-download", () => ({ downloadTextInBrowser: vi.fn() }));
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.removeItem("coc-room:tools-width");
+  localStorage.removeItem("coc-room:force-relay-mode");
   generateNpcStatsDraft.mockReset();
   draftSceneNpcReply.mockReset();
   vi.mocked(downloadTextInBrowser).mockReset();
@@ -58,6 +60,37 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "indexedDB");
   Reflect.deleteProperty(URL, "createObjectURL");
   useAppStore.setState({ activeView: "lobby", pendingRoomModule: undefined });
+});
+
+it("changes the live relay mode from connection details without leaving the room", () => {
+  const room = { ...roomRecord("room-force-relay", "player"), relayUrl: "wss://relay.example.test/v1/rooms/room-force-relay/ws" };
+  let forceRelay = false;
+  const setForceRelay = vi.fn((enabled: boolean) => { forceRelay = enabled; });
+  const session = {
+    isHost: false,
+    localSeat: { seatId: room.localSeatId, role: "player", displayName: "调查员" },
+    isForceRelay: () => forceRelay,
+    setForceRelay,
+    stop: vi.fn(),
+  } as unknown as RoomSessionV2;
+  const onLeave = vi.fn();
+  render(<RoomViewV2 room={room} session={session} world={createRoomWorldStateV2(room.id)} views={[]} seats={[]}
+    paths={{ [room.hostPeerId]: "direct" }} relayConnected authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={onLeave} />);
+
+  fireEvent.click(screen.getByText("连接详情"));
+  const panel = screen.getByRole("region", { name: "房间连接详情" });
+  const toggle = within(panel).getByRole<HTMLInputElement>("checkbox", { name: "🛡️ 跨国稳健模式（强制 WSS 中继）" });
+  expect(toggle.checked).toBe(false);
+  fireEvent.click(toggle);
+  expect(setForceRelay).toHaveBeenLastCalledWith(true);
+  expect(toggle.checked).toBe(true);
+  expect(localStorage.getItem("coc-room:force-relay-mode")).toBe("true");
+  fireEvent.click(toggle);
+  expect(setForceRelay).toHaveBeenLastCalledWith(false);
+  expect(toggle.checked).toBe(false);
+  expect(localStorage.getItem("coc-room:force-relay-mode")).toBe("false");
+  expect(session.stop).not.toHaveBeenCalled();
+  expect(onLeave).not.toHaveBeenCalled();
 });
 
 describe("RoomViewV2 session chat drafts", () => {
@@ -248,9 +281,71 @@ describe("SoloKeeperControls action choices", () => {
 describe("RoomViewV2 room recovery entry points", () => {
   function hostProps(sharedTable = false) {
     const room = { ...roomRecord("room-recovery", "host"), relayUrl: "local://table" };
-    const session = { isHost: true, canKeep: true, submitConfirmed: vi.fn(), localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
+    const session = { isHost: true, canKeep: true, submitConfirmed: vi.fn(), switchModule: vi.fn().mockResolvedValue(undefined), localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
     return { room, session, world: { ...createRoomWorldStateV2(room.id), sharedTable }, views: [], seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
   }
+
+  it("shows no module banner on an empty table and follows mounting, revision changes, and unmounting", async () => {
+    const props = hostProps(true);
+    const view = render(<RoomViewV2 {...props} />);
+    const table = () => within(screen.getByRole("region", { name: "开团整备桌" }));
+    expect(table().queryByRole("region", { name: "目标时空" })).toBeNull();
+    expect(table().getByRole("button", { name: /挂载模组剧本/ })).toBeTruthy();
+    fireEvent.click(table().getByRole("button", { name: /挂载模组剧本/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "本桌模组" })).getByRole("button", { name: "关闭弹窗" }));
+
+    const mounted = { moduleId: "setup-module", revision: 1, title: "夜雨", era: "1920s · 普罗维登斯", publicIntro: "第一版公开导语" };
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: mounted }} />);
+    expect(within(table().getByRole("region", { name: "目标时空" })).getByText(mounted.publicIntro)).toBeTruthy();
+    expect(table().getByText(mounted.era)).toBeTruthy();
+    const revision = { ...mounted, revision: 2, publicIntro: "第二版公开导语" };
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: revision }} />);
+    expect(table().queryByText(mounted.publicIntro)).toBeNull();
+    expect(table().getByText(revision.publicIntro)).toBeTruthy();
+    fireEvent.click(table().getByRole("button", { name: "卸下模组" }));
+    await waitFor(() => expect(props.session.switchModule).toHaveBeenCalledWith(null));
+    view.rerender(<RoomViewV2 {...props} />);
+    expect(table().queryByRole("region", { name: "目标时空" })).toBeNull();
+    expect(table().getByRole("button", { name: /挂载模组剧本/ })).toBeTruthy();
+  });
+
+  it("collapses setup on the first public scene and can reopen it without replacing the live stage", () => {
+    const props = hostProps(true);
+    const view = render(<RoomViewV2 {...props} />);
+    expect(screen.getByRole("button", { name: /开启第一幕/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /席位与整备/ })).toBeNull();
+    const scene = roomEntity("first-public-scene", "scene", "雨夜的门廊", "雨落在门前", {});
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeSceneEntityId: scene.entityId, entities: new Map([[scene.entityId, scene]]) }} />);
+    const pill = screen.getByRole("button", { name: /席位与整备/ });
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("region", { name: "开团整备桌" })).toBeNull();
+    const situation = screen.getByRole("region", { name: "当前情境" });
+    expect(within(situation).getByText(scene.name)).toBeTruthy();
+    fireEvent.click(pill);
+    expect(screen.getByRole("region", { name: "开团整备桌" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "当前情境" })).toBe(situation);
+  });
+
+  it("offers the replacement module intro without automatically publishing it", async () => {
+    const props = hostProps(true);
+    const submit = vi.fn().mockResolvedValue(undefined);
+    Object.assign(props.session, { submit });
+    const oldModule = { moduleId: "old-intro-module", revision: 1, title: "旧剧院" };
+    const newModule = { moduleId: "new-intro-module", revision: 1, title: "新剧院", publicIntro: "新的公开导语。" };
+    const view = render(<RoomViewV2 {...props} world={{
+      ...props.world, activeModule: oldModule,
+      characterBriefing: { moduleId: oldModule.moduleId, moduleRevision: 1, text: "旧的桌上导语", recommendedSkills: [] },
+    }} />);
+    view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: newModule }} />);
+    const replace = screen.getByRole("button", { name: "采用新模组的公开导语" });
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(replace);
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      type: "room.settings.updated", payload: expect.objectContaining({
+        characterBriefing: expect.objectContaining({ moduleId: newModule.moduleId, moduleRevision: 1, text: newModule.publicIntro }),
+      }),
+    })));
+  });
 
   it.each([false, true])("keeps supplied AI controls reachable from the room menu (shared=%s)", shared => {
     render(<RoomViewV2 {...hostProps(shared)} aiControls={<button>测试 AI 控制</button>} />);
@@ -343,7 +438,8 @@ describe("RoomViewV2 all-AI gentle banner", () => {
     rerender(<RoomViewV2 {...props} />);
     expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
     expect(screen.queryByText(/工具人队友/)).toBeNull();
-    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+    expect(screen.getByRole("region", { name: "开团整备桌" }).contains(screen.getByLabelText("桌上座位与分工"))).toBe(true);
+    expect(screen.getByRole("navigation", { name: "现场视图" })).toBeTruthy();
   });
 
   it("removes the banner immediately when the last AI seat is cleared", () => {
@@ -360,7 +456,8 @@ describe("RoomViewV2 all-AI gentle banner", () => {
     render(<RoomViewV2 {...sharedTableProps([aiKeeper, aiInvestigator])} readOnly />);
     expect(screen.getByLabelText("桌上座位与分工")).toBeTruthy();
     expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
-    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+    expect(screen.queryByRole("region", { name: "开团整备桌" })).toBeNull();
+    expect(screen.getByRole("navigation", { name: "现场视图" })).toBeTruthy();
   });
 
   it.each([
@@ -371,7 +468,8 @@ describe("RoomViewV2 all-AI gentle banner", () => {
     render(<RoomViewV2 {...sharedTableProps(seats)} />);
     expect(screen.queryByTestId("all-ai-gentle-banner")).toBeNull();
     expect(screen.queryByText(/工具人队友/)).toBeNull();
-    expect(screen.getByLabelText("桌上座位与分工").nextElementSibling?.getAttribute("aria-label")).toBe("现场视图");
+    expect(screen.getByRole("region", { name: "开团整备桌" }).contains(screen.getByLabelText("桌上座位与分工"))).toBe(true);
+    expect(screen.getByRole("navigation", { name: "现场视图" })).toBeTruthy();
   });
 });
 
@@ -451,14 +549,42 @@ describe("RoomViewV2 board creation", () => {
       localSeat: { seatId: "seat-player", role: "player", displayName: "调查员" },
     } as unknown as RoomSessionV2;
 
-    const { container } = render(<RoomViewV2 room={room} session={session} views={[]} world={createRoomWorldStateV2(room.id)} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
-    const separator = screen.getByRole("separator", { name: "调整工具栏宽度" });
-    const grid = container.firstElementChild as HTMLElement;
-    expect(grid.style.getPropertyValue("--room-tools-width")).toBe("360px");
+    const props = { room, session, views: [], world: createRoomWorldStateV2(room.id), seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
+    fireEvent.click(render(<RoomViewV2 {...props} />).getByRole("button", { name: "打开调查员工具" }));
+    const drawer = screen.getByRole("dialog", { name: "我的工具" });
+    const separator = within(drawer).getByRole("separator", { name: "调整工具栏宽度" });
+    const grid = drawer.parentElement!;
+    const width = () => grid.style.getPropertyValue("--room-tools-width");
+    const capture = vi.fn();
+    Object.defineProperty(separator, "setPointerCapture", { value: capture });
+    const pointer = (type: string, clientX: number, pointerId = 7) => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      fireEvent(separator, event);
+    };
+
+    const scroll = drawer.querySelector<HTMLElement>("[data-room-tools-scroll]")!;
+    scroll.scrollTop = 280;
+    expect(scroll.contains(separator)).toBe(false);
+    expect(width()).toBe("360px");
+    pointer("pointerdown", 600);
+    expect(capture).toHaveBeenCalledWith(7);
+    pointer("pointermove", 500);
+    expect(width()).toBe("460px");
+    pointer("pointermove", 100, 2);
+    expect(width()).toBe("460px");
+    pointer("pointermove", 100);
+    expect(width()).toBe("760px");
+    pointer("pointermove", 900);
+    expect(width()).toBe("300px");
+    pointer("pointerup", 900);
+    expect(localStorage.getItem("coc-room:tools-width")).toBe("300");
+    pointer("pointermove", 500);
+    expect(width()).toBe("300px");
 
     fireEvent.doubleClick(separator);
-    expect(grid.style.getPropertyValue("--room-tools-width")).toBe("360px");
-    expect(globalThis.localStorage.getItem("coc-room:tools-width")).toBe("360");
+    expect(width()).toBe("360px");
+    expect(localStorage.getItem("coc-room:tools-width")).toBe("360");
   });
 
   it("turns a raw connection failure into a recoverable room message", () => {
@@ -816,7 +942,8 @@ describe("RoomViewV2 board creation", () => {
 
     const situation = screen.getByLabelText("当前情境");
     expect(within(situation).getByRole("heading", { name: "等待 KP 呈现开场" })).toBeTruthy();
-    expect(within(situation).queryByRole("button")).toBeNull();
+    expect(within(situation).getByRole("button", { name: "📖 本团背景" })).toBeTruthy();
+    expect(within(situation).queryByRole("button", { name: "编辑 / 公开本团背景" })).toBeNull();
     expect(screen.queryByRole("button", { name: "选择并呈现开场" })).toBeNull();
     expect(screen.queryByRole("button", { name: "临时开场（不使用模组）" })).toBeNull();
     expect(screen.queryByLabelText("推进当前场景")).toBeNull();
@@ -839,7 +966,8 @@ describe("RoomViewV2 board creation", () => {
 
     const situation = screen.getByLabelText("当前情境");
     expect(within(situation).getByRole("heading", { name: "记录中没有公开开场" })).toBeTruthy();
-    expect(within(situation).queryByRole("button")).toBeNull();
+    expect(within(situation).getByRole("button", { name: "📖 本团背景" })).toBeTruthy();
+    expect(within(situation).queryByRole("button", { name: "编辑 / 公开本团背景" })).toBeNull();
     expect(screen.queryByRole("button", { name: "先用临时开场继续" })).toBeNull();
     expect(screen.queryByLabelText("即兴呈现当前情境")).toBeNull();
   });
@@ -1459,6 +1587,7 @@ describe("RoomViewV2 board creation", () => {
 
     const entity = proposal.payload.entity as RoomEntityV2;
     view.rerender(<RoomViewV2 {...props} world={{ ...world, entities: new Map([[scene.entityId, scene], [entity.entityId, entity]]) }} />);
+    fireEvent.click(screen.getByRole("button", { name: "展开详情" }));
     expect(within(screen.getByLabelText("当前情境中的地点")).getByText("暗门后的楼梯")).toBeTruthy();
   });
 
@@ -1535,9 +1664,111 @@ describe("RoomViewV2 board creation", () => {
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
     const current = screen.getByLabelText("当前情境");
+    const chatViewport = screen.getByLabelText("现场聊天记录");
+    expect(chatViewport.contains(current)).toBe(false);
+    expect(current.closest("details")).toBeNull();
+    chatViewport.scrollTop = 700;
+    fireEvent.scroll(chatViewport);
     expect(within(current).getByText("后台唱片室")).toBeTruthy();
+    expect(within(current).getByText("地点 1 · 人物 1")).toBeTruthy();
+    expect(within(current).getByText("雨水拍打着剧院后门。")).toBeTruthy();
+    expect(screen.queryByLabelText("当前情境中的人物")).toBeNull();
+
+    fireEvent.click(within(current).getByRole("button", { name: "展开详情" }));
     expect(within(screen.getByLabelText("当前情境中的地点")).getByText("剧院后门")).toBeTruthy();
     expect(within(screen.getByLabelText("当前情境中的人物")).getByText("沉默的演员")).toBeTruthy();
+    fireEvent.click(within(current).getByRole("button", { name: "放大" }));
+    expect(document.getElementById("room-scene-details")?.classList.contains("max-h-[65vh]")).toBe(true);
+    fireEvent.click(within(current).getByRole("button", { name: "缩小" }));
+    expect(document.getElementById("room-scene-details")?.classList.contains("max-h-[38vh]")).toBe(true);
+    fireEvent.click(within(current).getByRole("button", { name: "收起" }));
+    expect(within(current).getByRole("button", { name: "展开详情" }).getAttribute("aria-expanded")).toBe("false");
+    expect(chatViewport.scrollTop).toBe(700);
+  });
+
+  it("hides chargen dice from live chat but keeps them in the record", () => {
+    const room = roomRecord("room-v2-chargen-record", "player");
+    const reasons = ["车卡 · 力量", "车卡：体质", "检查足迹"];
+    const views = reasons.map((reason, index) => fullView({
+      roomId: room.id, eventId: "roll-" + index, sequence: index + 1,
+      sender: { seatId: "seat-player", role: "player", displayName: "调查员", extensions: {} },
+      type: "dice.result",
+      payload: { reason, result: { kind: "standard", expression: "1d6", count: 1, sides: 6, rolls: [4], modifier: 0, total: 4 } },
+    }));
+    render(<RoomViewV2 room={room} world={createRoomWorldStateV2(room.id)} views={views} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
+
+    const chat = within(screen.getByLabelText("现场聊天记录"));
+    expect(chat.getByText(/检查足迹/u)).toBeTruthy();
+    expect(chat.queryByText(/车卡/u)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "记录" }));
+    expect(screen.getByText(/车卡 · 力量/u)).toBeTruthy();
+    expect(screen.getByText(/车卡：体质/u)).toBeTruthy();
+    expect(screen.getByText(/检查足迹/u)).toBeTruthy();
+  });
+
+  it("lets the KP stage and publish module background without overwriting chargen rules, then exposes only the committed text to players", async () => {
+    const modulePackage = openingModuleFixture();
+    modulePackage.moduleId = "module-room-public-background";
+    modulePackage.metadata.summary = "一封信请调查员前往剧院。";
+    modulePackage.overview = "不应选择的剧透概览。";
+    await (await getRepository()).saveModule({ package: modulePackage, sourceText: "本地 KP 原文" });
+    const room = roomRecord("room-v2-public-background", "host");
+    const world = {
+      ...createRoomWorldStateV2(room.id),
+      defaultVisibility: "secret" as const,
+      activeModule: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, title: modulePackage.metadata.title },
+      characterBriefing: { text: "调查员彼此认识，这是本桌的共同约定。", recommendedSkills: ["侦查"], enforceLimits: true, characteristicMin: 15,
+        allowAttributeRerolls: 0, allowFullSetRerolls: 0, allowAttributeSwap: false },
+    };
+    const submit = vi.fn().mockResolvedValue("command-background");
+    const host = { isHost: true, submit, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
+    const props = { room, views: [], seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
+    const keeperView = render(<RoomViewV2 {...props} session={host} world={world} />);
+    fireEvent.click(screen.getByRole("button", { name: "📖 本团背景" }));
+    const background = screen.getByRole("region", { name: "本团公开背景与说明" });
+    expect(within(background).getByText(world.characterBriefing.text)).toBeTruthy();
+    fireEvent.click(within(background).getByRole("button", { name: "编辑 / 公开本团背景" }));
+    fireEvent.click(await within(background).findByRole("button", { name: "填入模组公开简介" }));
+    const draft = within(background).getByRole("textbox", { name: "本团背景草稿" });
+    expect(draft).toHaveProperty("value", modulePackage.metadata.summary);
+    expect(submit).not.toHaveBeenCalled();
+    const text = "雨夜里，一封信请调查员前往剧院。";
+    fireEvent.change(draft, { target: { value: text } });
+    fireEvent.click(within(background).getByRole("button", { name: "公开并置顶给全桌" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({
+      type: "room.settings.updated", audience: { kind: "room" },
+      payload: { defaultVisibility: "secret", characterBriefing: {
+        ...world.characterBriefing, text, moduleId: modulePackage.moduleId, moduleRevision: modulePackage.revision,
+      } },
+    }));
+    await waitFor(() => expect(within(background).queryByRole("textbox", { name: "本团背景草稿" })).toBeNull());
+    expect(within(background).queryByText(text)).toBeNull();
+    keeperView.unmount();
+
+    const event = fullView({
+      ...submit.mock.calls[0]![0],
+      roomId: room.id, eventId: "00000000-0000-4000-8000-000000000071", sequence: 1,
+      sender: { seatId: "seat-host", role: "host", displayName: "KP", extensions: {} },
+    });
+    if (event.view !== "full") throw new Error("Expected the public settings event");
+    const publishedWorld = reduceRoomWorldStateV2(world, event.event);
+    const switchedWorld = reduceRoomWorldStateV2(publishedWorld, {
+      ...event.event, eventId: "00000000-0000-4000-8000-000000000072", sequence: 2,
+      type: "module.switched", payload: { moduleId: "another-module", revision: 1, title: "另一场调查" },
+    });
+    expect(switchedWorld.characterBriefing).toEqual(world.characterBriefing);
+    const player = { isHost: false, localSeat: { seatId: "seat-player", role: "player", displayName: "调查员" } } as unknown as RoomSessionV2;
+    const playerView = render(<RoomViewV2 {...props} session={player} world={world} />);
+    const toggle = screen.getByRole("button", { name: "📖 本团背景" });
+    fireEvent.click(toggle);
+    playerView.rerender(<RoomViewV2 {...props} session={player} world={reduceRoomWorldStateV2(world, event.event)} views={[event]} />);
+    const published = within(screen.getByRole("region", { name: "本团公开背景与说明" }));
+    expect(published.getByText(text)).toBeTruthy();
+    expect(published.queryByText("不应选择的剧透概览。")).toBeNull();
+    expect(published.queryByRole("button", { name: "编辑 / 公开本团背景" })).toBeNull();
+    expect(screen.getByLabelText("现场聊天记录").contains(published.getByText(text))).toBe(false);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("region", { name: "本团公开背景与说明" })).toBeNull();
   });
 
   it("keeps a successful player check waiting through unrelated room events until its own KP outcome arrives", () => {
@@ -2291,6 +2522,7 @@ describe("RoomViewV2 board creation", () => {
 
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "展开详情" }));
     fireEvent.click(screen.getByRole("button", { name: "以守门人的身份发言" }));
     expect(screen.getByText(/正在以「守门人」的身份发言/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("现场发言"), { target: { value: "这么晚了，剧院不接待客人。" } });
@@ -2336,6 +2568,7 @@ describe("RoomViewV2 board creation", () => {
 
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "展开详情" }));
     fireEvent.click(screen.getByRole("button", { name: "让助手代答：守门人" }));
     expect(await screen.findByText(/「守门人」的代答草稿 · 只有你能看到/)).toBeTruthy();
     expect(screen.getByText("昨夜我一直守在温室。")).toBeTruthy();
@@ -2390,7 +2623,8 @@ describe("RoomViewV2 board creation", () => {
     expect(within(line).getByText("NPC")).toBeTruthy();
     expect(within(line).queryByText("KP 本名")).toBeNull();
 
-    // Players talk to NPCs in the same stream; they get no impersonation tools.
+    // Expanded details still offer no impersonation tools to players.
+    fireEvent.click(screen.getByRole("button", { name: "展开详情" }));
     expect(screen.queryByRole("button", { name: "以守门人的身份发言" })).toBeNull();
     expect(screen.queryByRole("button", { name: "让助手代答：守门人" })).toBeNull();
   });

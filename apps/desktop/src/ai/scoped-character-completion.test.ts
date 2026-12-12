@@ -301,12 +301,22 @@ describe("binding and public context", () => {
     for (const moduleRevision of [[3], { toString: () => "3" }, null, 0, -1, 3.5]) {
       expect(extractRoomPublicScenarioContext({ activeModule, publishedBriefing: { ...publishedBriefing, moduleRevision } })?.briefingText).toBeUndefined();
     }
-    for (const briefing of [{ text: "unbound" }, { moduleId: "module-1", text: "missing revision" }, { moduleRevision: 3, text: "missing id" }]) {
+    for (const briefing of [{ moduleId: "module-1", text: "missing revision" }, { moduleRevision: 3, text: "missing id" }]) {
       expect(extractRoomPublicScenarioContext({ activeModule, publishedBriefing: briefing })?.briefingText).toBeUndefined();
       expect(extractRoomPublicScenarioContext({ activeModule: { ...activeModule, publishedPlayerBriefing: briefing } })?.briefingText).toBeUndefined();
     }
     expect(extractRoomPublicScenarioContext({ activeModule: { title: "unbound" }, publishedBriefing })?.briefingText).toBeUndefined();
     expect(extractRoomPublicScenarioContext({ activeModule: { moduleId: "module-1", title: "missing revision" }, publishedBriefing })?.briefingText).toBeUndefined();
+  });
+
+  it("uses a published general briefing before any module is mounted and retains it across module switches", () => {
+    const publishedBriefing = { text: "在普罗维登斯的码头会合", recommendedSkills: [], published: true, keeperNotes: "PRIVATE" };
+    expect(extractRoomPublicScenarioContext({ activeModule: null, publishedBriefing })).toEqual({ briefingText: publishedBriefing.text });
+    expect(extractRoomPublicScenarioContext({ activeModule: { moduleId: "new", revision: 2 }, publishedBriefing }))
+      .toEqual({ moduleId: "new", moduleRevision: "2", briefingText: publishedBriefing.text });
+    expect(extractRoomPublicScenarioContext({ activeModule: null, publishedBriefing: { ...publishedBriefing, published: false } })).toBeUndefined();
+    expect(extractRoomPublicScenarioContext({ activeModule: { publishedPlayerBriefing: publishedBriefing } })).toBeUndefined();
+    expect(extractRoomPublicScenarioContext({ activeModule: null, publishedBriefing, connected: false })).toBeUndefined();
   });
 
   it("projects public package metadata using only fields supported by both provider contracts", () => {

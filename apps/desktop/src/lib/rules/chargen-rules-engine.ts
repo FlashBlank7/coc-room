@@ -138,6 +138,33 @@ function immutableBase(character: Coc7Character): Coc7Characteristics {
 }
 
 /** Edit only explicit pre-age scores; unrelated edits never erase witnessed age dice. */
+const ROLL_SET_EXTENSION = "coc-room:chargen-roll-set";
+
+/** The card keeps the last committed set even after a wizard checkpoint is restored. */
+export function readClassicRollSetNumber(character: Coc7Character): number {
+  const value = character.extensions[ROLL_SET_EXTENSION];
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 1;
+}
+
+export function commitClassicRollSet(character: Coc7Character, records: CharacteristicRollRecordV1[], rollSetNumber: number): Coc7Character {
+  const previous = readChargenExtension(character)?.characteristicRolls ?? [];
+  const seen = new Set(previous.flatMap(record => record.roomDiceEventId ? [record.roomDiceEventId] : []));
+  const changes = Object.fromEntries(records.map(record => [record.characteristic, record.total]));
+  if (records.length !== 9 || Object.keys(changes).length !== 9 || records.some(record => {
+    if (record.source === "manual") return true;
+    if (!record.roomDiceEventId) return false;
+    if (seen.has(record.roomDiceEventId)) return true;
+    seen.add(record.roomDiceEventId);
+    return false;
+  })) throw new Error("新的一组属性尚未全部确认，仍保留上一组。");
+  const updated = writeChargenExtension(updateBaseCharacteristics(character, changes), extension => ({ ...extension,
+    characteristicMethod: "classic_dice", characteristicRolls: [...previous, ...records],
+  }));
+  const linked = updateLinkedSkillBases(updated);
+  return { ...linked, derived: deriveCoc7Stats({ ...linked, initializeResources: true }),
+    extensions: { ...linked.extensions, [ROLL_SET_EXTENSION]: rollSetNumber } };
+}
+
 export function updateBaseCharacteristics(character: Coc7Character, changes: Partial<Coc7Characteristics>): Coc7Character {
   const extension = readChargenExtension(character);
   if (!extension) throw new Error("Cannot edit an unsupported chargen extension safely");

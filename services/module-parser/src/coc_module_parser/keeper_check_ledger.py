@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import json
 
-from . import keeper_economy_v2 as v2
-from .keeper_economy import _rows, _terms
+from .keeper_economy import capability_binding
+from .keeper_economy.base import _rows, _terms
 
 
 def check_ledger(context: dict, limit: int = 18) -> dict:
-    checks = v2._checks(context["world"])
+    checks = capability_binding._checks(context["world"])
     requests = {r["requestId"]: r for r in checks["checkRequests"]}
     outcomes = {r["requestId"]: r for r in checks["checkOutcomes"]}
-    events = v2._records(context)
+    events = capability_binding._records(context)
     dice = {e["eventId"]: e for e in events if e.get("type") == "dice.result" and e.get("eventId")}
     actors = {a.get("id"): a for a in _rows(context["world"].get("investigators", []))}
     rows = []
@@ -54,9 +54,9 @@ def check_ledger(context: dict, limit: int = 18) -> dict:
     return {"columns": columns, "rows": [[r[k] for k in columns] for r in chosen], "total": len(rows)}
 
 
-def offer_available_checks(request: v2.EconomyRequestV2, packet: dict) -> None:
+def offer_available_checks(request: capability_binding.EconomyRequestV2, packet: dict) -> None:
     """Offer only checks executable against the current room snapshot."""
-    auths = {a["requestId"] for a in v2._checks(request.context["world"])["checkAuthorizations"]}
+    auths = {a["requestId"] for a in capability_binding._checks(request.context["world"])["checkAuthorizations"]}
     disabled = set()
     capability_rows = packet["capabilities"]["rows"]
     for ref, kind, label in capability_rows:
@@ -84,13 +84,13 @@ def offer_available_checks(request: v2.EconomyRequestV2, packet: dict) -> None:
             actor[-1] = None
 
 
-def prepare_roll_view(request: v2.EconomyRequestV2) -> v2.EconomyRequestV2:
+def prepare_roll_view(request: capability_binding.EconomyRequestV2) -> capability_binding.EconomyRequestV2:
     packet = json.loads(request.prompt)
     offer_available_checks(request, packet)
     packet["rolled"] = check_ledger(request.context)
     # A described roll does not prove that a follow-up loss was written to the sheet.
     packet["rollPolicy"] = "rolled来自房间授权与真实骰点；described是已解释，扣点另看角色卡。同一人同一次冲击已掷就沿用；新情况可另判。缺少点数不能用聊天补造。"
     request.diagnostics.update(version=4, visible_rolls=len(packet["rolled"]["rows"]), resolved_rolls=packet["rolled"]["total"])
-    request.prompt = v2._dump(packet)
+    request.prompt = capability_binding._dump(packet)
     request.diagnostics["bytes"] = len(request.prompt.encode())
     return request

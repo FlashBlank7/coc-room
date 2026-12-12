@@ -1,7 +1,7 @@
 """Anchor concurrent spoken questions to a named witness before taking a KP turn."""
 import re
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3
+from .keeper_economy import capability_binding, settlement_evidence
 
 
 # Normalize orthography only for lookup. Both evidence and questions stay verbatim.
@@ -12,7 +12,7 @@ ASK = re.compile(r"[?？]|什么|什么时候|何时|哪|能否|请问|請問|�
 
 
 def normalized(text):
-    return v3._fold(text).translate(VARIANTS)
+    return settlement_evidence._fold(text).translate(VARIANTS)
 
 
 def names_for(label):
@@ -25,11 +25,11 @@ def names_for(label):
 
 def earlier_conversation(context, question, place):
     """Only lines heard at this seat that actually mention this witness."""
-    seats = {s["occupantSeatId"]: s for s in v2._rows(context["world"].get("tableSeats", [])) if s.get("occupantSeatId")}
+    seats = {s["occupantSeatId"]: s for s in capability_binding._rows(context["world"].get("tableSeats", [])) if s.get("occupantSeatId")}
     listener = seats.get(question["speaker"], {}).get("tableSeatId")
     names = names_for(question["npcName"])
     excerpts = []
-    for event in v2._records(context):
+    for event in capability_binding._records(context):
         if event.get("eventId") == question["eventId"]:
             break
         if event.get("type") != "chat.message" or seats.get(event.get("sender", {}).get("seatId") or event.get("senderSeatId"), {}).get("gameRole") != "keeper":
@@ -45,18 +45,18 @@ def earlier_conversation(context, question, place):
 
 def witness_questions(context):
     module, world = context["module"], context["world"]
-    present = {n["id"]: n for n in v2._rows(module.get("npcs", []))}
-    cast = {n["id"]: n.get("name", "") for n in v2._rows(context.get("retrieval", {}).get("catalog", [])) if n.get("kind") == "npc"}
+    present = {n["id"]: n for n in capability_binding._rows(module.get("npcs", []))}
+    cast = {n["id"]: n.get("name", "") for n in capability_binding._rows(context.get("retrieval", {}).get("catalog", [])) if n.get("kind") == "npc"}
     cast.update({key: n.get("name", "") for key, n in present.items()})
     aliases = {}
     for key, label in cast.items():
         for alias in names_for(label):
             if len(alias) >= 2:
                 aliases.setdefault(alias, set()).add(key)
-    seats = {s["occupantSeatId"]: s for s in v2._rows(world.get("tableSeats", [])) if s.get("occupantSeatId")}
+    seats = {s["occupantSeatId"]: s for s in capability_binding._rows(world.get("tableSeats", [])) if s.get("occupantSeatId")}
     actors = {s.get("characterId") for s in seats.values() if s.get("gameRole") == "investigator"}
-    player_names = {normalized(a["name"]) for a in v2._rows(world.get("investigators", [])) if a.get("id") in actors}
-    actual = v2._records(context)
+    player_names = {normalized(a["name"]) for a in capability_binding._rows(world.get("investigators", [])) if a.get("id") in actors}
+    actual = capability_binding._records(context)
     turns = []
     for event in reversed(actual):
         if event.get("type") != "chat.message":

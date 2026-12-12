@@ -1,4 +1,6 @@
-"""Compose an existing dice outcome with the player's *next* supported check."""
+"""衔接既有检定结果与下一次检定，并保留私密听闻范围。
+
+复用原始骰点、授权和证据，不让新请求抢在上一个结果落定之前。"""
 from __future__ import annotations
 
 import json
@@ -6,17 +8,17 @@ import os
 import re
 from copy import deepcopy
 
-from . import keeper_economy_v2 as v2, keeper_economy_v3 as v3, keeper_economy_v4 as v4
-from .client import InvalidStructureError, ProviderResponseError
-from .keeper_economy import _rows
-from .keeper_check_ledger import prepare_roll_view
-from .keeper_decision_cli import execute_decision
-from .keeper_turn_provider import _KeeperMeasurement, parse_keeper_turn_output
-from .table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
+from . import capability_binding, settlement_evidence, roll_ledger_decision
+from ..client import InvalidStructureError, ProviderResponseError
+from .base import _rows
+from ..keeper_check_ledger import prepare_roll_view
+from ..keeper_decision_cli import execute_decision
+from ..keeper_turn_provider import _KeeperMeasurement, parse_keeper_turn_output
+from ..table_ai_usage import KEEPER_METRICS_DIRECTORY_ENV
 
 
 def _opponent_builds(context):
-    records = v2._records(context)
+    records = capability_binding._records(context)
     # A declaration may span a requested check, three dice and other seats'
     # replies. Count spoken turns here rather than unrelated protocol events.
     recent_speech = [r["payload"]["message"] for r in records if r.get("type") == "chat.message"
@@ -31,7 +33,7 @@ def _opponent_builds(context):
         sources.extend((item.get("id", key), 0, item.get("text", item.get("content")))
                        for item in _rows(context["module"].get(key, [])))
     candidates = {}
-    terms = v2._terms(v3._fold(moves))
+    terms = capability_binding._terms(settlement_evidence._fold(moves))
     for source, offset, text in sources:
         if not isinstance(text, str):
             continue
@@ -47,7 +49,7 @@ def _opponent_builds(context):
             item = {"name": name, "entry": value.group(0), "source": source,
                     "start": offset + match.start(1), "end": offset + match.end() + value.end()}
             candidates.setdefault((name, value[1]), item)
-    return sorted(candidates.values(), key=lambda c: -len(terms & v2._terms(v3._fold(c["name"]))))[:6]
+    return sorted(candidates.values(), key=lambda c: -len(terms & capability_binding._terms(settlement_evidence._fold(c["name"]))))[:6]
 
 
 def _current_private_exchange(context):
@@ -59,11 +61,10 @@ def _current_private_exchange(context):
     grants = {g["eventId"]: g for g in _rows(world.get("hearingAuthorizations", []))}
     grant = grants.get(trigger_id)
     if not grant and grants:
-        # A private interview can span a die roll. Only follow the same real
-        # request, explicitly scoped when it was authorized, to its real result.
-        auth = next((a for a in v2._checks(world)["checkAuthorizations"] if a.get("resolvedByEventId") == trigger_id), None)
+        # 私密问话可跨过一次掷骰，但只能沿用同一真实授权及结果的听闻范围。
+        auth = next((a for a in capability_binding._checks(world)["checkAuthorizations"] if a.get("resolvedByEventId") == trigger_id), None)
         if auth:
-            for event in reversed(v2._records(context)):
+            for event in reversed(capability_binding._records(context)):
                 if event.get("type") == "check.authorized" and event.get("payload", {}).get("requestId") == auth["requestId"]:
                     basis = event.get("hearingBasis") or {}
                     candidate = grants.get(basis.get("eventId"))
@@ -87,7 +88,7 @@ def _current_private_exchange(context):
 def _private_roles(request, scope):
     listeners = {s.get("characterId") for s in _rows(request.context["world"].get("tableSeats", []))
                  if s.get("tableSeatId") in scope["heardBy"]}
-    owned_checks = {r.get("requestId") for r in v2._checks(request.context["world"])["checkRequests"]
+    owned_checks = {r.get("requestId") for r in capability_binding._checks(request.context["world"])["checkRequests"]
                     if r.get("characterId") in listeners}
     return {ref for ref, binding in request.bindings.items()
             if binding["kind"] in {"npc", "fact", "revealClue"}
@@ -103,9 +104,9 @@ def _floor_menu(context):
              and s.get("occupantSeatId") and (not exchange or s.get("tableSeatId") in exchange[1]["heardBy"])]
     owners = {s["occupantSeatId"] for s in seats}
     menu = {f"p{i}": ("seat", s["tableSeatId"], s.get("name")) for i, s in enumerate(seats, 1)}
-    events = [e for e in v2._records(context) if e.get("sender", {}).get("seatId", e.get("senderSeatId")) in owners
+    events = [e for e in capability_binding._records(context) if e.get("sender", {}).get("seatId", e.get("senderSeatId")) in owners
               and e.get("type") in {"chat.message", "dice.result", "check.requested"}
-              and v2._UUID.fullmatch(str(e.get("eventId", ""))) and not e.get("payload", {}).get("persona")]
+              and capability_binding._UUID.fullmatch(str(e.get("eventId", ""))) and not e.get("payload", {}).get("persona")]
     for i, e in enumerate(events[-4:], 1):
         menu[f"e{i}"] = ("action", e["eventId"], [e.get("sequence"), e["type"], e.get("sender", {}).get("displayName"),
                             str(e.get("payload", {}).get("message") or "")[:65]])
@@ -113,7 +114,7 @@ def _floor_menu(context):
 
 
 def decision_schema(request):
-    schema = v4.decision_schema(request)
+    schema = roll_ledger_decision.decision_schema(request)
     if not request.bindings:
         actions = schema["properties"]["actions"]
         actions["maxItems"] = 0
@@ -128,7 +129,7 @@ def decision_schema(request):
 
 
 def build_economy_request(context):
-    request = v3.build_economy_request(context)
+    request = settlement_evidence.build_economy_request(context)
     original = deepcopy(request.bindings)
     request = prepare_roll_view(request)
     packet = json.loads(request.prompt)
@@ -139,8 +140,7 @@ def build_economy_request(context):
         live = [r["requestId"] for r in binding["live"]]
         if len(live) != 1 or live[0] not in outcomes:
             continue
-        # A new skill can be requested after the exact earlier roll is described.
-        # Unrolled, closed, or another character's checks cannot authorize this.
+        # 先陈述指定旧骰的结果，再申请新检定；未掷、已关闭或他人的旧骰不授权。
         request.bindings[ref] = {**binding, "kind": "afterOutcome", "requires": outcomes[live[0]]}
         name = next((a.get("name") for a in _rows(request.context["world"].get("investigators", [])) if a.get("id") == binding["characterId"]), "")
         packet["capabilities"]["rows"].append([ref, "afterOutcome", {
@@ -206,11 +206,11 @@ def build_economy_request(context):
                           "guide": "只有确实把下一句话交给某个人时才填p和本轮你直接向他提问的原句quote。继续原有具体行动可填e，quote留空。可自由讨论或未确定时填null。不要替被点名的人决定。"}
     if receipts := request.context["world"].get("npcRollReceipts"):
         world = request.context["world"]
-        checks = v2._checks(world)
+        checks = capability_binding._checks(world)
         names = {r["requestId"]: r.get("characterName") for r in checks["checkRequests"]}
         results = {a["requestId"]: a for a in checks["checkAuthorizations"]}
         dice = {(e.get("eventId"), e["payload"]["checkRequestId"]): e["payload"].get("result", {}).get("check", {})
-                for e in v2._records(request.context) if e.get("type") == "dice.result" and e.get("payload", {}).get("checkRequestId")}
+                for e in capability_binding._records(request.context) if e.get("type") == "dice.result" and e.get("payload", {}).get("checkRequestId")}
         def opponent(request_id):
             auth = results.get(request_id, {})
             actual = dice.get((auth.get("resolvedByEventId"), request_id), {})
@@ -221,7 +221,7 @@ def build_economy_request(context):
                                   "against": [opponent(id) for id in r["requestIds"]]} for r in receipts]
         packet["opposedRule"] = "opposedDice是本次敌方真实骰。按同组每个调查员的真实骰及双方成功等级结算，平手按适用规则；尚缺的后续损失/持续期骰要明确交给相应席位，不捏造。"
     request.diagnostics.update(version=5)
-    request.prompt = v2._dump(packet)
+    request.prompt = capability_binding._dump(packet)
     request.diagnostics["bytes"] = len(request.prompt.encode())
     return request
 
@@ -252,7 +252,7 @@ def bind_economy_output(raw, request):
         if len(actions) != 1 or choice.get("speech") or requested_rolls[0].get("detail"):
             raise InvalidStructureError("An opposing die is resolved before any follow-up narration or outcome")
         grant = request.bindings[requested_rolls[0]["ref"]]["authorizationId"]
-        return parse_keeper_turn_output(v2._dump({"narration": "", "operations": [{"kind": "npcRoll", "authorizationId": grant}]}))
+        return parse_keeper_turn_output(capability_binding._dump({"narration": "", "operations": [{"kind": "npcRoll", "authorizationId": grant}]}))
     selected = {a.get("ref") for a in actions}
     modifiers = {}
     followups = []
@@ -277,10 +277,9 @@ def bind_economy_output(raw, request):
                 raise InvalidStructureError("Check dice modifier must be +1, +2, -1 or -2")
             modifiers[binding["characterId"], parts[0]] = int(parts[2])
             action["detail"] = "|".join(parts[:2])
-    # Preserve the relative order of all other operations and use the ordinary
-    # binder + authoritative planner even when a reply includes both steps.
+    # 合并两个阶段也要保留其他操作的相对顺序，继续经由常规绑定和房间裁定。
     choice["actions"] = [a for a in actions if a not in followups] + followups
-    turn = v3.bind_economy_output(v2._dump(choice), temp).model_dump(mode="json", exclude_none=True)
+    turn = settlement_evidence.bind_economy_output(capability_binding._dump(choice), temp).model_dump(mode="json", exclude_none=True)
     exchange = _current_private_exchange(request.context)
     if exchange:
         place, scope = exchange
@@ -304,7 +303,7 @@ def bind_economy_output(raw, request):
         elif target and isinstance(quote, str) and quote.strip() and len(quote) <= 1000 and any(
                 quote in op.get("text", "") for op in turn["operations"]):
             turn["next"] = {"kind": "seat", "tableSeatId": target[1], "quote": quote}
-    return parse_keeper_turn_output(v2._dump(turn))
+    return parse_keeper_turn_output(capability_binding._dump(turn))
 
 
 def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, **kwargs):
@@ -318,7 +317,7 @@ def generate_economy_keeper_turn(task, *, codex_runner=None, request_id=None, **
         if usage:
             usage.record.update(keeper_input_mode="economy-v5-candidate", economy_selection=request.diagnostics,
                                 request_utf8_bytes=len(request.prompt.encode()), requested_reasoning_effort="low")
-        raw = execute_decision(task.model or "gpt-6.2-sol", decision_schema(request), v3.INSTRUCTIONS, request.prompt, usage, codex_runner)
+        raw = execute_decision(task.model or "gpt-6.2-sol", decision_schema(request), settlement_evidence.INSTRUCTIONS, request.prompt, usage, codex_runner)
         return bind_economy_output(raw, request)
     except BaseException as exc:
         failure = exc
