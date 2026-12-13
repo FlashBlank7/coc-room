@@ -12,6 +12,7 @@ import {
   KeeperModuleWorkbenchV2,
   PublicClueBoardV2,
 } from "../../components/room/v2/InvestigationWorkspaceV2";
+import { clickDirector, directorSession } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -45,7 +46,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: miniInvestigation.publicOpening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "向所有人呈现这个场景" }));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
 
     await waitFor(() => expect(sceneSubmit).toHaveBeenCalledTimes(2));
     const sceneProposal = proposalAt(sceneSubmit, 0, "entity.upserted");
@@ -124,7 +125,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     fireEvent.change(screen.getByLabelText("使用技能或属性"), {
       target: { value: "skill:skill-spot" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "提交行动，请 KP 裁定" }));
+    fireEvent.click(screen.getByRole("button", { name: "请 KP 裁定" }));
 
     await waitFor(() => expect(requestSubmit).toHaveBeenCalledTimes(1));
     const requestProposal = proposalAt(requestSubmit, 0, "check.requested");
@@ -171,7 +172,7 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     expect(screen.getByRole("heading", { name: "需要你裁定的行动 · 1" })).toBeTruthy();
     expect(screen.getByText(miniInvestigation.intendedAction)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "需要检定" }));
-    fireEvent.click(screen.getByRole("button", { name: "需要普通检定" }));
+    fireEvent.click(screen.getByRole("button", { name: "常规检定" }));
 
     await waitFor(() => expect(authorizeSubmit).toHaveBeenCalledTimes(1));
     const authorizationProposal = proposalAt(authorizeSubmit, 0, "check.authorized");
@@ -226,10 +227,12 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
       <KeeperModuleWorkbenchV2
         modulePackage={miniModule}
         world={world}
-        session={mockSession(world, miniHostSeat, clueSubmit)}
+        session={directorSession({ world }, clueSubmit).session}
       />,
     );
-    const publish = screen.getByRole<HTMLButtonElement>("button", {name: "公开到调查案卷"});
+    clickDirector(/线索与纸条/);
+    const clueCard = within(screen.getByRole("article", { name: "倒放的曲序" }));
+    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "公开给全桌" });
     await waitFor(() => expect(publish.disabled).toBe(false));
     fireEvent.click(publish);
 
@@ -263,10 +266,10 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
     expect(within(sharedCaseFile).getByText(miniInvestigation.publicClueText)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "我的重点" }));
     expect(screen.getByText("我的重点还是空的。")).toBeTruthy();
-    expect(screen.getByText(/遇到值得追查的内容时点“加入我的线索栏”/)).toBeTruthy();
+    expect(screen.getByText(/遇到值得追查的内容时点“加入我的重点”/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "查看全部线索" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "加入我的线索栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入我的重点" }));
     await waitFor(() => expect(focusSubmit).toHaveBeenCalledTimes(1));
     const personalFocusProposal = proposalAt(focusSubmit, 0, "clue.claimed");
     expect(personalFocusProposal).toMatchObject({

@@ -7,7 +7,7 @@ export const sceneJudgmentSchema = z.object({
   basisEventIds: z.array(z.string().min(1)).max(50),
 }).strict();
 export type SceneJudgment = z.infer<typeof sceneJudgmentSchema>;
-export const judgmentLabels: Record<SceneJudgment["status"], string> = { present: "确认在场", removed: "已移出", changed: "已改变", sustained: "条件仍持续 / 未解除", resolved: "条件已解除", conflict: "与现场事实冲突", uncertain: "待 KP 判断" };
+export const judgmentLabels: Record<SceneJudgment["status"], string> = { present: "确认在场", removed: "已离开", changed: "已改变", sustained: "仍在持续", resolved: "已解除", conflict: "与剧情不符", uncertain: "待确认" };
 export const JUDGMENT_KEY = HUMAN_KEEPER_WORKBENCH_KEY_V2;
 
 export function sceneJudgments(module: ModulePackageV1, world: RoomWorldStateV2, sourceId?: string) {

@@ -1,14 +1,110 @@
-import type { ModulePackageV1 } from "@coc-room/protocol";
+import { modulePackageV2Schema, type ModulePackageV1 } from "@coc-room/protocol";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
   createCocmodPackage,
+  exportCocmodPackage,
+  importCocmodPackage,
   parseCocmodPackage,
   parseLegacyCocmodJson,
   storedCocmodContents,
   withStoredCocmodContents,
 } from "./cocmod-package";
+import { resolvePdfPage } from "./module-source-slicer";
+
+const bookPath = fileURLToPath(new URL("../../../../local-modules/死去的房客-繁體中文.pdf", import.meta.url));
+const pdf = { fileName: "旅馆.pdf", mimeType: "application/pdf" as const, bytes: strToU8("%PDF-1.7\n%test\n%%EOF") };
+
+describe("private PDF backups", () => {
+  it.skipIf(!existsSync(bookPath))("round-trips the local book and locates its physical character sheet page", async () => {
+    const bytes = new Uint8Array(readFileSync(bookPath));
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const fileName = "死去的房客-繁體中文.pdf";
+    const sourceText = "<!-- coc-room-pdf-page:20 -->\n😀\r\n<!-- coc-room-pdf-page:21 -->\n21";
+    const backup = await exportCocmodPackage(fixtureModule(), { sourceText, originalSource: { ...pdf, bytes, fileName, sha256 } });
+    const restored = await importCocmodPackage(backup);
+    expect(restored.originalSource?.fileName).toBe(fileName);
+    expect(restored.originalSource?.sha256).toBe(sha256);
+    expect(createHash("sha256").update(restored.originalSource!.bytes).digest("hex")).toBe(sha256);
+    expect(Buffer.compare(bytes, restored.originalSource!.bytes)).toBe(0);
+    const pageNumber = resolvePdfPage(restored.sourceText, { sourceId: "book", start: sourceText.length - 2, end: sourceText.length });
+    expect(pageNumber).toBe(21);
+    const { getDocument } = await import("pdfjs-dist");
+    const document = await getDocument({ data: restored.originalSource!.bytes.slice(), isEvalSupported: false }).promise;
+    try {
+      expect(document.numPages).toBeGreaterThanOrEqual(32);
+      expect((await document.getPage(pageNumber!)).pageNumber).toBe(21);
+    } finally {
+      await document.destroy();
+    }
+  }, 15_000);
+
+  it("checks the V2 binary digest independently of the normalized source digest", async () => {
+    const sourceText = "原文";
+    const fileSha256 = await digestHex(pdf.bytes);
+    const normalizedTextSha256 = createHash("sha256").update(sourceText).digest("hex");
+    const doc = { id: "book", name: pdf.fileName, mediaType: pdf.mimeType, fileSha256, normalizedTextSha256, utf16Length: sourceText.length };
+    const blueprint = modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: "book", revision: 1, metadata: fixtureModule().metadata, overview: "", extensions: {},
+      sourceDocuments: [doc], passages: [], chapters: [], scenes: [], locations: [], locationEdges: [], items: [],
+      checks: [], npcs: [], pregenCharacters: [], clues: [], handouts: [], sentinelRules: [], endings: [], keeperNotes: [],
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    });
+    const options = { sourceText, originalSource: pdf };
+    const backup = await createCocmodPackage(blueprint, options);
+    expect((await parseCocmodPackage(backup)).originalSource?.sha256).toBe(fileSha256);
+    const wrong = { ...blueprint, sourceDocuments: [{ ...doc, fileSha256: normalizedTextSha256 }] };
+    await expect(createCocmodPackage(wrong, options)).rejects.toThrow(/蓝图文件摘要/);
+    const files = unzipSync(backup);
+    files["module.json"] = strToU8(JSON.stringify(wrong));
+    await expect(parseCocmodPackage(zipSync(files))).rejects.toThrow(/蓝图文件摘要/);
+  });
+
+  it("keeps the original outside room assets and module JSON even without source text", async () => {
+    const backup = await createCocmodPackage(fixtureModule(), { originalSource: pdf });
+    const restored = await parseCocmodPackage(backup);
+    expect(restored.originalSource).toEqual({ ...pdf, sha256: await digestHex(pdf.bytes) });
+    expect(restored.assets).toEqual([]);
+    expect(restored.sourceText).toBeUndefined();
+    expect(restored.modulePackage).toEqual(fixtureModule());
+    const files = unzipSync(backup);
+    expect(files["sources/original.pdf"]).toEqual(pdf.bytes);
+    const ordinary = await createCocmodPackage(restored.modulePackage);
+    expect(unzipSync(ordinary)["sources/original.pdf"]).toBeUndefined();
+    expect((await parseCocmodPackage(ordinary)).originalSource).toBeUndefined();
+  });
+
+  it("rejects a forged digest, wrong file type, or mismatched private binding", async () => {
+    const sha256 = "0".repeat(64);
+    await expect(createCocmodPackage(fixtureModule(), { originalSource: { ...pdf, sha256 } })).rejects.toThrow(/SHA-256/);
+    await expect(createCocmodPackage(fixtureModule(), { originalSource: { ...pdf, bytes: strToU8("not a PDF") } })).rejects.toThrow(/PDF/);
+    const binding = { sha256, fileName: pdf.fileName, mimeType: pdf.mimeType, byteLength: pdf.bytes.length };
+    await expect(createCocmodPackage({ ...fixtureModule(), extensions: { "org.coc-room.original-source.v1": binding } },
+      { originalSource: pdf })).rejects.toThrow(/SHA-256/);
+  });
+
+  it("rejects tampering, undeclared originals and unsafe or inconsistent metadata", async () => {
+    const files = unzipSync(await createCocmodPackage(fixtureModule(), { originalSource: pdf }));
+    const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
+    for (const patch of [{ path: "assets/book.pdf" }, { fileName: "../x.pdf" }, { byteLength: 1 },
+      { mimeType: "image/webp" }, { sha256: "0".repeat(64) }]) {
+      const originalSource = { ...manifest.originalSource, ...patch };
+      await expect(parseCocmodPackage(zipSync({ ...files,
+        "manifest.json": strToU8(JSON.stringify({ ...manifest, originalSource })),
+      }))).rejects.toThrow();
+    }
+    const regular = unzipSync(await createCocmodPackage(fixtureModule()));
+    await expect(parseCocmodPackage(zipSync({ ...regular, "sources/original.pdf": pdf.bytes }))).rejects.toThrow(/Unexpected/);
+    files["sources/original.pdf"]![10] = 0;
+    await expect(parseCocmodPackage(zipSync(files))).rejects.toThrow(/SHA-256/);
+    delete files["sources/original.pdf"];
+    await expect(parseCocmodPackage(zipSync(files))).rejects.toThrow(/missing/);
+  });
+});
 
 describe(".cocmod package", () => {
   it("round-trips a text-only module with explicit empty resource directories", async () => {

@@ -11,7 +11,7 @@ import { generateSingleFieldBackstoryCandidate } from "../../../ai/scoped-charac
 import { CharacterAiRequestsContext } from "../HostCharacterRequests";
 import { TitleBadgesBar } from "../badges/TitleBadgesBar";
 import { createWeaponInstanceFromCatalog, ensureUnarmedWeapon, WEAPON_CATALOG } from "../../../lib/rules/weapon-catalog";
-import { occupationCatalog } from "../../../lib/rules/occupation-catalog";
+import { occupationCatalog, type OccupationFormula } from "../../../lib/rules/occupation-catalog";
 import { pickRandomInspiration, type InspirationField } from "../../../lib/rules/backstory-inspirations";
 import { createRulesCatalogs } from "../../../lib/rules/cocrules-pack";
 import { CharacterSkillAllocationFields, CharacterSkillBudgetEditor } from "../CharacterSkillAllocation";
@@ -55,6 +55,10 @@ const steps = [
   ["构想或选模板", "可选"], ["属性设定", "必填"], ["年龄调整", "推荐"], ["选择职业", "必填"],
   ["分配技能", "推荐"], ["随身武器", "推荐"], ["背景与心爱之物", "推荐"], ["完成车卡", "总览定稿"],
 ] as const;
+const formulaLabels: Record<OccupationFormula, string> = {
+  "EDU*4": "教育 × 4", "EDU*2+STR*2": "教育 × 2 ＋ 力量 × 2", "EDU*2+DEX*2": "教育 × 2 ＋ 敏捷 × 2",
+  "EDU*2+APP*2": "教育 × 2 ＋ 外貌 × 2", "EDU*2+POW*2": "教育 × 2 ＋ 意志 × 2", "EDU*2+INT*2": "教育 × 2 ＋ 智力 × 2",
+};
 const backgroundFields = [
   ["treasuredPossessions", "心爱之物", "treasuredPossessions"],
   ["ideologyAndBeliefs", "思想与信念", "ideologyBeliefs"],
@@ -128,7 +132,7 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
     const { binding } = candidate;
     if (binding && (binding.draftId !== live.current.id || binding.revision !== draftVersion.current.revision)) {
       setCandidates(previous => ({ ...previous, [key]: undefined }));
-      setNotice("草稿已修改，旧背景候选已失效，请重新生成。"); return;
+      setNotice("草稿已修改，之前生成的背景已过期，请重新生成。"); return;
     }
     change({ ...character, background: { ...character.background, [key]: candidate.text } });
     setCandidates(previous => ({ ...previous, [key]: undefined }));
@@ -170,7 +174,7 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
       if (existingLuck) {
         next = writeChargenExtension(updateBaseCharacteristics(character, assignment), extension => ({ ...extension, characteristicMethod: "quick_fire" }));
       } else if (inRoom) {
-        if (!roomRollCharacteristic) throw new Error("当前房间无法记录幸运见证骰，请恢复连接后再投。");
+        if (!roomRollCharacteristic) throw new Error("暂时无法在桌上投幸运。恢复连接后再试。");
         const result = await roomRollCharacteristic("luck", rollSetNumber);
         const luck = recordWitnessedCharacteristic("luck", result.dice, { roomDiceEventId: result.eventId });
         next = writeChargenExtension(updateBaseCharacteristics(character, { ...assignment, luck: luck.total }), extension => ({ ...extension, characteristicMethod: "quick_fire", characteristicRolls: [...(extension.characteristicRolls ?? []), luck] }));
@@ -200,7 +204,7 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
       });
       if (controller.signal.aborted) return;
       if (candidate && liveScenario.current === scenarioPrompt) setCandidates(previous => ({ ...previous, [key]: { text: candidate, binding } }));
-      else setNotice("草稿已修改，旧背景候选已失效，请重新生成。");
+      else setNotice("草稿已修改，之前生成的背景已过期，请重新生成。");
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { if (assistController.current === controller) { assistController.current = undefined; assistFlight.current = false; setFieldPending(undefined); } }
   };
@@ -214,15 +218,15 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
       const finalized = coc7CharacterSchema.parse(captureChargenBaseline({ ...prepared, updatedAt: new Date().toISOString() }, { replace: true }));
       onChange(finalized);
       const saved = await onComplete(finalized);
-      setCompleted(saved ? coc7CharacterSchema.parse(saved) : finalized); setNotice("车卡已完成，已保存到个人角色库。");
+      setCompleted(saved ? coc7CharacterSchema.parse(saved) : finalized); setNotice("车卡已完成，已保存到我的角色库。");
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { flight.current = false; setSaving(false); }
   };
   const assign = async () => {
     if (flight.current || !completed || !completedCurrent || !onAssign) return;
     flight.current = true; setAssigning(true); setError(undefined);
-    try { await onAssign(completed); setNotice("已放入当前座位，个人角色库中的成品卡已保留。"); }
-    catch (cause) { setError(`入座未成功：${cause instanceof Error ? cause.message : String(cause)}。已完成的卡仍在个人角色库，可稍后重试。`); }
+    try { await onAssign(completed); setNotice("已放入当前座位，我的角色库中的角色卡已保留。"); }
+    catch (cause) { setError(`入座未成功：${cause instanceof Error ? cause.message : String(cause)}。已完成的卡仍在我的角色库，可稍后重试。`); }
     finally { flight.current = false; setAssigning(false); }
   };
   const returnFromDetour = () => {
@@ -261,7 +265,7 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
   const allocation = auditSkillAllocation(character, briefing);
   const recommendCurrent = () => {
     if (step === 0) attempt(() => change({ ...character, name: character.name.trim() && character.name !== "新调查员" ? character.name : "林安", background: { ...character.background, personalDescription: character.background.personalDescription || pickRandomInspiration("conceptPrompts") } }));
-    else if (step === 1) { setAttributesMode("quick"); setAssignment(Object.fromEntries(CORE_CHARACTERISTIC_KEYS.map((key, index) => [key, QUICK_FIRE_ARRAY[index]!]))); setNotice("已安排推荐数组；点击采用数组以确认八项值与幸运骰。"); }
+    else if (step === 1) { setAttributesMode("quick"); setAssignment(Object.fromEntries(CORE_CHARACTERISTIC_KEYS.map((key, index) => [key, QUICK_FIRE_ARRAY[index]!]))); setNotice("已推荐一组属性。确认分配时会投幸运，已有的幸运骰点会保留。"); }
     else if (step === 2) attempt(() => change(applyAgeRulesFromBase(character)));
     else if (step === 3) attempt(() => change(applyOccupationProfile(character, "journalist")));
     else if (step === 4) recommendSkills();
@@ -277,9 +281,9 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
   };
   if (entryOpen) return <CharacterEntrySelector onSelect={chooseMethod} inRoom={inRoom} disabled={busy} />;
   return <section aria-label="调查员车卡向导" className="grid gap-5">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-zinc-100">{inRoom ? "现场车卡" : "个人角色库车卡"}</h2>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-zinc-100">{inRoom ? "现场车卡" : "我的角色库车卡"}</h2>
       <p className="text-xs text-zinc-400">各方式共用当前草稿。先完成并保存，再选择是否入桌。</p></div>
-      {onCancel && <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>返回角色库</Button>}</header>
+      {onCancel && <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>返回我的角色库</Button>}</header>
     <details><summary className="cursor-pointer text-sm text-brass">切换车卡方式（保留当前草稿）</summary><div className="mt-3"><CharacterEntrySelector onSelect={chooseMethod} inRoom={inRoom} disabled={busy} /></div></details>
     {!briefingInContextBanner && briefing?.text && <aside aria-label="本桌公开车卡说明" className="whitespace-pre-wrap rounded border border-brass/30 p-3 text-sm text-zinc-300">{briefing.text}</aside>}
     <nav aria-label="车卡步骤" className="flex flex-wrap gap-2">{steps.map(([title, kind], index) => <button key={title} type="button" disabled={busy}
@@ -291,19 +295,19 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
       : method === "template" ? <><Button type="button" variant="ghost" onClick={returnFromDetour}>← 返回上一步</Button>{picker}<Button type="button" variant="secondary" disabled={busy} onClick={() => { setMethod("guided"); setStep(7); }}>查看总览并微调</Button></>
       : <>
         <h3 className="text-base font-semibold text-brass">{step + 1}. {steps[step]![0]} <span className="text-xs text-zinc-400">{steps[step]![1]}</span></h3>
-        {step === 0 && <div className="grid gap-3"><p className="text-sm text-zinc-400">想一想他平时靠什么生活，又为什么愿意调查怪事。也可以先套用原型再修改。</p>
+        {step === 0 && <div className="grid gap-3"><p className="text-sm text-zinc-400">你的调查员靠什么生活？为什么愿意调查这些怪事？也可以先套用原型再修改。</p>
           <Field label="调查员姓名"><Input disabled={busy} maxLength={160} value={character.name} onChange={event => change({ ...character, name: event.target.value })} /></Field>
           <Field label="人物构想 / 公开描述"><Textarea disabled={busy} maxLength={4000} value={character.background.personalDescription} onChange={event => change({ ...character, background: { ...character.background, personalDescription: event.target.value } })} /></Field>
           <details><summary className="cursor-pointer text-sm text-brass">从模板开始</summary><div className="mt-3">{picker}</div></details></div>}
-        {step === 1 && <div className="grid gap-3"><div className="flex flex-wrap gap-2">{([["dice", "投骰"], ["quick", "快速数组"], ["manual", "手动填写"]] as const).map(([value, label]) => <Button type="button" key={value} variant={attributesMode === value ? "primary" : "secondary"} disabled={busy} onClick={() => setAttributesMode(value)}>{label}</Button>)}</div>
+        {step === 1 && <div className="grid gap-3"><div className="flex flex-wrap gap-2">{([["dice", "投骰"], ["quick", "快速分配"], ["manual", "手动填写"]] as const).map(([value, label]) => <Button type="button" key={value} variant={attributesMode === value ? "primary" : "secondary"} disabled={busy} onClick={() => setAttributesMode(value)}>{label}</Button>)}</div>
           {attributesMode !== "quick" ? <ClassicDiceRollerPanel character={character} onChange={change} briefing={briefing} inRoom={inRoom} roomRollCharacteristic={roomRollCharacteristic} disabled={busy} manualOnly={attributesMode === "manual"} onBusyChange={setAttributesBusy} onPendingRollSetChange={setPendingRollSet} />
             : <div className="grid gap-3"><p className="text-sm text-zinc-400">把 80、70、60、60、50、50、50、40 分给八项属性。可拖动点数到属性，也可用下拉框选择；幸运另外投骰。</p>
-              <div className="flex flex-wrap gap-2" aria-label="快速数组点数">{QUICK_FIRE_ARRAY.map((value, index) => <span key={index} draggable={!busy} onDragStart={event => event.dataTransfer.setData("text/x-coc-quick-score", String(value))} className="rounded border border-brass/50 px-3 py-1 text-brass">{value}</span>)}</div>
+              <div className="flex flex-wrap gap-2" aria-label="快速分配点数">{QUICK_FIRE_ARRAY.map((value, index) => <span key={index} draggable={!busy} onDragStart={event => event.dataTransfer.setData("text/x-coc-quick-score", String(value))} className="rounded border border-brass/50 px-3 py-1 text-brass">{value}</span>)}</div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{CORE_CHARACTERISTIC_KEYS.map(key => <label key={key} className="grid gap-1 text-sm text-zinc-300" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const value = Number(event.dataTransfer.getData("text/x-coc-quick-score")); if (!busy && QUICK_FIRE_ARRAY.some(score => score === value)) setAssignment({ ...assignment, [key]: value }); }}>{characteristicLabels[key]}
-                <select aria-label={`${characteristicLabels[key]}快速数组`} className={selectClass} disabled={busy} value={assignment[key] ?? ""} onChange={event => setAssignment({ ...assignment, [key]: event.target.value ? Number(event.target.value) : undefined })}><option value="">请选择</option>{[80, 70, 60, 50, 40].map(value => <option key={value} value={value}>{value}</option>)}</select></label>)}</div>
+                <select aria-label={`${characteristicLabels[key]}快速分配`} className={selectClass} disabled={busy} value={assignment[key] ?? ""} onChange={event => setAssignment({ ...assignment, [key]: event.target.value ? Number(event.target.value) : undefined })}><option value="">请选择</option>{[80, 70, 60, 50, 40].map(value => <option key={value} value={value}>{value}</option>)}</select></label>)}</div>
               <p className="text-xs text-zinc-400">剩余点数：{validateQuickFireAssignment(assignment).remaining.join("、") || "已分配完毕"}</p>
               {validateQuickFireAssignment(assignment).issues.map(issue => <p key={issue} className="text-xs text-amber-200">{issue}</p>)}
-              <Button type="button" disabled={busy || !validateQuickFireAssignment(assignment).complete} onClick={() => void applyQuickFire()}>{readChargenExtension(character)?.characteristicRolls?.some(record => record.characteristic === "luck") ? "采用数组（保留已确认幸运）" : "采用数组并投幸运"}</Button></div>}
+              <Button type="button" disabled={busy || !validateQuickFireAssignment(assignment).complete} onClick={() => void applyQuickFire()}>{readChargenExtension(character)?.characteristicRolls?.some(record => record.characteristic === "luck") ? "确认属性（保留已确认幸运）" : "确认属性并投幸运"}</Button></div>}
           <ApplicableRulesBanner character={character} onChange={change} disabled={busy} resourceMode="initialize" />
           <details><summary className="cursor-pointer text-sm text-zinc-400">这些数字代表什么？</summary><ul className="mt-2 grid gap-1 text-xs text-zinc-400">{CORE_CHARACTERISTIC_KEYS.map(key => <li key={key}>{characteristicLabels[key]} {character.characteristics[key]}：{describeCharacteristic(key, character.characteristics[key])}</li>)}</ul></details></div>}
         {step === 2 && <div className="grid gap-3"><p className="text-sm text-zinc-400">年龄会影响教育、体能与移动。每次都从未调整的原始值重算，已投过的年龄检定会保留。90 岁以上请与 KP 商定。</p>
@@ -321,8 +325,8 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
         {step === 3 && <div className="grid gap-3"><p className="text-sm text-zinc-400">职业决定你受过哪些训练和可分配的职业点。更换职业会保留已有手调技能，请在下一步核对冲突。</p>
           {partyOccupations.length > 0 && <p className="text-sm text-zinc-400">本桌队友已选职业：{partyOccupations.join("、")}</p>}
           <Field label="职业年代"><select className={selectClass} value={occupationEra} disabled={busy} onChange={event => setOccupationEra(event.target.value as typeof occupationEra)}><option value="all">全部年代</option><option value="1920s">1920s</option><option value="modern">现代</option></select></Field>
-          <div aria-label="职业卡片墙" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{occupationCatalog.filter(profile => occupationEra === "all" || profile.era === "universal" || profile.era === occupationEra).map(profile => <button key={profile.id} type="button" disabled={busy} aria-pressed={readChargenExtension(character)?.occupationRef?.profileId === profile.id} className={`grid gap-1 rounded-lg border p-3 text-left ${readChargenExtension(character)?.occupationRef?.profileId === profile.id ? "border-brass" : "border-zinc-700"}`} onClick={() => attempt(() => change(applyOccupationProfile(character, profile.id)))}><strong className="text-sm text-brass">{profile.name}</strong><span className="text-xs text-zinc-400">{profile.summary}</span><span className="text-xs text-zinc-300">信用 {profile.creditRatingRange.join("–")} · {profile.allowedFormulas.join(" / ")}</span></button>)}</div>
-          <Field label="职业显示名（可自填）"><Input disabled={busy} maxLength={160} value={character.occupation} onChange={event => change({ ...character, occupation: event.target.value })} /></Field>
+          <div aria-label="选择职业" className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{occupationCatalog.filter(profile => occupationEra === "all" || profile.era === "universal" || profile.era === occupationEra).map(profile => <button key={profile.id} type="button" disabled={busy} aria-pressed={readChargenExtension(character)?.occupationRef?.profileId === profile.id} className={`grid gap-1 rounded-lg border p-3 text-left ${readChargenExtension(character)?.occupationRef?.profileId === profile.id ? "border-brass" : "border-zinc-700"}`} onClick={() => attempt(() => change(applyOccupationProfile(character, profile.id)))}><strong className="text-sm text-brass">{profile.name}</strong><span className="text-xs text-zinc-400">{profile.summary}</span><span className="text-xs text-zinc-300">信用 {profile.creditRatingRange.join("–")} · {profile.allowedFormulas.map(formula => formulaLabels[formula]).join(" / ")}</span></button>)}</div>
+          <Field label="职业名称（可自填）"><Input disabled={busy} maxLength={160} value={character.occupation} onChange={event => change({ ...character, occupation: event.target.value })} /></Field>
           <CharacterSkillBudgetEditor character={character} briefing={briefing} onChange={change} disabled={busy} /></div>}
         {step === 4 && <div className="grid gap-3"><p className="text-sm text-zinc-400">职业点用于受过训练的技能，兴趣点用于个人爱好。信用评级优先使用职业点支付。</p>
           <div className="grid gap-3 sm:grid-cols-2">{([{ label: "职业点", spent: allocation.occupationSpent, budget: allocation.occupation }, { label: "兴趣点", spent: allocation.interestSpent, budget: allocation.interest }]).map(item => <div key={item.label} className="grid gap-1 rounded border border-zinc-700 p-3"><span className="text-sm text-zinc-300">{item.label} {item.spent} / {item.budget ?? "待定"} · 剩余 {item.budget === undefined ? "待定" : item.budget - item.spent}</span><progress aria-label={`${item.label}使用进度`} className="h-2 w-full accent-amber-500" value={item.spent} max={Math.max(1, item.budget ?? item.spent)} /></div>)}</div>
@@ -333,22 +337,22 @@ export function GuidedCharacterWizard({ character, onChange, onComplete, onAssig
         {step === 5 && <div className="grid gap-3 lg:grid-cols-2"><WeaponCatalogPanel catalogs={catalogs} onCatalogsChange={setCatalogs} skills={character.skills} occupationProfileId={readChargenExtension(character)?.occupationRef?.profileId} disabled={busy}
           onAdd={weapon => change(writeChargenExtension(character, extension => ({ ...extension, weapons: [...(extension.weapons ?? []), weapon] })))} />
           <CarriedWeaponsList character={character} mode="edit" catalog={catalogs.weapons} disabled={busy} onChange={weapons => change(writeChargenExtension(character, extension => ({ ...extension, weapons })))} /></div>}
-        {step === 6 && <div className="grid gap-4"><p className="text-sm text-zinc-400">心爱之物、信念和重要之人，能帮你在调查与失去理智时找到角色的支点。灵感先显示为候选，由你决定采用。</p>
+        {step === 6 && <div className="grid gap-4"><p className="text-sm text-zinc-400">心爱之物、信念和重要之人，能帮你在调查与失去理智时找到角色的支点。可以先看看 AI 的建议，再决定是否采用。</p>
           {backgroundFields.map(([key, label, inspiration]) => <section key={key} className={`grid gap-2 rounded border p-3 ${key === "treasuredPossessions" ? "border-brass/60" : "border-zinc-700"}`}><Field label={label}><Textarea disabled={busy} maxLength={4000} value={character.background[key]} onChange={event => change({ ...character, background: { ...character.background, [key]: event.target.value } })} /></Field>
             <Button type="button" variant="secondary" disabled={busy} onClick={() => offerInspiration(key, pickRandomInspiration(inspiration as InspirationField, candidates[key]?.text ?? character.background[key]))}>抽个{label}灵感</Button>
-            <Button type="button" variant="ghost" disabled={busy || !!fieldPending || !aiRequests?.assist} onClick={() => void generateField(key)}>{fieldPending === key ? "正在生成候选…" : `AI 帮写${label}一句`}</Button>
-            {candidates[key] && <aside className="grid gap-2 rounded bg-zinc-950 p-3"><p className="text-sm text-zinc-300">{candidates[key]?.text}</p><Button type="button" variant="ghost" disabled={busy} onClick={() => applyCandidate(key)}>采用此候选</Button></aside>}</section>)}
+            <Button type="button" variant="ghost" disabled={busy || !!fieldPending || !aiRequests?.assist} onClick={() => void generateField(key)}>{fieldPending === key ? "正在补写…" : `AI 帮写${label}一句`}</Button>
+            {candidates[key] && <aside className="grid gap-2 rounded bg-zinc-950 p-3"><p className="text-sm text-zinc-300">{candidates[key]?.text}</p><Button type="button" variant="ghost" disabled={busy} onClick={() => applyCandidate(key)}>用这段背景</Button></aside>}</section>)}
           {fieldPending && <Button type="button" variant="ghost" onClick={() => { assistController.current?.abort(); assistController.current = undefined; assistFlight.current = false; setFieldPending(undefined); }}>停止生成，保留草稿</Button>}
-          <details><summary className="cursor-pointer text-sm text-brass">AI 帮写背景（圈选字段后生成候选）</summary><div className="mt-3">{aiPanel("step7-backstory")}</div></details></div>}
+          <details><summary className="cursor-pointer text-sm text-brass">AI 帮写背景（选择要补写的背景）</summary><div className="mt-3">{aiPanel("step7-backstory")}</div></details></div>}
         {step === 7 && <div className="grid gap-4"><div className="rounded border border-zinc-700 p-4"><h4 className="font-semibold text-zinc-100">{character.name || "尚未取名"} · {character.occupation || "尚未选择职业"} · {character.age} 岁</h4>
           <TitleBadgesBar character={character} editable={false} /><p className="mt-2 text-sm text-zinc-400">{Object.entries(character.characteristics).map(([key, value]) => `${characteristicLabels[key as keyof typeof characteristicLabels]} ${value}`).join(" · ")}</p></div>
-          {!readiness.ready && <div className="grid gap-2"><ul className="list-inside list-disc text-sm text-amber-200">{readiness.errors.map(issue => <li key={issue}>{issue}</li>)}</ul><Button type="button" variant="secondary" disabled={busy} onClick={fillRequired}>一键用推荐值补齐</Button></div>}
+          {!readiness.ready && <div className="grid gap-2"><ul className="list-inside list-disc text-sm text-amber-200">{readiness.errors.map(issue => <li key={issue}>{issue}</li>)}</ul><Button type="button" variant="secondary" disabled={busy} onClick={fillRequired}>用推荐值补齐缺项（可能填入姓名、属性和职业）</Button></div>}
           {readiness.warnings.length > 0 && <details><summary className="cursor-pointer text-sm text-amber-200">还有 {readiness.warnings.length} 项可核对建议</summary><ul className="list-inside list-disc text-xs text-zinc-400">{readiness.warnings.map((issue, index) => <li key={index}>{issue}</li>)}</ul></details>}
           <ApplicableRulesBanner character={character} onChange={change} disabled={busy} resourceMode="initialize" />
           <details><summary className="cursor-pointer text-sm text-brass">从经典调查员模板挑一张套用</summary><div className="mt-3">{picker}</div></details>
-          <Button type="button" disabled={busy || !readiness.ready || completedCurrent} onClick={() => void finish()}>{saving ? "正在保存成品卡…" : completedCurrent ? "已完成车卡" : "完成车卡"}</Button>
-          {completedCurrent && onAssign && <Button type="button" disabled={busy} onClick={() => void assign()}>{assigning ? "正在入座…" : "放入当前座位（独立入桌）"}</Button>}
-          {completedCurrent && <p className="text-xs text-zinc-400">继续修改后，请再次完成车卡以保存新版。</p>}</div>}
+          <Button type="button" disabled={busy || !readiness.ready || completedCurrent} onClick={() => void finish()}>{saving ? "正在保存成品卡…" : completedCurrent ? "已存入我的角色库" : "完成并存入我的角色库"}</Button>
+          {completedCurrent && onAssign && <Button type="button" disabled={busy} onClick={() => void assign()}>{assigning ? "正在入座…" : "将这张卡带入本桌"}</Button>}
+          {completedCurrent && <p className="text-xs text-zinc-400">继续修改后，请再次保存到我的角色库。</p>}</div>}
         <footer className="flex flex-wrap justify-between gap-2"><Button type="button" variant="secondary" disabled={busy || step === 0} onClick={() => setStep(step - 1)}>上一步</Button><Button type="button" variant="secondary" disabled={busy} onClick={recommendCurrent}>帮我选推荐</Button>
           {step < 7 && <div className="flex flex-wrap gap-2"><Button type="button" variant="ghost" disabled={busy} onClick={() => setStep(step + 1)}>跳过此步</Button><Button type="button" disabled={busy} onClick={() => setStep(step + 1)}>下一步</Button></div>}</footer>
       </>}

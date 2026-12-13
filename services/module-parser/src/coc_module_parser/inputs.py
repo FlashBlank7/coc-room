@@ -6,11 +6,13 @@ import math
 import re
 import stat
 import struct
+import threading
 import warnings as python_warnings
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Iterator, Literal
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
 import pypdfium2 as pdfium
@@ -50,6 +52,10 @@ MAX_ENTRY_BYTES = 100 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 2_000
 MAX_IMAGE_EDGE = 8_192
 MAX_IMAGE_PIXELS = 32_000_000
+
+# PDFium 的全局状态不支持线程并发；从打开文档到关闭全部对象共用此锁。
+# 网络视觉请求可并发，只有本地 PDFium 操作在进程内串行。
+PDFIUM_LOCK = threading.RLock()
 
 
 class InputError(ValueError):
@@ -461,6 +467,19 @@ def _pdf_classification(text: str) -> Literal["digital", "low_text", "scanned"]:
     return "digital"
 
 
+@contextmanager
+def _pdfium_document(data: bytes) -> Iterator[pdfium.PdfDocument]:
+    with PDFIUM_LOCK:
+        try:
+            document = pdfium.PdfDocument(data)
+        except Exception as exc:
+            raise InputError("file is not a valid PDF document", code="INVALID_PDF") from exc
+        try:
+            yield document
+        finally:
+            document.close()
+
+
 def _render_pdf_page(
     document: pdfium.PdfDocument, page_index: int
 ) -> tuple[str, int, int, int]:
@@ -520,11 +539,7 @@ def render_pdf_page_selection(
     if len(set(page_numbers)) != len(page_numbers):
         raise InputError("PDF page selection contains duplicates", code="PDF_PAGE_SELECTION")
 
-    try:
-        document = pdfium.PdfDocument(data)
-    except Exception as exc:
-        raise InputError("file is not a valid PDF document", code="INVALID_PDF") from exc
-    try:
+    with _pdfium_document(data) as document:
         page_count = len(document)
         if page_count == 0:
             raise InputError("PDF contains no pages", code="EMPTY_PDF")
@@ -570,8 +585,6 @@ def render_pdf_page_selection(
                 if page is not None:
                     page.close()
         return tuple(rendered_pages)
-    finally:
-        document.close()
 
 
 def render_pdf_path_selection(
@@ -761,17 +774,11 @@ def pdf_to_markdown(data: bytes) -> tuple[str, tuple[PDFPageMetadata, ...]]:
     ]
     render_results: dict[int, tuple[str, int, int, int]] = {}
     if render_candidates:
-        try:
-            document = pdfium.PdfDocument(data)
-        except Exception as exc:
-            raise InputError("file is not a valid PDF document", code="INVALID_PDF") from exc
-        try:
+        with _pdfium_document(data) as document:
             if len(document) != page_count:
                 raise InputError("PDF page index is inconsistent", code="INVALID_PDF")
             for page_index in render_candidates[:MAX_PDF_RENDERED_PAGES]:
                 render_results[page_index] = _render_pdf_page(document, page_index)
-        finally:
-            document.close()
 
     sections: list[str] = []
     metadata: list[PDFPageMetadata] = []

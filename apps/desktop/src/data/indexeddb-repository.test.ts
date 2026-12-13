@@ -14,7 +14,7 @@ import type { RoomRecord } from "./repository";
 
 describe("IndexedDbRepository", () => {
   it("declares contiguous, append-only schema migrations", () => {
-    expect(WEB_REPOSITORY_MIGRATIONS.map(({ version }) => version)).toEqual([1, 2, 3]);
+    expect(WEB_REPOSITORY_MIGRATIONS.map(({ version }) => version)).toEqual([1, 2, 3, 4]);
     expect(WEB_REPOSITORY_MIGRATIONS.at(-1)?.version).toBe(WEB_REPOSITORY_SCHEMA_VERSION);
     const stores = WEB_REPOSITORY_MIGRATIONS.flatMap(({ stores: migrationStores }) => migrationStores);
     expect(new Set(stores).size).toBe(stores.length);
@@ -131,7 +131,10 @@ describe("IndexedDbRepository", () => {
     const room = roomRecord("room-before-web-v3");
     const module = modulePackage("module-before-web-v3", 1, "2026-02-01T00:00:00.000Z");
     await beforeUpgrade.saveRoom(room);
-    await beforeUpgrade.saveModule({ package: module, sourceText: "preserved source" });
+    // 用原 v2 的键和值直接种入旧库，此时尚未创建原件仓库。
+    const oldKey = module.moduleId.length + ":" + module.moduleId + "|1:1";
+    await storage.transaction(["modules"], "readwrite", tx =>
+      tx.put("modules", oldKey, { package: module, sourceText: "preserved source" }));
 
     storage.upgradeTo(WEB_REPOSITORY_SCHEMA_VERSION);
     const upgraded = new IndexedDbRepository(storage);
@@ -182,10 +185,54 @@ describe("IndexedDbRepository", () => {
 
     expect(await repository.listEvents(room.id)).toHaveLength(1);
   });
+
+  it("serializes two writers on one baseline and keeps just the winning immutable revision", async () => {
+    const storage = new TestWebStorage();
+    const repo = new IndexedDbRepository(storage);
+    const pkg = modulePackage("shared:cas", 1, "2026-01-01T00:00:00.000Z");
+    await repo.saveModule({ package: pkg, sourceText: "base", expectedBaseRevision: 0 });
+    const results = await Promise.allSettled([repo, new IndexedDbRepository(storage)].map((r, i) =>
+      r.saveModule({ package: pkg, sourceText: "draft" + i }, { expectedBaseRevision: 1 })));
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find(r => r.status === "rejected")).toMatchObject({
+      reason: { code: "MODULE_REVISION_CONFLICT", expectedBaseRevision: 1, actualRevision: 2 },
+    });
+    expect((await repo.listModuleRevisions(pkg.moduleId)).map(r => [r.package.revision, r.sourceText]))
+      .toEqual([[2, "draft" + results.findIndex(r => r.status === "fulfilled")], [1, "base"]]);
+  });
+
+  it("stores one private PDF for multiple revisions and removes only the final reference", async () => {
+    const storage = new TestWebStorage();
+    const repo = new IndexedDbRepository(storage);
+    const bytes = new TextEncoder().encode("%PDF-1.7\nKP ONLY\n%%EOF");
+    const source = { fileName: "私人原件.pdf", mimeType: "application/pdf" as const, bytes };
+    const pkg = modulePackage("private", 1, "2026-01-01T00:00:00.000Z");
+    await repo.saveModule({ package: pkg, sourceText: "normalized", originalSource: source });
+    const one = (await repo.getModule(pkg.moduleId))!;
+    await repo.saveModule(one, { expectedBaseRevision: 1 });
+    const reopened = new IndexedDbRepository(storage);
+    const pdf = (await reopened.loadModuleOriginalSource(pkg.moduleId, 2))!;
+    expect(pdf.bytes).toEqual(bytes);
+    expect(one.package.extensions["org.coc-room.original-source.v1"]).toMatchObject({ sha256: pdf.sha256, byteLength: bytes.length });
+    expect(JSON.stringify(one)).not.toContain("KP ONLY");
+    expect(await reopened.loadModuleOriginalSource("unrelated", pdf.sha256)).toBeUndefined();
+    await reopened.saveModuleOriginalSource("draft", pdf.sha256, source);
+    await expect(reopened.saveModuleOriginalSource("draft", "b".repeat(64), source)).rejects.toThrow("SHA-256");
+    const count = () => storage.transaction(["module-sources"], "readonly", async tx => (await tx.getAll("module-sources")).length);
+    expect(await count()).toBe(1);
+    pdf.bytes.fill(0);
+    await repo.deleteModuleRevision(pkg.moduleId, 1);
+    expect((await reopened.loadModuleOriginalSource(pkg.moduleId, pdf.sha256))?.bytes).toEqual(bytes);
+    await repo.deleteModule(pkg.moduleId);
+    expect(await count()).toBe(1);
+    await reopened.deleteModuleOriginalSource("draft", pdf.sha256);
+    expect(await count()).toBe(0);
+  });
 });
 
 class TestWebStorage implements WebRepositoryStorage {
   private stores = new Map<WebStoreName, Map<string, unknown>>();
+  private pending = Promise.resolve();
 
   constructor(version = WEB_REPOSITORY_SCHEMA_VERSION) {
     this.upgradeTo(version);
@@ -205,6 +252,14 @@ class TestWebStorage implements WebRepositoryStorage {
     mode: TransactionMode,
     operation: (transaction: WebRepositoryTransaction) => Promise<T>,
   ): Promise<T> {
+    // 模拟浏览器对重叠写事务的排队，多个仓库实例共用同一个事务调度器。
+    const work = this.pending.then(() => this.runTransaction(storeNames, mode, operation));
+    this.pending = work.then(() => undefined, () => undefined);
+    return work;
+  }
+
+  private async runTransaction<T>(storeNames: WebStoreName[], mode: TransactionMode,
+    operation: (transaction: WebRepositoryTransaction) => Promise<T>): Promise<T> {
     const working = mode === "readwrite" ? cloneStores(this.stores) : this.stores;
     const assertStore = (storeName: WebStoreName): Map<string, unknown> => {
       if (!storeNames.includes(storeName)) throw new Error(`Store ${storeName} was not opened by the transaction`);

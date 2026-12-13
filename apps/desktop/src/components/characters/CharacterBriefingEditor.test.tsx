@@ -15,8 +15,8 @@ it("publishes only the explicitly previewed public brief and rules, without chan
   fireEvent.click(screen.getByText("本团车卡说明与点数要求"));
   fireEvent.change(screen.getByLabelText("本团公开车卡说明"), { target: { value: "1920 年代，受邀调查失踪事件。" } });
   fireEvent.change(screen.getByLabelText("本团推荐技能"), { target: { value: "侦查、聆听" } });
-  fireEvent.click(screen.getByText("配置自动核算的房规"));
-  fireEvent.change(screen.getByLabelText("技能购点总预算（不含基础值）"), { target: { value: "300" } });
+  fireEvent.click(screen.getByText("设置点数与属性限制"));
+  fireEvent.change(screen.getByLabelText("技能点总额（不含基础值）"), { target: { value: "300" } });
   fireEvent.click(screen.getByRole("button", { name: "预览本团要求" }));
   expect(submitConfirmed).not.toHaveBeenCalled();
   expect(screen.getByLabelText("车卡要求公开预览").textContent).toContain("300");

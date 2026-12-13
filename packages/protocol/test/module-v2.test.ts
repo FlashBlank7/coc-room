@@ -4,6 +4,21 @@ import {
   anchorRefV2Schema,
   anyModulePackageSchema,
   asModulePackageV1View,
+  buildOriginalSourceExtension,
+  buildParserStampExtension,
+  buildSessionZeroExtension,
+  createPublicSessionZeroBriefV2,
+  createPublicModuleCatalogV2,
+  getModuleOriginalSource,
+  getModuleParserStamp,
+  getModuleSessionZero,
+  keeperPreparationSchema,
+  normalizeCoc7SkillName,
+  ORIGINAL_SOURCE_EXTENSION_KEY,
+  PARSER_STAMP_EXTENSION_KEY,
+  SESSION_ZERO_EXTENSION_KEY,
+  sessionZeroBriefV1Schema,
+  resolveModuleSourceLabel,
   checkBlueprintV2Schema,
   cleanSourceMarkersForDisplay,
   clueBlueprintV2Schema,
@@ -658,6 +673,131 @@ describe("V2 package graph and provenance integrity", () => {
       [diagnosticsQuarantineV2Schema, { ...pkg.diagnostics, ambiguousAliases: [{ ...pkg.diagnostics.ambiguousAliases[0], unexpected: true }] }],
     ] as const;
     for (const [schema, value] of nested) expect(schema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe("V2.3 模组扩展和兼容视图", () => {
+  const session = {
+    eraSetting: "1920 年代", publicPitch: "有一位房客失踪了",
+    charCreationRules: { pointBuyBudget: 460, recommendedSkills: ["侦查"], attributeCaps: { str: 90 } },
+    investigatorHooks: [{ id: "invited", title: "受邀", summary: "寻找朋友", recommendedOccupations: ["记者"] }],
+    contentWarnings: ["幽闭空间"], kpPacingNotes: ["私密节奏提示"],
+  };
+  const stamp = { parserEngineVersion: "v2.3.0", parsedAt: "2026-12-13T10:00:00+09:00",
+    sourceKind: "pdf" as const, hasOriginalPdf: true, appVersion: "0.9.2" };
+  const pdf = { fileName: "旧宅.pdf", mimeType: "application/pdf" as const, byteLength: 200,
+    sha256: "a".repeat(64), pageCount: 2 };
+
+  it("无戳的 V1、V2 及 V2 兼容视图不虚构解析时间或补写扩展", () => {
+    const v2 = moduleV2Fixture();
+    const view = asModulePackageV1View(v2);
+    const v1 = modulePackageSchema.parse(view);
+    expect(getModuleParserStamp(v1)).toEqual({ parserEngineVersion: "v1" });
+    for (const pkg of [view, v2]) expect(getModuleParserStamp(pkg)).toEqual({ parserEngineVersion: "v2.0" });
+    for (const pkg of [v1, v2]) {
+      expect(getModuleSessionZero(pkg)).toBeUndefined();
+      expect(getModuleOriginalSource(pkg)).toBeUndefined();
+      expect(anyModulePackageSchema.parse(pkg)).toEqual(pkg);
+      expect(pkg.extensions).not.toHaveProperty([PARSER_STAMP_EXTENSION_KEY]);
+    }
+    expect(createPublicSessionZeroBriefV2({ kpPacingNotes: ["仅主持"] })).toBeUndefined();
+  });
+
+  it("三项独立扩展与未知资料往返，公开卷宗不携带私密字段或共享引用", () => {
+    const pkg = moduleV2Fixture();
+    pkg.extensions = { ...pkg.extensions, ...buildSessionZeroExtension(session),
+      ...buildParserStampExtension(stamp), ...buildOriginalSourceExtension(pdf) };
+    const catalog = createPublicModuleCatalogV2(asModulePackageV1View(pkg));
+    expect(catalog.sessionZeroBrief?.publicPitch).toBe(session.publicPitch);
+    expect(catalog.pregenDirectory).toHaveLength(1);
+    expect(JSON.stringify(catalog)).not.toMatch(/kpPacingNotes|secretHook|anchors|sha256|旧宅.pdf|parserEngineVersion/u);
+    for (const original of [pkg, asModulePackageV1View(pkg)]) {
+      const parsed = anyModulePackageSchema.parse(JSON.parse(JSON.stringify(original)));
+      expect(parsed.extensions).toEqual(pkg.extensions);
+      expect(getModuleSessionZero(parsed)).toEqual(session);
+      expect(getModuleParserStamp(parsed)).toEqual(stamp);
+      expect(getModuleOriginalSource(parsed)).toEqual(pdf);
+      const brief = createPublicSessionZeroBriefV2(getModuleSessionZero(parsed))!;
+      const { kpPacingNotes: _private, ...publicFields } = session;
+      expect(brief).toEqual(publicFields);
+      brief.investigatorHooks![0]!.title = "已编辑";
+      expect(getModuleSessionZero(parsed)).toEqual(session);
+      expect(sessionZeroBriefV1Schema.safeParse(session).success).toBe(false);
+    }
+  });
+
+  it("拒绝损坏的已知扩展，错误定位到扩展本身", () => {
+    const pkg = moduleV2Fixture();
+    for (const [key, invalid] of [
+      [SESSION_ZERO_EXTENSION_KEY, { ...session, investigatorHooks: [...session.investigatorHooks, ...session.investigatorHooks] }],
+      [SESSION_ZERO_EXTENSION_KEY, { charCreationRules: { pointBuyBudget: 801 } }],
+      [SESSION_ZERO_EXTENSION_KEY, { charCreationRules: { attributeCaps: { dex: -1 } } }],
+      [SESSION_ZERO_EXTENSION_KEY, { investigatorHooks: [{ ...session.investigatorHooks[0], secretHook: "隐藏" }] }],
+      [PARSER_STAMP_EXTENSION_KEY, { ...stamp, parsedAt: "tomorrow" }],
+      [PARSER_STAMP_EXTENSION_KEY, { ...stamp, sourceKind: "exe" }],
+      [ORIGINAL_SOURCE_EXTENSION_KEY, { ...pdf, sha256: "short" }],
+      [ORIGINAL_SOURCE_EXTENSION_KEY, { ...pdf, byteLength: 200 * 1024 * 1024 + 1 }],
+      [ORIGINAL_SOURCE_EXTENSION_KEY, { ...pdf, fileName: "../secret.pdf" }],
+      [ORIGINAL_SOURCE_EXTENSION_KEY, { ...pdf, mimeType: "image/png" }],
+      [ORIGINAL_SOURCE_EXTENSION_KEY, { ...pdf, bytes: "raw" }],
+    ] as const) {
+      const extensions = { [key]: invalid };
+      const result = modulePackageV2Schema.safeParse({ ...pkg, extensions });
+      expect(result.error?.issues[0]?.path.slice(0, 2)).toEqual(["extensions", key]);
+      expect(modulePackageSchema.safeParse({ ...asModulePackageV1View(pkg), extensions }).success).toBe(false);
+    }
+  });
+
+  it("超过百幕、百名 NPC 和两百条线索的聚合导引可随模组保存和读取", () => {
+    const pkg = moduleV2Fixture();
+    const duplicate = <T extends { id: string }>(first: T, count: number) =>
+      [first, ...Array.from({ length: count - 1 }, (_, i) => ({ ...first, id: first.id + "-" + i }))];
+    pkg.scenes = duplicate(pkg.scenes[0]!, 101);
+    pkg.npcs = duplicate(pkg.npcs[0]!, 101);
+    pkg.clues = duplicate(pkg.clues[0]!, 201);
+    const note = { title: "提示", text: "说明", kind: "advice" as const, sources: [] };
+    const guide = pkg.keeperGuide!.preparation = {
+      truth: note, hook: note, essentials: [note], playerBriefing: note, timeline: [], endings: [],
+      scenes: pkg.scenes.map(({ id }) => ({ sceneId: id, purpose: note, openingDraft: "", actions: [], exits: [], pitfalls: [] })),
+      cast: pkg.npcs.map(({ id }) => ({ npcId: id, notes: [note] })),
+      publicClues: pkg.clues.map(({ id }) => ({ clueId: id, text: "已知", when: note })),
+    };
+    const view = asModulePackageV1View(modulePackageV2Schema.parse(pkg));
+    expect(modulePackageSchema.parse(view).keeperGuide?.preparation).toEqual(guide);
+    expect(keeperPreparationSchema.shape.scenes.safeParse(Array(2_001).fill(guide.scenes[0])).success).toBe(false);
+    expect(keeperPreparationSchema.shape.cast.safeParse(Array(5_001).fill(guide.cast[0])).success).toBe(false);
+  });
+
+  it.each([
+    ["理智", "心智", "Sanity", "SAN"], ["侦查", "偵察", "識破", "识破", "Spot Hidden", " SPOT_HIDDEN "],
+    ["图书馆使用", "圖書館使用", "Library Use"], ["聆听", "聆聽", "Listen"], ["心理学", "心理學", "Psychology"],
+    ["精神分析", "Psychoanalysis"], ["说服", "說服", "Persuade"], ["话术", "話術", "Fast-Talk"],
+    ["取悦", "魅惑", "Charm"], ["恐吓", "恐嚇", "Intimidate"], ["信用评级", "信用評級", "Credit Rating"],
+    ["闪避", "閃避", "Dodge"], ["斗殴", "格鬥", "鬥毆", "Fighting (Brawl)", "格鬥（鬥毆）"],
+    ["急救", "First Aid"], ["医学", "醫學", "Medicine"], ["神秘学", "神秘學", "神祕學", "神祕学", "Occult"],
+    ["估价", "鑑定", "鉴定"], ["乔装", "偽裝", "伪装"],
+    ["汽车驾驶", "開車", "开车"], ["电气维修", "電器維修", "电器维修"],
+    ["克苏鲁神话", "克蘇魯神話", "Cthulhu Mythos"], ["潜行", "潛行", "Stealth"], ["追踪", "追蹤", "Track"],
+    ["锁匠", "鎖匠", "開鎖", "Locksmith"], ["历史", "歷史", "History"], ["博物学", "博物學", "Natural World"],
+    ["艺术（自定义）", " 艺术（自定义） "],
+  ])("匹配完整技能名 %s", (expected, ...aliases) => {
+    for (const name of aliases) expect(normalizeCoc7SkillName(name)).toBe(expected);
+  });
+
+  it("清理含下划线的原文标签、场景与检定，不改变引文和蓝图", () => {
+    const pkg = moduleV2Fixture();
+    const ids = "clue_P0617_abc npc_... loc_123 scene_42 item_abc check_9";
+    pkg.scenes[0]!.description = ids;
+    pkg.checks[0]!.triggerAction = ids;
+    pkg.checks[0]!.primarySkill = "偵察";
+    pkg.npcs[0]!.statBlock!.skills = { "Spot Hidden": 25, 偵察: 60 };
+    const view = asModulePackageV1View(pkg);
+    expect(resolveModuleSourceLabel("clue_P0617_abc")).toBe("模组原文");
+    expect(view.scenes[0]!.description + view.suggestedChecks[0]!.purpose).not.toContain("_");
+    expect(view.suggestedChecks[0]!.skill).toBe("侦查");
+    expect(view.npcs[0]!.character!.skills).toEqual({ 侦查: 60 });
+    expect(pkg.checks[0]!.triggerAction).toBe(ids);
+    expect(view.suggestedChecks[0]!.sourceRefs).toEqual(sourceRefs());
   });
 });
 

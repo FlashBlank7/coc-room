@@ -16,12 +16,16 @@ from threading import Lock
 from time import monotonic
 from typing import Any, Protocol
 
+from . import __version__
 from .client import CodexCliExtractor, DeepSeekResponsesExtractor
 from .inputs import LoadedSource
 from .passages import (
     CodePointUtf16Index, PassageBlockV2, format_passage, slice_source_to_passages,
 )
 from .text import infer_title
+from .v23_checks import prepare_checks
+from .v23_pregens import check_card_coverage, route_pregens
+from .v23_routing import SESSION_ZERO, STAMP, SourceRouting, contextualize, localize_diagnostics
 from .v2_models import (
     AdjudicationBatchV2, merge_world_ontology, utf16_length, validate_row, validate_stage2_input,
 )
@@ -82,7 +86,7 @@ def _section_paths(passages: list[PassageBlockV2]):
 
 
 def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index,
-             *, batch_sections: bool = False):
+             *, batch_sections: bool = False, opening: str | None = None):
     blocks: list[tuple[PassageBlockV2, str]] = []
     lines: list[str] = []
     size = 0
@@ -119,7 +123,8 @@ def _windows(passages: list[PassageBlockV2], index: CodePointUtf16Index,
         compact = batch_sections and context == previous_context
         line = format_passage(passage, index.text, index, include_context=not compact)
         line_size = utf16_length(line) + 1
-        starts_section = passage["kind"] == "heading" and not batch_sections
+        # 没有可读标题的 PDF 也要让真正的开幕从独立证据开始。
+        starts_section = passage["passageId"] == opening or (passage["kind"] == "heading" and not batch_sections)
         if blocks and (starts_section or size + line_size > budget):
             yield window()
             blocks, lines, size = [], [], 0
@@ -258,7 +263,7 @@ class DeterministicV2RuleExtractor:
 def _quarantine(diagnostics: Row, collection: str, raw: Any, stage: str, reason: str):
     entries = diagnostics["quarantinedItems"]
     if len(entries) >= 1000:
-        warning = "Further quarantine entries exceed the protocol limit of 1000."
+        warning = "待核对条目较多，已保留前 1000 项供查阅。"
         if warning not in diagnostics["warnings"]:
             diagnostics["warnings"].append(warning)
         return
@@ -374,6 +379,7 @@ class _Entry:
 class _References:
     def __init__(self, world: Row, entries: list[_Entry]):
         self.world = world
+        self.remap: dict[str, str] = {}
         self.kinds = {e.id: e.collection for e in entries}
         self.scoped: dict[tuple[str, str], set[str]] = defaultdict(set)
         self.global_ids: dict[str, set[str]] = defaultdict(set)
@@ -390,17 +396,20 @@ class _References:
             options = {key}
         else:
             scoped_key = (scope, key)
-            options = set(self.scoped.get(scoped_key, ()))
-            world_refs = self.world["scopedReferences"]
-            if scoped_key in world_refs:
-                options.add(world_refs[scoped_key])
+            # 只在目标类型内找句柄。被隔离的局部声明仍占位，不能退回异章同名项。
+            options = {v for v in self.scoped.get(scoped_key, ()) if self.kinds[v] in kinds}
+            world_refs = self.world["typedScopedReferences"]
+            for kind in kinds:
+                if (kind, scope, key) in world_refs:
+                    options.add(world_refs[kind, scope, key])
             if not options:
                 options.update(self.global_ids.get(key, ()))
-                options.add(self.world["references"].get(key))
-        matches = [v for v in options if self.kinds.get(v) in kinds]
+                options.update(self.world["typedReferences"].get((kind, key)) for kind in kinds)
+        # 去重前的局部句柄和最终编号均可指向同一检定，所有关联字段共用此入口。
+        matches = {self.remap.get(v, v) for v in options if self.kinds.get(v) in kinds}
         if len(matches) != 1:
             raise ValueError(f"unknown or ambiguous {'/'.join(kinds)} reference: {key}")
-        return matches[0]
+        return next(iter(matches))
 
 
 def _condition(expr: Row, resolve) -> Row:
@@ -418,8 +427,9 @@ def _condition(expr: Row, resolve) -> Row:
         if set(expr) == {"kind", field} and isinstance(expr[field], str):
             try:
                 return {"kind": kind, field: resolve(expr[field], (collection,))}
-            except ValueError as error:
-                return {"kind": "quarantined_ref", "rawRef": expr[field], "reason": str(error)}
+            except ValueError:
+                return {"kind": "quarantined_ref", "rawRef": expr[field],
+                        "reason": "条件涉及的对象尚未确认，暂按未知处理。"}
     return expr
 
 
@@ -492,6 +502,7 @@ def _references_in_row(collection: str, row: Row, resolve, soft_resolve, sub_sco
 
 def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes, diagnostics):
     refs = _References(world, entries)
+    refs.remap = prepare_checks(entries, refs, scopes)
     by_id = {}
     duplicates = set()
     for entry in entries:
@@ -544,13 +555,16 @@ def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes,
             target = refs.resolve(key, kinds, scope or entry.scope)
             soft_links[entry.id].add(target)
             if surviving is not None and target not in surviving:
-                raise ValueError(f"quarantined {'/'.join(kinds)} reference: {key}")
+                raise ValueError("条件指向了尚未确认的对象。")
             return target
 
         _references_in_row(entry.collection, row, hard, soft, sub_scopes)
         row = validate_row(entry.collection, row)
-        if entry.collection == "checks" and not row["onSuccess"]["narrative"].strip():
-            raise ValueError("check needs a success narrative")
+        if entry.collection == "checks":
+            if not row["triggerAction"].strip() or not row["primarySkill"].strip():
+                raise ValueError("检定缺少技能或触发动作，已留待核对。")
+            if not row["onSuccess"]["narrative"].strip():
+                raise ValueError("检定缺少成功后的结果，已留待核对。")
         return row, hard_links
 
     def reject(entry, reason):
@@ -591,6 +605,42 @@ def _compile_entries(entries: list[_Entry], world: Row, passages, index, scopes,
             final, _ = build(entry, rows)
         result[entry.collection].append(final)
     return result
+
+
+def _index_scene_mechanics(entities: Row, warnings: list[str]) -> None:
+    """只索引校验后存活的条目，保留显式顺序，不改变发现条件或公开权限。"""
+    by_passage: dict[str, set[int]] = defaultdict(set)
+    by_carrier: dict[str, set[int]] = defaultdict(set)
+    scenes = entities["scenes"]
+    for i, scene in enumerate(scenes):
+        for anchor in scene["anchors"]:
+            by_passage[anchor["passageId"]].add(i)
+        for key in (scene["id"], *scene["locationIds"]):
+            by_carrier[key].add(i)
+
+    for kind, field, limit in (("clues", "clueIds", 200), ("checks", "suggestedCheckIds", 100)):
+        seen = [set(scene[field]) for scene in scenes]
+        overflow = set()
+        for row in entities[kind]:
+            targets: set[int] = set()
+            for anchor in row["anchors"]:
+                targets.update(by_passage.get(anchor["passageId"], ()))
+            if kind == "checks":
+                targets.update(by_carrier.get(row["carrier"]["entityId"], ()))
+            else:
+                for path in row["discoveryPaths"]:
+                    targets.update(by_carrier.get(path.get("carrierEntityId", ""), ()))
+            for i in targets:
+                if row["id"] in seen[i]:
+                    continue
+                if len(scenes[i][field]) >= limit:
+                    overflow.add(i)
+                    continue
+                scenes[i][field].append(row["id"])
+                seen[i].add(row["id"])
+        if overflow:
+            label = "线索" if kind == "clues" else "检定"
+            warnings.append(f"{len(overflow)} 个场景的{label}索引已满，其他条目仍可在全局列表查阅。")
 
 
 def _ambiguity_tickets(world: Row, entities: dict[str, tuple[str, Row]],
@@ -779,12 +829,13 @@ def _guide(package: Row) -> Row:
     scenes = package["scenes"]
     clues = {c["id"]: c for c in package["clues"]}
     trail = []
-    for scene in scenes[:100]:
+    for scene in scenes:
         key_clues = [{"clueId": key, "summary": _bounded(clues[key]["keeperTruth"], 2000),
                       "pointsTo": ""} for key in scene["clueIds"][:20]]
         trail.append({"sceneId": scene["id"], "title": scene["name"],
                       "goal": _bounded(scene["synopsis"], 4000), "leadIn": "",
                       "keyClues": key_clues, "ifStuck": ""})
+    # 全书导引可容纳五千条，覆盖 V2 最多两千幕；单次模型的百幕限制不适用于离线汇总。
     return {
         "schemaVersion": 1,
         "truth": _bounded("\n".join(c["keeperTruth"] for c in clues.values()), 20000),
@@ -817,12 +868,17 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     doc, blocks, index = slice_source_to_passages(
         loaded_source, _id("src", loaded_source.sha256), pdf_path=pdf)
     passages = {block["passageId"]: block for block in blocks}
-    windows = list(_windows(blocks, index, batch_sections=live))
+    # 先按来源区域标记用途，模型仍可用同页的其他证据提取居民、地点和剧情。
+    routing = SourceRouting(passages, index)
+    windows = list(_windows(blocks, index, batch_sections=live,
+                            opening=routing.opening[0] if routing.opening else None))
     total = 2 * len(windows)
     completed_count = 0
 
     def stage_completion(stage: str):
         stage_completed = 0
+        if progress:
+            progress({"stage": stage, "phase": "stage_start", "stage_total": len(windows)})
 
         def completed(number: int, window: V2Window):
             # _extract_windows serializes this callback at actual completion,
@@ -841,9 +897,11 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     heading_paths = {p["passageId"]: path[:2] for p, path in _section_paths(blocks)}
     diagnostics = {"warnings": list(loaded_source.warnings), "quarantinedItems": [],
                    "ambiguousAliases": []}
-    for page in loaded_source.pdf_pages:
-        if page.needs_vision:
-            diagnostics["warnings"].append(f"PDF page {page.page_number} has limited digital text.")
+    scanned = [str(page.page_number) for page in loaded_source.pdf_pages if page.needs_vision
+               and not any(passages[p]["extractionOrigin"] in ("ocr_or_vision", "table_structured")
+                           for p in routing.pages.get(page.page_number, []))]
+    if scanned:
+        diagnostics["warnings"].append(f"第 {'、'.join(scanned)} 页可读取的文字较少，已保留原页，未猜测图中内容。")
     batches = []
     handles: set[tuple[str, str, str]] = set()
     ontology = _extract_windows(windows, provider.extract_ontology, workers=workers if live else 1,
@@ -851,14 +909,36 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
                                 completed=stage_completion("ontology"))
     for window, raw in zip(windows, ontology, strict=True):
         batch: Row = defaultdict(list)
-        for collection, row in _envelope(raw, WORLD, window, diagnostics, "stage1", handles):
-            # 只读前文不能给 sameAs 背书；普通 passageIds 仍须全部属于当前窗口。
+        owned = set(window.passage_ids)
+        for collection, row in _envelope(raw, (*WORLD, "setupCandidates"), window, diagnostics, "stage1", handles):
+            if collection == "setupCandidates":
+                try:
+                    routing.add_setup(row)
+                except ValueError as exc:
+                    _quarantine(diagnostics, collection, row, "stage1", str(exc))
+                continue
+            # 只有本窗正文能给 sameAs 背书。非法类型和超长列表仍交给严格模型隔离。
             evidence = row.get("coReferenceEvidencePassageIds")
-            if isinstance(evidence, list) and window.context_before_passage_ids:
-                row = {**row, "coReferenceEvidencePassageIds": [
-                    pid for pid in evidence if pid not in window.context_before_passage_ids]}
+            if isinstance(evidence, list) and len(evidence) <= 50 and all(isinstance(p, str) for p in evidence):
+                local = [pid for pid in evidence if pid in owned]
+                if len(local) != len(evidence):
+                    diagnostics["warnings"].append("已忽略当前正文范围之外的同名合并依据。")
+                    row = {**row, "coReferenceEvidencePassageIds": local}
             batch[collection].append({**row, "scope": window.scope})
         batches.append(dict(batch))
+    route_pregens(batches, routing, scopes, diagnostics["warnings"], index)
+    if isinstance(provider, DeterministicV2RuleExtractor):
+        for batch, window in zip(batches, windows):
+            routing.offline_ontology(batch, window.passage_ids)
+    for batch in batches:
+        if "scenes" in batch:
+            batch["scenes"] = [scene for row in batch["scenes"] if (scene := routing.scene(row))]
+    # 扫描标题可能缺失。开幕证据已明确且模型漏提时，只恢复原文可证实的开幕。
+    if routing.opening:
+        pid, name = routing.opening
+        if not any(scopes[pid] == scene["scope"] for batch in batches for scene in batch.get("scenes", [])):
+            batches.append({"scenes": [{"rawId": f"opening-{pid}", "scope": scopes[pid], "name": name,
+                                         "passageIds": [pid]}]})
     world = merge_world_ontology(batches, blocks, declared_handles=handles)
     # 只有真实传输、用户允许且确定性合并仍有歧义时才进入快速消歧；离线或无票均零调用。
     summaries = []
@@ -878,17 +958,30 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
                                  completed=stage_completion("mechanics"))
     for window, envelope in zip(windows, mechanics, strict=True):
         for collection, raw in _envelope(envelope, MECHANICS, window, diagnostics, "stage2"):
+            # 角色纸上的技能表和教学示例不生成现场检定、线索或结局。
+            evidence = raw.get("passageIds")
+            if (isinstance(evidence, list) and evidence and
+                    all(isinstance(p, str) and p in window.passage_ids
+                        and routing.is_instruction(p) for p in evidence)):
+                continue
             raw_id = raw.get("id")
             if not isinstance(raw_id, str) or not raw_id.strip():
                 _quarantine(diagnostics, collection, raw, "stage2", "expected a nonempty item id")
                 continue
             entries.append(_Entry(collection, window.scope, raw,
                                   _id(PREFIX[collection], window.scope, raw_id), False))
+    if progress:
+        progress({"stage": "validate", "phase": "stage_start", "stage_total": 1})
     entities = _compile_entries(entries, world, passages, index, scopes, diagnostics)
+    check_card_coverage(entities["pregenCharacters"], routing, diagnostics["warnings"])
+    contextualize(entities, passages)
+    _index_scene_mechanics(entities, diagnostics["warnings"])
     covered = {(rule["category"], anchor["passageId"])
                for rule in entities["sentinelRules"] for anchor in rule["anchors"]}
     for block in blocks:
         pid = block["passageId"]
+        if routing.is_instruction(pid):
+            continue
         for category in block["sentinelTags"]:
             if (category, pid) not in covered:
                 summary = _bounded(index.passage_text(block), 500)
@@ -904,7 +997,10 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     scene_paths = {scene["id"]: heading_paths[scene["passageIds"][0]] for scene in world["scenes"]}
     for scene in entities["scenes"]:
         scene_id = scene["id"]
-        scene_groups[scene_paths[scene_id]].append(scene_id)
+        path = scene_paths[scene_id]
+        if routing.opening and routing.opening[0] in {a["passageId"] for a in scene["anchors"]}:
+            path = (scene["name"],)
+        scene_groups[path].append(scene_id)
     module_title = _bounded(title or infer_title(index.text, doc["name"]), 240)
     chapters = []
     for path, ids in scene_groups.items():
@@ -915,11 +1011,24 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
                              "title": path[-1] if path else module_title,
                              "sceneIds": ids[offset:offset + 500], "notes": ""})
     timestamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    notes, setup = routing.materialize()
+    if len(notes) > 5_000:
+        # 协议最多五千条笔记。原文和段落仍可定位，超限时显式说明处理范围。
+        notes = notes[:5_000]
+        diagnostics["warnings"].insert(0, "开场备忘超过五千条，已保存前五千条，其余内容可在原文查阅。")
+    source_kind = {"application/pdf": "pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx"}.get(doc["mediaType"], "text")
+    if str(source_path or doc["name"]).lower().endswith(".zip"):
+        source_kind = "zip"
+    extensions = {STAMP: {"parserEngineVersion": "v2.3.0", "appVersion": __version__,
+                          "parsedAt": timestamp, "sourceKind": source_kind}}
+    if setup:
+        extensions[SESSION_ZERO] = setup
+    localize_diagnostics(diagnostics, entities, routing, extensions)
     package = {"schemaVersion": 2, "moduleId": _id("module", doc["normalizedTextSha256"]),
                "revision": 1, "metadata": {"title": module_title, "authors": [],
                "language": "und", "summary": "", "createdAt": timestamp, "updatedAt": timestamp},
                "overview": "", "sourceDocuments": [doc], "passages": blocks,
-               **entities, "chapters": chapters, "handouts": [], "keeperNotes": [], "extensions": {},
+               **entities, "chapters": chapters, "handouts": [], "keeperNotes": notes, "extensions": extensions,
                "diagnostics": {"warnings": diagnostics["warnings"][:1000],
                                "ambiguousAliases": diagnostics["ambiguousAliases"][:500],
                                "quarantinedItems": diagnostics["quarantinedItems"][:1000]}}

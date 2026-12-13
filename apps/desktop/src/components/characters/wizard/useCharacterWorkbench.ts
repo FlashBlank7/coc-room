@@ -159,7 +159,7 @@ export function useCharacterWorkbench({
 
   const rollOnTable: RoomCharacteristicRoller = async (key, rollSetNumber = 1) => {
     const baseline = seatBaseline.current;
-    if (!session || !baseline) throw new Error("房间尚未确认当前席位。");
+    if (!session || !baseline) throw new Error("还没确认你的座位，请稍后再试。");
     const { seat, conditions } = baseline;
     assertTableSeatUnchanged(seat, session.world, conditions);
     const commandId = crypto.randomUUID();
@@ -175,7 +175,7 @@ export function useCharacterWorkbench({
       for (const view of views) {
         if (view.view !== "full" || view.event.type !== "dice.result" || view.event.causedByCommandId !== commandId) continue;
         if (view.event.payload.result.kind === "standard") return { dice: view.event.payload.result.rolls, eventId: view.event.eventId };
-        throw new Error("房间返回了意外的骰型。");
+        throw new Error("这次骰点无法用于属性，请核对桌上的掷骰记录。");
       }
       await new Promise(resolve => window.setTimeout(resolve, 100));
     }
@@ -327,7 +327,7 @@ export async function placeWorkbenchCharacter({
       const previous = event.payload.character;
       const originalSeat = targetAtEntry.current?.seat;
       if (!previous || !originalSeat || projection.world.characterRevisions.get(previous.id) !== event.sequence) {
-        throw new Error("上一版入座后已在房间发生变化。请读取最新卡面，个人角色库已保存新版。");
+        throw new Error("上一版入座后已在房间发生变化。请读取最新卡面，新版已存入我的角色库。");
       }
       const seat = assertTableSeatUnchanged({ ...originalSeat, characterId: previous.id }, projection.world);
       await archiveEntry(previous, placement);
@@ -338,7 +338,7 @@ export async function placeWorkbenchCharacter({
   }
   if (!placement) {
     const baseline = reconciledPlacement.current ?? targetAtEntry.current;
-    if (!canManageTarget || !baseline) throw new Error("席位已变动。角色已保存在个人库。");
+    if (!canManageTarget || !baseline) throw new Error("座位已变化。角色已存入我的角色库，请从座位重新选卡。");
     const liveWorld = sessionV2.isAuthenticated ? project().world : worldV2;
     const seat = assertTableSeatUnchanged(baseline.seat, liveWorld, baseline.conditions);
     const sourceCardRef = seat.characterId && readChargenExtension(liveWorld.latestCharacters.get(seat.characterId) ?? finishedCard)?.sourceCardRef;

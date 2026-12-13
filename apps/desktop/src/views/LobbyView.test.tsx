@@ -31,7 +31,7 @@ const modernRoom: RoomRecord = {
   seatCredentialVersion: 1,
 };
 
-const forceRelayLabel = "🛡️ 跨国稳健模式（跳过 P2P，全程走 443 中继防丢包）";
+const forceRelayLabel = "始终使用中继连接";
 
 beforeEach(() => {
   localStorage.clear();
@@ -109,9 +109,9 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: /创建房间/ }));
     fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
-    fireEvent.click(screen.getByRole("button", { name: "继续本机联调并进入" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅在这台电脑上联机" }));
 
-    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("会离开当前连接"));
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("会离开当前房间"));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onConnect).not.toHaveBeenCalled();
     expect(useAppStore.getState().currentRoom).toEqual(room);
@@ -141,7 +141,7 @@ describe("LobbyView saved rooms", () => {
     fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: invitation } });
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
-    await waitFor(() => expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("会离开当前连接")));
+    await waitFor(() => expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("会离开当前房间")));
     expect(onConnect).not.toHaveBeenCalled();
     expect(useAppStore.getState().currentRoom).toEqual(room);
   });
@@ -169,14 +169,14 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     const forceRelay = screen.getByRole<HTMLInputElement>("checkbox", { name: forceRelayLabel });
     expect(forceRelay.checked).toBe(false);
-    expect(screen.getByText("适合跨国/开 VPN 联机，彻底避开 UDP 丢包与 30 秒卡顿")).toBeTruthy();
+    expect(screen.getByText("跨地区联机或直连不稳定时可以尝试。")).toBeTruthy();
     fireEvent.click(forceRelay);
     expect(localStorage.getItem("coc-room:force-relay-mode")).toBe("true");
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.change(screen.getByLabelText("房间名"), { target: { value: "周五夜谈" } });
-    expect(screen.getByRole("note", { name: "本机回环地址提示" }).textContent).toContain("异地朋友无法");
+    expect(screen.getByRole("note", { name: "本机联机地址提示" }).textContent).toContain("邀请其他设备前，请先更换联机地址");
     expect(fetchMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "继续本机联调并进入" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅在这台电脑上联机" }));
 
     await waitFor(() => expect(onConnect).toHaveBeenCalledOnce());
     const [createdRoom, nickname, options] = onConnect.mock.calls[0]!;
@@ -204,7 +204,7 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={vi.fn()} />);
 
     const selectedModule = screen.getByLabelText("新房间待用模组");
-    expect(within(selectedModule).getByText(/建房后自动挂载此版本/)).not.toBeNull();
+    expect(within(selectedModule).getByText(/新房间将使用这份模组/)).not.toBeNull();
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "守秘人" } });
     fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
 
@@ -244,8 +244,9 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建房间并进入" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(message);
-    expect(alert.textContent).toContain("https://relay.example.test/v1/rooms");
+    expect(alert.querySelector("p")?.textContent).toBe("暂时没能确认房间是否建好。请先查看最近房间，或改在本机开桌。");
+    expect(alert.querySelector("details")?.textContent).toContain(message);
+    expect(alert.querySelector("details")?.textContent).toContain("https://relay.example.test/v1/rooms");
     expect(onConnect).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "创建房间并进入" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByText("查看技术信息").closest("details")?.open).toBe(false);
@@ -263,7 +264,7 @@ describe("LobbyView saved rooms", () => {
     fireEvent.click(screen.getByRole("radio", { name: "联机开桌（邀请朋友）" }));
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "林蝶" } });
     fireEvent.change(screen.getByLabelText("房间名"), { target: { value: "周五的雾港" } });
-    fireEvent.click(screen.getByRole("button", { name: "去设置填写公网中继地址" }));
+    fireEvent.click(screen.getByRole("button", { name: "去设置更换联机地址" }));
     expect(useAppStore.getState().activeView).toBe("settings");
     first.unmount();
 
@@ -272,7 +273,7 @@ describe("LobbyView saved rooms", () => {
     expect(screen.getByRole<HTMLInputElement>("radio", { name: "联机开桌（邀请朋友）" }).checked).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>("房间名").value).toBe("周五的雾港");
     expect(screen.getByLabelText<HTMLInputElement>("你的称呼").value).toBe("林蝶");
-    expect(screen.queryByRole("note", { name: "本机回环地址提示" })).toBeNull();
+    expect(screen.queryByRole("note", { name: "本机联机地址提示" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "返回选择" }));
     fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
     expect(screen.getByLabelText<HTMLTextAreaElement>("房间邀请").value).toBe("朋友的邀请，尚未提交");
@@ -338,7 +339,7 @@ describe("LobbyView saved rooms", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "继续调查" }));
 
-    expect(await screen.findByText(/请确认房间创建者在线后再试/)).toBeTruthy();
+    expect(await screen.findByText(/请确认房主在线后再试/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "只看记录" })).toBeTruthy();
     expect(screen.getByText("查看技术信息").closest("details")?.open).toBe(false);
   });
@@ -349,7 +350,7 @@ describe("LobbyView saved rooms", () => {
     render(<LobbyView onConnect={onConnect} onOpenLocalRecord={onOpenLocalRecord} />);
 
     expect(screen.queryByRole("button", { name: "继续调查" })).toBeNull();
-    expect(screen.getByText(/旧版调查；仍可查看并导出/)).toBeTruthy();
+    expect(screen.getByText(/旧版房间，仅支持查看和导出记录/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "查看并导出记录" }));
 
     await waitFor(() => expect(onOpenLocalRecord).toHaveBeenCalledWith(room));
@@ -360,7 +361,7 @@ describe("LobbyView saved rooms", () => {
     useAppStore.setState({ rooms: [] });
     render(<LobbyView onConnect={vi.fn()} onOpenLocalRecord={vi.fn()} />);
 
-    expect(screen.getByRole("heading", { name: "今晚，开始一次调查。" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "开始一次调查" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "进入房间" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /创建房间/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /加入房间/ })).toBeTruthy();
@@ -404,7 +405,7 @@ describe("LobbyView saved rooms", () => {
     fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: invitation } });
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
-    expect(await screen.findByText(/请确认房间创建者仍在线/)).toBeTruthy();
+    expect(await screen.findByText(/请确认房主仍在线/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "加入调查" }).hasAttribute("disabled")).toBe(false);
   });
 
@@ -445,7 +446,7 @@ describe("LobbyView saved rooms", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("你已在本机创建");
-    expect(alert.textContent).toContain("回到自己的席位");
+    expect(alert.textContent).toContain("回到自己的座位");
     expect(onConnect).not.toHaveBeenCalled();
     expect(useAppStore.getState().rooms[0]).toEqual(hostRecord);
   });

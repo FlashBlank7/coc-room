@@ -7,6 +7,7 @@ export interface ModuleSourceJumpTarget {
   readonly start: number;
   readonly end: number;
   readonly label?: string;
+  readonly pageNumber?: number;
   readonly excerpt?: string;
 }
 
@@ -60,6 +61,20 @@ export interface ReaderToken {
 }
 
 const pageLine = /^<!--\s*coc-room-pdf-page:(\d+)\s*-->$/u;
+
+// 只用已验证的 UTF-16 区间寻找页标。页内坐标须由 PDF 自己的文字层确定。
+export function resolvePdfPage(sourceText: string | undefined, target?: ModuleSourceJumpTarget | null): number | undefined {
+  if (!target) return undefined;
+  if (target.pageNumber && Number.isSafeInteger(target.pageNumber) && target.pageNumber > 0) return target.pageNumber;
+  if (!sourceText || !validateUtf16SpanInText(sourceText, target.start, target.end).ok) return undefined;
+  let page: number | undefined;
+  for (const marker of sourceText.matchAll(/<!--\s*coc-room-pdf-page:(\d+)\s*-->/gu)) {
+    if (marker.index > target.start) break;
+    const value = Number(marker[1]);
+    page = Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  }
+  return page;
+}
 // 数字页码优先由 pageLine 生成页签，其余标记只占原文区间，不显示也不伪造页码。
 const wrapper = /<!--\s*coc-room-pdf-(?:page|vision)(?::[^\s>-]+)?\s*-->|\[\/?(?:VISIBLE_TEXT|VISUAL_DESCRIPTION)\]/giu;
 const structural = /^(?:[#>*•●◆▪▶「『“‘"【《—\-+]|第[一二三四五六七八九十百零〇两\d]+[章节幕部回卷篇场天日夜周]|[（(]?[一二三四五六七八九十百\d]+[)）.、．]|\d+\s+|(?:STR|CON|SIZ|DEX|APP|INT|POW|EDU|HP|MP|SAN|MOV|DB|力量|敏捷|体质|体型|意志|智力|教育|外貌)\s*[:：]?\s*\d)/iu;
@@ -208,7 +223,8 @@ export function coalesceSourceReferences(
         if (end <= start) return;
         const excerpt = text ? cleanSourceExcerpt(text.slice(start, end)) : packagedExcerpt(span.excerpt);
         if (text && !excerpt) return;
-        result.push({ sourceId, start, end, excerpt, pageLabel: page === undefined ? undefined : "第 " + page + " 页", canLocate: Boolean(text) });
+        result.push({ sourceId, start, end, excerpt, pageNumber: page,
+          pageLabel: page === undefined ? undefined : "第 " + page + " 页", canLocate: Boolean(text) });
       };
       while (pageIndexInSource < pages.length) {
         const divider = pages[pageIndexInSource]!;

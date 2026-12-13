@@ -46,12 +46,15 @@ const checkpointFieldsSchema = z.object({
   moduleId: identityPart.nullable(),
   draftId: identityPart,
   baseRevision: revision.nullable(),
+  shelfBacked: z.boolean().optional(),
   updatedAt: timestamp,
   activeStep: z.enum(["source", "parse", "review", "saved", "room"]),
   reviewSection: z.enum(["structured", "json", "guide"]),
   stagedSource: moduleStagedSourceSchema.nullable(),
   // 旧检查点可省略；有值时只接受布尔值，避免把待解析来源当成已采用的草稿原文。
   sourcePending: z.boolean().optional(),
+  // 分区草稿只保留正在修改的文本。整包对象始终由 lastValidPackage 独立校验。
+  sectionDrafts: z.record(z.string().min(1).refine(key => key !== "__proto__"), z.string()).optional(),
   rawJsonBuffer: z.string().nullable(),
   rawJsonRevision: revision,
   isJsonValid: z.boolean(),
@@ -61,6 +64,10 @@ const checkpointFieldsSchema = z.object({
   guideNoteDrafts: z.record(z.string().refine((key) => key !== "__proto__", "Expected moduleId:revision:sceneId:noteId"), moduleGuideNoteDraftSchema),
 }).passthrough();
 export const moduleWorkspaceCheckpointSchema = checkpointFieldsSchema.superRefine((value, context) => {
+  if (value.shelfBacked && (!value.moduleId || !value.baseRevision || value.lastValidPackage !== null ||
+      value.rawJsonBuffer !== null || value.draftDirty || value.sourcePending || value.reparseCandidate)) {
+    context.addIssue({ code: "custom", path: ["shelfBacked"], message: "Expected an exact saved revision without a replacement package" });
+  }
   if (value.lastValidPackage && value.lastValidPackage.moduleId !== value.moduleId) {
     context.addIssue({ code: "custom", path: ["lastValidPackage", "moduleId"], message: "Package belongs to another workspace module" });
   }
@@ -277,7 +284,7 @@ export function moduleWorkspaceFromLegacyDraft(legacy: StoredModuleDraft): Modul
     schemaVersion: 1, moduleId: pkg.moduleId, draftId: legacy.draftId, baseRevision: pkg.revision,
     updatedAt: legacy.updatedAt, activeStep: "review", reviewSection: "structured",
     stagedSource: { mode: "aid", rawText: legacy.sourceText, fileName: legacy.sourceName },
-    rawJsonBuffer: JSON.stringify(pkg, null, 2), rawJsonRevision: 0, isJsonValid: true,
+    rawJsonBuffer: null, rawJsonRevision: 0, isJsonValid: true,
     lastValidPackage: pkg, reparseCandidate: null, guideNoteDrafts: {},
     legacyWarnings: structuredClone(legacy.warnings),
   });

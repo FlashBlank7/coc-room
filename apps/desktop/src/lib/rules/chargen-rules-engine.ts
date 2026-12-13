@@ -24,6 +24,14 @@ import { ensureUnarmedWeapon } from "./weapon-catalog";
 
 export { allocateRecommendedSkills } from "../character-skill-allocation";
 
+export const CHARACTERISTIC_DIFF_LABELS: Record<CharacteristicKey, string> = {
+  str: "力量", con: "体质", siz: "体型", dex: "敏捷", app: "外貌", int: "智力", pow: "意志", edu: "教育", luck: "幸运",
+};
+export const DERIVED_DIFF_LABELS: Record<keyof Coc7Character["derived"], string> = {
+  hitPoints: "当前生命", maxHitPoints: "生命上限", magicPoints: "当前魔法", maxMagicPoints: "魔法上限",
+  sanity: "当前理智", maxSanity: "理智上限", movementRate: "移动力", build: "体格", damageBonus: "伤害加值",
+};
+
 export function isBrawlingSkill(skill: Coc7Character["skills"][number]): boolean {
   const label = skill.specialization ? `${skill.name}（${skill.specialization}）` : skill.name;
   const normalized = label.normalize("NFKC").replace(/\s+/gu, "");
@@ -371,10 +379,10 @@ function pendingAgeChanges(character: Coc7Character, rules: AgeBracketRules): Ru
     let edu = base.edu;
     for (const check of (adjustment?.eduChecks ?? []).slice(0, rules.eduChecks)) if (check.d100 > edu) edu = Math.min(99, edu + check.gain);
     const missing = Math.max(0, rules.eduChecks - (adjustment?.eduChecks.length ?? 0));
-    predicted.edu = missing ? `${edu}；待 ${missing} 次 EDU 增强检定` : edu;
+    predicted.edu = missing ? `${edu}；待 ${missing} 次教育增强检定` : edu;
   }
   return [...CORE_CHARACTERISTIC_KEYS, "luck" as const].flatMap(key => character.characteristics[key] === predicted[key] ? [] : [
-    { path: `characteristics.${key}`, label: key.toUpperCase(), before: character.characteristics[key], after: predicted[key] },
+    { path: `characteristics.${key}`, label: CHARACTERISTIC_DIFF_LABELS[key], before: character.characteristics[key], after: predicted[key] },
   ]);
 }
 
@@ -417,18 +425,18 @@ export function detectApplicableRuleAdjustments(character: Coc7Character, option
       if (!(error instanceof Error) || !error.message.includes("requires")) throw error;
       requiresRolls = true;
     }
-    const changes: RuleAdjustmentChange[] = preview ? [...CORE_CHARACTERISTIC_KEYS, "luck" as const].flatMap(key => character.characteristics[key] === preview!.characteristics[key] ? [] : [{ path: `characteristics.${key}`, label: key.toUpperCase(), before: character.characteristics[key], after: preview!.characteristics[key] }]) : pendingAgeChanges(character, rules);
-    if (requiresRolls || changes.length || extension.ageAdjustment?.appliedAge !== character.age) make("age-bracket", "年龄段规则", "从原始属性重算；仅首次明确应用时投尚缺的检定骰。", changes, applyAgeRulesFromBase, requiresRolls);
+    const changes: RuleAdjustmentChange[] = preview ? [...CORE_CHARACTERISTIC_KEYS, "luck" as const].flatMap(key => character.characteristics[key] === preview!.characteristics[key] ? [] : [{ path: `characteristics.${key}`, label: CHARACTERISTIC_DIFF_LABELS[key], before: character.characteristics[key], after: preview!.characteristics[key] }]) : pendingAgeChanges(character, rules);
+    if (requiresRolls || changes.length || extension.ageAdjustment?.appliedAge !== character.age) make("age-bracket", "年龄段规则", "按年龄调整前的属性重新计算。确认应用时，只投尚未完成的年龄检定。", changes, applyAgeRulesFromBase, requiresRolls);
   }
   const linked = updateLinkedSkillBases(character);
   const linkedChanges = character.skills.flatMap((skill, index) => {
     const after = linked.skills[index]!;
     return (["baseValue", "value"] as const).flatMap(field => skill[field] === after[field] ? [] : [{ path: `skills.${skill.id}.${field}`, label: `${skill.name} ${field === "baseValue" ? "基础值" : "最终值"}`, before: skill[field], after: after[field] }]);
   });
-  if (linkedChanges.length) make("linked-skill-bases", "联动技能初始值同步", "仅同步显式关联 EDU/DEX 的基础值，并保留已有技能投入。", linkedChanges, updateLinkedSkillBases);
+  if (linkedChanges.length) make("linked-skill-bases", "更新相关技能初始值", "按教育和敏捷更新相关技能的初始值，保留已投入的点数。", linkedChanges, updateLinkedSkillBases);
   const derived = derivedForAdjustment(character, resourceMode);
-  const derivedChanges = (Object.keys(derived) as Array<keyof typeof derived>).flatMap(key => character.derived[key] === derived[key] ? [] : [{ path: `derived.${key}`, label: key, before: character.derived[key], after: derived[key] }]);
-  if (derivedChanges.length) make("derived-stats", "派生属性同步", resourceMode === "initialize" ? "按新卡初始化 HP、MP、起始 SAN，并重算 DB、体格与 MOV。" : "重算资源上限、DB、体格与 MOV；保留当前 HP、MP、SAN，仅在超过新上限时截断。", derivedChanges, current => ({ ...current, derived: derivedForAdjustment(current, resourceMode) }));
+  const derivedChanges = (Object.keys(derived) as Array<keyof typeof derived>).flatMap(key => character.derived[key] === derived[key] ? [] : [{ path: `derived.${key}`, label: DERIVED_DIFF_LABELS[key], before: character.derived[key], after: derived[key] }]);
+  if (derivedChanges.length) make("derived-stats", "更新生命、理智与战斗数值", resourceMode === "initialize" ? "设置新卡的起始生命、魔法与理智，重新计算伤害加值、体格和移动力。" : "更新生命、魔法和理智上限，并重新计算伤害加值、体格和移动力。当前数值超过新上限时，会降至上限。", derivedChanges, current => ({ ...current, derived: derivedForAdjustment(current, resourceMode) }));
   return suggestions;
 }
 

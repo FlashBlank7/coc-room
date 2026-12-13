@@ -85,11 +85,11 @@ describe("CharactersView permissions and editing", () => {
         ideologyAndBeliefs: "追查真相", significantPeople: "家人", treasuredPossessions: "旧钢笔" } },
     }));
     const originalName = screen.getByLabelText<HTMLInputElement>("姓名").value;
-    fireEvent.click(screen.getByRole("button", { name: "采用这份补全候选" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看并采用" }));
     expect(screen.getByRole("region", { name: "AI 补全前后对比" })).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>("姓名").value).toBe(originalName);
     expect(useAppStore.getState().lateApprovedScopedDraftQueue).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "应用所选变更" }));
+    fireEvent.click(screen.getByRole("button", { name: "采用这份补全结果" }));
     expect(screen.getByLabelText<HTMLInputElement>("姓名").value).toBe("审批后的调查员");
     expect(await (await getRepository()).listPersonalCharactersV2()).toEqual([]);
   });
@@ -111,24 +111,24 @@ describe("CharactersView permissions and editing", () => {
         actionInput: { moduleTitle: "测试模组", publicEnding: "调查完成", publicFacts: [], characterName: "调查员", occupation: "记者", publicHighlights: [] },
         result: { titles: ["第一称号", "第二称号", "第三称号"] } });
     });
-    const scopedNotice = screen.getByLabelText("刚审批完成的局部 AI 补全");
+    const scopedNotice = screen.getByLabelText("AI 已补写的内容");
     expect(scopedNotice.textContent).toContain("队首补全候选");
     expect(screen.queryByText("第二份补全候选")).toBeNull();
-    fireEvent.click(within(scopedNotice).getByRole("button", { name: "采用这份补全候选" }));
+    fireEvent.click(within(scopedNotice).getByRole("button", { name: "查看并采用" }));
     expect(screen.getByRole("alert").textContent).toContain("角色草稿或补全范围已经变化");
     expect(useAppStore.getState().lateApprovedScopedDraftQueue).toHaveLength(2);
     fireEvent.click(within(scopedNotice).getByRole("button", { name: "忽略" }));
     expect(scopedNotice.textContent).toContain("第二份补全候选");
     fireEvent.click(within(scopedNotice).getByRole("button", { name: "忽略" }));
-    expect(screen.queryByLabelText("刚审批完成的局部 AI 补全")).toBeNull();
-    let assistNotice = screen.getByLabelText("刚审批完成的角色辅助候选");
-    fireEvent.click(within(assistNotice).getByText("查看候选"));
+    expect(screen.queryByLabelText("AI 已补写的内容")).toBeNull();
+    let assistNotice = screen.getByLabelText("AI 角色草稿");
+    fireEvent.click(within(assistNotice).getByText("查看草稿"));
     expect(assistNotice.textContent).toContain("只供审阅的背景");
     fireEvent.click(within(assistNotice).getByRole("button", { name: "忽略" }));
-    assistNotice = screen.getByLabelText("刚审批完成的角色辅助候选");
+    assistNotice = screen.getByLabelText("AI 角色草稿");
     expect(assistNotice.textContent).toContain("第一称号");
     fireEvent.click(within(assistNotice).getByRole("button", { name: "忽略" }));
-    expect(screen.queryByLabelText("刚审批完成的角色辅助候选")).toBeNull();
+    expect(screen.queryByLabelText("AI 角色草稿")).toBeNull();
     expect(await (await getRepository()).listPersonalCharactersV2()).toEqual([]);
   });
 
@@ -145,7 +145,7 @@ describe("CharactersView permissions and editing", () => {
     first.unmount();
 
     render(<CharactersView />);
-    expect(screen.getByText(/这份编辑暂存在当前页面的内存中/)).toBeTruthy();
+    expect(screen.getByText(/这份草稿还没保存成功/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "继续编辑草稿" }));
     const age = screen.getByLabelText<HTMLInputElement>(/^年龄/, { selector: 'input[type="number"]' });
     expect(age.value).toBe("0");
@@ -223,7 +223,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.click(screen.getByText("调查笔记"));
     fireEvent.change(screen.getByLabelText("自由记录"), { target: { value: "在庭院里见过蝶影。" } });
 
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -271,7 +271,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "林蝶" } });
     fireEvent.change(screen.getByLabelText("职业"), { target: { value: "记者" } });
     fireEvent.click(screen.getByRole("button", { name: "加入常见调查技能" }));
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
@@ -288,7 +288,7 @@ describe("CharactersView permissions and editing", () => {
     render(<CharactersView session={session} worldV2={world} />);
     fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "林蝶" } });
     fireEvent.click(screen.getByRole("button", { name: "按职业点＋兴趣点分配" }));
-    fireEvent.change(screen.getByLabelText("职业起步配置"), { target: { value: "记者" } });
+    fireEvent.change(screen.getByLabelText("选择职业参考"), { target: { value: "记者" } });
     fireEvent.change(screen.getByLabelText(/^教育 EDU/), { target: { value: "60" } });
     const skillIndex = (name: string) => screen.getAllByLabelText("技能名").findIndex((input) => (input as HTMLInputElement).value === name);
     expect((screen.getAllByLabelText(/^基础值/)[skillIndex("母语")] as HTMLInputElement).value).toBe("60");
@@ -309,7 +309,7 @@ describe("CharactersView permissions and editing", () => {
     expect(screen.getByText("职业点：240 / 240，剩余 0")).toBeTruthy();
     expect(screen.getByText("兴趣点：45 / 100，剩余 55")).toBeTruthy();
     expect(screen.queryByLabelText("车卡待修改项")).toBeNull();
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
     const proposal = submitConfirmed.mock.calls[0]![0];
@@ -359,7 +359,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.change(screen.getByLabelText("居住地"), { target: { value: "东京" } });
     await waitFor(() => expect((screen.getByRole("button", { name: "保存到我的角色库" }) as HTMLButtonElement).disabled).toBe(false));
 
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -396,7 +396,7 @@ describe("CharactersView permissions and editing", () => {
     expect((screen.getByLabelText("仅自己可见") as HTMLTextAreaElement).value).toBe("这段恢复内容绝不能进入房间事件");
     expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(0);
 
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     await waitFor(() => expect(window.sessionStorage.length).toBe(0));
@@ -439,7 +439,7 @@ describe("CharactersView permissions and editing", () => {
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("离线角色草稿");
     expect(screen.queryByRole("button", { name: /带入.*房间|更新当前房间角色卡/ })).toBeNull();
 
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "保存到我的角色库" }));
 
     const repository = await getRepository();
@@ -484,7 +484,7 @@ describe("CharactersView permissions and editing", () => {
     const { session, submit } = createSession("player", "player-local", "Alice");
     render(<CharactersView session={session} />);
     fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "等待恢复的调查员" } });
-    fireEvent.click(await screen.findByRole("button", { name: "重试读取角色库" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重新读取我的角色库" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "保存到我的角色库" }) as HTMLButtonElement).disabled).toBe(false));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("等待恢复的调查员");
     expect(submit).not.toHaveBeenCalled();
@@ -505,7 +505,7 @@ describe("CharactersView permissions and editing", () => {
     render(<CharactersView session={session} />);
 
     fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "等待保存的完整内容" } });
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "保存到我的角色库" }));
     await waitFor(() => expect(savePersonal).toHaveBeenCalledOnce());
 
@@ -540,7 +540,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "加入常见调查技能" }));
     fireEvent.click(screen.getByText("只给自己看的笔记"));
     fireEvent.change(screen.getByLabelText("仅自己可见"), { target: { value: "确认期间也不能消失" } });
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
 
@@ -578,7 +578,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "加入常见调查技能" }));
     fireEvent.click(screen.getByText("只给自己看的笔记"));
     fireEvent.change(screen.getByLabelText("仅自己可见"), { target: { value: "拒绝后仍可恢复" } });
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
 
@@ -642,13 +642,13 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.click(screen.getByRole("button", { name: /继续编辑草稿|继续车卡/ }));
 
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("尚未同步的旧草稿");
-    expect(screen.getByLabelText("角色草稿版本冲突").textContent).toContain("已经在草稿保存后更新");
+    expect(screen.getByLabelText("房间里的角色卡已更新").textContent).toContain("房间里的角色卡已更新");
     expect((screen.getByRole("button", { name: "更新并回到现场" }) as HTMLButtonElement).disabled).toBe(true);
 
     vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "改用房间最新版" }));
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("房间里的最新版");
-    expect(screen.queryByLabelText("角色草稿版本冲突")).toBeNull();
+    expect(screen.queryByLabelText("房间里的角色卡已更新")).toBeNull();
     fireEvent.change(screen.getByLabelText("居住地"), { target: { value: "最新版上的新修改" } });
     await waitFor(() => expect((screen.getByRole("button", { name: "更新并回到现场" }) as HTMLButtonElement).disabled).toBe(false));
   });
@@ -786,7 +786,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.change(screen.getByLabelText(/^当前生命 HP/), { target: { value: "8" } });
 
     expect(screen.getByLabelText("角色创建进度").textContent).toContain("保存这次角色修改");
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "更新并回到现场" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -826,7 +826,7 @@ describe("CharactersView permissions and editing", () => {
     const name = screen.getByLabelText("姓名") as HTMLInputElement;
     expect(name.disabled).toBe(false);
     fireEvent.change(name, { target: { value: "已修正调查员" } });
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "更新当前房间角色卡" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -857,7 +857,7 @@ describe("CharactersView permissions and editing", () => {
     expect((screen.getByLabelText("姓名") as HTMLInputElement).disabled).toBe(false);
     expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("KP 尚未保存的修正");
 
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "更新当前房间角色卡" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const published = (submit.mock.calls[0]![1] as { character: Coc7Character }).character;
@@ -935,7 +935,7 @@ describe("CharactersView permissions and editing", () => {
     fireEvent.change(screen.getByLabelText("当前值"), { target: { value: "60" } });
     fireEvent.click(screen.getByText("只给自己看的笔记"));
     fireEvent.change(screen.getByLabelText("仅自己可见"), { target: { value: "不能公开的秘密" } });
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "保存到我的角色库" }));
 
     await waitFor(() => expect((screen.getByRole("button", { name: "保存到我的角色库" }) as HTMLButtonElement).disabled).toBe(true));
@@ -943,7 +943,7 @@ describe("CharactersView permissions and editing", () => {
     expect(submit).not.toHaveBeenCalled();
 
     expect((screen.getByRole("button", { name: "带入并回到现场" }) as HTMLButtonElement).disabled).toBe(false);
-    await waitFor(() => expect(screen.queryByText("正在读取本机角色库；读取完成后即可保存。")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在读取我的角色库，稍后即可保存。")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "带入并回到现场" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const character = (submit.mock.calls[0]![1] as { character: Coc7Character }).character;
@@ -984,7 +984,7 @@ describe("CharactersView AI draft review", () => {
     fireEvent.click(screen.getByText("AI 自动 / 补全车卡"));
     const panel = within(screen.getByRole("region", { name: "AI 自动与补全车卡" }));
     expect(panel.getByText(/先到咖啡馆集合/)).toBeTruthy();
-    fireEvent.click(panel.getByRole("button", { name: "生成补全候选" }));
+    fireEvent.click(panel.getByRole("button", { name: "生成补全草稿" }));
     expect(complete.mock.calls[0]?.[0].roomScenarioPublicContext).toEqual({ briefingText: "先到咖啡馆集合。" });
     await screen.findByText("结束测试请求");
   });
@@ -1018,12 +1018,12 @@ describe("CharactersView AI draft review", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建调查员" }));
     fireEvent.click(screen.getByRole("button", { name: /AI 自动 \/ 补全车卡/ }));
     expect(useAppStore.getState().characterTableTarget).toBeUndefined();
-    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "结合当前房间模组与本团公开背景" }).checked).toBe(true);
-    expect(screen.getByRole("complementary", { name: "本团时空背景与车卡指引" })).toHaveTextContent("本团公开背景：受邀调查停演事故。");
-    fireEvent.change(screen.getByLabelText("AI 车卡提示词"), { target: { value: "保留侧栏生成的谨慎记者构想" } });
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "使用本团公开背景" }).checked).toBe(true);
+    expect(screen.getByRole("complementary", { name: "本团背景与车卡要求" })).toHaveTextContent("本团公开背景：受邀调查停演事故。");
+    fireEvent.change(screen.getByLabelText("人物构想"), { target: { value: "保留侧栏生成的谨慎记者构想" } });
     fireEvent.change(screen.getByLabelText("AI 车卡性别"), { target: { value: "女性" } });
     for (const name of [/职业与技能分配/, /随身武器与物品/, /背景与心爱之物/]) fireEvent.click(screen.getByRole("checkbox", { name }));
-    fireEvent.click(screen.getByRole("button", { name: "生成补全候选" }));
+    fireEvent.click(screen.getByRole("button", { name: "生成补全草稿" }));
     expect(complete).toHaveBeenCalledOnce();
     const [request, , currentBinding, options] = complete.mock.calls[0]!;
     expect(request.roomScenarioPublicContext).toEqual({ moduleId: "sidebar-theatre", moduleRevision: "7", moduleTitle: "旧剧院",
@@ -1031,7 +1031,7 @@ describe("CharactersView AI draft review", () => {
     expect(JSON.stringify(request)).not.toContain("PRIVATE_");
     expect(request.mask).toEqual({ identity: true, characteristics: false, occupationAndSkills: false, weaponsAndGear: false, backstory: false });
     act(() => { options?.onPhase?.("queued"); });
-    expect(screen.getByText("房主已同意，正在排队...")).toBeTruthy();
+    expect(screen.getByText("房主已同意，等待生成…")).toBeTruthy();
     const scope = { kind: "room" as const, roomId: v2Room.id, seatId: v2Room.localSeatId!, tableSeatId: "unbound", seatEpoch: 0 };
     await waitFor(() => {
       const saved = readCharacterDraftCheckpoint(scope);
@@ -1044,9 +1044,9 @@ describe("CharactersView AI draft review", () => {
     expect(currentBinding()).toMatchObject({ draftId: request.draftId, baselineRevision: request.baselineRevision });
     act(() => { options?.onPhase?.("running"); });
     render(renderCharacters());
-    expect(await screen.findByText("AI 正在生成调查员候选...")).toBeTruthy();
+    expect(await screen.findByText("AI 正在生成调查员草稿…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /继续车卡|继续编辑草稿/ })).toBeNull();
-    expect(screen.getByLabelText<HTMLTextAreaElement>("AI 车卡提示词").value).toBe("保留侧栏生成的谨慎记者构想");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("人物构想").value).toBe("保留侧栏生成的谨慎记者构想");
     expect(screen.getByLabelText<HTMLInputElement>("AI 车卡性别").value).toBe("女性");
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /职业与技能分配/ }).checked).toBe(false);
     expect(complete).toHaveBeenCalledOnce();
@@ -1114,7 +1114,7 @@ describe("CharactersView AI draft review", () => {
     });
     render(<CharactersView session={session} worldV2={createRoomWorldStateV2(hostRoom.id)} />);
     fireEvent.click(screen.getByRole("button", { name: "新建我的角色" }));
-    expect(screen.getByRole("button", { name: /按人设与当前模组生成人设图/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /生成人设图并保存为头像/ })).toBeTruthy();
     cleanup();
 
     const playerRoom2: RoomRecord = {
@@ -1134,7 +1134,7 @@ describe("CharactersView AI draft review", () => {
     });
     render(<CharactersView session={playerSession} worldV2={createRoomWorldStateV2(playerRoom2.id)} />);
     fireEvent.click(screen.getByRole("button", { name: "新建我的角色" }));
-    expect(screen.queryByRole("button", { name: /按人设与当前模组生成人设图/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /生成人设图并保存为头像/ })).toBeNull();
   });
 
   it("lets the keeper pick a researched art style and sends its concept prompt", async () => {
@@ -1164,7 +1164,7 @@ describe("CharactersView AI draft review", () => {
     fireEvent.click(screen.getByRole("radio", { name: /日系动画/ }));
     expect(screen.getByText("赛璐璐平涂 cel shading")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /按人设与当前模组生成人设图/ }));
+    fireEvent.click(screen.getByRole("button", { name: /生成人设图并保存为头像/ }));
     await waitFor(() => expect(imageMocks.generateDraft).toHaveBeenCalledOnce());
     const request = imageMocks.generateDraft.mock.calls[0]![0] as { style?: string };
     expect(request.style).toContain("赛璐璐平涂");
@@ -1375,7 +1375,7 @@ it("updates the library workbench from a general briefing to a mounted revision 
   const base = createRoomWorldStateV2(room.id);
   const first = { ...base, characterBriefing: { text: "未挂模组时的码头约定", recommendedSkills: [] } };
   const view = render(<CharactersView session={session} worldV2={first} />);
-  const banner = () => screen.getByRole("complementary", { name: "本团时空背景与车卡指引" });
+  const banner = () => screen.getByRole("complementary", { name: "本团背景与车卡要求" });
   expect(banner()).toHaveTextContent("未挂模组时的码头约定");
   fireEvent.change(screen.getByLabelText("姓名"), { target: { value: "手写的角色名" } });
   const activeModule = { moduleId: "reactive-module", revision: 2, title: "海港怪谈", era: "1920s", publicIntro: "寒潮正在逼近。" };
@@ -1513,3 +1513,111 @@ it("bundles nine distinct occupation SVGs and falls back to the matching seat il
 function derivedValue(label: string): string {
   return screen.getByText(label).parentElement?.textContent ?? "";
 }
+
+describe("三步车卡", () => {
+  it("opens on occupations, lets a solo player roll and rebalance, and saves a complete personal card", async () => {
+    useAppStore.setState({ currentRoom: undefined, characterTableTarget: undefined });
+    render(<CharactersView />);
+    expect(screen.getByLabelText("三步车卡")).toBeVisible();
+    expect(screen.queryByLabelText("职业")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^记者/ }));
+    expect(screen.getByText(/职业点 240 \/ 240/)).toBeVisible();
+    expect(screen.getByText(/兴趣点 120 \/ 120/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /重掷一组属性/ }));
+    expect(readCharacterDraftCheckpoint({ kind: "personal" }).draft?.character.extensions).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "480 点一键均衡" }));
+    for (const label of ["现场侦查流", "交涉社交流", "学术神秘流", "均衡调查流"]) {
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+      expect(screen.getAllByRole("button", { name: /增加 5 点$/ })).toHaveLength(8);
+      expect(screen.getByText(/职业点 240 \/ 240/)).toHaveTextContent("兴趣点 120 / 120");
+    }
+    const up = screen.getAllByRole("button", { name: /增加 5 点$/ })[0]!;
+    fireEvent.click(up);
+    expect(screen.getByText(/→/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /下一步/ }));
+    fireEvent.change(screen.getByLabelText("调查员姓名"), { target: { value: "徐文" } });
+    fireEvent.click(screen.getByText("过分好奇"));
+    fireEvent.click(screen.getByText("停走的怀表"));
+    fireEvent.click(screen.getByText("我来寻找一位失去音讯的朋友。"));
+    const save = screen.getByRole("button", { name: "完成并存入我的角色库" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    const repo = await getRepository();
+    await waitFor(async () => expect(await repo.listPersonalCharactersV2()).toHaveLength(1));
+    const saved = (await repo.listPersonalCharactersV2())[0]!;
+    expect(coc7CharacterSchema.parse(saved.character)).toMatchObject({ name: "徐文", occupation: "记者",
+      characteristics: { edu: 60, int: 60 }, derived: { maxHitPoints: 12, hitPoints: 12, sanity: 60 },
+      background: { traits: "过分好奇", treasuredPossessions: "停走的怀表", personalDescription: "我来寻找一位失去音讯的朋友。" } });
+    expect(readCharacterDraftCheckpoint({ kind: "personal" }).status).toBe("empty");
+  });
+
+  it("keeps the chosen occupation and points when switching to the full sheet", async () => {
+    useAppStore.setState({ currentRoom: undefined, characterTableTarget: undefined });
+    render(<CharactersView />);
+    fireEvent.click(screen.getByRole("button", { name: /^医生/ }));
+    fireEvent.click(screen.getByRole("button", { name: "切换到完整自由表" }));
+    expect(screen.getByLabelText("职业")).toHaveValue("医生");
+    expect(screen.getByLabelText("姓名")).toHaveValue("林安");
+    expect(screen.queryByLabelText("三步车卡")).toBeNull();
+  });
+
+  it("ranks by public hooks, respects actual room limits, persists then retries a single seat command", async () => {
+    const room: RoomRecord = { ...createRoom("player", "quick-local"), protocolVersion: 2,
+      localSeatId: "quick-player", hostSeatId: "quick-host", seatCredentialVersion: 1 };
+    useAppStore.setState({ currentRoom: room });
+    const seat: TableSeatV2 = { tableSeatId: "chair", name: "我的座位", gameRole: "investigator",
+      occupantKind: "human", occupantSeatId: room.localSeatId, keeperSeatId: "quick-host" };
+    const world = { ...createRoomWorldStateV2(room.id), sharedTable: true, tableSeats: new Map([["chair", seat]]),
+      activeModule: { moduleId: "archives", revision: 3, title: "档案室", sessionZeroBrief: {
+        charCreationRules: { recommendedSkills: ["神秘学"], pointBuyBudget: 480 },
+        investigatorHooks: [{ id: "file", title: "旧卷宗", summary: "你要查一份失踪案的记录。", recommendedOccupations: ["图书馆员"] }],
+      } },
+      characterBriefing: { text: "本团的属性限制", characteristicBudget: 440, recommendedSkills: [], allowFullSetRerolls: 0 } };
+    const session = new RoomSessionV2({ room, displayName: "Alice", repository: {} as never, transport: {} as never });
+    vi.spyOn(session, "world", "get").mockReturnValue(world);
+    vi.spyOn(session, "isAuthenticated", "get").mockReturnValue(true);
+    vi.spyOn(session, "projectForSeat").mockReturnValue({ world, views: [] });
+    vi.spyOn(session, "sendChargenPreview").mockReturnValue(true);
+    const submit = vi.spyOn(session, "submitConfirmed").mockRejectedValueOnce(new Error("连接中断")).mockResolvedValue("ok");
+    const onCompleted = vi.fn();
+    render(<CharactersView session={session} worldV2={world} workbench={{ tableSeatId: "chair", onCompleted }} />);
+    const button = (name: string | RegExp) => screen.getByRole("button", { name });
+    expect(button(/图书馆员/)).toHaveTextContent("契合本团");
+    fireEvent.click(button(/图书馆员/));
+    expect(button(/重掷一组属性/)).toBeDisabled();
+    expect(button("440 点一键均衡")).toBeEnabled();
+    fireEvent.click(button(/下一步/));
+    fireEvent.click(button(/旧卷宗/));
+    expect(screen.getByLabelText("入场动机")).toHaveValue("你要查一份失踪案的记录。");
+    await waitFor(() => expect(button("完成车卡并上桌")).toBeEnabled());
+    fireEvent.click(button("完成车卡并上桌"));
+    expect(await screen.findByText(/入座还没确认/)).toBeVisible();
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(await (await getRepository()).listPersonalCharactersV2()).toHaveLength(1);
+    fireEvent.click(button("再次确认入座"));
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1]);
+    expect(submit.mock.calls[0]![0]).toMatchObject({ type: "table.seat.character.assigned", payload: {
+      tableSeatId: "chair", character: { occupation: "图书馆员", background: { personalDescription: "你要查一份失踪案的记录。" } },
+    } });
+    expect(JSON.stringify(submit.mock.calls)).not.toContain("privateNotes");
+  });
+
+  it("keeps private notes when adopting a late AI draft and warns before export", async () => {
+    const room = { ...createRoom("player", "late-local"), protocolVersion: 2 as const, localSeatId: "late-player", hostSeatId: "late-host" };
+    useAppStore.setState({ currentRoom: room, characterTableTarget: undefined });
+    const session = new RoomSessionV2({ room, displayName: "Alice", repository: {} as never, transport: {} as never });
+    const lateApprovedDraft = createReadyCharacter("new-draft", "late-player", "新角色", "Alice");
+    render(<CharactersView session={session} worldV2={createRoomWorldStateV2(room.id)} lateApprovedDraft={lateApprovedDraft}
+      requestCharacterDraft={vi.fn()} />);
+    fireEvent.click(screen.getByText("只给自己看的笔记"));
+    const notes = screen.getByLabelText("仅自己可见");
+    await waitFor(() => expect(notes).toBeEnabled());
+    fireEvent.change(notes, { target: { value: "仅保存在本机的动机" } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByText("载入这份草稿，保留私人笔记"));
+    expect(screen.getByLabelText("姓名")).toHaveValue("新角色");
+    expect(screen.getByLabelText("仅自己可见")).toHaveValue("仅保存在本机的动机");
+    expect(screen.getByRole("button", { name: "备份角色卡（含私人笔记）" })).toBeVisible();
+  });
+});

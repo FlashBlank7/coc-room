@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRoomWorldStateV2, reduceRoomWorldStateV2, roomEventV2Schema, type ModulePackageV1, type RoomEventProposalV2, type RoomEventV2 } from "@coc-room/protocol";
+import { createClueDeliveryV2, createRoomWorldStateV2, reduceRoomWorldStateV2, roomEventV2Schema, type ModulePackageV1, type RoomEventProposalV2, type RoomEventV2 } from "@coc-room/protocol";
 import { miniHostSeat, miniPlayerSeat, miniInvestigator, miniModule } from "../../../test/scenarios/mini-investigation";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
@@ -32,6 +32,79 @@ function setup() {
 }
 
 describe("TableStoryTools event-based keeper flow", () => {
+  it("distinguishes public visibility from selected clue holders and existing-card attribution", async () => {
+    const t = setup();
+    const ui = render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await screen.findByLabelText("线索名");
+    expect(screen.getByText("这条线索将向全桌公开。勾选实际获得线索的调查员。")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("林默"));
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
+    await waitFor(() => expect(t.events).toHaveLength(1));
+    expect(t.events[0]).toMatchObject({ audience: { kind: "room" }, payload: { action: { kind: "story.clue.publish", characterIds: [miniInvestigator.id] } } });
+    ui.rerender(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await screen.findByRole("button", { name: "标记所选角色已获得" });
+    fireEvent.click(screen.getByLabelText("夏"));
+    fireEvent.click(screen.getByRole("button", { name: "标记所选角色已获得" }));
+    await waitFor(() => expect(t.events).toHaveLength(2));
+    expect(t.events[1]).toMatchObject({ audience: { kind: "room" }, payload: { action: { kind: "story.clue.give", characterIds: [t.other.id] } } });
+    expect(t.world.artifacts.size).toBe(1);
+    ui.rerender(<TableClueSharing session={t.player} world={t.world} artifact={[...t.world.artifacts.values()][0]!} />);
+    expect(screen.getByText("线索内容全桌可见。")).toBeInTheDocument();
+  });
+
+  it("does not reuse a private delivery or copy its text when preparing public clue attribution", async () => {
+    const t = setup();
+    const id = await moduleClueArtifactId(t.module, t.module.clues[0]!.id);
+    await t.host.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: t.module.moduleId, revision: t.module.revision, title: t.module.metadata.title } });
+    await t.host.submitConfirmed(createClueDeliveryV2({ artifactId: id, kind: "clue", sourceEntityId: t.module.clues[0]!.id, title: "PRIVATE_DELIVERY_TITLE", body: "PRIVATE_DELIVERY_BODY", targetSeatIds: [miniPlayerSeat.seatId] }));
+    render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await screen.findByLabelText("线索名");
+    expect(screen.getByLabelText("线索名")).toHaveValue("倒放的曲序");
+    expect(screen.getByLabelText("玩家可见描述（可空）")).toHaveValue(t.module.clues[0]!.revealText);
+    expect(screen.queryByText(/PRIVATE_DELIVERY/u)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
+    await waitFor(() => expect(t.events).toHaveLength(3));
+    expect(t.events[2]).toMatchObject({ audience: { kind: "room" }, payload: { action: { kind: "story.clue.publish", artifactId: expect.not.stringMatching(id) } } });
+    expect(t.world.artifacts.get(id)?.audience).toEqual({ kind: "seats", seatIds: [miniPlayerSeat.seatId] });
+  });
+
+  it("reuses a public delivery from the matching current module when marking who obtained it", async () => {
+    const t = setup();
+    await t.host.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: t.module.moduleId, revision: t.module.revision, title: t.module.metadata.title } });
+    await t.host.submitConfirmed(createClueDeliveryV2({ artifactId: "public-delivery", kind: "clue", sourceEntityId: t.module.clues[0]!.id, title: "公开确认的曲目", body: "全桌已经看到的内容" }));
+    render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await screen.findByRole("button", { name: "标记所选角色已获得" });
+    expect(screen.getByLabelText("线索名")).toHaveValue("公开确认的曲目");
+    fireEvent.click(screen.getByLabelText("林默"));
+    fireEvent.click(screen.getByRole("button", { name: "标记所选角色已获得" }));
+    await waitFor(() => expect(t.events).toHaveLength(3));
+    expect(t.events[2]).toMatchObject({ audience: { kind: "room" }, payload: { action: { kind: "story.clue.give", artifactId: "public-delivery", characterIds: [miniInvestigator.id] } } });
+    expect(t.world.artifacts.size).toBe(1);
+  });
+
+  it("lets KP edit a public clue before issuing a separate copy without changing the original", async () => {
+    const t = setup();
+    await t.host.submitConfirmed({ type: "module.switched", audience: { kind: "room" }, payload: { moduleId: t.module.moduleId, revision: t.module.revision, title: t.module.metadata.title } });
+    await t.host.submitConfirmed(createClueDeliveryV2({ artifactId: "first", kind: "clue", sourceEntityId: t.module.clues[0]!.id, title: "曲目", body: "第一段" }));
+    render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} presentation="embedded" />);
+    fireEvent.click(screen.getByRole("button", { name: "倒放的曲序" }));
+    await screen.findByRole("button", { name: "标记所选角色已获得" });
+    const text = screen.getByLabelText("玩家可见描述（可空）");
+    expect(text).not.toHaveAttribute("readonly");
+    fireEvent.change(text, { target: { value: "第二段" } });
+    expect(screen.getByText(/原来的线索会保留/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
+    await waitFor(() => expect(t.world.artifacts.size).toBe(2));
+    expect(t.world.artifacts.get("first")?.body).toBe("第一段");
+    expect(t.events.at(-1)).toMatchObject({ audience: { kind: "room" }, payload: { action: {
+      kind: "story.clue.publish", artifactId: expect.not.stringMatching(/^first$/), body: "第二段",
+    } } });
+  });
+
   it("cleans clue seeds and publication while preserving manual editing until confirmation", async () => {
     const t = setup();
     t.module.locations.push({ id: "v2_location_007", name: "图书馆", description: "秘密", aliases: [], sourceRefs: [] });
@@ -48,7 +121,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     fireEvent.change(screen.getByLabelText("玩家可见描述（可空）"), { target: { value: edited } });
     expect(screen.getByLabelText("线索名")).toHaveValue(edited);
     expect(screen.getByLabelText("玩家可见描述（可空）")).toHaveValue(edited);
-    fireEvent.click(screen.getByRole("button", { name: "确认发布线索" }));
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
     await waitFor(() => expect(t.events).toHaveLength(1));
     expect(t.events[0]).toMatchObject({ payload: { action: { title: "手写 find 图书馆, ask 相关对象", body: "手写 find 图书馆, ask 相关对象" } } });
     expect(clue.revealText).toContain("v2_npc_001");
@@ -123,7 +196,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: `[VISIBLE_TEXT]前往 ${scene.id}；npc_unresolved_123[/VISIBLE_TEXT]` } } });
     const cause = t.events[0]!.eventId;
     const ui = render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} events={t.events} focusCause={{ eventId: cause, request: 1 }} />);
-    await waitFor(() => expect(screen.getByLabelText("触发剧情的事件")).toHaveValue(cause));
+    await waitFor(() => expect(screen.getByLabelText("根据哪件事推进剧情？")).toHaveValue(cause));
     expect(screen.getByRole("option", { name: `前往 ${scene.name}；已记录事件` })).toHaveValue(cause);
     expect(ui.container.textContent).not.toContain("VISIBLE_TEXT");
     expect(ui.container.textContent).not.toContain("npc_unresolved_123");
@@ -151,7 +224,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     fireEvent.click(screen.getByText("模组原文 · 仅 KP 可见"));
     fireEvent.click(screen.getByRole("button", { name: "📖 在原文中定位" }));
     expect(jump).toHaveBeenCalledWith(expect.objectContaining({ sourceId, start, end: sourceText.length }));
-    fireEvent.click(screen.getByRole("button", { name: "确认发布线索" }));
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
     await waitFor(() => expect(t.world.artifacts.size).toBe(1));
     expect(JSON.stringify(t.events)).not.toContain("KEEPER_PASSAGE_ONLY");
     expect(JSON.stringify(t.events)).not.toContain(sourceId);
@@ -162,7 +235,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "当前事件" } } });
     render(<TableStoryTools session={t.host} world={t.world} events={t.events} presentation="embedded" focusCause={{ eventId: t.events[0]!.eventId, request: 1 }} />);
     expect(screen.getByRole("region", { name: "线索与剧情裁定" }).tagName).toBe("SECTION");
-    await waitFor(() => expect(screen.getByLabelText("触发剧情的事件")).toHaveValue(t.events[0]!.eventId));
+    await waitFor(() => expect(screen.getByLabelText("根据哪件事推进剧情？")).toHaveValue(t.events[0]!.eventId));
     expect((screen.getByText("事件与结局").closest("details") as HTMLDetailsElement).open).toBe(true);
     expect(screen.getByRole("button", { name: "新建线索" })).toBeVisible();
   });
@@ -175,7 +248,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     fireEvent.change(screen.getByLabelText("线索名"), { target: { value: "一张曲目表" } });
     expect(screen.getByText("KEEPER_SOURCE_ORIGINAL_NOT_PUBLIC")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("林默"));
-    fireEvent.click(screen.getByRole("button", { name: "确认发布线索" }));
+    fireEvent.click(screen.getByRole("button", { name: "向全桌公开线索" }));
     await waitFor(() => expect(t.world.artifacts.size).toBe(1));
     const action = t.events[0]!.type === "table.action" && t.events[0]!.payload.action;
     expect(action).toMatchObject({ kind: "story.clue.publish", title: "一张曲目表", artifactId: await moduleClueArtifactId(t.module, t.module.clues[0]!.id) });
@@ -187,8 +260,8 @@ describe("TableStoryTools event-based keeper flow", () => {
     const t = setup(); const id = await moduleClueArtifactId(t.module, t.module.clues[0]!.id);
     await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.clue.publish", artifactId: id, title: "一张曲目表", body: "公开内容", characterIds: [miniInvestigator.id] } } });
     render(<TableClueSharing session={t.player} world={t.world} artifact={t.world.artifacts.get(id)!} />);
-    fireEvent.change(screen.getByLabelText("线索接收角色"), { target: { value: t.other.id } });
-    fireEvent.click(screen.getByRole("button", { name: "分享" }));
+    fireEvent.change(screen.getByLabelText("告知的调查员"), { target: { value: t.other.id } });
+    fireEvent.click(screen.getByRole("button", { name: "记录线索分享" }));
     await waitFor(() => expect(t.world.tableStory.holders.get(id)?.has(t.other.id)).toBe(true));
     expect(t.world.artifacts.size).toBe(1);
     expect(t.events[1]).toMatchObject({ type: "table.action", payload: { action: { kind: "story.clue.give", artifactId: id, fromCharacterId: miniInvestigator.id, characterIds: [t.other.id] } } });
@@ -199,7 +272,7 @@ describe("TableStoryTools event-based keeper flow", () => {
     await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "story.incident", text: "我们找到了倒放的曲序。" } } });
     const cause = t.events[0]!.eventId;
     render(<TableStoryTools session={t.host} world={t.world} modulePackage={t.module} events={t.events} focusCause={{ eventId: cause, request: 1 }} />);
-    await waitFor(() => expect(screen.getByLabelText("触发剧情的事件")).toHaveValue(cause));
+    await waitFor(() => expect(screen.getByLabelText("根据哪件事推进剧情？")).toHaveValue(cause));
     expect((screen.getByText("线索与剧情裁定").closest("details") as HTMLDetailsElement).open).toBe(true);
     fireEvent.click(screen.getByText("模组依据与可选后果 · 仅 KP 可见"));
     expect(screen.getByRole("article", { name: "剧情参考：倒放后果" })).toBeVisible();

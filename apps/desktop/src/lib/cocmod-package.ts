@@ -23,6 +23,8 @@ const MAX_COMPRESSION_RATIO = 200;
 const MANIFEST_PATH = "manifest.json";
 const MODULE_PATH = "module.json";
 const SOURCE_PATH = "source.txt";
+const ORIGINAL_PATH = "sources/original.pdf";
+const MAX_PDF_BYTES = 200 * 1024 * 1024;
 const VECTORS_PATH = "vectors.json";
 export const COCMOD_CONTENTS_EXTENSION = "org.coc-room.package.v1";
 
@@ -49,6 +51,48 @@ export interface CocmodAssetInput extends AssetDescriptorV1 {
   readonly extension: string;
 }
 
+// 原件只随明确选择的私有备份走，不混入房间媒体、蓝图或工作区 JSON。
+export interface CocmodOriginalSource {
+  readonly fileName: string;
+  readonly mimeType: "application/pdf";
+  readonly bytes: Uint8Array;
+  readonly sha256?: string;
+}
+
+const originalManifestSchema = z.object({
+  path: z.literal(ORIGINAL_PATH),
+  fileName: z.string().max(255).regex(/^[^<>:"/\\|?*\x00-\x1f]+\.pdf$/i),
+  mimeType: z.literal("application/pdf"),
+  byteLength: z.number().int().positive().max(MAX_PDF_BYTES),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+
+function assertPdfBytes(bytes: Uint8Array) {
+  if (!ArrayBuffer.isView(bytes) || Object.prototype.toString.call(bytes) !== "[object Uint8Array]" ||
+      bytes.byteLength > MAX_PDF_BYTES || !asciiAt(bytes, 0, "%PDF-")) {
+    throw new Error("请提供不超过 200 MiB 的 PDF 原件");
+  }
+}
+
+async function verifyOriginal(pkg: AnyModulePackage, bytes: Uint8Array, expected?: string) {
+  const digest = await sha256Hex(bytes);
+  if (expected !== undefined && expected.toLowerCase() !== digest) throw new Error("PDF 原件 SHA-256 校验失败");
+  // 原件摘要与 OCR 后的规范文本摘要不可互换。旧 V1 的 contentHash 语义不固定。
+  const binding = pkg.extensions["org.coc-room.original-source.v1"];
+  if (binding && typeof binding === "object" && "sha256" in binding &&
+      (typeof binding.sha256 !== "string" || binding.sha256.toLowerCase() !== digest ||
+        ("byteLength" in binding && binding.byteLength !== bytes.length))) {
+    throw new Error("PDF 原件与模组绑定的 SHA-256 不一致");
+  }
+  if (isModulePackageV2(pkg)) {
+    const pdfs = pkg.sourceDocuments.filter(doc => doc.mediaType === "application/pdf");
+    if (pdfs.length && !pdfs.some(doc => doc.fileSha256.toLowerCase() === digest)) {
+      throw new Error("PDF 原件与 V2 蓝图文件摘要不一致");
+    }
+  }
+  return digest;
+}
+
 export interface StoredCocmodContentsV1 {
   readonly boards: readonly CocmodBoardInput[];
   readonly assets: readonly (AssetDescriptorV1 & { readonly extension: string })[];
@@ -57,7 +101,8 @@ export interface StoredCocmodContentsV1 {
 
 interface CocmodManifest {
   readonly format: "coc-room-module";
-  readonly formatVersion: 1 | 2;
+  readonly formatVersion: 1 | 2 | 3;
+  readonly originalSource?: z.infer<typeof originalManifestSchema>;
   readonly source?: { path: typeof SOURCE_PATH; sha256: string };
   readonly modulePath: typeof MODULE_PATH;
   readonly moduleSchemaVersion: number;
@@ -76,6 +121,7 @@ interface CocmodManifest {
 }
 
 export interface ImportedCocmodPackage {
+  readonly originalSource?: CocmodOriginalSource & { readonly sha256: string };
   readonly module: ModulePackageV1;
   readonly modulePackage: ModulePackageV1;
   readonly blueprintV2?: ModulePackageV2;
@@ -90,6 +136,7 @@ export interface ImportedCocmodPackage {
 export async function createCocmodPackage(
   candidate: AnyModulePackage,
   options: {
+    readonly originalSource?: CocmodOriginalSource;
     readonly boards?: readonly CocmodBoardInput[];
     readonly assets?: readonly CocmodAssetInput[];
     readonly sourceText?: string;
@@ -146,9 +193,19 @@ export async function createCocmodPackage(
     const normalizedText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(source);
     assertBackupSourceTextSpans(modulePackage, sourceDigest, normalizedText);
   }
+  // 先限长，再固定快照，避免等待 Web Crypto 时调用方改写或移交同一块内存。
+  const original = options.originalSource;
+  if (original) assertPdfBytes(original.bytes);
+  const pdfBytes = original && copyBytes(original.bytes);
+  const originalSource = original && pdfBytes && originalManifestSchema.parse({
+    path: ORIGINAL_PATH, fileName: original.fileName, mimeType: original.mimeType,
+    byteLength: pdfBytes.byteLength,
+    sha256: await verifyOriginal(modulePackage, pdfBytes, original.sha256),
+  });
   const manifest: CocmodManifest = {
     format: "coc-room-module",
-    formatVersion: source === undefined ? 1 : 2,
+    formatVersion: originalSource ? 3 : source === undefined ? 1 : 2,
+    ...(originalSource ? { originalSource } : {}),
     ...(sourceDigest === undefined ? {} : { source: { path: SOURCE_PATH, sha256: sourceDigest } }),
     modulePath: MODULE_PATH,
     moduleSchemaVersion: modulePackage.schemaVersion,
@@ -177,6 +234,8 @@ export async function createCocmodPackage(
 
   // Repetitive source text and vectors can exceed the reader's compression ratio limit.
   if (source !== undefined) files[SOURCE_PATH] = [source, { level: 0 }];
+  // PDF 已压缩，直接存储，避免对大原件同步执行第二次压缩。
+  if (pdfBytes) files[ORIGINAL_PATH] = [pdfBytes, { level: 0 }];
   if (vectorBytes !== undefined) files[VECTORS_PATH] = [vectorBytes, { level: 0 }];
   const entries = Object.values(files);
   if (entries.length > MAX_PACKAGE_ENTRIES) throw new Error("ZIP entry count is outside allowed limits");
@@ -223,6 +282,16 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   }
 
   const expectedPaths = new Set([MANIFEST_PATH, MODULE_PATH, "boards/", "assets/sha256/"]);
+  let originalSource: ImportedCocmodPackage["originalSource"];
+  if (manifest.originalSource) {
+    const { path, byteLength, ...metadata } = manifest.originalSource;
+    assertUniquePath(expectedPaths, path);
+    const pdf = requireFile(files, path);
+    if (pdf.byteLength !== byteLength) throw new Error("PDF 原件长度校验失败");
+    assertPdfBytes(pdf);
+    await verifyOriginal(parsed, pdf, metadata.sha256);
+    originalSource = { ...metadata, bytes: pdf };
+  }
   let vectors: QuantizedPassageVectorsV2 | undefined;
   if (manifest.vectorsPath) {
     expectedPaths.add(VECTORS_PATH);
@@ -275,11 +344,14 @@ export async function parseCocmodPackage(bytes: Uint8Array): Promise<ImportedCoc
   }
   const modulePackage = asModulePackageV1View(parsed);
   return { module: modulePackage, modulePackage, boards, assets,
+    ...(originalSource ? { originalSource } : {}),
     ...(isModulePackageV2(parsed) ? { blueprintV2: parsed } : {}),
     ...(sourceText === undefined ? {} : { sourceText }),
     ...(vectors === undefined ? {} : { vectors }),
   };
 }
+
+export { createCocmodPackage as exportCocmodPackage, parseCocmodPackage as importCocmodPackage };
 
 export function withStoredCocmodContents(
   candidate: ModulePackageV1,
@@ -449,6 +521,7 @@ function inspectZipCentralDirectory(bytes: Uint8Array): Map<string, { expandedBy
     if (nameEnd > eocd || nextOffset > eocd) throw new Error("ZIP entry exceeds the central directory");
     const path = decoder.decode(bytes.subarray(nameStart, nameEnd));
     assertSafeArchivePath(path);
+    if (path === ORIGINAL_PATH && expanded > MAX_PDF_BYTES) throw new Error("PDF 原件超过 200 MiB");
     const caseFoldedPath = path.toLocaleLowerCase("en-US");
     if (paths.has(path) || caseFoldedPaths.has(caseFoldedPath)) {
       throw new Error(`Duplicate package path: ${path}`);
@@ -515,11 +588,13 @@ function parseManifest(bytes: Uint8Array): CocmodManifest {
   if (typeof value !== "object" || value === null) throw new Error("Invalid .cocmod manifest");
   const record = value as Record<string, unknown>;
   if (
-    record.format !== "coc-room-module" || (record.formatVersion !== 1 && record.formatVersion !== 2) ||
+    record.format !== "coc-room-module" || (record.formatVersion !== 1 && record.formatVersion !== 2 && record.formatVersion !== 3) ||
     record.modulePath !== MODULE_PATH || !Number.isInteger(record.moduleSchemaVersion) ||
     !Array.isArray(record.boards) || !Array.isArray(record.assets)
   ) throw new Error("Unsupported or malformed .cocmod manifest");
-  if (record.formatVersion === 2) {
+  if (record.formatVersion === 3) originalManifestSchema.parse(record.originalSource);
+  else if (record.originalSource !== undefined) throw new Error("旧版模组包包含未声明的 PDF 原件");
+  if (record.formatVersion === 2 || (record.formatVersion === 3 && record.source !== undefined)) {
     const source = record.source as Partial<NonNullable<CocmodManifest["source"]>> | undefined;
     if (source?.path !== SOURCE_PATH || typeof source.sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(source.sha256)) throw new Error("模组备份缺少有效的原文清单");
@@ -614,9 +689,9 @@ function safePortableId(value: string, label: string): string {
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", copy.buffer);
+  const input = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", input);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 

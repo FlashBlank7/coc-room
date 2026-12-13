@@ -44,28 +44,30 @@ export function pendingPlayerCheck(world: RoomWorldStateV2, characterId: string,
 export async function submitReplacingCheck(session: RoomSessionV2, proposal: CheckProposal, previous?: CheckRequestV2) {
   await session.submitConfirmed(proposal);
   if (!previous) return;
+  // 先确认新申请，再由房主原子检查旧申请是否还在等待。不能撤销已批准的检定。
   const isSettled = () => session.world.checkAuthorizations.has(previous.requestId) || session.world.checkClosures.has(previous.requestId);
   try {
     if (isSettled()) return;
     await session.submitConfirmed({ type: "check.closed", audience: previous.audience, payload: {
-      requestId: previous.requestId, outcome: "cancelled", note: "已由新申请替换", onlyIfPending: true,
+      requestId: previous.requestId, outcome: "cancelled", note: "调查员已发出新申请，撤回上一项。", onlyIfPending: true,
     } });
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     if (isSettled() || message === "该检定申请已被 KP 批准，无法作为待批替换撤回"
       || message === `check ${previous.requestId} was already closed`) return;
-    return `新申请已提交，上一条申请未能撤回：${message}`;
+    return "新申请已发出。上一项可能仍在等待裁定，请在「当前行动」中确认。";
   }
 }
 
-export function ReplaceCheckPrompt({ request, disabled, onConfirm, onCancel }: {
-  request: CheckRequestV2; disabled?: boolean; onConfirm(): void; onCancel(): void;
+export function ReplaceCheckPrompt({ request, proposed, disabled, onConfirm, onCancel }: {
+  request: CheckRequestV2; proposed?: string; disabled?: boolean; onConfirm(): void; onCancel(): void;
 }) {
-  return <div aria-label="替换待审批申请" className="grid gap-2 rounded border border-brass/50 bg-zinc-950 p-2">
-    <p className="text-xs text-amber-200">你当前已有一条待审批申请（{request.skillName || "行动裁定"}），是否覆盖替换上一条？</p>
+  return <div aria-label="确认新申请和撤回" className="grid gap-2 rounded border border-brass/50 bg-zinc-950 p-2">
+    <p className="text-xs text-amber-200">还有一项「{request.skillName || "行动"}」等待 KP 裁定。要发出这次申请，并尝试撤回上一项吗？</p>
     <p className="line-clamp-2 break-words text-xs text-zinc-300">{request.goal ?? request.reason}</p>
+    {proposed && <p className="break-words text-xs text-zinc-200">这次发出「{proposed}」</p>}
     <div className="flex gap-2">
-      <Button type="button" className="h-7 px-2 text-xs" disabled={disabled} onClick={onConfirm}>确认替换</Button>
+      <Button type="button" className="h-7 px-2 text-xs" disabled={disabled} onClick={onConfirm}>发出新申请并尝试撤回上一项</Button>
       <Button type="button" variant="ghost" className="h-7 px-2 text-xs" disabled={disabled} onClick={onCancel}>取消</Button>
     </div>
   </div>;
@@ -76,10 +78,10 @@ export function BubbleDurationSetting({ seconds, disabled, onSave }: { seconds: 
   useEffect(() => setDraft(String(seconds)), [seconds]);
   const value = Number(draft);
   return <>
-    <label className="text-xs">头顶申请气泡倒计时（5–60 秒）
+    <label className="text-xs">座位上方的检定提醒显示时间（5–60 秒）
       <Input type="number" min={5} max={60} step={1} value={draft} disabled={disabled} onChange={event => setDraft(event.target.value)} />
     </label>
-    <Button type="button" variant="secondary" disabled={disabled || !Number.isInteger(value) || value < 5 || value > 60 || value === seconds} onClick={() => onSave(value)}>保存倒计时</Button>
+    <Button type="button" variant="secondary" disabled={disabled || !Number.isInteger(value) || value < 5 || value > 60 || value === seconds} onClick={() => onSave(value)}>保存提醒时间</Button>
   </>;
 }
 export const TABLE_SKILL_DRAG_MIME = "application/x-coc-room-table-check";
@@ -113,9 +115,9 @@ export function parseTableCheckDrop(transfer: Pick<DataTransfer, "getData">): Ta
 export interface TableCheckComposerProps {
   session: RoomSessionV2; world: RoomWorldStateV2; disabled?: boolean; preset?: TableCheckPreset;
   compact?: boolean;
-  message: string; setMessage?(text: string): void; onConsumed?(): void; onAttachmentChange?(attached: boolean): void; onDetach?(): void; onError?(message?: string): void;
+  message: string; setMessage?(text: string): void; onConsumed?(message: string): void; onOpenAction?(): void; onAttachmentChange?(attached: boolean): void; onSendLabelChange?(label: string | undefined): void; onDetach?(): void; onError?(message?: string): void;
 }
-export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableCheckComposerProps>(function TableCheckComposer({ session, world, disabled, preset, compact, message, onConsumed, onAttachmentChange, onDetach, onError }, ref) {
+export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableCheckComposerProps>(function TableCheckComposer({ session, world, disabled, preset, compact, message, onConsumed, onOpenAction, onAttachmentChange, onSendLabelChange, onDetach, onError }, ref) {
   const [attached, setAttached] = useState(false);
   const [skill, setSkill] = useState("");
   const [difficulty, setDifficulty] = useState<CheckDifficulty>("regular");
@@ -128,6 +130,7 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<CheckDraft>();
   const [replacement, setReplacement] = useState<{ draft: CheckDraft; request: CheckRequestV2 }>();
+  const [replacementNotice, setReplacementNotice] = useState<string>();
   const [error, setError] = useState<string>();
   const dialogRef = useRef<HTMLDivElement>(null);
   const skillInputRef = useRef<HTMLInputElement>(null);
@@ -166,6 +169,10 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
   });
   const activeDraft: TableCheckPreset = attack ? { ...attack, skill, difficulty, ...itemTarget } : { skill, difficulty, ...itemTarget, ...skillBinding };
   const participants = participantsFor(activeDraft);
+  const needsRuling = (draft: TableCheckPreset) => !sessionCanKeep(session)
+    && (!world.tableChecks.autonomousChecks || Boolean(draft.targetItemId || draft.targetItemName));
+  const sendLabel = attached ? (needsRuling(activeDraft) ? "提交检定申请" : "发起检定") : undefined;
+  useEffect(() => { onSendLabelChange?.(sendLabel); }, [sendLabel, onSendLabelChange]);
   useEffect(() => { if (pending) dialogRef.current?.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus(); }, [Boolean(pending)]);
   const reportError = (cause: unknown) => { const value = cause instanceof Error ? cause.message : String(cause); setError(value); onError?.(value); };
   const closeSelection = () => { if (inFlight.current) return; setPending(undefined); setSelected([]); setError(undefined); returnFocus.current?.focus(); };
@@ -173,7 +180,7 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     if (disabled || busy || inFlight.current || !allowed) throw new Error("当前不能发送检定");
     try {
       const entries = participantsFor(draft);
-      const requestOnly = !sessionCanKeep(session) && (!world.tableChecks.autonomousChecks || Boolean(draft.targetItemId || draft.targetItemName));
+      const requestOnly = needsRuling(draft);
       if (!draft.skill.trim() || draft.skill.trim().length > 160 || !entries.length) throw new Error("请选择调查员与检定项目");
       if (draft.skillId && draft.characterId && !entries.some(entry => entry.characterId === draft.characterId)) throw new Error("请选择检定技能所属的调查员");
       const participant = entries[0]!;
@@ -202,10 +209,11 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
       if (!requestOnly && entries.some(entry => !Number.isInteger(entry.target) || entry.target < 1 || entry.target > 100)) throw new Error("每人检定值必须是 1 至 100 的整数");
       if (entries.some(entry => !["regular", "hard", "extreme"].includes(entry.difficulty))) throw new Error("请选择有效的检定难度");
       if (new Set(entries.map(entry => entry.seatId)).size !== entries.length) throw new Error("每位参与者一次只能选择一名调查员");
-      if ((!requestOnly || attackCheck) && reason.length > 1000) throw new Error("检定说明最多 1000 字，请调整后发送");
-      const previous = requestOnly ? pendingPlayerCheck(world, participant.characterId, session.localSeat.seatId) : undefined;
+      if (reason.length > 1000) throw new Error("检定说明最多 1000 字，请调整后发送");
+      const previous = requestOnly ? pendingPlayerCheck(latestWorld, participant.characterId, session.localSeat.seatId) : undefined;
       if (previous && previous.requestId !== confirmed?.requestId) {
         setError(undefined); onError?.(undefined);
+        setReplacementNotice(undefined);
         setReplacement({ draft, request: previous });
         return true;
       }
@@ -224,13 +232,27 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
             reason: reason || `申请${{ regular: "常规", hard: "困难", extreme: "极难" }[draft.difficulty]}${skillName}检定`,
           },
         }, previous);
+        if (confirmed) {
+          // 发出后会收起编辑框，仍要把旧申请的结果留在聊天栏旁边。
+          const current = session.world ?? world;
+          const closed = current.checkClosures.get(confirmed.requestId);
+          setReplacementNotice(warning ?? (current.checkAuthorizations.has(confirmed.requestId)
+            ? "新申请已发出。上一项已获批准，仍可在「当前行动」中查看。"
+            : closed?.outcome === "cancelled" ? "新申请已发出，上一项已撤回。"
+              : closed ? "新申请已发出。上一项已经裁定。"
+                : "新申请已发出。请在「当前行动」中核对上一项。"));
+        }
         if (warning) onError?.(warning);
       } else {
         const action: CheckTableAction = { kind: "checkTable.create", id: crypto.randomUUID(), skill: draft.skill.trim(), reason, participants: entries, orderSelection: "direct" };
         await session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action } });
       }
-      onConsumed?.(); setPending(undefined); setReplacement(undefined); setSelected([]); setItemTarget({}); setAttack(undefined); setSkillBinding(undefined); setAttached(false); return true;
-    } catch (cause) { reportError(cause); throw cause; }
+      onConsumed?.(draft.message); setPending(undefined); setReplacement(undefined); setSelected([]); setItemTarget({}); setAttack(undefined); setSkillBinding(undefined); setAttached(false); return true;
+    } catch (cause) {
+      const error = confirmed && inFlight.current ? new Error("新申请尚未确认，未尝试撤回上一项。请先查看「当前行动」。") : cause;
+      reportError(error);
+      throw error;
+    }
     finally { inFlight.current = false; setBusy(false); }
   };
   const submit = async (): Promise<boolean> => {
@@ -260,11 +282,18 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
     })}</div>;
   };
   useImperativeHandle(ref, () => ({ submitAttached: submit, attach: () => setAttached(true) }));
-  if (!allowed || compact && !attached) return null;
+  const receipt = replacementNotice && <div role="status" className="flex flex-wrap items-center gap-2 rounded bg-zinc-950 p-2 text-xs text-amber-200">
+    {replacementNotice}
+    {onOpenAction && <button type="button" className="underline" onClick={onOpenAction}>查看当前行动</button>}
+    <button type="button" onClick={() => setReplacementNotice(undefined)}>知道了</button>
+  </div>;
+  if (!allowed || compact && !attached) return receipt ?? null;
   return <section aria-label="聊天附加检定" className="rounded-lg border border-zinc-700 p-2">
-    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="secondary" className={compact ? "h-7 px-2 text-xs" : undefined} disabled={disabled || busy} aria-label={attached ? "取消附加检定" : "加号展开检定栏目"} aria-expanded={attached} onClick={() => {setAttached(!attached);if(attached) { setItemTarget({}); setReplacement(undefined); setAttack(undefined); setSkillBinding(undefined); onDetach?.(); }}}>{attached ? "− 取消附加检定" : "+ 检定"}</Button>{!compact && <span className="text-xs text-zinc-400">{attached ? "发送聊天时一并发起；说明对全员可见。" : "可从技能卡或这里发起检定。"}</span>}</div>
-    {replacement && <div className="mt-2"><ReplaceCheckPrompt request={replacement.request} disabled={disabled || busy}
-      onConfirm={() => void commit({ ...replacement.draft, message }, replacement.request).catch(() => undefined)} onCancel={() => setReplacement(undefined)} /></div>}
+    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="secondary" className={compact ? "h-7 px-2 text-xs" : undefined} disabled={disabled || busy} aria-label={attached ? "取消附加检定" : "加号展开检定栏目"} aria-expanded={attached} onClick={() => {setAttached(!attached);if(attached) { setItemTarget({}); setReplacement(undefined); setAttack(undefined); setSkillBinding(undefined); onDetach?.(); }}}>{attached ? "− 取消附加检定" : "+ 检定"}</Button>{!compact && <span className="text-xs text-zinc-400">{!attached && "选择技能，随这条发言一起发出。"}</span>}</div>
+    {receipt}
+    {attached && <p className="text-xs text-zinc-400">{needsRuling(activeDraft) ? "提交检定申请，等待 KP 裁定。" : "发起检定。"}行动说明全桌可见。</p>}
+    {replacement && <div className="mt-2"><ReplaceCheckPrompt request={replacement.request} proposed={replacement.draft.message.trim() || replacement.draft.skill} disabled={disabled || busy}
+      onConfirm={() => void commit(replacement.draft, replacement.request).catch(() => undefined)} onCancel={() => setReplacement(undefined)} /></div>}
     {attached && !pending && !replacement && <div className="mt-2 grid gap-2">
       {itemTarget.targetItemName && <p className="break-words text-xs text-zinc-300">目标物品 · {itemTarget.targetItemName}</p>}
       {attack && <p className="break-words text-xs text-brass">攻击 · {attack.weaponName}{attack.malfunctionThreshold !== null && ` · 故障值 ≥ ${attack.malfunctionThreshold}`}</p>}
@@ -303,7 +332,7 @@ export const TableCheckComposer = forwardRef<TableCheckComposerHandle, TableChec
         <p id="pending-check-description" className="my-3 whitespace-pre-wrap rounded border border-zinc-800 bg-zinc-900 p-3 text-sm">{pending.message.trim() || "本次没有附加说明。"}</p>
         {participantFields(pending)}
         {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
-        <div className="mt-4 flex flex-wrap justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={closeSelection}>取消，继续编辑</Button><Button disabled={disabled || busy || !participantsFor(pending).length} onClick={() => void commit(pending).catch(() => undefined)}>{busy ? "正在发送…" : "确认目标并发送检定"}</Button></div>
+        <div className="mt-4 flex flex-wrap justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={closeSelection}>取消，继续编辑</Button><Button disabled={disabled || busy || !participantsFor(pending).length} onClick={() => void commit(pending).catch(() => undefined)}>{busy ? "正在发送…" : needsRuling(pending) ? "提交检定申请" : "确认目标并发送检定"}</Button></div>
       </div>
     </div>, document.body)}
   </section>;

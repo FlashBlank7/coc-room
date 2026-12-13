@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Iterable
@@ -27,7 +28,7 @@ def _executable(value: str | os.PathLike[str] | None) -> Path | None:
 
 
 def _newest_binary(roots: Iterable[Path]) -> Path | None:
-    candidates: list[tuple[int, str, Path]] = []
+    candidates: list[tuple[int, tuple[int, ...], str, Path]] = []
     for root in roots:
         # Do not follow installation symlinks or junction cycles. The root
         # itself may be a compatibility junction to an F-drive installation.
@@ -43,16 +44,23 @@ def _newest_binary(roots: Iterable[Path]) -> Path | None:
                 try:
                     executable = _executable(path)
                     if executable is not None:
-                        candidates.append((executable.stat().st_mtime_ns, str(executable), executable))
+                        # 同时间戳安装按目录中的数值版本比较，避免 0.9 排在 0.100 之后。
+                        versions = re.findall(r"\d+(?:\.\d+)+", str(path.parent))
+                        version = tuple(int(part) for part in versions[-1].split(".")) if versions else ()
+                        candidates.append((executable.stat().st_mtime_ns, version, str(executable), executable))
                 except OSError:
                     continue
-    return max(candidates)[2].resolve() if candidates else None
+    return max(candidates)[3].resolve() if candidates else None
 
 
 def _runtime_roots() -> list[Path]:
     local_app_data = os.environ.get("LOCALAPPDATA")
-    roots = [Path(local_app_data) / "Programs" / "Codex"] if local_app_data else []
-    roots.append(Path("F:/CodexData/desktop-runtime/Codex/bin"))
+    roots = [Path("F:/CodexData/desktop-runtime/Codex/bin")]
+    if local_app_data:
+        roots.extend((
+            Path(local_app_data) / "OpenAI" / "Codex" / "bin",
+            Path(local_app_data) / "Programs" / "Codex",
+        ))
     return roots
 
 
@@ -70,7 +78,7 @@ def _extension_roots() -> list[Path]:
 
 
 def find_windows_codex_executable() -> Path | None:
-    return _newest_binary(_extension_roots()) or _newest_binary(_runtime_roots())
+    return _newest_binary(_runtime_roots()) or _newest_binary(_extension_roots())
 
 
 def _path_executable() -> Path | None:
@@ -87,18 +95,21 @@ def _path_executable() -> Path | None:
 
 
 def find_codex_executable(explicit: str | os.PathLike[str] | None = None) -> Path | None:
-    """Use the same precedence and path validation as desktop discovery.
+    """Resolve explicit host overrides, then desktop runtimes and fallback installs.
 
     Invalid explicit/environment values are skipped, never used as PATH names.
     Only the platform Codex binary is searched on PATH.
     """
-    for value in (explicit, os.environ.get("COC_ROOM_CODEX_EXECUTABLE")):
+    for value in (explicit, os.environ.get("CODEX_CLI_PATH"), os.environ.get("COC_ROOM_CODEX_EXECUTABLE")):
         candidate = _executable(value)
         if candidate is not None:
             return candidate
+    # 桌面运行时先于 PATH 和编辑器 alpha，避免启动旧 CLI。
+    if sys.platform == "win32":
+        runtime = _newest_binary(_runtime_roots())
+        if runtime is not None:
+            return runtime
     direct = _path_executable()
     if direct is not None:
         return direct
-    if sys.platform == "win32":
-        return find_windows_codex_executable()
     return _newest_binary(_extension_roots())

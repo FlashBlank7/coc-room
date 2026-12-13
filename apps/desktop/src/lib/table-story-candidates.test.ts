@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRoomWorldStateV2, reduceRoomWorldStateV2, roomEventV2Schema, type ModulePackageV1, type RoomEventProposalV2 } from "@coc-room/protocol";
+import { createClueDeliveryV2, createRoomWorldStateV2, reduceRoomWorldStateV2, roomEventV2Schema, type ModulePackageV1, type RoomEventProposalV2 } from "@coc-room/protocol";
 import { miniHostSeat, miniInvestigator, miniModule } from "../test/scenarios/mini-investigation";
 import { selectTableStoryCandidates } from "./table-story-candidates";
 
@@ -72,6 +72,7 @@ describe("keeper event-based story reference candidates", () => {
 
   it("selects event-related notes and endings without displaying the full module table", () => {
     const result = selectTableStoryCandidates(setup());
+    expect(result.limitations[0]).toBe("以下内容可能与当前剧情有关。是否满足条件，由 KP 判断。");
     expect(result.candidates.map((item) => item.id).sort()).toEqual(["ending:0", "fact:station-fact"]);
     expect(result.omittedCount).toBe(3);
     const ending = result.candidates.find((item) => item.kind === "ending")!;
@@ -99,6 +100,27 @@ describe("keeper event-based story reference candidates", () => {
     expect(selectTableStoryCandidates(input).candidates.find((item) => item.kind === "ending")?.unmetConditions).toEqual([]);
     input.world.artifacts.get("room-diary")!.extensions.sourceRef = { moduleId: "other-module", revision: module.revision, kind: "clue", id: "diary" };
     expect(selectTableStoryCandidates(input).candidates.find((item) => item.kind === "ending")?.unmetConditions.some((item) => item.includes("实际持有"))).toBe(true);
+  });
+
+  it("recognizes current-module public delivery sources without treating private deliveries as public", () => {
+    const input = setup();
+    input.world = { ...input.world, activeModule: { title: module.metadata.title, moduleId: module.moduleId, revision: module.revision } };
+    const delivery = createClueDeliveryV2({ artifactId: "delivered-diary", kind: "clue", sourceEntityId: "diary", title: "手写记录", body: "几页纸" });
+    if (delivery.type !== "artifact.upserted") throw new Error("Expected clue artifact");
+    input.world = { ...input.world,
+      artifacts: new Map([[delivery.payload.artifact.artifactId, delivery.payload.artifact]]),
+      tableStory: { ...input.world.tableStory, holders: new Map([["delivered-diary", new Set([miniInvestigator.id])]]) },
+    };
+    const missingDiary = () => selectTableStoryCandidates(input).candidates.find(item => item.kind === "ending")?.unmetConditions.some(text => text.includes("实际持有"));
+    expect(missingDiary()).toBe(false);
+    input.world = { ...input.world, activeModule: { title: module.metadata.title, moduleId: "different-module", revision: module.revision } };
+    expect(missingDiary()).toBe(true);
+    input.world = { ...input.world, activeModule: { title: module.metadata.title, moduleId: module.moduleId, revision: module.revision + 1 } };
+    expect(missingDiary()).toBe(true);
+    const privateDelivery = createClueDeliveryV2({ artifactId: "delivered-diary", kind: "clue", sourceEntityId: "diary", title: "私密手记", body: "秘密", targetSeatIds: [miniInvestigator.ownerPeerId] });
+    if (privateDelivery.type !== "artifact.upserted") throw new Error("Expected clue artifact");
+    input.world = { ...input.world, activeModule: { title: module.metadata.title, moduleId: module.moduleId, revision: module.revision }, artifacts: new Map([["delivered-diary", privateDelivery.payload.artifact]]) };
+    expect(missingDiary()).toBe(true);
   });
 
   it("matches scene association from stable published location identity despite renamed UI text", () => {
@@ -148,8 +170,8 @@ describe("keeper event-based story reference candidates", () => {
     const result = selectTableStoryCandidates({ ...input, modulePackage: related });
     expect(result.candidates.some((item) => item.id === "fact:source-only")).toBe(true);
     const ending = result.candidates.find((item) => item.kind === "ending")!;
-    expect(ending.reasons.some((reason) => reason.includes("同一场景中的关联实体"))).toBe(true);
-    expect(ending.uncertainConditions.join(" ")).toContain("不代表对应行动");
+    expect(ending.reasons.some((reason) => reason.includes("同一幕中的相关资料"))).toBe(true);
+    expect(ending.uncertainConditions.join(" ")).toContain("相关行动或条件未必已经发生");
   });
 
   it("does not infer relative time or reject alternative conditions as definitely unmet", () => {

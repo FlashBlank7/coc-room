@@ -169,7 +169,18 @@ async function openTestSqliteRepository(db: TestModuleSqlDatabase): Promise<Loca
   expect(typeof indexedDB).toBe("undefined");
   await clearWebDevelopmentData();
   sqliteBridge.load.mockResolvedValue(db);
-  sqliteBridge.invoke.mockResolvedValue(null);
+  // 原生 CAS 由 Rust 集成测试覆盖；这里仍以真实 JSON 边界检验蓝图、向量及原文的往返。
+  sqliteBridge.invoke.mockImplementation(async (command: string, args?: {
+    databaseUrl: string; request: { action: string; package: ModulePackageV2; sourceText: string };
+  }) => {
+    if (command === "network_smoke_database") return null;
+    if (command !== "module_library_write" || args?.databaseUrl !== db.path || args.request.action !== "save") {
+      throw new Error("Unexpected native module command: " + command);
+    }
+    const { package: pkg, sourceText } = args.request;
+    await db.execute("INSERT INTO modules (id, revision, title, schema_version, source_text, module_json) VALUES (?,?,?,?,?,?)",
+      [pkg.moduleId, pkg.revision, pkg.metadata.title, pkg.schemaVersion, sourceText, JSON.stringify(pkg)]);
+  });
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   try {
     const repository = await getRepository();
@@ -272,6 +283,28 @@ describe("V2 module library persistence", () => {
 
   for (const { name, create } of repositories) {
     describe(name, () => {
+      it("binds only the original PDF digest while retaining the full V2 world and normalized-text identity", async () => {
+        const { repository, reopen } = create();
+        const bytes = new TextEncoder().encode("%PDF-1.7\nprivate original\n%%EOF");
+        const fileSha256 = createHash("sha256").update(bytes).digest("hex");
+        const originalSource = { fileName: "公寓.pdf", mimeType: "application/pdf" as const, bytes };
+        const pkg = fixture();
+        pkg.extensions["other.vendor"] = { preserve: true };
+        pkg.sourceDocuments[0] = { ...pkg.sourceDocuments[0]!, name: "公寓.pdf", mediaType: "application/pdf", fileSha256 };
+        const candidate = { package: asModulePackageV1View(pkg), sourceText, originalSource };
+        await expect(repository.saveModule({ ...candidate, originalSource: {
+          ...originalSource, bytes: new TextEncoder().encode("%PDF-wrong") } })).rejects.toThrow("V2");
+        expect(await repository.listModules()).toEqual([]);
+        await repository.saveModule(candidate, { expectedBaseRevision: 0 });
+        const saved = (await reopen().getModule(pkg.moduleId))!;
+        const canonical = extractModuleV2Blueprint(saved.package)!;
+        expect(canonical).toMatchObject({ ...pkg, extensions: {
+          ...pkg.extensions, "org.coc-room.original-source.v1": { sha256: fileSha256, byteLength: bytes.length },
+        } });
+        expect(canonical.sourceDocuments[0]?.normalizedTextSha256).toBe(sourceSha256);
+        expect((await reopen().loadModuleOriginalSource(pkg.moduleId, 1))?.bytes).toEqual(bytes);
+      });
+
       it("preserves complete V2 blueprints through save, get, list and out-of-order restore", async () => {
         const { repository, reopen } = create();
         const original = fixture();

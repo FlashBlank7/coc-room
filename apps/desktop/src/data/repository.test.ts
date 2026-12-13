@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModulePackageV1, RoomEventV2 } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "./repository";
 
@@ -302,6 +302,52 @@ describe("MemoryRepository", () => {
       ...asset,
       mediaType: "audio/ogg",
     })).toBe(false);
+  });
+});
+
+describe("repository bridge initialization", () => {
+  beforeEach(() => { vi.resetModules(); vi.useFakeTimers(); });
+  afterEach(() => {
+    vi.doUnmock("./indexeddb-repository");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.resetModules();
+  });
+
+  it("closes a failed bridge base, clears the cached attempt and rediscovers without local writes", async () => {
+    vi.stubGlobal("indexedDB", {});
+    vi.stubGlobal("document", { querySelector: () => ({ content: "a".repeat(43) }) });
+    const failedBase = Object.assign(new MemoryRepository(), { close: vi.fn() });
+    const recoveredBase = Object.assign(new MemoryRepository(), { close: vi.fn() });
+    const localSave = vi.spyOn(failedBase, "saveModule");
+    const recoveredLocalSave = vi.spyOn(recoveredBase, "saveModule");
+    const open = vi.fn().mockResolvedValueOnce(failedBase).mockResolvedValueOnce(recoveredBase);
+    vi.doMock("./indexeddb-repository", () => ({ IndexedDbRepository: { open } }));
+    const http = vi.fn().mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch", http);
+    const { getRepository } = await import("./repository");
+    const firstAttempt = getRepository();
+    expect(getRepository()).toBe(firstAttempt);
+    const outcome = firstAttempt.then(repo => repo.saveModule({
+      package: modulePackage("bridge-retry", 1, "2026-01-01T00:00:00.000Z"), sourceText: "must stay out of local shelf",
+    })).then(() => undefined, (error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(failedBase.close).toHaveBeenCalledTimes(1);
+    expect(localSave).not.toHaveBeenCalled();
+    expect(await failedBase.listModules()).toEqual([]);
+
+    http.mockResolvedValueOnce(Response.json({ bookshelf: 1 })).mockResolvedValueOnce(Response.json({ ok: true }));
+    const retry = getRepository();
+    expect(retry).not.toBe(firstAttempt);
+    expect(getRepository()).toBe(retry);
+    const recovered = await retry;
+    expect(getRepository()).toBe(retry);
+    await recovered.saveModule({ package: modulePackage("bridge-retry", 1, "2026-01-01T00:00:00.000Z"), sourceText: "shared" });
+    expect(http.mock.calls.at(-1)?.[0]).toMatch(/\/write$/);
+    expect(recoveredLocalSave).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(recoveredBase.close).not.toHaveBeenCalled();
   });
 });
 

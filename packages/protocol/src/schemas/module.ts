@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { normalizeCoc7SkillName } from "../coc7-skills.js";
+import { moduleExtensionsSchema, PARSER_STAMP_EXTENSION_KEY, parserStampV1Schema, type ParserStampV1 } from "./module-extensions.js";
 
 import {
   entityIdSchema,
-  extensionsSchema,
   isoDateTimeSchema,
   sourceReferenceSchema,
 } from "./common.js";
@@ -189,17 +190,18 @@ export const keeperPreparationSchema = z.object({
   hook: keeperGuideNoteSchema,
   essentials: z.array(keeperGuideNoteSchema).min(1).max(12),
   playerBriefing: keeperGuideNoteSchema,
+  // 分批合并后的容量与蓝图对齐，不改变单次模型请求的输入预算。
   publicClues: z.array(z.object({
     clueId: entityIdSchema,
     text: z.string().min(1).max(8_000),
     when: keeperGuideNoteSchema,
-  }).strict()).max(200).optional(),
+  }).strict()).max(5_000).optional(),
   timeline: z.array(keeperGuideNoteSchema).max(50),
   endings: z.array(keeperGuideNoteSchema).max(20),
   cast: z.array(z.object({
     npcId: entityIdSchema,
     notes: z.array(keeperGuideNoteSchema).min(1).max(8),
-  }).strict()).max(100),
+  }).strict()).max(5_000),
   scenes: z.array(z.object({
     sceneId: entityIdSchema,
     purpose: keeperGuideNoteSchema,
@@ -212,7 +214,7 @@ export const keeperPreparationSchema = z.object({
     }).strict()).max(12),
     exits: z.array(keeperGuideNoteSchema).max(12),
     pitfalls: z.array(keeperGuideNoteSchema).max(8),
-  }).strict()).max(100),
+  }).strict()).max(2_000),
 }).strict();
 
 export type KeeperGuideNoteV1 = z.infer<typeof keeperGuideNoteSchema>;
@@ -233,19 +235,21 @@ export const keeperGuideStepSchema = z
   })
   .strict();
 
+// 事实、计划与复核共用同一总量上限，防止尾批能生成却无法保存。
+const MAX_KEEPER_FACTS = 5_000;
 export const keeperEvidenceSchema = z.object({
   facts: z.array(z.object({
     id: entityIdSchema,
     category: z.enum(["truth", "route", "disclosure", "check", "timing", "contradiction"]),
     sceneIds: z.array(entityIdSchema).max(2_000),
     note: keeperGuideNoteSchema,
-  }).strict()).min(1).max(300),
+  }).strict()).min(1).max(MAX_KEEPER_FACTS),
 }).strict();
 
 export const keeperPlanSchema = z.object({
   scenes: z.array(z.object({
     sceneId: entityIdSchema,
-    factIds: z.array(entityIdSchema).max(300),
+    factIds: z.array(entityIdSchema).max(MAX_KEEPER_FACTS),
     purpose: z.string().min(1).max(2_000),
     alternativeRoutes: keeperGuideNoteSchema,
   }).strict()).max(2_000),
@@ -256,7 +260,7 @@ export const keeperReviewSchema = z.object({
     factId: entityIdSchema,
     verdict: z.enum(["covered", "issue", "not-applicable"]),
     reason: z.string().min(1).max(2_000),
-  }).strict()).max(300),
+  }).strict()).max(MAX_KEEPER_FACTS),
   findings: z.array(z.object({
     severity: z.enum(["error", "uncertain"]),
     sceneIds: z.array(entityIdSchema).max(2_000),
@@ -306,7 +310,7 @@ export const keeperGuideSchema = z
     schemaVersion: z.literal(1),
     truth: z.string().max(20_000),
     hook: z.string().max(10_000),
-    clueTrail: z.array(keeperGuideStepSchema).max(100),
+    clueTrail: z.array(keeperGuideStepSchema).max(5_000),
     timeline: z.array(z.object({
       when: z.string().min(1).max(240),
       event: z.string().min(1).max(4_000),
@@ -344,7 +348,7 @@ export const modulePackageSchema = z
     keeperNotes: z.array(moduleKeeperNoteSchema).max(5_000),
     relations: z.array(moduleEntityRelationSchema).max(20_000),
     keeperGuide: keeperGuideSchema.optional(),
-    extensions: extensionsSchema,
+    extensions: moduleExtensionsSchema,
   })
   .strict()
   .superRefine((modulePackage, context) => {
@@ -487,6 +491,17 @@ export function extractModuleV2Blueprint(pkg: AnyModulePackage): ModulePackageV2
   return isModulePackageV2(pkg) ? pkg : v2Blueprints.get(pkg);
 }
 
+// 兼容视图沿用原蓝图的版本，旧包不补写时间或虚构原件状态。
+export type ModuleParserStamp = ParserStampV1 | (Partial<ParserStampV1> & {
+  parserEngineVersion: "v2.0" | "v1"; parsedAt?: undefined;
+});
+
+export function getModuleParserStamp(pkg: AnyModulePackage): ModuleParserStamp {
+  const blueprint = extractModuleV2Blueprint(pkg);
+  const stamp = (blueprint ?? pkg).extensions[PARSER_STAMP_EXTENSION_KEY];
+  return stamp === undefined ? { parserEngineVersion: blueprint ? "v2.0" : "v1" } : parserStampV1Schema.parse(stamp);
+}
+
 /** Bound UTF-16 text without introducing a split surrogate pair at the cut. */
 function v1Text(text: string, maximum: number): string {
   if (text.length <= maximum) return text;
@@ -515,21 +530,23 @@ export function resolveModuleDisplayText(text: string, names: ReadonlyMap<string
       const name = /[_.:-]/u.test(id) && names.get(id);
       return name ? cleanSourceMarkersForDisplay(name) : id;
     });
-  return resolved.replace(/\b(?:(?:v2|scene|location|loc|npc|item|clue|handout|check|chapter|note|relation|source|src|passage|entity|module)[_:-][a-z0-9_-]+(?:[.:][a-z0-9_-]+)*|(?:p|win|evt)-[a-z0-9_-]{4,})\b/giu, fallback)
+  // 同时覆盖下划线、短横线及被截断成 npc_... 的内部编号，保留原始关联键。
+  return resolved.replace(/\b(?:(?:v2|scene|location|loc|npc|item|clue|handout|check|chapter|note|relation|source|src|passage|entity|module)[_:-](?:[a-z0-9_-]+(?:[.:][a-z0-9_-]+)*\b(?:\.{3}|…)?|\.{3}|…)|(?:p|win|evt)-[a-z0-9_-]{4,}\b)/giu, fallback)
     .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, fallback).trim();
 }
 
 /** 旧来源名可能把文件标识和字符范围拼进标题，保留其中可读的部分。 */
 export function resolveModuleSourceLabel(text: string, names?: ReadonlyMap<string, string>): string {
-  const label = names ? resolveModuleDisplayText(text, names, "") : cleanSourceMarkersForDisplay(text);
+  const label = resolveModuleDisplayText(text, names ?? new Map(), "");
   return label.replace(/\b(?:v2_[a-z0-9_-]+|src-[a-z0-9_-]+)(?:\.[a-z0-9]+)?|\s*[·•]\s*字符\s*\d+\s*[–—-]\s*\d+/giu, "").trim() || "模组原文";
 }
 
 /** 不同原始键可能解析为同名技能，保留最高值，不改写蓝图。 */
-export function moduleStatEntries(values: Readonly<Record<string, number>>, names: ReadonlyMap<string, string>) {
+export function moduleStatEntries(values: Readonly<Record<string, number>>, names: ReadonlyMap<string, string>, skills = false) {
   const stats = new Map<string, number>();
   for (const [key, value] of Object.entries(values)) {
-    const label = resolveModuleDisplayText(key, names, "待核对技能") || "待核对技能";
+    const resolved = resolveModuleDisplayText(key, names, "待核对技能") || "待核对技能";
+    const label = skills ? normalizeCoc7SkillName(resolved) : resolved;
     stats.set(label, Math.max(stats.get(label) ?? 0, v1Stat(value)));
   }
   return [...stats];
@@ -802,7 +819,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
   }));
   const names = collectDisplayNames({
     ...pkg, locations, items, npcs, clues, sourceDocuments,
-    suggestedChecks: pkg.checks.map(check => ({ id: check.id, skill: check.primarySkill })),
+    suggestedChecks: pkg.checks.map(check => ({ id: check.id, skill: normalizeCoc7SkillName(check.primarySkill) })),
   }, pkg);
   const publicNames = collectPublicNames({ scenes: pkg.scenes, locations, items, npcs, clues }, pkg);
   // 真名仅用于 KP 的私密说明；可发布草稿仍只使用安全称呼。
@@ -826,7 +843,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
   for (const npc of npcs) {
     if (npc.character) {
       npc.character.characteristics = Object.fromEntries(moduleStatEntries(npc.character.characteristics, names));
-      npc.character.skills = Object.fromEntries(moduleStatEntries(npc.character.skills, names));
+      npc.character.skills = Object.fromEntries(moduleStatEntries(npc.character.skills, names, true));
     }
     npc.description = keeperText(npc.description, 100_000);
     npc.role = publicText(npc.role, 1_000);
@@ -843,7 +860,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
       : `\n\n【待 KP 裁定的前置条件引用（未知）】${quarantinedRefs.join("、")}`;
     return {
       id: check.id,
-      skill: display(check.primarySkill, 160) || "检定",
+      skill: normalizeCoc7SkillName(display(check.primarySkill, 160)) || "检定",
       difficulty: check.difficulty,
       purpose: v1Text(resolveModuleDisplayText(check.triggerAction, names) + pendingRuling, 20_000),
       onSuccess: display(check.onSuccess.narrative, 50_000),

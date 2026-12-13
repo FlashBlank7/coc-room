@@ -1,3 +1,4 @@
+import { publicStageTitle } from "./room-publication-copy";
 import { sessionCanKeep } from "./table-authority-ui";
 import {
   isAudienceSubsetV2,
@@ -6,19 +7,25 @@ import {
   type BoardItemV1,
   type BoardPointV1,
   type BoardV1,
+  type Coc7Character,
+  createPublicTextResolver,
   type ModulePackageV1,
+  type ModuleLocationV1,
   type ModuleSceneV1,
   type RoomEntityV2,
   type RoomWorldStateV2,
 } from "@coc-room/protocol";
 
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
+import { resolveModuleEntitySourceIdV2 } from "./module-source-continuity";
 
-interface ModuleSceneDropPayloadV1 {
+export interface ModuleSceneDropPayloadV1 {
   readonly kind: "module-scene";
   readonly moduleId: string;
   readonly revision: number;
   readonly sceneId: string;
+  readonly sourceKind?: "location";
+  readonly label?: string;
 }
 
 export interface SceneEntryV2 {
@@ -43,9 +50,10 @@ export async function handleModuleSceneDropV2(
   if (payload.moduleId !== modulePackage.moduleId || payload.revision !== modulePackage.revision) {
     throw new Error("这个场景来自另一份模组，请从当前模组列表重新拖入");
   }
-  const scene = modulePackage.scenes.find(({ id }) => id === payload.sceneId);
+  const rows = payload.sourceKind === "location" ? modulePackage.locations : modulePackage.scenes;
+  const scene = rows.find(({ id }) => id === payload.sceneId);
   if (!scene) throw new Error("这项场景已经不在当前模组中，请重新选择");
-  await placeModuleSceneOnBoardV2(session, modulePackage, scene, boardId, point);
+  await placeModuleSceneOnBoardV2(session, modulePackage, scene, boardId, point, payload.label);
 }
 
 export function detectSceneEntriesV2(world: RoomWorldStateV2, board?: BoardV1): SceneEntryV2[] {
@@ -77,46 +85,41 @@ export function pendingModuleSceneEntriesV2(
   });
 }
 
-function moduleSceneSourceId(
+export function moduleSceneSourceId(
   entity: RoomEntityV2 | undefined,
   modulePackage: ModulePackageV1,
 ): string | undefined {
   if (!entity || entity.kind !== "scene") return undefined;
-  const sourceRef = entity.data.sourceRef;
-  if (
-    !isRecord(sourceRef)
-    || sourceRef.moduleId !== modulePackage.moduleId
-    || sourceRef.revision !== modulePackage.revision
-    || sourceRef.kind !== "scene"
-    || typeof sourceRef.id !== "string"
-  ) return undefined;
-  return modulePackage.scenes.some(({ id }) => id === sourceRef.id)
-    ? sourceRef.id
-    : undefined;
+  return resolveModuleEntitySourceIdV2(entity, modulePackage);
 }
 
 export async function placeModuleSceneOnBoardV2(
   session: RoomSessionV2,
   modulePackage: ModulePackageV1,
-  scene: ModuleSceneV1,
+  scene: ModuleSceneV1 | ModuleLocationV1,
   boardId: string,
   point: BoardPointV1,
+  label?: string,
 ): Promise<void> {
   if (!sessionCanKeep(session)) throw new Error("只有 KP 可以放置场景");
   const board = session.world.boards.get(boardId);
   if (!board || board.archived) throw new Error("当前画面已经关闭或被 KP 收起，请选择仍在使用的画面");
-  // Each drop is a site instance. The source reference retains the local
-  // template's check/clue relationships without sending keeper text to peers.
+  // 地图只放独立标记，不用空描述覆盖已揭示的地点名片，也不携带主持资料。
+  const kind = "synopsis" in scene ? "scene" : "location";
+  // 地图拖放也可只携带舞台模板。只清理标记文字，不展开整本模组中的引用。
+  const cleanLabel = createPublicTextResolver();
+  const name = label?.trim() ? cleanLabel(label) : publicStageTitle(modulePackage, scene.name, cleanLabel);
+  if (name.length > 240) throw new Error("地图上的名称最多 240 字");
   const entity: RoomEntityV2 = {
     schemaVersion: 2,
     entityId: crypto.randomUUID(),
     revision: 1,
     kind: "scene",
-    name: scene.name,
+    name,
     description: "",
     artifactIds: [],
     audience: board.audience,
-    data: { roomRole: "scene-instance", sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: scene.id } },
+    data: { roomRole: "scene-instance", sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind, id: scene.id } },
     extensions: {},
   };
   await session.submitConfirmed({ type: "entity.upserted", audience: entity.audience, payload: { entity } });
@@ -128,33 +131,39 @@ export async function presentModuleSceneV2(
   modulePackage: ModulePackageV1,
   scene: ModuleSceneV1,
   publicOpening: string,
+  announcement?: string,
 ): Promise<RoomEntityV2> {
   if (!sessionCanKeep(session)) throw new Error("只有 KP 可以呈现场景");
+  const source = modulePackage.scenes.find(row => row.id === scene.id);
+  const name = source?.name === scene.name ? publicStageTitle(modulePackage, scene.name) : createPublicTextResolver()(scene.name);
+  if (!name || name.length > 240) throw new Error("请填写 240 字以内的公开幕名");
   const description = publicOpening.trim();
   if (!description) throw new Error("请先写下玩家能看到的场景描述");
 
   const audience = { kind: "room" } as const;
   const existing = findModuleEntityV2(session.world, modulePackage, scene.id, "scene", audience);
+  const sourceRef = { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: scene.id };
   const entity: RoomEntityV2 = existing
-    ? { ...existing, revision: existing.revision + 1, name: scene.name, description }
+    ? { ...existing, revision: existing.revision + 1, name, description, data: { ...existing.data, sourceRef } }
     : {
         schemaVersion: 2,
         entityId: crypto.randomUUID(),
         revision: 1,
         kind: "scene",
-        name: scene.name,
+        name,
         description,
         artifactIds: [],
         audience,
-        data: { sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: scene.id } },
+        data: { sourceRef },
         extensions: {},
       };
 
-  if (!existing || existing.name !== entity.name || existing.description !== entity.description) {
+  if (!existing || existing.name !== entity.name || existing.description !== entity.description
+    || JSON.stringify(existing.data.sourceRef) !== JSON.stringify(sourceRef)) {
     await session.submitConfirmed({ type: "entity.upserted", audience, payload: { entity } });
   }
   if (session.world.activeSceneEntityId !== entity.entityId) {
-    await session.submitConfirmed({ type: "scene.focused", audience, payload: { sceneEntityId: entity.entityId } });
+    await session.submitConfirmed({ type: "scene.focused", audience, payload: { sceneEntityId: entity.entityId, ...(announcement && { announcement: announcement.replace(scene.name, () => name) }) } });
   }
   return session.world.entities.get(entity.entityId) ?? entity;
 }
@@ -164,15 +173,7 @@ export async function ensureModuleEntityV2(
   modulePackage: ModulePackageV1,
   input: { sourceId: string; kind: "scene" | "location" | "npc"; name: string; description: string; audience: AudienceV2; data?: RoomEntityV2["data"] },
 ): Promise<RoomEntityV2> {
-  const existing = [...session.world.entities.values()].find((entity) => {
-    const sourceRef = entity.data.sourceRef;
-    return isRecord(sourceRef)
-      && sourceRef.moduleId === modulePackage.moduleId
-      && sourceRef.revision === modulePackage.revision
-      && sourceRef.kind === input.kind
-      && sourceRef.id === input.sourceId
-      && isSameAudienceV2(entity.audience, input.audience);
-  });
+  const existing = findModuleEntityV2(session.world, modulePackage, input.sourceId, input.kind, input.audience);
   if (existing) return existing;
   const entity: RoomEntityV2 = {
     schemaVersion: 2,
@@ -229,13 +230,8 @@ export function findModuleEntityV2(
   audience: AudienceV2,
 ): RoomEntityV2 | undefined {
   const matches = [...world.entities.values()].filter((entity) => {
-    const sourceRef = entity.data.sourceRef;
     return entity.kind === kind
-      && isRecord(sourceRef)
-      && sourceRef.moduleId === modulePackage.moduleId
-      && sourceRef.revision === modulePackage.revision
-      && sourceRef.kind === kind
-      && sourceRef.id === sourceId
+      && resolveModuleEntitySourceIdV2(entity, modulePackage, kind) === sourceId
       && isSameAudienceV2(entity.audience, audience);
   });
   return matches.find(({ entityId }) => entityId === world.activeSceneEntityId)
@@ -256,7 +252,12 @@ function parseModuleSceneDrop(value: string): ModuleSceneDropPayloadV1 {
   if (!isRecord(candidate) || candidate.kind !== "module-scene" || typeof candidate.moduleId !== "string" || !Number.isInteger(candidate.revision) || typeof candidate.sceneId !== "string") {
     throw new Error("没有识别出拖入的场景，请从场景列表重新拖动");
   }
-  return candidate as unknown as ModuleSceneDropPayloadV1;
+  if (candidate.label !== undefined && (typeof candidate.label !== "string" || candidate.label.length > 240)) {
+    throw new Error("请检查地图上的名称");
+  }
+  if (candidate.sourceKind !== undefined && candidate.sourceKind !== "location") throw new Error("请重新选择地点");
+  return { kind: "module-scene", moduleId: candidate.moduleId, revision: Number(candidate.revision), sceneId: candidate.sceneId,
+    sourceKind: candidate.sourceKind, label: candidate.label };
 }
 
 function pointInsideItem(point: BoardPointV1, container: BoardItemV1, board: BoardV1) {
@@ -267,4 +268,27 @@ function pointInsideItem(point: BoardPointV1, container: BoardItemV1, board: Boa
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function ensureCharacterEntityV2(session: RoomSessionV2, character: Coc7Character): Promise<RoomEntityV2> {
+  const existing = findCharacterEntity(session.world, character.id);
+  if (existing) return existing;
+  const entity: RoomEntityV2 = {
+    schemaVersion: 2,
+    entityId: crypto.randomUUID(),
+    revision: 1,
+    kind: "character",
+    name: character.name,
+    description: character.occupation || "调查员",
+    artifactIds: [],
+    audience: { kind: "room" },
+    data: { characterId: character.id, ownerSeatId: character.ownerPeerId, roomRole: "character-token" },
+    extensions: {},
+  };
+  await session.submitConfirmed({ type: "entity.upserted", audience: entity.audience, payload: { entity } });
+  return session.world.entities.get(entity.entityId) ?? entity;
+}
+
+export function findCharacterEntity(world: RoomWorldStateV2, characterId: string) {
+  return [...world.entities.values()].find((entity) => entity.kind === "character" && entity.data.characterId === characterId);
 }

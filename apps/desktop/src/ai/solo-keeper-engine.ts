@@ -31,11 +31,11 @@ import {
   type SoloKeeperTurnRequest,
 } from "./solo-keeper-contract";
 import { draftSoloKeeperTurn } from "./solo-keeper-provider";
-import { buildKeeperSceneContext } from "./keeper-scene-context";
+import { buildKeeperSceneContext, investigatorSceneEvents } from "./keeper-scene-context";
 import { queryHybridModuleGraphRag } from "./module-retrieval/hybrid-graph-rag";
 import { hauntingLocationTerms, usesHauntingLocationTerms } from "./module-retrieval/module-aliases";
 import { selectNpcRollAuthorizations } from "./keeper-npc-opposition";
-import { tableLocation, witnessedEvents } from "./table-handoff";
+import { tableLocation } from "./table-handoff";
 import { keeperRewardRules, keeperRewardReceipts, keeperManualRewardNotices, manualRewardNoticeProposal, rewardCardProposal, rewardRollReason, validateRewardEvidence, validateRewardOutcome, validateRewardConditionQuote, type KeeperDicePayload, type KeeperRewardWrite } from "./keeper-settlement";
 
 type Repository = Pick<LocalRepository, "getSetting" | "setSetting" | "listAuthorityEventsV2">;
@@ -151,6 +151,7 @@ export class SoloKeeperEngine {
       if (event.sequence <= journal.watermark) continue;
       journal.watermark = Math.max(journal.watermark, event.sequence);
       if (journal.finished || event.sender.role !== "player" || event.audience.kind !== "room"
+        || event.type === "chat.message" && event.payload.pregenClaim
         || !["chat.message", "check.requested", "dice.result"].includes(event.type)) continue;
       if (journal.turns.some(turn => turn.trigger.id === event.eventId)) continue;
       journal.turns.push({ trigger: { id: event.eventId, kind: "event", eventId: event.eventId }, requestId: crypto.randomUUID(), phase: "pending" });
@@ -351,7 +352,8 @@ export function buildSoloKeeperTurnRequest(
           description: entity.description, audience: entity.audience, artifactIds: entity.artifactIds,
           data: { sourceRef: entity.data.sourceRef, soloModuleSceneId: entity.data.soloModuleSceneId, soloModuleNpcId: entity.data.soloModuleNpcId },
         })),
-        artifacts: [...world.artifacts.values()].filter(artifact => !isHumanKeeperWorkbenchArtifactV2(artifact)).map(artifact => {
+        // 逐席发行的纸条不放进可能生成全桌叙述的通用资料。另行公开的版本有独立编号。
+        artifacts: [...world.artifacts.values()].filter(artifact => !artifact.targetSeatIds && !isHumanKeeperWorkbenchArtifactV2(artifact)).map(artifact => {
           const ref = artifact.extensions.sourceRef as { moduleId?: string; revision?: number; kind?: string; id?: string } | undefined;
           return {
             artifactId: artifact.artifactId, revision: artifact.revision, kind: artifact.kind, title: artifact.title,
@@ -401,7 +403,7 @@ function keeperSceneContext(
   for (const event of events) {
     if (event.sequence > sessionStart && event.sequence <= world.lastSequence
       && event.type === "chat.message" && event.audience.kind === "room" && !event.heardBy?.length
-      && !event.payload.persona && (investigators.has(event.sender.seatId)
+      && !event.payload.persona && !event.payload.pregenClaim && (investigators.has(event.sender.seatId)
         ? investigators.get(event.sender.seatId) === event.sender.extensions.tableAiAssignmentId
         : !world.sharedTable && event.sender.role === "player")) declarations.set(event.sender.seatId, event.payload.message);
   }
@@ -1008,9 +1010,10 @@ type MovementChat = Extract<RoomEventV2, { type: "chat.message" }>;
 function linkedDeparture(source: MovementChat, quote: string, location: string, world: RoomWorldStateV2,
   operations: readonly SoloKeeperOperation[], history: readonly RoomEventV2[], occupied: ReadonlySet<string>): boolean {
   if (!/^我(?:就|也)?跟你(?:过去|過去|去)[。！!]?$/u.test(quote.trim()) || source.heardBy?.length) return false;
-  const lead = history.find(event => event.sequence === source.sequence - 1);
+  // 不根据另一席的私聊推断跟随或取消跟随。
+  const seen = investigatorSceneEvents(world, history, source.sender.seatId);
+  const lead = seen.find(event => event.sequence === source.sequence - 1);
   if (lead?.type !== "chat.message" || lead.audience.kind !== "room" || lead.heardBy?.length || lead.payload.persona
-    || !witnessedEvents(world, history, source.sender.seatId).some(event => event.eventId === lead.eventId)
     || tableLocation(world, source.sender.seatId) !== tableLocation(world, lead.sender.seatId)) return false;
   const follower = [...world.tableSeats.values()].find(seat => seat.occupantSeatId === source.sender.seatId);
   const leader = [...world.tableSeats.values()].find(seat => seat.gameRole === "investigator" && seat.occupantSeatId === lead.sender.seatId);
@@ -1023,7 +1026,7 @@ function linkedDeparture(source: MovementChat, quote: string, location: string, 
       other.tableSeatId !== seat.tableSeatId && other.gameRole === "investigator" && other.occupantSeatId && names(other).has(name)));
   };
   if (!addressed(lead.payload.message, follower) || !addressed(source.payload.message.slice(0, source.payload.message.indexOf(quote)), leader)) return false;
-  if (history.some(event => event.sequence > source.sequence && event.type === "chat.message" && !event.payload.persona
+  if (seen.some(event => event.sequence > source.sequence && event.type === "chat.message" && !event.payload.persona
     && (event.sender.seatId === source.sender.seatId || event.sender.seatId === lead.sender.seatId))) return false;
   return operations.some(op => op.kind === "viewpoint" && op.location === location && op.tableSeatIds.includes(leader.tableSeatId)
     && op.basis.some(basis => {

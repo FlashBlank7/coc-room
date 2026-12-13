@@ -52,6 +52,15 @@ export interface ParserProgress {
   stage: string;
   message: string;
   progress?: number;
+  fraction?: number;
+  phase?: string;
+  stageLabel?: string;
+  stageIndex?: number;
+  stageTotal?: number;
+  batchCompleted?: number;
+  batchTotal?: number;
+  elapsedMs?: number;
+  isHeartbeat?: boolean;
   details?: {
     event?: string;
     cli_phase?: string;
@@ -62,7 +71,72 @@ export interface ParserProgress {
   };
 }
 
+export type ParseModuleProgress = ParserProgress;
+
+// 两条传输边界共用严格校验；旧版只有 progress 的消息仍可读取。
+export function validateParserProgress(raw: unknown): ParserProgress {
+  if (!isRecord(raw) || raw.type !== "progress" || typeof raw.stage !== "string" || typeof raw.message !== "string") {
+    throw new Error("模组解析进度结构无效");
+  }
+  for (const key of ["fraction", "progress"] as const) {
+    const value = raw[key];
+    if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1)) {
+      throw new Error("模组解析进度比例无效");
+    }
+  }
+  for (const key of ["stageIndex", "stageTotal", "batchCompleted", "batchTotal", "elapsedMs"] as const) {
+    if (raw[key] !== undefined && (typeof raw[key] !== "number" || !Number.isSafeInteger(raw[key]) || raw[key] < 0)) {
+      throw new Error("模组解析进度计数无效");
+    }
+  }
+  for (const [key, maximum] of [["phase", 128], ["stageLabel", 256]] as const) {
+    if (raw[key] !== undefined && (typeof raw[key] !== "string" || !raw[key].trim() || raw[key].length > maximum)) {
+      throw new Error("模组解析进度阶段无效");
+    }
+  }
+  for (const [completed, total] of [["stageIndex", "stageTotal"], ["batchCompleted", "batchTotal"]] as const) {
+    if (typeof raw[completed] === "number" && typeof raw[total] === "number" && raw[completed] > raw[total]) {
+      throw new Error("模组解析进度计数超过总数");
+    }
+  }
+  if (raw.isHeartbeat !== undefined && typeof raw.isHeartbeat !== "boolean") throw new Error("模组解析心跳标记无效");
+  // Python V2 保留当前阶段，用 phase 标记心跳。旧版则直接把 stage 改为 waiting。
+  return { ...raw, ...(raw.stage === "waiting" || raw.phase === "heartbeat" ? { isHeartbeat: true } : {}) } as unknown as ParserProgress;
+}
+
+function createParserProgressTracker(): (raw: unknown) => ParserProgress {
+  let fraction: number | undefined;
+  let elapsedMs: number | undefined;
+  return (raw) => {
+    const value = validateParserProgress(raw);
+    const incomingFraction = value.fraction ?? value.progress;
+    if (incomingFraction !== undefined) fraction = Math.max(fraction ?? 0, incomingFraction);
+    if (value.elapsedMs !== undefined) elapsedMs = Math.max(elapsedMs ?? 0, value.elapsedMs);
+    return { ...value, ...(fraction === undefined ? {} : { fraction }),
+      ...(value.progress === undefined ? {} : { progress: fraction }), ...(elapsedMs === undefined ? {} : { elapsedMs }) };
+  };
+}
+
+// 心跳只更新当前状态，历史最多保留 200 条进度，避免长任务堆积重复日志。
+function retainParserMessage(messages: ParserMessage[], message: ParserMessage): void {
+  const last = messages.at(-1);
+  if (message.type === "progress" && last?.type === "progress" && last.stage === message.stage &&
+      (last.message === message.message || (last.isHeartbeat && message.isHeartbeat))) {
+    messages[messages.length - 1] = message;
+    return;
+  }
+  messages.push(message);
+  if (message.type === "progress" && messages.filter(item => item.type === "progress").length > 200) {
+    messages.splice(messages.findIndex(item => item.type === "progress"), 1);
+  }
+}
+
 export function describeParserProgress(progress: ParserProgress): string {
+  if (progress.stageLabel) {
+    const batch = progress.batchCompleted !== undefined && progress.batchTotal !== undefined
+      ? `（${progress.batchCompleted}/${progress.batchTotal} 批）` : "";
+    return `${progress.stageLabel}${batch}`;
+  }
   const details = progress.details;
   const position = typeof details?.chunk_index === "number" && typeof details.chunk_count === "number"
     ? `第 ${details.chunk_index + 1}/${details.chunk_count} 段`
@@ -355,10 +429,14 @@ export async function parseModule(
   }
   const requestId = crypto.randomUUID();
   let unlisten: UnlistenFn | undefined;
+  const trackLiveProgress = createParserProgressTracker();
   if (onProgress) {
     unlisten = await listen<ParserProgress & { request_id?: string }>("module-parser-progress", (event) => {
       if (!signal?.aborted && event.payload.request_id === requestId && event.payload.type === "progress") {
-        onProgress(event.payload);
+        // 旧宿主事件也先验形；无效事件不进入界面，最终响应仍会严格校验。
+        let progress: ParserProgress;
+        try { progress = trackLiveProgress(event.payload); } catch { return; }
+        onProgress(progress);
       }
     });
   }
@@ -391,7 +469,13 @@ export async function parseModule(
         return legacy;
       }
     });
-    return messages.map((message) => isParserResult(message) ? withParserProvenance(message, input) : message);
+    const trackProgress = createParserProgressTracker();
+    const retained: ParserMessage[] = [];
+    for (const message of messages) {
+      retainParserMessage(retained, message.type === "progress" ? trackProgress(message)
+        : isParserResult(message) ? withParserProvenance(message, input) : message);
+    }
+    return retained;
   } finally {
     unlisten?.();
   }
@@ -444,6 +528,7 @@ async function fetchBridgeMessages(
   if (!response.body) throw new Error("本地 AI 桥没有返回响应流");
 
   const messages: ParserMessage[] = [];
+  const trackProgress = createParserProgressTracker();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -455,9 +540,12 @@ async function fetchBridgeMessages(
       const line = pending.slice(0, newline).trim();
       pending = pending.slice(newline + 1);
       if (line) {
-        const message = JSON.parse(line) as ParserMessage;
-        messages.push(message);
-        if (message.type === "progress") onProgress?.(message as ParserProgress);
+        let message = JSON.parse(line) as ParserMessage;
+        if (message.type === "progress") {
+          message = trackProgress(message);
+          onProgress?.(message as ParserProgress);
+        }
+        retainParserMessage(messages, message);
       }
       newline = pending.indexOf("\n");
     }

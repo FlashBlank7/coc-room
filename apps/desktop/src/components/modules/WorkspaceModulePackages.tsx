@@ -104,8 +104,8 @@ export function WorkspaceModulePackages({ onImport, disabled = false }: {
   }}>
     <summary className="cursor-pointer text-sm text-brass">本机现成模组包</summary>
     <div className="mt-3 grid gap-3">
-      <p className="text-xs leading-5 text-zinc-400">来自本机工作区的 local-modules；点选后导入模组库。完整包优先列出，旧版 JSON 也可选择。</p>
-      <p className="text-xs leading-5 text-zinc-500">此目录入口仅供本机开发页使用，需要本机安全桥。已有包文件可直接使用“导入已整理的模组包”，无需安全桥或 AI 密钥。</p>
+      <p className="text-xs leading-5 text-zinc-400">从本机目录选择已有模组。也可以直接导入模组包文件。</p>
+      <p className="text-xs leading-5 text-zinc-500">选择后会加入模组库，无需重新使用 AI 整理。</p>
       <div><Button variant="secondary" className="h-7 px-2 text-xs" disabled={loading || !!importing} onClick={() => void refresh()}>{loading ? "读取列表中…" : "刷新列表"}</Button></div>
       {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
       {packages?.length === 0 && <p className="text-xs text-zinc-400">本机目录暂无可导入的 .cocmod 或 .cocmod.json 包。</p>}
@@ -113,7 +113,7 @@ export function WorkspaceModulePackages({ onImport, disabled = false }: {
         <div className="min-w-0 flex-1"><p className="break-all text-sm text-zinc-200">{entry.name}</p><p className="mt-1 text-xs text-zinc-500">{entry.format === "cocmod" ? "完整 .cocmod 包" : "旧版 JSON 包"} · {(entry.byteLength / 1024).toFixed(1)} KiB</p></div>
         <Button variant="secondary" className="h-7 px-2 text-xs" disabled={disabled || loading || !!importing} onClick={() => void importPackage(entry)} aria-label={`导入 ${entry.name}`}>{importing === entry.id ? "正在导入…" : "导入"}</Button>
       </li>)}</ul>}
-      <p className="text-[11px] text-zinc-500">完整包上限 512 MiB，旧版 JSON 上限 16 MiB。目录只读取顶层普通文件。</p>
+      <p className="text-[11px] text-zinc-500">支持完整模组包和旧版 JSON 模组包。</p>
     </div>
   </details>;
 }

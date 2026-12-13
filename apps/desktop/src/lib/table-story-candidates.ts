@@ -36,7 +36,7 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 
 /** Pure keeper-only reference selection. It cannot publish or execute an ending. */
 export function selectTableStoryCandidates({ event, modulePackage: module, world, isHost, clueArtifactIds, locationReferenceIds, sourceTextBySourceId = new Map() }: Input): TableStoryCandidateSelection {
-  const limitations = ["仅按已发生事件、同源实体、明确词组与天数筛选参考，不代表原文条件全部满足；KP 保留自由裁定。", "持有状态按当前桌上角色核对，不推断角色曾经知道、已销毁物品或尚未公开的行动。"];
+  const limitations = ["以下内容可能与当前剧情有关。是否满足条件，由 KP 判断。", "持有状态按当前桌上角色核对，不推断角色曾经知道、已销毁物品或尚未公开的行动。"];
   if (!isHost) return { candidates: [], omittedCount: 0, limitations: [] };
   const endings = module?.keeperGuide?.endings ?? [];
   const facts = module?.keeperGuide?.workflow?.evidence?.facts ?? [];
@@ -67,6 +67,9 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
     const ref = artifact.extensions.sourceRef;
     if (fromSameModule(ref) && ref.kind === "clue" && typeof ref.id === "string" && module.clues.some((clue) => clue.id === ref.id)) return ref.id;
     if (!record(ref)) {
+      // 新发行实例只有来源编号，须由当前模组版本确认归属；私发实例已在上面排除。
+      if (world.activeModule?.moduleId === module.moduleId && world.activeModule.revision === module.revision
+        && module.clues.some((clue) => clue.id === artifact.sourceEntityId)) return artifact.sourceEntityId;
       const source = clueSourcesByArtifact.get(id);
       if (source && module.clues.some((clue) => clue.id === source)) return source;
     }
@@ -135,9 +138,9 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
     const phraseMatches = [...new Set(phrases)].filter((phrase) => normalized.includes(normalize(phrase)));
     const reasons = [
       ...named.map((entity) => `所选事件关联${entity.name}`),
-      ...linked.map((entity) => `同一场景中的关联实体：${entity.name}`),
+      ...linked.map((entity) => `同一幕中的相关资料：${entity.name}`),
       ...sceneMatches.map((id) => `同一场景：${module.scenes.find((scene) => scene.id === id)?.name ?? "未命名场景"}`),
-      ...phraseMatches.map((phrase) => `事件词组“${phrase}”与资料一致`),
+      ...phraseMatches.map((phrase) => `模组也提到了「${phrase}」。`),
     ];
     const day = evaluateDays(conditionText, world.tableActivities.day);
     // A day condition alone is a useful trigger only when time itself was changed.
@@ -156,12 +159,12 @@ export function selectTableStoryCandidates({ event, modulePackage: module, world
       if (positivePossession && ambiguous) uncertainConditions.push(`“${clue.name}”的条件含否定或分支，需要 KP 核对原文。`);
     }
     for (const location of module.locations) {
-      if (normalize(condition ?? text).includes(normalize(location.name)) && !publicLocations.has(location.id)) uncertainConditions.push(`“${location.name}”尚无同源公开地点记录，不能据此确认已到达。`);
+      if (normalize(condition ?? text).includes(normalize(location.name)) && !publicLocations.has(location.id)) uncertainConditions.push(`还不能确认调查员已经到过「${location.name}」。`);
     }
-    if (matched.named.some((entity) => uncertainIdentity.has(entity.id))) uncertainConditions.push("部分实体按事件文本名称关联，同名不等于已证实的模组身份。");
-    if (matched.linked.length) uncertainConditions.push("同场景实体仅说明资料有关联，不代表对应行动或前置条件已经发生。");
+    if (matched.named.some((entity) => uncertainIdentity.has(entity.id))) uncertainConditions.push("名称相同仍需结合剧情确认。");
+    if (matched.linked.length) uncertainConditions.push("出现在同一幕仍需结合剧情确认，相关行动或条件未必已经发生。");
     if (!matched.sources.length) uncertainConditions.push("没有可直接展示的原文摘录；当前文字仅为已整理的主持参考。");
-    else if (condition && !matched.hasOwnSource) uncertainConditions.push("所列实体原文仅支持资料关联，不足以证明该结局的触发条件。");
+    else if (condition && !matched.hasOwnSource) uncertainConditions.push("这些原文可以帮助判断，但还不足以确认结局条件。");
     if (condition) uncertainConditions.push(`完整触发条件仍需 KP 判断：${condition}`);
     return { unmetConditions: [...new Set(unmetConditions)], uncertainConditions: [...new Set(uncertainConditions)] };
   };

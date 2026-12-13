@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeInvitationV2 } from "./lib/invitation";
 import type { LocalRepository, RoomRecord } from "./data/repository";
@@ -127,6 +127,8 @@ function createRepository(rooms: RoomRecord[] = [room]): LocalRepository {
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
   const repository = createRepository();
   mocks.getRepository.mockResolvedValue(repository);
   mocks.roomSessionConstructor.mockClear();
@@ -135,6 +137,8 @@ beforeEach(() => {
   useAppStore.setState({
     activeView: "lobby",
     currentRoom: undefined,
+    previousRoom: undefined,
+    pendingRoomModule: undefined,
     rooms: [],
     modules: [],
     events: [],
@@ -156,8 +160,11 @@ afterEach(() => {
 describe("App startup hydration", () => {
   it("keeps the lobby unavailable until rooms and saved settings are loaded", async () => {
     const loading = deferred<LocalRepository>();
+    const savedRooms = deferred<RoomRecord[]>();
+    const savedRelayUrl = deferred<string>();
     const repository = createRepository([]);
-    vi.mocked(repository.getSetting).mockImplementation(async (key) => key === "relayUrl" ? "https://relay.saved.example" : undefined);
+    vi.mocked(repository.listRooms).mockReturnValue(savedRooms.promise);
+    vi.mocked(repository.getSetting).mockImplementation(async (key) => key === "relayUrl" ? savedRelayUrl.promise : undefined);
     mocks.getRepository.mockReturnValue(loading.promise);
 
     render(<App />);
@@ -166,9 +173,17 @@ describe("App startup hydration", () => {
     expect(screen.queryByRole("button", { name: /创建房间/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /加入房间/ })).toBeNull();
 
-    loading.resolve(repository);
+    await act(async () => loading.resolve(repository));
+    expect(repository.listRooms).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: /创建房间/ })).toBeNull();
 
-    expect(await screen.findByRole("heading", { name: "今晚，开始一次调查。" })).toBeTruthy();
+    await act(async () => savedRooms.resolve([]));
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("button", { name: /加入房间/ })).toBeNull();
+
+    await act(async () => savedRelayUrl.resolve("https://relay.saved.example"));
+
+    expect(await screen.findByRole("heading", { name: "开始一次调查" })).toBeTruthy();
     expect(useAppStore.getState().relayUrl).toBe("https://relay.saved.example");
   });
 
@@ -188,7 +203,7 @@ describe("App startup hydration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
 
-    expect(await screen.findByRole("heading", { name: "今晚，开始一次调查。" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "开始一次调查" })).toBeTruthy();
     // The mounted archive panel also obtains the singleton repository to read
     // its own index. Assert hydration reads rather than unrelated acquisitions.
     expect(repository.listRooms).toHaveBeenCalledOnce();
@@ -211,7 +226,7 @@ describe("App local record mode", () => {
     expect(mocks.roomSessionConstructor).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "返回大厅" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "今晚，继续调查。" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "继续上次的调查" })).toBeTruthy());
     expect(useAppStore.getState().currentRoom).toBeUndefined();
     expect(useAppStore.getState().connectionPhase).toBe("idle");
   });
@@ -234,6 +249,9 @@ describe("App connection ownership", () => {
       rooms: [room, firstRoom],
       relayConnected: true,
       connectionPhase: "live",
+      events: [savedEvent],
+      participants: [savedEvent.sender],
+      paths: { [room.hostPeerId]: "direct" },
     });
 
     render(<App />);
@@ -251,7 +269,11 @@ describe("App connection ownership", () => {
     );
     expect(useAppStore.getState().connectionPhase).toBe("connecting");
     expect(useAppStore.getState().currentRoom).toBeUndefined();
-    expect(screen.getByText(/正在建立房间连接/)).toBeTruthy();
+    expect(useAppStore.getState().events).toEqual([]);
+    expect(useAppStore.getState().participants).toEqual([]);
+    expect(useAppStore.getState().paths).toEqual({});
+    expect(useAppStore.getState().relayConnected).toBe(false);
+    expect(screen.getByRole("status").textContent).toContain("正在进入房间，请稍候");
     expect(screen.queryByText(/你仍在这个房间里/)).toBeNull();
     expect(screen.queryByText("房间已连接")).toBeNull();
     expect(screen.queryByRole("button", { name: "回到现场" })).toBeNull();
@@ -285,11 +307,10 @@ describe("App failed room replacement", () => {
     const listRooms = vi.fn()
       .mockResolvedValueOnce([room])
       .mockResolvedValue([failedRoom, room]);
-    mocks.getRepository.mockResolvedValue({
-      listRooms,
-      listModules: vi.fn(async () => []),
-      getSetting: vi.fn(async () => undefined),
-    } as unknown as LocalRepository);
+    const repository = createRepository();
+    repository.listRooms = listRooms;
+    repository.deleteRoom = vi.fn(async () => undefined);
+    mocks.getRepository.mockResolvedValue(repository);
     const invitation = encodeInvitationV2({
       protocolVersion: 2,
       roomId: "joined-room-id-12345",
@@ -305,28 +326,53 @@ describe("App failed room replacement", () => {
     });
     vi.stubGlobal("confirm", vi.fn(() => true));
     mocks.roomSessionStart.mockRejectedValue(new Error("relay unavailable"));
-    useAppStore.setState({ currentRoom: room, activeView: "lobby", rooms: [room], connectionPhase: "live" });
+    useAppStore.setState({
+      currentRoom: room,
+      activeView: "lobby",
+      rooms: [room],
+      connectionPhase: "live",
+      relayConnected: true,
+      events: [savedEvent],
+      participants: [savedEvent.sender],
+      paths: { [room.hostPeerId]: "direct" },
+    });
     render(<App />);
 
-    await waitFor(() => expect(listRooms).toHaveBeenCalledOnce());
+    // 仓库调用开始并不代表 hydration 已结束；等待用户真正可操作的大厅。
+    const joinButton = await screen.findByRole("button", { name: /加入房间/ });
+    expect(listRooms).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole("button", { name: /加入房间/ }));
+    fireEvent.click(joinButton);
     fireEvent.change(screen.getByLabelText("你的称呼"), { target: { value: "player" } });
     fireEvent.change(screen.getByLabelText("房间邀请"), { target: { value: invitation } });
     fireEvent.click(screen.getByRole("button", { name: "加入调查" }));
 
-    await screen.findByText(/请确认房间创建者仍在线/, undefined, { timeout: 5_000 });
+    await screen.findByText(/请确认房主仍在线/, undefined, { timeout: 5_000 });
     expect(useAppStore.getState().currentRoom).toBeUndefined();
     expect(useAppStore.getState().activeView).toBe("lobby");
     expect(useAppStore.getState().connectionPhase).toBe("idle");
     expect(useAppStore.getState().relayConnected).toBe(false);
+    expect(useAppStore.getState().events).toEqual([]);
+    expect(useAppStore.getState().participants).toEqual([]);
+    expect(useAppStore.getState().paths).toEqual({});
     expect(useAppStore.getState().rooms).toContainEqual(room);
     expect(useAppStore.getState().rooms).toContainEqual(failedRoom);
     expect(mocks.roomSessionStop).toHaveBeenCalledWith(failedRoom.id);
-    expect(screen.getByText(/“雾港来信”和你的加入位置已经保存在本机/)).toBeTruthy();
+    expect(mocks.roomSessionStart).toHaveBeenCalledWith(failedRoom.id);
+    expect(listRooms).toHaveBeenCalledTimes(2);
+    expect(repository.deleteRoom).not.toHaveBeenCalled();
+    expect(screen.queryByText(/你仍在这个房间里/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "回到现场" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "调查现场" })).toBeNull();
+    expect(screen.getByText(/“雾港来信”和你的座位已保存在本机/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "回到开始页" }));
     expect(screen.getByRole("heading", { name: "雾港来信" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "继续调查" }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "查看并导出记录" }));
+    expect(await screen.findByText("这是本机保存的记录。")).toBeTruthy();
+    expect(repository.listEvents).toHaveBeenCalledWith(room.id);
+    expect(mocks.roomSessionConstructor).toHaveBeenCalledOnce();
   });
 });

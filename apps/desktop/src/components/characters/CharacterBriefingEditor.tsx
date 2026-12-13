@@ -10,10 +10,10 @@ const limits = [
   ["characteristicBudget", "八项属性总点（不含幸运）"],
   ["characteristicMin", "单项属性下限（不含幸运）"],
   ["characteristicMax", "单项属性上限（不含幸运）"],
-  ["skillBudget", "技能购点总预算（不含基础值）"],
+  ["skillBudget", "技能点总额（不含基础值）"],
   ["skillMax", "技能最终值上限"],
-  ["occupationBudget", "本团固定职业预算（覆盖职业公式）"],
-  ["interestBudget", "本团固定兴趣预算（覆盖智力 × 2）"],
+  ["occupationBudget", "固定职业点（覆盖职业公式）"],
+  ["interestBudget", "固定兴趣点（覆盖智力 × 2）"],
 ] as const;
 
 export function CharacterBriefingEditor({ session, world, modulePackage, disabled, onError }: {
@@ -66,19 +66,19 @@ export function CharacterBriefingEditor({ session, world, modulePackage, disable
   return <details id="room-character-briefing" className="mb-4 scroll-mt-4 rounded-lg border border-zinc-700 p-3" aria-label="发布本团车卡要求">
     <summary className="cursor-pointer text-sm text-brass">本团车卡说明与点数要求</summary>
     <div className="mt-3 grid gap-3">
-      <p className="text-xs text-zinc-400">填写年代、公开委托、适合的人物背景与房规。玩家进房后即可据此车卡；空白限额表示未配置。</p>
+      <p className="text-xs text-zinc-400">填写年代、公开委托、适合的人物背景与房规。玩家进房后即可据此车卡；留空表示不设这项限制。</p>
       {modulePackage?.keeperGuide?.preparation && <Button variant="secondary" disabled={disabled || busy} onClick={() => update({ text: modulePackage.keeperGuide!.preparation!.playerBriefing.text })}>从主持引导填入公开草稿</Button>}
       <Textarea aria-label="本团公开车卡说明" maxLength={8000} value={draft.text} disabled={disabled || busy} onChange={(event) => update({ text: event.target.value })} placeholder="年代、身份、介入事件的理由、职业限制及其他房规" />
       <Input aria-label="本团推荐技能" maxLength={2000} value={recommended} disabled={disabled || busy} onChange={(event) => { setRecommended(event.target.value); setPreview(false); setNotice(""); setValidationError(""); }} placeholder="推荐技能，用顿号分隔；仅作建议" />
       <label className="flex items-center gap-2 text-sm"><input aria-label="启用房规点数限制" type="checkbox" disabled={disabled || busy} checked={rules.enforceLimits} onChange={event => update({ enforceLimits: event.target.checked })} />启用房规点数限制</label>
-      <p className="text-xs text-zinc-400">关闭时保留配置供参考，玩家仍可继续车卡；上下限配置仍须互相一致。</p>
+      <p className="text-xs text-zinc-400">关闭后不会强制限制点数，填写时请确保下限不高于上限。</p>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="grid gap-1 text-xs text-zinc-400">允许属性重投次数<select aria-label="允许属性重投次数" className="rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-zinc-200" disabled={disabled || busy} value={rules.allowAttributeRerolls} onChange={event => update({ allowAttributeRerolls: Number(event.target.value) })}><option value={-1}>不限次数</option>{Array.from({ length: 11 }, (_, value) => <option key={value} value={value}>{value === 0 ? "不允许重投" : `${value} 次`}</option>)}</select></label>
         <label className="flex items-center gap-2 text-sm"><input aria-label="允许交换两项属性" type="checkbox" disabled={disabled || busy} checked={rules.allowAttributeSwap} onChange={event => update({ allowAttributeSwap: event.target.checked })} />允许交换两项属性</label>
       </div>
       <label className="flex items-center gap-2 text-sm"><input aria-label="分别核算职业点与兴趣点" type="checkbox" disabled={disabled || busy} checked={Boolean(draft.skillPointMode)} onChange={(event) => update({ skillPointMode: event.target.checked ? "occupation-interest" : undefined })} />按职业点＋兴趣点分别核算</label>
       {draft.skillPointMode && <label className="flex items-center gap-2 text-xs"><input aria-label="允许初始克苏鲁神话购点" type="checkbox" disabled={disabled || busy} checked={Boolean(draft.allowMythos)} onChange={(event) => update({ allowMythos: event.target.checked })} />房规允许初始克苏鲁神话购点</label>}
-      <details><summary className="cursor-pointer text-xs text-zinc-400">配置自动核算的房规</summary><div className="mt-2 grid gap-2 sm:grid-cols-2">{limits.map(([key, label]) => <label key={key} className="text-xs text-zinc-400">{label}<Input aria-label={label} type="number" min={0} disabled={disabled || busy} value={draft[key] ?? ""} onChange={(event) => update({ [key]: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>)}</div></details>
+      <details><summary className="cursor-pointer text-xs text-zinc-400">设置点数与属性限制</summary><div className="mt-2 grid gap-2 sm:grid-cols-2">{limits.map(([key, label]) => <label key={key} className="text-xs text-zinc-400">{label}<Input aria-label={label} type="number" min={0} disabled={disabled || busy} value={draft[key] ?? ""} onChange={(event) => update({ [key]: event.target.value === "" ? undefined : Number(event.target.value) })} /></label>)}</div></details>
       {consistencyIssues.length > 0 && <p role="alert" className="text-xs text-red-300">{consistencyIssues.join("。")}</p>}
       <Button variant="secondary" disabled={disabled || busy || consistencyIssues.length > 0} onClick={showPreview}>预览本团要求</Button>
       {validationError && <p role="alert" className="whitespace-pre-wrap text-xs text-red-300">{validationError}</p>}

@@ -167,7 +167,7 @@ export function CarriedWeaponsList({
       return <article key={instanceId} aria-label={snapshot.name} className="grid gap-2 rounded-md border border-zinc-800 bg-zinc-950/60 p-2">
         <h4 className="break-words text-sm font-semibold text-zinc-100">{snapshot.name} <span className="text-xs font-normal text-zinc-400">{weaponEraLabels[snapshot.era]}</span></h4>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-300">
-          {skill ? <span>{weaponSkillLabel(skill)} {skill.value}%</span> : <span className="text-amber-300">技能缺失 · 请关联角色技能</span>}
+          {skill ? <span>{weaponSkillLabel(skill)} {skill.value}%</span> : <span className="text-amber-300">尚未选择对应技能</span>}
           <span>伤害 {expression?.toUpperCase() ?? snapshot.damage}</span>
           {snapshot.range && <span>射程 {snapshot.range}</span>}
           <span>每轮攻击 {snapshot.attacksPerRound}</span>
@@ -175,7 +175,7 @@ export function CarriedWeaponsList({
           {snapshot.capacity !== null && <span className={empty ? "font-semibold text-amber-300" : ""}>弹药 {snapshot.ammo} / {snapshot.capacity}</span>}
         </div>
         {skill && skill.value === skill.baseValue && mode === "edit" && <p className="text-xs text-zinc-400">当前为技能基础值，可在技能分配中加点。</p>}
-        {mode === "table" && skill && !attack && <p className="text-xs text-amber-300">请在角色卡中确认武器及技能绑定。</p>}
+        {mode === "table" && skill && !attack && <p className="text-xs text-amber-300">请在角色卡中确认武器并选择对应技能。</p>}
         {snapshot.notes && <p className="whitespace-pre-wrap break-words text-xs text-zinc-400">{snapshot.notes}</p>}
         {empty && <p className="text-xs text-amber-300">需要装弹</p>}
         <div className="flex flex-wrap items-center gap-2">
@@ -211,7 +211,7 @@ export function CarriedWeaponsList({
             disabled={disabled || pending || !reload || snapshot.ammo === snapshot.capacity}
             onClick={() => { if (reload) void run(reload); }}>装弹</Button>}
           {editable && <>
-            <label className="text-xs text-zinc-300">绑定技能 <select aria-label={`${snapshot.name}绑定技能`}
+            <label className="text-xs text-zinc-300">选择角色技能 <select aria-label={`${snapshot.name}选择角色技能`}
               className="rounded border border-zinc-700 bg-zinc-950 p-1"
               value={skill?.id ?? ""} onChange={event => {
                 const skillId = event.target.value;

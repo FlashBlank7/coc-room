@@ -74,7 +74,7 @@ it("lets an unassigned player chat from setup and keeps the same composer throug
   };
   const view = render(<RoomViewV2 {...props} world={world} />);
   expect(screen.getByRole("heading", { name: /桌边闲聊/ })).toBeTruthy();
-  expect(screen.getByText(/守秘人尚未选定模组/)).toBeTruthy();
+  expect(screen.getByText("本桌还没选择模组。可以先聊天、准备角色，或直接即兴开场。")).toBeTruthy();
   expect(screen.queryByRole("region", { name: "目标时空" })).toBeNull();
   const input = screen.getByRole("textbox", { name: "现场发言" });
   fireEvent.change(input, { target: { value: "我还在选调查员。" } });

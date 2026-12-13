@@ -17,15 +17,28 @@ import {
 } from "./chargen-rules-engine";
 import { createRulesCatalogs, importCocrulesPack, mergeCocrulesPack } from "./cocrules-pack";
 import { occupationCatalog } from "./occupation-catalog";
+import { quickBudget, quickPointBuy } from "./quick-investigator";
 import { resolveModuleSourceTier } from "./official-modules";
 import {
   appendSkillGrowthCheck, buildSessionSettlementPlaque, reconcileSettlementSanity, replaySettlementOps, revertAllGrowthOps,
   revertSettlementOp, rollSkillGrowthCheck, sanitizeTeammateCommemorativeSnapshot,
 } from "./session-growth-settlement";
-import { classicInvestigatorTemplates, convertModuleV2PregenToCharacter } from "./template-characters";
+import { classicInvestigatorTemplates, convertModuleV2PregenToCharacter, validatePregenCharacterStats } from "./template-characters";
 import { createWeaponInstanceFromCatalog, ensureUnarmedWeapon, filterWeapons, WEAPON_CATALOG } from "./weapon-catalog";
 
 const card = (): Coc7Character => structuredClone(miniInvestigator);
+it.each([true, false])("respects module recommendations and room caps in quick point buy (focus=%s)", focus => {
+  const before = card();
+  const brief = { charCreationRules: { pointBuyBudget: 480, attributeCaps: { EDU: 48, 力量: 50, int: 55 } } };
+  const rules = { text: "八项合计", recommendedSkills: [], characteristicMin: 30, characteristicMax: 70, characteristicBudget: 455 };
+  const purchased = quickPointBuy(before, occupationCatalog[0]!, focus, brief, rules)!;
+  expect(quickBudget(brief, rules)).toBe(455);
+  expect(auditCharacterCreation(purchased, rules).characteristicSpent).toBe(455);
+  expect(purchased.characteristics).toMatchObject({ edu: 48, str: 50, int: 55, luck: before.characteristics.luck });
+  expect(quickPointBuy(before, occupationCatalog[0]!, focus, brief, { ...rules, characteristicBudget: 100 })).toBeUndefined();
+  expect(before).toEqual(card());
+});
+
 function sequence(...values: number[]): RandomIntSource {
   return max => {
     const next = values.shift();
@@ -145,6 +158,21 @@ describe("playable investigators", () => {
     }
   });
 
+  it("requires eight positive, distinct core scores for claims before applying template defaults", () => {
+    const complete = { STR: 60, 體質: 70, 体型: 50, dex: 40, APP: 50, 智力: 80, POW: 65, " ＥＤＵ ": 90 };
+    const validate = (characteristics: Record<string, number>) => validatePregenCharacterStats({ characteristics });
+    expect(() => validate(complete)).not.toThrow();
+    for (const key of Object.keys(complete)) {
+      const partial: Record<string, number> = { ...complete, luck: 70 };
+      delete partial[key];
+      expect(() => validate(partial)).toThrow(/核心属性/);
+    }
+    for (const STR of [0, -1, 0.5, 101, NaN, Infinity]) {
+      expect(() => validate({ ...complete, STR })).toThrow(/核心属性/);
+    }
+    expect(() => validate({ ...complete, 力量: 70 })).toThrow(/重复/);
+  });
+
   it("isolates secret hooks, anchor/source material and private item text during pregen conversion", () => {
     const secret = "only claimant can see";
     const input = { id: "pc", name: "沈", occupation: "编辑", characteristics: { INT: 75, 力量: 40 }, skills: { 侦查: 70 },
@@ -189,6 +217,19 @@ describe("playable investigators", () => {
 });
 
 describe("attribute methods and cached age checks", () => {
+  it("labels age and derived rule changes with readable character card names", () => {
+    const pc = writeChargenExtension({ ...card(), age: 16, derived: { ...card().derived, hitPoints: 1, maxHitPoints: 1, sanity: 1, maxSanity: 1 } }, extension => ({ ...extension,
+      characteristicMethod: "manual", baseCharacteristics: { ...card().characteristics },
+    }));
+    const suggestions = detectApplicableRuleAdjustments(pc, { resourceMode: "initialize" });
+    const age = suggestions.find(item => item.ruleId === "age-bracket")!;
+    expect(age.changes.map(change => change.label)).toContain("教育");
+    expect(age.changes.map(change => change.label)).toContain("幸运");
+    const derived = suggestions.find(item => item.ruleId === "derived-stats")!;
+    expect(derived.changes.map(change => change.label)).toEqual(expect.arrayContaining(["当前生命", "生命上限", "当前理智", "理智上限"]));
+    expect(suggestions.flatMap(item => item.changes).every(change => /\p{Script=Han}/u.test(change.label))).toBe(true);
+  });
+
   it("preserves keeper MOV at age 90+ through the ordinary save and fresh initialization inputs", () => {
     const pc = card();
     pc.age = 95;

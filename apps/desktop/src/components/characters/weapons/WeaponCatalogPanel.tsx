@@ -21,8 +21,8 @@ function readRulesFile(file: File): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => reader.result instanceof ArrayBuffer
-      ? resolve(new Uint8Array(reader.result)) : reject(new Error("无法读取规则包"));
-    reader.onerror = () => reject(reader.error ?? new Error("无法读取规则包"));
+      ? resolve(new Uint8Array(reader.result)) : reject(new Error("暂时无法读取这份规则文件，请检查文件格式。"));
+    reader.onerror = () => reject(reader.error ?? new Error("暂时无法读取这份规则文件，请检查文件格式。"));
     reader.readAsArrayBuffer(file);
   });
 }
@@ -83,8 +83,8 @@ export function WeaponCatalogPanel({ occupationProfileId, skills = [], catalogs,
       if (catalogs === undefined) setLocalCatalogs(next);
       onCatalogsChange?.(next);
       setFeedback({ text: `已导入《${pack.name}》${pack.version} · ${pack.weapons.length} 件武器` });
-    } catch (cause) {
-      setFeedback({ error: true, text: `规则包导入失败：${cause instanceof Error ? cause.message : String(cause)}` });
+    } catch {
+      setFeedback({ error: true, text: "暂时无法导入这份规则文件，请检查文件格式。" });
     } finally {
       importFlight.current = false;
       setImporting(false);

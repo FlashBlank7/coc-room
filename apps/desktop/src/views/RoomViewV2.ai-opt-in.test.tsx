@@ -54,7 +54,7 @@ describe("RoomViewV2 opt-in AI capability detection", () => {
     const view = render(<RoomViewV2 {...props} />);
     fireEvent.click(screen.getByText("图片草稿", { selector: "span" }));
     fireEvent.change(screen.getByLabelText("图片使用位置"), { target: { value: "entity:location-yard" } });
-    fireEvent.change(screen.getByLabelText("图片内容"), { target: { value: "庭院的雨夜" } });
+    fireEvent.change(screen.getByLabelText("图片生成要求"), { target: { value: "庭院的雨夜" } });
     view.rerender(<RoomViewV2 {...props} setConnectionError={vi.fn()} />);
     await act(async () => {});
     expect(codexImageExecutor.capabilities).not.toHaveBeenCalled();
@@ -76,8 +76,8 @@ describe("RoomViewV2 opt-in AI capability detection", () => {
     expect(codexImageExecutor.capabilities).toHaveBeenCalledWith({ roomId: room.id, seatId: "seat-host" });
     const target = screen.getByLabelText("图片使用位置") as HTMLSelectElement;
     fireEvent.change(target, { target: { value: target.options[1]!.value } });
-    fireEvent.change(screen.getByLabelText("图片内容"), { target: { value: "庭院的雨夜" } });
-    fireEvent.click(screen.getByRole("button", { name: "生成一个候选" }));
+    fireEvent.change(screen.getByLabelText("图片生成要求"), { target: { value: "庭院的雨夜" } });
+    fireEvent.click(screen.getByRole("button", { name: "生成图片草稿" }));
     await waitFor(() => expect(generate).toHaveBeenCalledWith(
       { kind: "location", description: "庭院的雨夜" }, { roomId: room.id, seatId: "seat-host" },
     ));

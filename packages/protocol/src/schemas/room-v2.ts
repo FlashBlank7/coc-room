@@ -9,6 +9,8 @@ import { coc7CharacterSchema } from "./character.js";
 import { historicalCharacterBriefingSchema } from "./character-briefing.js";
 import { chatEventReferenceV2Schema } from "./chat-reference.js";
 import { pregenCharacterBlueprintV2Schema } from "./module-v2.js";
+import { extractModuleV2Blueprint, type AnyModulePackage } from "./module.js";
+import { createPublicSessionZeroBriefV2, getModuleSessionZero, sessionZeroBriefV1Schema } from "./module-extensions.js";
 import {
   entityIdSchema,
   extensionsSchema,
@@ -124,6 +126,22 @@ export const seatImageAssetV1Schema = assetDescriptorV1Schema.refine(
   { message: "Seat media must be an image" },
 );
 
+// 通用描述符仍可描述旧媒体。房间传输与资料发布边界明确排除 KP 私有 PDF。
+export const roomMediaDescriptorV2Schema = assetDescriptorV1Schema.refine(
+  descriptor => descriptor.mediaType.toLowerCase() !== "application/pdf",
+  "模组 PDF 原件不能作为房间媒体发布",
+);
+
+// 定向发行明确记录收件席位，旧资料没有此字段，仍保留原有共享语义。
+const deliverySeatsV2Schema = z.array(entityIdSchema).min(1).max(SHARED_TABLE_SEAT_LIMIT)
+  .refine(ids => new Set(ids).size === ids.length, "私发席位不能重复");
+
+// 列表顺序不影响送达。校验期间不再次 parse 尚未通过校验的对象，保证 safeParse 不抛错。
+function matchesDeliverySeats(audience: AudienceV2, targets: readonly string[]): boolean {
+  return audience.kind === "seats" && audience.seatIds.length === targets.length
+    && targets.every(id => audience.seatIds.includes(id));
+}
+
 export const roomArtifactV2Schema = z
   .object({
     schemaVersion: z.literal(2),
@@ -146,10 +164,11 @@ export const roomArtifactV2Schema = z
     title: z.string().min(1).max(240),
     description: z.string().max(4_000),
     body: z.string().max(50_000).default(""),
-    attachments: z.array(assetDescriptorV1Schema).max(32).default([]),
+    attachments: z.array(roomMediaDescriptorV2Schema).max(32).default([]),
     /** Compatibility shortcut for single-asset visual artifacts. */
-    asset: assetDescriptorV1Schema.optional(),
+    asset: roomMediaDescriptorV2Schema.optional(),
     sourceEntityId: entityIdSchema.optional(),
+    targetSeatIds: deliverySeatsV2Schema.optional(),
     audience: audienceV2Schema,
     locked: z.boolean().default(false),
     archived: z.boolean().default(false),
@@ -157,6 +176,11 @@ export const roomArtifactV2Schema = z
   })
   .strict()
   .superRefine((artifact, context) => {
+    // 发行实例的目标与可见范围必须一致，不能只靠界面隐藏正文。
+    if (artifact.targetSeatIds && (!(artifact.kind === "clue" || artifact.kind === "handout")
+      || !matchesDeliverySeats(artifact.audience, artifact.targetSeatIds))) {
+      context.addIssue({ code: "custom", path: ["targetSeatIds"], message: "私发线索或资料必须仅送达指定席位和 KP" });
+    }
     const descriptors = [...artifact.attachments, ...(artifact.asset ? [artifact.asset] : [])];
     if (new Set(descriptors.map(({ assetId }) => assetId)).size !== descriptors.length) {
       context.addIssue({
@@ -456,6 +480,15 @@ export const modulePregenClaimV2Schema = z.object({
   moduleId: entityIdSchema, moduleRevision: revisionSchema, pregenId: entityIdSchema,
 }).strict();
 
+// 解除与交付都绑定认领事件，不能凭同名角色或可被重新占用的桌椅编号操作。
+const pregenReceiptV2Schema = z.object({
+  claimEventId: eventIdV2Schema,
+  claimantSeatId: entityIdSchema,
+}).strict();
+
+// 正文只存于通知 message，标记只负责授权，绝不写入公开目录或角色快照。
+export const pregenSecretV2Schema = pregenReceiptV2Schema.extend({ kind: z.literal("claimer_only") }).strict();
+
 export const chatMessageEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("chat.message"),
@@ -483,7 +516,9 @@ export const systemNoticeEventV2Schema = roomEventV2BaseSchema
     payload: z.object({
       message: z.string().min(1).max(20_000),
       level: z.enum(["info", "warning", "error"]),
-    }).strict(),
+      pregenSecret: pregenSecretV2Schema.optional(),
+      pregenRelease: pregenReceiptV2Schema.optional(),
+    }).strict().refine(p => !(p.pregenSecret && p.pregenRelease), "公开解除和秘密交付不能共用一条通知"),
   })
   .strict();
 
@@ -595,11 +630,18 @@ export const tableSeatImageUpdatedEventV2Schema = roomEventV2BaseSchema.extend({
   }).strict(),
 }).strict();
 
+// 聊天行动绑定真实消息事件；快捷或口头行动可独立使用稳定的关联编号。
+const checkCorrelationFields = {
+  sourceMessageId: eventIdV2Schema.optional(),
+  actionCorrelationId: entityIdSchema.optional(),
+};
+
 export const checkRequestedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("check.requested"),
     payload: z.object({
       requestId: entityIdSchema,
+      ...checkCorrelationFields,
       characterId: entityIdSchema,
       characterName: z.string().min(1).max(160),
       /** An empty label leaves the choice of skill to the Keeper. */
@@ -629,6 +671,7 @@ export const checkAuthorizedEventV2Schema = roomEventV2BaseSchema
     type: z.literal("check.authorized"),
     payload: z.object({
       requestId: entityIdSchema,
+      ...checkCorrelationFields,
       /** Keeper-authoritative skill. Older events omit it and replay with the
        * legacy skill recorded on check.requested. */
       skillName: z.string().trim().min(1).max(160).optional(),
@@ -701,9 +744,14 @@ export const clueUnclaimedEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
-const publicPregenV2Schema = pregenCharacterBlueprintV2Schema.pick({
+// 白名单剥离私密动机与原文证据。公开资料不能反向携带蓝图。
+export const publicPregenV2Schema = pregenCharacterBlueprintV2Schema.pick({
   id: true, name: true, occupation: true, publicBackstory: true,
-  characteristics: true, skills: true, initialItemIds: true,
+  skills: true, initialItemIds: true,
+}).extend({
+  // 公开摘要可省略属性。原卡仍须提供属性表，认领时由房主复核。
+  characteristics: pregenCharacterBlueprintV2Schema.shape.characteristics.default({}),
+  claimable: z.boolean().optional(),
 }).strict();
 
 export function createPublicPregenDirectoryV2(pregens: readonly z.input<typeof pregenCharacterBlueprintV2Schema>[]) {
@@ -711,12 +759,24 @@ export function createPublicPregenDirectoryV2(pregens: readonly z.input<typeof p
 }
 
 const publicModuleFields = z.object({
+  // 入场卷宗仅使用公开字段，禁止主持节奏、原件和原文锚点。
+  sessionZeroBrief: sessionZeroBriefV1Schema.optional(),
   era: z.string().max(240).optional(),
   publicIntro: z.string().max(8_000).optional(),
   originTier: z.enum(["official", "module", "custom"]).optional(),
   pregenDirectory: z.array(publicPregenV2Schema).max(500)
     .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "duplicate public pregen id").optional(),
 }).strict();
+
+// 房主从选定修订一次提取两份公开目录，V1 兼容视图也能找到蓝图，绝不展开整个 extensions。
+export function createPublicModuleCatalogV2(pkg: AnyModulePackage) {
+  const blueprint = extractModuleV2Blueprint(pkg);
+  const sessionZeroBrief = createPublicSessionZeroBriefV2(getModuleSessionZero(blueprint ?? pkg));
+  return publicModuleFields.parse({
+    ...(sessionZeroBrief && { sessionZeroBrief }),
+    ...(blueprint && { pregenDirectory: createPublicPregenDirectoryV2(blueprint.pregenCharacters) }),
+  });
+}
 
 export const moduleSwitchedEventV2Schema = roomEventV2BaseSchema
   .extend({
@@ -745,10 +805,16 @@ export const roomSettingsUpdatedEventV2Schema = roomEventV2BaseSchema
   })
   .strict();
 
+// 在场变动属于本次发布指令，不能从旧资料上的历史登场列表恢复在场状态。
+export const stagePresenceV2Schema = z.object({
+  sceneEntityId: entityIdSchema,
+  present: z.boolean(),
+}).strict();
+
 export const entityUpsertedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("entity.upserted"),
-    payload: z.object({ entity: roomEntityV2Schema }).strict(),
+    payload: z.object({ entity: roomEntityV2Schema, stagePresence: stagePresenceV2Schema.optional() }).strict(),
   })
   .strict();
 
@@ -912,7 +978,7 @@ export const audioCuedEventV2Schema = roomEventV2BaseSchema
     type: z.literal("audio.cued"),
     payload: z.object({
       cueId: entityIdSchema,
-      asset: assetDescriptorV1Schema,
+      asset: roomMediaDescriptorV2Schema,
       loop: z.boolean(),
       volume: z.number().min(0).max(1),
       fadeInMs: z.number().int().nonnegative().max(60_000),
@@ -977,7 +1043,18 @@ export const roomEventV2Schema = z.discriminatedUnion("type", [
   npcSessionMessageEventV2Schema,
   audioCuedEventV2Schema,
   audioStoppedEventV2Schema,
-]);
+]).superRefine((event, context) => {
+  // 实时帧和历史分页共用这层校验，防止外层公开、内层私密的混合信封。
+  if (event.type === "system.notice" && event.payload.pregenSecret
+    && (event.audience.kind !== "seats" || event.audience.seatIds.length !== 1
+      || event.audience.seatIds[0] !== event.payload.pregenSecret.claimantSeatId)) {
+    context.addIssue({ code: "custom", path: ["audience"], message: "预设秘密只能交给认领者本人" });
+  }
+  if (event.type === "artifact.upserted" && event.payload.artifact.targetSeatIds
+    && !matchesDeliverySeats(event.audience, event.payload.artifact.targetSeatIds)) {
+    context.addIssue({ code: "custom", path: ["audience"], message: "私发事件和资料的收件人必须一致" });
+  }
+});
 
 export const roomEventTypeV2Schema = z.enum([
   "table.opened",
@@ -1171,6 +1248,47 @@ export type RoomEventProposalV2 = RoomEventV2 extends infer Event
 
 export type AudienceMemberV2 = Readonly<Pick<SeatV2, "seatId" | "role" | "gameRole"> & { controller?: "human" | "ai" }>;
 
+// 旧版房主用认领事件 ID 作为系统通知的命令 ID，旧档也必须在 KP 快捷放行前拦截。
+export function isPregenSecretNoticeV2(event: RoomEventV2): boolean {
+  return event.type === "system.notice" && (event.payload.pregenSecret !== undefined
+    || (event.sender.role === "host" && event.sender.seatId === "system:table"
+      && event.causedByCommandId !== undefined && event.audience.kind === "seats"));
+}
+
+// 公开认领记录只提供身份，同一原文秘密单独交付；房主使用 claimEventId 幂等提交。
+export function createPregenSecretNoticeV2(claim: RoomEventV2, secretHook: string): RoomEventProposalV2 {
+  if (claim.type !== "chat.message" || !claim.payload.pregenClaim) throw new Error("缺少预设卡认领记录");
+  const claimantSeatId = claim.sender.seatId;
+  return {
+    type: "system.notice", audience: { kind: "seats", seatIds: [claimantSeatId] },
+    payload: { level: "info", message: secretHook,
+      pregenSecret: { kind: "claimer_only", claimEventId: claim.eventId, claimantSeatId } },
+  };
+}
+
+// 同源私发与公开各用新编号和第 1 版。只接收本次确认的文案、附件，绝不复制旧稿。
+export function createClueDeliveryV2(input: {
+  artifactId: string; sourceEntityId?: string; kind: "clue" | "handout"; title: string; body: string;
+  targetSeatIds?: readonly string[]; attachments?: readonly AssetDescriptorV1[];
+}): RoomEventProposalV2 {
+  const targets = input.targetSeatIds === undefined ? undefined : deliverySeatsV2Schema.parse(input.targetSeatIds);
+  const audience: AudienceV2 = targets ? { kind: "seats", seatIds: targets } : { kind: "room" };
+  const artifact = roomArtifactV2Schema.parse({
+    schemaVersion: 2, artifactId: input.artifactId, revision: 1, kind: input.kind, title: input.title,
+    description: "", body: input.body, attachments: input.attachments ?? [], locked: true, archived: false,
+    ...(input.sourceEntityId !== undefined ? { sourceEntityId: input.sourceEntityId } : {}),
+    ...(targets ? { targetSeatIds: targets } : {}), audience, extensions: {},
+  });
+  return { type: "artifact.upserted", audience, payload: { artifact } };
+}
+
+// 登退场沿用已发布的 NPC 资料与画像，不需要重新输入介绍，也不读取 KP 蓝图。
+export function createStagePresenceV2(entity: RoomEntityV2, sceneEntityId: string, present: boolean): RoomEventProposalV2 {
+  if (entity.kind !== "npc" || entity.audience.kind !== "room") throw new Error("请选择已公开的人物");
+  return { type: "entity.upserted", audience: { kind: "room" },
+    payload: { entity: { ...entity, revision: entity.revision + 1 }, stagePresence: { sceneEntityId, present } } };
+}
+
 /** A durable marker, including legacy A notes. Malformed markers remain private. */
 export const HUMAN_KEEPER_WORKBENCH_KEY_V2 = "coc-room.scene-judgment";
 export function isHumanKeeperWorkbenchArtifactV2(artifact: Pick<RoomArtifactV2, "extensions">): boolean {
@@ -1245,11 +1363,18 @@ export function projectRoomEventV2(
   const privateReveal = event.type === "table.action" && event.payload.action.kind === "activity.investigation.reveal"
     && event.payload.action.audience === "present_only" ? event.payload.action : undefined;
   if (privateReveal && event.audience.kind === "room") throw new Error("在场调查揭示必须指定席位范围");
-  const audience = privateReveal || effectiveAudience === undefined
+  // 专属通知与定向发行的接收范围在提交时冻结，外部传入的扩权值也无效。
+  const secret = isPregenSecretNoticeV2(event);
+  const targeted = event.type === "artifact.upserted" && event.payload.artifact.targetSeatIds !== undefined;
+  const audience = secret || targeted || privateReveal || effectiveAudience === undefined
     ? event.audience
     : expandAudienceV2(event.audience, effectiveAudience);
   const humanWorkbench = event.type === "artifact.upserted" && isHumanKeeperWorkbenchArtifactV2(event.payload.artifact);
-  if (isAudienceMemberV2(audience, member) && (!humanWorkbench || isHumanKeeperV2(member))) {
+  // KP 可读普通私发线索，但不能凭身份获得认领者的秘密通知。
+  const visible = secret
+    ? audience.kind === "seats" && audience.seatIds.length === 1 && audience.seatIds[0] === member.seatId
+    : isAudienceMemberV2(audience, member);
+  if (visible && (!humanWorkbench || isHumanKeeperV2(member))) {
     return fullRoomEventViewV2Schema.parse({ view: "full", event });
   }
   return redactedRoomEventViewV2Schema.parse({
@@ -1268,6 +1393,16 @@ export const toRoomEventViewV2 = projectRoomEventV2;
 /** These changes cannot be projected without changing the older peer's world. */
 export function slice1CompatibilityReasonV2(event: RoomEventV2 | RoomEventProposalV2): string | undefined {
   switch (event.type) {
+    // 旧端无法执行这些授权和状态约束，禁止将其降级为普通通知或可扩权资料。
+    case "system.notice":
+      if (event.payload.pregenSecret || event.payload.pregenRelease) return "预设卡专属通知";
+      break;
+    case "artifact.upserted":
+      if (event.payload.artifact.targetSeatIds) return "定向发放资料";
+      break;
+    case "entity.upserted":
+      if (event.payload.stagePresence) return "人物登场和退场";
+      break;
     case "table.seat.removed": return "移除座位";
     case "module.unmounted": return "卸下模组";
     case "table.member.joined":
@@ -1293,7 +1428,8 @@ const legacyChargenViewMetadataSchema = z.object({
   characterEffect: characterCheckEffectSchema.optional(),
   chargenMeta: chargenRollMetaV2Schema.optional(),
   conditions: z.object(characterWriteConditions).strict().optional(),
-  binding: legacyChargenBindingSchema.optional(),
+  // 旧端隐藏关联字段，新端按原请求恢复，不改变参与者的技能绑定格式。
+  binding: legacyChargenBindingSchema.extend(checkCorrelationFields).optional(),
   publicModule: publicModuleFields.optional(),
   pregenClaim: modulePregenClaimV2Schema.optional(),
   participants: z.array(z.object({
@@ -1421,9 +1557,11 @@ export function encodeLegacyChargenViewV2(candidate: RoomEventViewV2): RoomEvent
     }
     case "check.requested":
     case "check.authorized": {
-      const { skillId, weaponInstanceId } = event.payload;
-      if (skillId !== undefined || weaponInstanceId !== undefined) {
-        data.binding = { ...(skillId !== undefined ? { skillId } : {}), ...(weaponInstanceId !== undefined ? { weaponInstanceId } : {}) };
+      const { skillId, weaponInstanceId, sourceMessageId, actionCorrelationId } = event.payload;
+      if (skillId || weaponInstanceId || sourceMessageId || actionCorrelationId) {
+        data.binding = { ...(skillId && { skillId }), ...(weaponInstanceId && { weaponInstanceId }),
+          ...(sourceMessageId && { sourceMessageId }), ...(actionCorrelationId && { actionCorrelationId }) };
+        delete event.payload.sourceMessageId; delete event.payload.actionCorrelationId;
         delete event.payload.skillId; delete event.payload.weaponInstanceId;
       }
       break;

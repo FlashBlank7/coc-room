@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
-import type { KeeperGuideV1, ModulePackageV1 } from "@coc-room/protocol";
+import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { buildOriginalSourceExtension, type KeeperGuideV1, type ModulePackageV1 } from "@coc-room/protocol";
 import { getRepository } from "../../data/repository";
 import { miniModule } from "../../test/scenarios/mini-investigation";
-import { KeeperGuideContentV2 } from "./KeeperGuidePanelV2";
+import { KeeperGuideContentV2, KeeperGuidePanelV2 } from "./KeeperGuidePanelV2";
+import * as keeperRuns from "../../ai/keeper-guide";
+import { GuideNote, KeeperPreparationReader } from "./KeeperPreparationReader";
+import { useModuleOriginalPdf } from "./useModuleOriginalPdf";
+import { ClueDiscoveryGuidance } from "./ClueDiscoveryGuidance";
 
-afterEach(cleanup);
+vi.mock("../module/PdfSourceViewer", () => ({ PdfSourceViewer: ({ originalPdf }: { originalPdf: { fileName?: string } }) => <div>PDF 原件：{originalPdf.fileName}</div> }));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("lets the keeper read the authoritative preparation and inspect stored source context from the live desk", async () => {
   const source = { title: "乐团为什么失踪", text: "乐团被地下室的仪式困住。", kind: "source" as const, sources: [{ sourceId: "source-live-reference", excerpt: "乐团被地下室的仪式困住。" }] };
@@ -55,4 +61,70 @@ it("cleans legacy fallback prose and resolves titles without rewriting the store
   expect(screen.getByText("1. " + miniModule.scenes[0]!.name + " 的调查")).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/coc-room-pdf|VISIBLE_TEXT|VISUAL_DESCRIPTION/u);
   expect(guide.truth).toBe(truth);
+});
+
+it("loads one revision of the original lazily and shares repeated and concurrent requests", async () => {
+  const repository = await getRepository();
+  const bytes = new Uint8Array([37, 80, 68, 70]);
+  const original = { fileName: "原版.pdf", mimeType: "application/pdf" as const, byteLength: bytes.length, sha256: "C".repeat(64) };
+  const load = vi.spyOn(repository, "loadModuleOriginalSource").mockResolvedValue({ ...original, sha256: original.sha256.toLowerCase(), bytes });
+  const pkg = { ...miniModule, moduleId: "module-original-hook", extensions: buildOriginalSourceExtension(original) };
+  const first = renderHook(({ value }: { value: ModulePackageV1 }) => useModuleOriginalPdf(value), { initialProps: { value: pkg } });
+  const second = renderHook(() => useModuleOriginalPdf(pkg));
+  expect(load).not.toHaveBeenCalled();
+  expect(first.result.current).toBe(second.result.current);
+  const request = first.result.current!.loadBytes!();
+  expect(second.result.current!.loadBytes!()).toBe(request);
+  expect(await request).toEqual(bytes);
+  expect(await first.result.current!.loadBytes!()).toEqual(bytes);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledWith(pkg.moduleId, pkg.revision);
+  first.rerender({ value: { ...pkg, revision: pkg.revision + 1 } });
+  expect(first.result.current).not.toBe(second.result.current);
+  await first.result.current!.loadBytes!();
+  expect(load).toHaveBeenLastCalledWith(pkg.moduleId, pkg.revision + 1);
+});
+
+it("does not offer an undeclared original or load bytes from a different original", async () => {
+  const repository = await getRepository();
+  const load = vi.spyOn(repository, "loadModuleOriginalSource").mockResolvedValue({ fileName: "另一份.pdf", mimeType: "application/pdf", byteLength: 1, sha256: "b".repeat(64), bytes: new Uint8Array([1]) });
+  const original = { fileName: "正确原件.pdf", mimeType: "application/pdf" as const, byteLength: 1, sha256: "a".repeat(64) };
+  const absent = renderHook(() => useModuleOriginalPdf(miniModule));
+  expect(absent.result.current).toBeUndefined();
+  expect(load).not.toHaveBeenCalled();
+  const declared = renderHook(() => useModuleOriginalPdf({ ...miniModule, moduleId: "module-original-mismatch", extensions: buildOriginalSourceExtension(original) }));
+  expect(await declared.result.current!.loadBytes!()).toBeUndefined();
+});
+
+it("shows manual generation progress and retains it when the panel remounts", () => {
+  let running = false;
+  vi.spyOn(keeperRuns, "isKeeperGuideRunning").mockImplementation(() => running);
+  vi.spyOn(keeperRuns, "startKeeperGuideRun").mockImplementation(async options => {
+    running = true;
+    options.onProgress?.({ fraction: 0.5, stageLabel: "正在整理人物扮演要点", elapsedMs: 28_000 });
+  });
+  const pkg = { ...miniModule, moduleId: "module-manual-guide-progress" };
+  const view = render(<KeeperGuidePanelV2 modulePackage={pkg} />);
+  fireEvent.click(screen.getByText("主持参考 · 仅 KP"));
+  fireEvent.click(screen.getByRole("button", { name: "生成主持导引" }));
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+  expect(screen.getByRole("status").textContent).toBe("正在整理人物扮演要点");
+  expect(screen.getByText("已耗时 00:28")).toBeTruthy();
+  view.unmount();
+  render(<KeeperGuidePanelV2 modulePackage={pkg} />);
+  fireEvent.click(screen.getByText("主持参考 · 仅 KP"));
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+  expect(screen.getByText("已耗时 00:28")).toBeTruthy();
+});
+
+it.each(["content", "preparation", "note", "clue"] as const)("passes a supplied PDF through the %s reading entry", entry => {
+  const note = { title: "原件引文", text: "曲目单指向地下室。", kind: "source" as const, sources: [{ sourceId: "source-pdf-reference", excerpt: "曲目单指向地下室。" }] };
+  const guide: KeeperGuideV1 = { schemaVersion: 1, truth: "", hook: "", clueTrail: [], timeline: [], endings: [], pacing: "", preparation: { truth: note, hook: { ...note, title: "开场" }, playerBriefing: { ...note, title: "玩家背景" }, essentials: [], timeline: [], endings: [], cast: [], scenes: [], publicClues: [{ clueId: miniModule.clues[0]!.id, text: "已找到曲目单。", when: note }] } };
+  const pkg: ModulePackageV1 = { ...miniModule, keeperGuide: guide, sourceDocuments: [{ id: "source-pdf-reference", name: "原文", mediaType: "text/plain" }] };
+  const options = { modulePackage: pkg, sourceText: "曲目单指向地下室。", originalPdf: { fileName: "剧院原件.pdf", data: new Uint8Array([1]) } };
+  render(entry === "content" ? <KeeperGuideContentV2 {...options} guide={guide} /> : entry === "preparation" ? <KeeperPreparationReader {...options} /> : entry === "clue" ? <ClueDiscoveryGuidance {...options} clueId={miniModule.clues[0]!.id} publicText="已找到曲目单。" /> : <GuideNote {...options} note={note} />);
+  const truth = screen.getByRole("heading", { name: note.title }).closest("article")!;
+  fireEvent.click(within(truth).getByText("展开原文依据（1 处）"));
+  fireEvent.click(within(truth).getByRole("button", { name: "📖 在原文中定位" }));
+  expect(screen.getByText("PDF 原件：剧院原件.pdf")).toBeTruthy();
 });

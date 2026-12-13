@@ -58,14 +58,14 @@ it("opens the prewritten sample without AI and only removes its local records", 
   await repository.savePersonalCharacterV2(ownCard);
   await repository.savePersonalCharacterV2({ ...cards[0]!, revision: 2, privateNotes: "用户补上的角色笔记" });
 
-  fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+  fireEvent.click(screen.getByRole("button", { name: /整理新模组/ }));
   fireEvent.click(screen.getByRole("button", { name: "载入试玩样例" }));
   await screen.findByText(`《${WEB_TRIAL_SAMPLE_TITLE}》 · 第 2 版`);
   expect((await repository.getModule(WEB_TRIAL_SAMPLE_MODULE_ID))?.package.overview).toBe(edited.overview);
   expect(await repository.listPersonalCharactersV2()).toHaveLength(3);
   expect((await repository.listPersonalCharactersV2()).find(({ characterId }) => characterId === cards[0]!.characterId)?.privateNotes).toBe("用户补上的角色笔记");
 
-  fireEvent.click(screen.getByRole("button", { name: /导入\/解析新模组/ }));
+  fireEvent.click(screen.getByRole("button", { name: /整理新模组/ }));
   fireEvent.click(screen.getByRole("button", { name: "移除本机样例" }));
   await waitFor(() => expect(useAppStore.getState().modules.map(item => item.moduleId)).toEqual([ownModule.moduleId]));
   expect((await repository.listModules()).map(({ package: module }) => module.moduleId)).toEqual([ownModule.moduleId]);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { asModulePackageV1View, modulePackageV2Schema } from "@coc-room/protocol";
 import { describe, expect, it } from "vitest";
 import { miniModule } from "../test/scenarios/mini-investigation";
-import { cleanSourceMarkersForDisplay, coalesceSourceReferences, displayModuleTitle, resolveVerifiedSourceTextMap, tokenizeSourceForReader } from "./module-source-slicer";
+import { cleanSourceMarkersForDisplay, coalesceSourceReferences, displayModuleTitle, resolvePdfPage, resolveVerifiedSourceTextMap, tokenizeSourceForReader } from "./module-source-slicer";
 
 const sourceId = "src-book";
 const doc = { id: sourceId, name: "旅馆.pdf", mediaType: "text/plain" as const };
@@ -33,7 +33,9 @@ describe("source identity", () => {
     }));
     const verified = resolveVerifiedSourceTextMap(view, raw);
     expect(verified.get(sourceId)).toBe(raw);
-    expect(coalesceSourceReferences([{ sourceId, start: 3, end: 5 }], verified)[0]?.pageLabel).toBe("第 9 页");
+    const [passage] = coalesceSourceReferences([{ sourceId, start: 3, end: 5 }], verified);
+    expect(passage?.pageLabel).toBe("第 9 页");
+    expect(resolvePdfPage(raw, passage)).toBe(9);
     expect(resolveVerifiedSourceTextMap(view, raw.trim()).size).toBe(0);
     expect(resolveVerifiedSourceTextMap(view, raw.replace("夜", "小")).size).toBe(0);
   });
@@ -46,6 +48,17 @@ describe("source identity", () => {
 });
 
 describe("presentation spans", () => {
+  it("uses the last preceding physical page marker, never a vision marker or a broken surrogate", () => {
+    const text = "序\n<!-- coc-room-pdf-page:9 -->\r\n😀開幕\n<!-- coc-room-pdf-page:21 -->\n<!-- coc-room-pdf-vision:7 -->[VISIBLE_TEXT]公寓管理人";
+    const target = { sourceId, start: text.indexOf("😀"), end: text.length };
+    expect(resolvePdfPage(text, target)).toBe(9);
+    expect(resolvePdfPage(text, { ...target, start: target.start + 1 })).toBeUndefined();
+    expect(resolvePdfPage(text, { ...target, start: 0, end: 1 })).toBeUndefined();
+    expect(resolvePdfPage(text, { ...target, start: text.indexOf("公寓") })).toBe(21);
+    expect(resolvePdfPage(text, { ...target, pageNumber: 23 })).toBe(23);
+    expect(refs(text, [target.start, text.length]).map(item => item.pageNumber)).toEqual([9, 21]);
+  });
+
   it("scrubs packaged excerpts only when the original cannot be located", () => {
     const excerpt = "<!-- coc-room-pdf-page:1 -->src-001 · 字符 20–80\n询问 v2_npc_001。";
     const ref = Object.freeze({ sourceId, start: 20, end: 80, excerpt });

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ROOM_SLICE1_CAPABILITY, extractModuleV2Blueprint } from "@coc-room/protocol";
+import {
+  ROOM_SLICE1_CAPABILITY, extractModuleV2Blueprint, buildSessionZeroExtension,
+  exportEventsV2ToHtml, exportEventsV2ToMarkdown,
+} from "@coc-room/protocol";
 import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventV2, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
 import { CHARGEN_PREVIEW_CAPABILITY, CHARGEN_PREVIEW_TTL_MS, LEGACY_CHARGEN_VIEW_EXTENSION, asModulePackageV1View, modulePackageV2Schema, chargenPreviewMessageSchema, encodeLegacyChargenViewV2, normalizeLegacyChargenViewV2, peerMessageSchema, relayClientEnvelopeSchema, roomEventV2Schema, roomEventViewV2Schema, rollDice, seatV2Schema, writeChargenExtension, readChargenExtension, createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
@@ -670,7 +673,7 @@ describe("RoomSessionV2", () => {
         overview: privateSource,
         sourceDocuments: [{ id: "private-source", name: "Private source", mediaType: "text/plain", fileSha256: "a".repeat(64), normalizedTextSha256: "b".repeat(64), utf16Length: privateSource.length }],
         passages: [{ passageId: "private-passage", sourceId: "private-source", utf16Start: 0, utf16End: privateSource.length, headingPath: [], kind: "keeper_note", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
-        pregenCharacters: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: { INT: 70 }, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate.", secretHook,
+        pregenCharacters: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: scenarioCharacter("owner").characteristics, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate.", secretHook,
           anchors: [{ passageId: "private-passage", sourceId: "private-source", utf16Start: 0, utf16End: privateSource.length, exactQuote: privateSource }] }],
         chapters: [], scenes: [], locations: [], locationEdges: [], items: [], npcs: [], checks: [], clues: [], handouts: [], sentinelRules: [], endings: [], keeperNotes: [],
         diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
@@ -680,7 +683,7 @@ describe("RoomSessionV2", () => {
       await host.switchModule({ moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title });
       await eventually(() => alice.world.activeModule?.moduleId === pkg.moduleId && bob.world.activeModule?.moduleId === pkg.moduleId);
       const expected = { moduleId: pkg.moduleId, revision: 1, title: pkg.metadata.title, era: "1920s", publicIntro: "A public invitation.", originTier: "module",
-        pregenDirectory: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: { INT: 70 }, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate." }] };
+        pregenDirectory: [{ id: "pregen-reporter", name: "Reporter", occupation: "Journalist", characteristics: scenarioCharacter("owner").characteristics, skills: { "Spot Hidden": 60 }, initialItemIds: [], publicBackstory: "Invited to investigate." }] };
       expect(alice.world.activeModule).toEqual(expected);
       expect(bob.world.activeModule).toEqual(expected);
       expect(serialize(expected)).not.toMatch(/secretHook|anchors|private-source/);
@@ -694,7 +697,7 @@ describe("RoomSessionV2", () => {
       await alice.claimModulePregen(claim, commandId);
       const hasHook = (session: RoomSessionV2) => session.projectForSeat(session.localSeat.seatId).views.some(view => view.view === "full" && view.event.type === "system.notice" && serialize(view.event.payload).includes(secretHook));
       await eventually(() => hasHook(alice));
-      expect(hasHook(host)).toBe(true);
+      expect(hasHook(host)).toBe(false);
       expect(hasHook(bob)).toBe(false);
       const events = await repository.listAuthorityEventsV2(host.room.id);
       const claims = events.filter(event => event.type === "chat.message" && event.payload.pregenClaim);
@@ -716,6 +719,557 @@ describe("RoomSessionV2", () => {
         expect(value).not.toContain("private-passage");
       }
     } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it("strips all secretHook fields from co-KP responses without changing the host blueprint or claimant whisper", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, hub, repository } = fixture;
+    try {
+      hub.mapMessage = (_from, _to, message) => peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+      const stored = await mountPregens(fixture);
+      const blueprint = extractModuleV2Blueprint(stored.package)!;
+      stored.sourceText = `序言\n${privateHook}\n尾声`;
+      blueprint.pregenCharacters[0]!.anchors[0]!.exactQuote = privateHook;
+      blueprint.pregenCharacters[1]!.secretHook = "EditorOnly";
+      blueprint.extensions.extra = { nested: [{ pregenCharacters: [{ secretHook: "NestedOnly", name: "保留" }] }] };
+      await bob.selectGameRole("keeper");
+      // 返回相同引用，防止仓库深拷贝掩盖发送路径对原包的修改。
+      vi.spyOn(repository, "getModule").mockResolvedValue(stored);
+      const received = await bob.getKeeperModule();
+      const remote = extractModuleV2Blueprint(received!.package)!;
+      expect(received?.sourceText).toBe("");
+      expect(remote.pregenCharacters[0]!.anchors[0]).not.toHaveProperty("exactQuote");
+      expect(blueprint.pregenCharacters[0]!.anchors[0]!.exactQuote).toBe(privateHook);
+      expect(stored.sourceText).toContain(privateHook);
+      expect(remote.pregenCharacters.map(row => row.id)).toEqual(["reporter", "editor"]);
+      for (const row of remote.pregenCharacters) expect(row).not.toHaveProperty("secretHook");
+      expect(remote.extensions.extra).toEqual({ nested: [{ pregenCharacters: [{ name: "保留" }] }] });
+      expect(blueprint.pregenCharacters.map(row => row.secretHook)).toEqual([privateHook, "EditorOnly"]);
+      expect(JSON.stringify(blueprint.extensions)).toContain("NestedOnly");
+      await alice.claimPregenCharacter("reporter");
+      expect(exportEventsV2ToMarkdown(alice.projectForSeat(alice.localSeat.seatId).views)).toContain(privateHook);
+      expect(JSON.stringify(hub.messages.filter(row => row.to === bob.room.localPeerId)))
+        .not.toMatch(/secretHook|AmberClaimerOnly|EditorOnly|NestedOnly/);
+      expect(JSON.stringify(host.projectForSeat(host.localSeat.seatId).views)).not.toContain(privateHook);
+    } finally { fixture.stop(); }
+  });
+
+  it("scrubs merged multi-paragraph pregen secrets from separate source passages and anchor quotes", async () => {
+    const fixture = await chargenFixture();
+    const { bob, hub, repository } = fixture;
+    try {
+      hub.mapMessage = (_from, _to, message) => peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+      const stored = await mountPregens(fixture);
+      const blueprint = extractModuleV2Blueprint(stored.package)!;
+      const sentences = ["你曾在地窖签下血契", "现在每夜听见亡者呼唤", "你的兄长藏着祭司面具", "他正等待下一次献祭"];
+      const paragraphs = [`${sentences[0]}。${sentences[1]}！`, `${sentences[2]}；${sentences[3]}？`];
+      const hook = ` ${paragraphs[0]}\r\n\r\n${paragraphs[1]} `;
+      const publicText = "门厅里留着一盏油灯。";
+      // 真实来源的两段之间夹有公开原文，整段 hook 从未连续出现在来源中。
+      const source = `${paragraphs[0]}\n${publicText}\n${paragraphs[1]}`;
+      stored.sourceText = source;
+      blueprint.sourceDocuments[0]!.utf16Length = source.length;
+      const hookPassages = [paragraphs[0]!, paragraphs[1]!, publicText].map((text, i) => ({
+        ...blueprint.passages[0]!, passageId: `merged-passage-${i}`, utf16Start: source.indexOf(text), utf16End: source.indexOf(text) + text.length,
+      }));
+      blueprint.passages.push(...hookPassages);
+      blueprint.pregenCharacters[0]!.secretHook = hook;
+      blueprint.pregenCharacters[0]!.anchors = hookPassages.slice(0, 2).map((span, i) => ({
+        passageId: span.passageId, sourceId: span.sourceId, utf16Start: span.utf16Start, utf16End: span.utf16End, exactQuote: paragraphs[i],
+      }));
+      const attachedQuote = "附在密钩旁边的额外引文";
+      blueprint.extensions.sourceData = {
+        secretHook: { text: "另外一个隐秘动机", anchorIds: ["attached-by-id"], anchors: [{ id: "attached-anchor", sourceId: "public-anchor", quote: attachedQuote }] },
+        normalizedText: `${source}\n${sentences.join(`\n${publicText}\n`)}\n${attachedQuote}\n数组编号对应的秘密引文\n${publicText}`,
+        sourceAnchors: [...paragraphs.map((quote, i) => ({ id: `secret-anchor-${i}`, quote })),
+          { id: "attached-anchor", quote: "仅凭直接关联编号也须隐藏" }, { id: "attached-by-id", quote: "数组编号对应的秘密引文" }, { id: "public-anchor", quote: publicText }],
+      };
+      const before = JSON.stringify([stored, blueprint]);
+      await bob.selectGameRole("keeper");
+      vi.spyOn(repository, "getModule").mockResolvedValue(stored);
+      const received = await bob.getKeeperModule();
+      const remote = extractModuleV2Blueprint(received!.package)!;
+      expect(received?.sourceText).toBe("");
+      expect(modulePackageV2Schema.safeParse(remote).success).toBe(true);
+      const wire = JSON.stringify(hub.messages.filter(row => row.to === bob.room.localPeerId && row.message.kind.startsWith("v2.keeper.module.")));
+      expect(wire).toContain("public-anchor");
+      for (const secret of sentences) expect(wire).not.toContain(secret);
+      expect(wire).not.toContain(attachedQuote);
+      expect(wire).not.toContain("attached-anchor");
+      expect(wire).not.toContain("仅凭直接关联编号也须隐藏");
+      expect(wire).not.toContain("attached-by-id");
+      expect(wire).not.toContain("数组编号对应的秘密引文");
+      expect(JSON.stringify(remote.extensions.sourceData)).toContain(publicText);
+      expect(JSON.stringify(remote.extensions.sourceData)).toContain("public-anchor");
+      expect(remote.pregenCharacters[0]!.anchors.every(anchor => anchor.exactQuote === undefined)).toBe(true);
+      expect(JSON.stringify([stored, blueprint])).toBe(before);
+    } finally { fixture.stop(); }
+  });
+
+  it("serializes competing pregen claims, binds the winner's sheet before the hook and restricts release to another KP", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, hub, repository, playerRepositories } = fixture;
+    try {
+      hub.mapMessage = (_from, _to, message) => peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+      await mountPregens(fixture);
+      expect(alice.world.activeModule?.sessionZeroBrief).toEqual({
+        eraSetting: "1920s", publicPitch: "寻找记者", contentWarnings: ["失踪"],
+      });
+      expect(JSON.stringify(alice.world.activeModule)).not.toMatch(/secretHook|anchors|kpPacingNotes|KeeperPacingOnly|CobaltKeeperSource/);
+      const aiChair = await host.createEmptyTableSeat("AI 调查员");
+      await host.assignAiSeat(aiChair, "investigator", "AI 调查员");
+      const results = await Promise.allSettled([alice, bob].map(player =>
+        player.claimPregenCharacter("reporter", { name: "林默", gender: "女" })));
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      const [winner, other] = results[0]!.status === "fulfilled" ? [alice, bob] : [bob, alice];
+      const owner = winner.localSeat.seatId;
+      const claimId = host.authorityWorld.pregenClaimEventIdsBySeat.get(owner)!;
+      expect(host.authorityWorld.claimedPregenIdsBySeat).toEqual(new Map([[owner, "reporter"]]));
+      expect(host.authorityWorld.deliveredPregenClaimIds).toEqual(new Set([claimId]));
+      const seat = [...winner.world.tableSeats.values()].find(row => row.occupantSeatId === owner)!;
+      const card = winner.world.latestCharacters.get(seat.characterId!)!;
+      expect(card).toMatchObject({ ownerPeerId: owner, name: "林默", occupation: "新闻记者",
+        characteristics: scenarioCharacter(owner).characteristics, background: { personalDescription: "收到一封来信。" },
+        inventory: [{ id: "letter", name: "信封", description: "邮戳模糊", quantity: 1 }] });
+      expect(card.skills).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: "侦查", value: 65 }), expect.objectContaining({ name: "聆听", value: 55 }),
+      ]));
+      expect(readChargenExtension(card)?.identity?.gender).toBe("女");
+      expect(JSON.stringify(card)).not.toMatch(/AmberClaimerOnly|CobaltKeeperSource|HiddenItemName|anchors/);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      const start = events.findIndex(event => event.eventId === claimId);
+      expect(events.slice(start)).toMatchObject([
+        { type: "chat.message" }, { type: "table.seat.character.assigned" },
+        { type: "system.notice", causedByCommandId: claimId,
+          payload: { message: privateHook, pregenSecret: { kind: "claimer_only", claimEventId: claimId, claimantSeatId: owner } } },
+      ]);
+      expect(exportEventsV2ToMarkdown(winner.projectForSeat(owner).views)).toContain(privateHook);
+      await expect(winner.claimPregenCharacter("editor")).rejects.toThrow(/已领取/);
+      await expect(other.releasePregenClaim(owner)).rejects.toThrow(/KP/);
+      await other.selectGameRole("keeper");
+      await eventually(() => other.canKeep);
+      for (const seatId of [host.localSeat.seatId, other.localSeat.seatId, host.getAiSeat(aiChair)!.seatId]) {
+        const { views } = host.projectForSeat(seatId);
+        expect(JSON.stringify(views)).not.toContain(privateHook);
+        expect(exportEventsV2ToMarkdown(views)).not.toContain(privateHook);
+        expect(exportEventsV2ToHtml(views)).not.toContain(privateHook);
+      }
+      expect(JSON.stringify(hub.messages.filter(row => row.to === other.room.localPeerId))).not.toContain(privateHook);
+      expect(JSON.stringify(await playerRepositories.get(other.localSeat.seatId)!.listEventViewsV2(host.room.id))).not.toContain(privateHook);
+      const archive = projectRoomViewsForSeatV2(await repository.listEventViewsV2(host.room.id), host.localSeat);
+      expect(exportEventsV2ToHtml(archive)).not.toContain(privateHook);
+      await other.releasePregenClaim(owner);
+      expect(host.authorityWorld.pregenClaimEventIdsBySeat.has(owner)).toBe(false);
+      expect(host.authorityWorld.tableSeats.get(seat.tableSeatId)?.characterId).toBeUndefined();
+      await other.selectGameRole("investigator");
+      await other.claimPregenCharacter("reporter");
+      expect([...host.authorityWorld.tableSeats.values()].some(row => row.characterId === card.id)).toBe(false);
+      expect(host.authorityWorld.claimedPregenIdsBySeat.get(other.localSeat.seatId)).toBe("reporter");
+      await winner.claimPregenCharacter("editor");
+      expect(host.authorityWorld.claimedPregenIdsBySeat.get(owner)).toBe("editor");
+      expect(host.authorityWorld.tableSeats.get(seat.tableSeatId)?.characterId).not.toBe(card.id);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(2);
+    } finally { fixture.stop(); }
+  });
+
+  it("rejects a partial sheet at the authority before publishing or reserving the pregen", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository } = fixture;
+    try {
+      const stored = pregenModule();
+      extractModuleV2Blueprint(stored.package)!.pregenCharacters[0]!.characteristics = { INT: 70 };
+      await repository.saveModule(stored, "restore");
+      await host.switchModule({ moduleId: stored.package.moduleId, revision: 1, title: "报社来信" });
+      await eventually(() => !!alice.world.activeModule);
+      expect(alice.world.activeModule?.pregenDirectory).toMatchObject([
+        { id: "reporter", claimable: false }, { id: "editor" },
+      ]);
+      expect(alice.world.activeModule?.pregenDirectory?.[1]?.claimable).not.toBe(false);
+      const before = host.lastContiguousSequence;
+      await expect(alice.claimPregenCharacter("reporter")).rejects.toThrow("该预设角色卡仍有核心属性待守秘人在备团台补齐，暂不可直接认领。");
+      expect(host.authorityWorld.pregenClaimEventIdsBySeat.size).toBe(0);
+      expect(await repository.listAuthorityEventsV2(host.room.id, before)).toEqual([]);
+    } finally { fixture.stop(); }
+  });
+
+  it("rejects a conflicting normalized skill before persisting a claim or publishing any card or hook", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository, hub } = fixture;
+    try {
+      const stored = pregenModule();
+      const blueprint = extractModuleV2Blueprint(stored.package)!;
+      blueprint.pregenCharacters[0]!.skills["偵察"] = 30;
+      await repository.saveModule(stored, "restore");
+      await host.switchModule({ moduleId: stored.package.moduleId, revision: 1, title: "报社来信" });
+      await eventually(() => !!alice.world.activeModule);
+      const before = host.lastContiguousSequence;
+      await expect(alice.claimPregenCharacter("reporter")).rejects.toThrow(/技能数值冲突/);
+      expect(host.authorityWorld.pregenClaimEventIdsBySeat.size).toBe(0);
+      expect(await repository.listAuthorityEventsV2(host.room.id, before)).toEqual([]);
+      expect(JSON.stringify(hub.messages)).not.toContain(privateHook);
+    } finally { fixture.stop(); }
+  });
+
+  it("lets an investigating host receive their own hook and rejects KP release after play begins", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, hub } = fixture;
+    try {
+      await mountPregens(fixture);
+      await alice.selectGameRole("keeper");
+      await host.selectGameRole("investigator");
+      await host.claimPregenCharacter("reporter");
+      expect(exportEventsV2ToMarkdown(host.projectForSeat(host.localSeat.seatId).views)).toContain(privateHook);
+      const stage = await alice.publishPublicEntityProfile({ kind: "location", sourceId: "door", name: "门口" });
+      await eventually(() => alice.world.entities.has(stage));
+      await alice.focusStage(stage);
+      await expect(alice.releasePregenClaim(host.localSeat.seatId)).rejects.toThrow(/开场后/);
+      expect(host.authorityWorld.claimedPregenIdsBySeat.get(host.localSeat.seatId)).toBe("reporter");
+      expect(JSON.stringify(hub.messages.filter(row => row.to === alice.room.localPeerId))).not.toContain(privateHook);
+    } finally { fixture.stop(); }
+  });
+
+  it.each(["table.seat.character.assigned", "system.notice"])("immediately retries a transient %s write before acknowledging the claim", async type => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository, tableSeatId } = fixture;
+    try {
+      await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      let failed = false;
+      vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        if (!failed && event.type === type) {
+          failed = true;
+          throw new Error("短暂写入失败");
+        }
+        return save(event);
+      });
+      await alice.claimPregenCharacter("reporter", { name: "晚归的记者" });
+      expect(failed).toBe(true);
+      const cardId = alice.world.tableSeats.get(tableSeatId)!.characterId!;
+      expect(alice.world.latestCharacters.get(cardId)?.name).toBe("晚归的记者");
+      expect(alice.world.deliveredPregenClaimIds.size).toBe(1);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      expect(events.filter(event => event.type === "table.seat.character.assigned")).toHaveLength(1);
+      expect(events.filter(event => event.type === "system.notice" && event.payload.pregenSecret)).toHaveLength(1);
+    } finally { fixture.stop(); }
+  });
+
+  it("releases an undeliverable claim when card persistence keeps failing", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, repository } = fixture;
+    try {
+      await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        if (event.type === "table.seat.character.assigned") throw new Error("无法写入角色卡");
+        return save(event);
+      });
+      const commandId = crypto.randomUUID();
+      const claim = { moduleId: "table-v23", moduleRevision: 1, pregenId: "reporter" };
+      await expect(alice.claimModulePregen(claim, commandId)).rejects.toThrow(/无法写入角色卡/);
+      fault.mockRestore();
+      expect(host.authorityWorld.claimedPregenIdsBySeat.size).toBe(0);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(0);
+      await expect(alice.claimModulePregen(claim, commandId)).rejects.toThrow(/已解除/);
+      await bob.claimPregenCharacter("reporter");
+      expect(host.authorityWorld.claimedPregenIdsBySeat.get(bob.localSeat.seatId)).toBe("reporter");
+    } finally { fixture.stop(); }
+  });
+
+  it("releases an old pending claim if the original sheet fails validation during recovery", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository, tableSeatId } = fixture;
+    try {
+      const stored = await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        if (event.type !== "chat.message") throw new Error("存储离线");
+        return save(event);
+      });
+      await expect(alice.claimPregenCharacter("reporter")).rejects.toThrow(/存储离线/);
+      fault.mockRestore();
+      expect(host.authorityWorld.claimedPregenIdsBySeat.size).toBe(1);
+      // 模拟旧版留下的待交付认领，补回的原修订中只有一项可读属性。
+      await repository.deleteModule(stored.package.moduleId);
+      extractModuleV2Blueprint(stored.package)!.pregenCharacters[0]!.characteristics = { INT: 70 };
+      await host.provideKeeperModule(stored);
+      expect(host.authorityWorld.claimedPregenIdsBySeat.size).toBe(0);
+      expect(host.authorityWorld.tableSeats.get(tableSeatId)?.characterId).toBeUndefined();
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(0);
+    } finally { fixture.stop(); }
+  });
+
+  it("recovers a failed seat write on reconnect before delivering any secret, once, with the original overrides", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, hub, repository, tableSeatId } = fixture;
+    let replay: RoomSessionV2 | undefined;
+    try {
+      const stored = await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        // 模拟存储完全离线，连补偿解除也无法落库。
+        if (event.type === "table.seat.character.assigned" || (event.type === "system.notice" && event.payload.pregenRelease)) throw new Error("中断绑卡");
+        return save(event);
+      });
+      await expect(alice.claimPregenCharacter("reporter", { name: "晚归的记者" })).rejects.toThrow(/中断绑卡/);
+      fault.mockRestore();
+      expect(host.authorityWorld.tableSeats.get(tableSeatId)?.characterId).toBeUndefined();
+      expect(JSON.stringify(hub.messages)).not.toContain(privateHook);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(0);
+      replay = (await replaySeat(hub, alice, host)).session;
+      const cardId = replay.world.tableSeats.get(tableSeatId)!.characterId!;
+      expect(replay.world.latestCharacters.get(cardId)).toMatchObject({ name: "晚归的记者", ownerPeerId: alice.localSeat.seatId });
+      expect(exportEventsV2ToHtml(replay.projectForSeat(alice.localSeat.seatId).views)).toContain(privateHook);
+      await host.provideKeeperModule(stored);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      expect(events.filter(event => event.type === "table.seat.character.assigned")).toHaveLength(1);
+      expect(events.filter(event => event.type === "system.notice" && event.payload.pregenSecret)).toHaveLength(1);
+    } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it.each(["table.seat.character.assigned", "system.notice"])("recovers a committed %s after a lost storage receipt and host restart without duplicating either delivery", async type => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository, tableSeatId } = fixture;
+    const hub = new MemoryTransportHub();
+    const restarted = new RoomSessionV2({ room: host.room, repository, displayName: "Host",
+      transport: hub.create(participant(host.room, "Host"), host.room.hostPeerId) });
+    let replay: RoomSessionV2 | undefined;
+    try {
+      await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        const saved = await save(event);
+        if (event.type === type) throw new Error("写入回执丢失");
+        return saved;
+      });
+      await alice.claimPregenCharacter("reporter");
+      fault.mockRestore();
+      const cardId = host.authorityWorld.tableSeats.get(tableSeatId)?.characterId;
+      expect(cardId).toBeTruthy();
+      expect(host.lastContiguousSequence).toBe(host.authorityWorld.lastSequence);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(1);
+      expect(alice.world.tableSeats.get(tableSeatId)?.characterId).toBe(cardId);
+      fixture.stop();
+      await restarted.start();
+      expect(restarted.authorityWorld.deliveredPregenClaimIds.size).toBe(1);
+      replay = (await replaySeat(hub, alice, restarted)).session;
+      expect(replay.world.tableSeats.get(tableSeatId)?.characterId).toBe(cardId);
+      expect(exportEventsV2ToMarkdown(replay.projectForSeat(alice.localSeat.seatId).views)).toContain(privateHook);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      expect(events.filter(event => event.type === "table.seat.character.assigned")).toHaveLength(1);
+      expect(events.filter(event => event.type === "system.notice" && event.payload.pregenSecret)).toHaveLength(1);
+    } finally { replay?.stop(); restarted.stop(); fixture.stop(); }
+  });
+
+  it("never forwards a pending secret to an AI replacement occupying the same chair", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, repository, tableSeatId } = fixture;
+    try {
+      const stored = await mountPregens(fixture);
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        if (event.type === "system.notice" && event.payload.pregenSecret) throw new Error("暂缓交付");
+        return save(event);
+      });
+      await expect(alice.claimPregenCharacter("reporter")).rejects.toThrow(/暂缓/);
+      fault.mockRestore();
+      const claimId = host.authorityWorld.pregenClaimEventIdsBySeat.get(alice.localSeat.seatId)!;
+      const command = createRoomCommandV2(host.room.id, bob.localSeat, { type: "chat.message", audience: { kind: "room" },
+        payload: { format: "plain", message: "占用交付编号" } }, claimId);
+      fixture.hub.deliver(bob.room.localPeerId, host.room.localPeerId, { kind: "v2.command", command });
+      await eventually(() => fixture.hub.messages.some(({ to, message }) => to === bob.room.localPeerId
+        && message.kind === "v2.command.result" && message.commandId === claimId && !message.ok));
+      await alice.submitConfirmed({ type: "table.seat.released", audience: { kind: "room" }, payload: { tableSeatId } });
+      await host.assignAiSeat(tableSeatId, "investigator", "新调查员");
+      await host.provideKeeperModule(stored);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(0);
+      await host.releasePregenClaim(alice.localSeat.seatId);
+      await host.provideKeeperModule(stored);
+      expect(JSON.stringify(host.projectForSeat(host.getAiSeat(tableSeatId)!.seatId).views)).not.toContain(privateHook);
+      expect(JSON.stringify(await repository.listAuthorityEventsV2(host.room.id))).not.toContain(privateHook);
+    } finally { fixture.stop(); }
+  });
+
+  it("repairs a lost last secret frame before resolving the claim ACK", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, hub, tableSeatId } = fixture;
+    try {
+      await mountPregens(fixture);
+      hub.dropOnce = (_from, to, message) => to === alice.room.localPeerId && message.kind === "v2.event"
+        && message.view.view === "full" && message.view.event.type === "system.notice";
+      const commandId = await alice.claimPregenCharacter("reporter");
+      expect(hub.dropOnce).toBeUndefined();
+      expect(alice.lastContiguousSequence).toBe(host.lastContiguousSequence);
+      expect(alice.world.tableSeats.get(tableSeatId)?.characterId).toBeTruthy();
+      expect(alice.world.deliveredPregenClaimIds.size).toBe(1);
+      const ack = hub.messages.find(({ message }) => message.kind === "v2.command.result" && message.commandId === commandId)?.message;
+      const last = alice.projectForSeat(alice.localSeat.seatId).views.at(-1);
+      expect(last).toMatchObject({ view: "full", event: { type: "system.notice" } });
+      if (last?.view === "full") expect(ack).toMatchObject({ eventId: last.event.eventId, sequence: last.event.sequence });
+    } finally { fixture.stop(); }
+  });
+
+  it("resumes the original secret after remote KP provision without replacing the card or granting other KPs access", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, hub, repository, tableSeatId } = fixture;
+    let replay: RoomSessionV2 | undefined;
+    try {
+      const stored = await mountPregens(fixture);
+      await bob.selectGameRole("keeper");
+      await host.selectGameRole("investigator");
+      const save = repository.saveAuthorityEventV2.bind(repository);
+      const fault = vi.spyOn(repository, "saveAuthorityEventV2").mockImplementation(async event => {
+        if (event.type === "system.notice" && event.payload.pregenSecret) throw new Error("中断发密");
+        return save(event);
+      });
+      await expect(alice.claimPregenCharacter("reporter")).rejects.toThrow(/中断发密/);
+      fault.mockRestore();
+      const cardId = host.authorityWorld.tableSeats.get(tableSeatId)?.characterId;
+      expect(cardId).toBeTruthy();
+      await repository.deleteModule(stored.package.moduleId);
+      await bob.provideKeeperModule(pregenModule(2));
+      await bob.switchModule({ moduleId: stored.package.moduleId, revision: 2, title: "升级版" }, 1);
+      expect(host.authorityWorld.deliveredPregenClaimIds.size).toBe(0);
+      await bob.provideKeeperModule(stored);
+      await bob.provideKeeperModule(stored);
+      expect(host.authorityWorld.tableSeats.get(tableSeatId)?.characterId).toBe(cardId);
+      const events = await repository.listAuthorityEventsV2(host.room.id);
+      expect(events.filter(event => event.type === "system.notice" && event.payload.pregenSecret)).toHaveLength(1);
+      expect(JSON.stringify(hub.messages.filter(row => row.to === bob.room.localPeerId))).not.toContain(privateHook);
+      expect(JSON.stringify(host.projectForSeat(host.localSeat.seatId).views)).not.toContain(privateHook);
+      replay = (await replaySeat(hub, alice, host)).session;
+      const transcript = exportEventsV2ToMarkdown(replay.projectForSeat(alice.localSeat.seatId).views);
+      expect(transcript).toContain(privateHook);
+      expect(transcript).not.toContain("LaterRevisionHook");
+      expect(replay.world.tableSeats.get(tableSeatId)?.characterId).toBe(cardId);
+    } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it("preserves live focus and public profiles on upgrade, but resets the stage when changing or unmounting modules", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository } = fixture;
+    try {
+      const stored = await mountPregens(fixture);
+      const a = await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", name: "门厅", description: "门锁完好" });
+      const b = await host.publishPublicEntityProfile({ kind: "location", sourceId: "office", name: "办公室" });
+      const npc = await host.publishPublicEntityProfile({ kind: "npc", sourceId: "porter", name: "门卫", description: "戴灰帽" });
+      await host.focusStage(a);
+      await host.setNpcStagePresence(npc, true);
+      expect(host.isNpcOnStage(npc)).toBe(true);
+      expect(await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", description: "门锁已撬开" })).toBe(a);
+      await host.focusStage(b);
+      expect(host.isNpcOnStage(npc)).toBe(false);
+      expect(host.getPublicEntityProfile("npc", "porter")?.description).toBe("戴灰帽");
+      expect(await host.publishPublicEntityProfile({ kind: "npc", sourceId: "porter", description: "帽檐沾雨" })).toBe(npc);
+      await host.focusStage(a);
+      expect(host.world.visitedLocationIds).toEqual(new Set([a, b]));
+      expect(host.isNpcOnStage(npc)).toBe(true);
+      expect(host.getPublicEntityProfile("location", "hall")).toMatchObject({ roomEntityId: a, name: "门厅", description: "门锁已撬开" });
+      await host.setNpcStagePresence(npc, false);
+      await host.focusStage(b);
+      await host.focusStage(a);
+      await repository.saveModule(pregenModule(2), "restore");
+      const sessionId = host.world.sessionId;
+      await host.switchModule({ moduleId: stored.package.moduleId, revision: 2, title: "新版" }, 1);
+      await eventually(() => alice.world.activeModule?.revision === 2);
+      expect(alice.world).toMatchObject({ sessionId, sessionPhase: "playing", activeSceneEntityId: a });
+      expect(alice.getPublicEntityProfile("npc", "porter")).toMatchObject({ roomEntityId: npc, name: "门卫", description: "帽檐沾雨" });
+      expect(alice.world.stageAppearanceHistory.get(a)?.has(npc)).toBe(true);
+      expect(alice.isNpcOnStage(npc)).toBe(false);
+      await host.switchModule({ moduleId: "other-module", revision: 1, title: "另一桌故事" });
+      await eventually(() => alice.world.activeModule?.moduleId === "other-module");
+      expect(alice.world.sessionId).not.toBe(sessionId);
+      expect(alice.world.sessionPhase).toBe("pre_game");
+      expect(alice.world.activeSceneEntityId).toBeUndefined();
+      expect(alice.world.visitedLocationIds.size).toBe(0);
+      expect(alice.getPublicEntityProfile("npc", "porter")).toBeUndefined();
+      const other = await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", name: "旅店门厅" });
+      expect(other).not.toBe(a);
+      await host.focusStage(other);
+      await host.switchModule(null);
+      await eventually(() => alice.world.activeModule === undefined);
+      expect(alice.world.sessionPhase).toBe("pre_game");
+      expect(alice.world.activeSceneEntityId).toBeUndefined();
+      expect(alice.world.publicEntityProfiles.size).toBe(0);
+    } finally { fixture.stop(); }
+  });
+
+  it("keeps whisper text and attachments off other seats' wires, sync pages and exports after public re-issue", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, hub, tableSeatId, repository, playerRepositories } = fixture;
+    const privateBody = "PrivateEnvelopeOnly";
+    const asset = { schemaVersion: 1 as const, assetId: `sha256:${"c".repeat(64)}` as const, mediaType: "image/png", byteLength: 4096 };
+    const input = { clueId: "letter", title: "信封", content: privateBody, attachments: [asset] };
+    const replayed: RoomSessionV2[] = [];
+    try {
+      hub.mapMessage = (_from, _to, message) => peerMessageSchema.parse(JSON.parse(JSON.stringify(message)));
+      await expect(host.deliverClueV2({ ...input, targetSeatIds: [] })).rejects.toThrow();
+      await expect(host.deliverClueV2({ ...input, targetSeatIds: [tableSeatId] })).rejects.toThrow(/调查员/);
+      const secretId = await host.deliverClueV2({ ...input, targetSeatIds: [alice.localSeat.seatId] });
+      await eventually(() => alice.world.artifacts.has(secretId) && bob.lastContiguousSequence === host.lastContiguousSequence);
+      expect(alice.world.artifacts.get(secretId)).toMatchObject({ body: privateBody, attachments: [asset], revision: 1 });
+      expect(host.world.artifacts.get(secretId)?.body).toBe(privateBody);
+      expect(bob.world.artifacts.has(secretId)).toBe(false);
+      expect(await repository.hasAssetGrantV2(host.room.id, alice.localSeat.seatId, asset)).toBe(true);
+      expect(await repository.hasAssetGrantV2(host.room.id, bob.localSeat.seatId, asset)).toBe(false);
+      await expect(host.submitConfirmed({ type: "audience.expanded", audience: { kind: "room" },
+        payload: { target: { kind: "artifact", artifactId: secretId }, audience: { kind: "room" } } })).rejects.toThrow();
+      const publicId = await host.deliverClueV2({ clueId: input.clueId, title: input.title, content: "公开邮戳" });
+      expect(publicId).not.toBe(secretId);
+      await eventually(() => bob.world.artifacts.has(publicId));
+      expect(bob.world.artifacts.get(publicId)).toMatchObject({ body: "公开邮戳", attachments: [], revision: 1, sourceEntityId: "letter" });
+      const aliceReplay = await replaySeat(hub, alice, host);
+      replayed.push(aliceReplay.session);
+      const bobReplay = await replaySeat(hub, bob, host);
+      replayed.push(bobReplay.session);
+      expect(aliceReplay.session.world.artifacts.get(secretId)?.body).toBe(privateBody);
+      expect(aliceReplay.session.world.artifacts.has(publicId)).toBe(true);
+      expect(bobReplay.session.world.artifacts.has(secretId)).toBe(false);
+      expect(bobReplay.session.world.artifacts.get(publicId)?.body).toBe("公开邮戳");
+      const bobFrames = hub.messages.filter(row => [bob.room.localPeerId, bobReplay.session.room.localPeerId].includes(row.to));
+      expect(bobFrames.some(row => row.message.kind === "v2.sync.page")).toBe(true);
+      for (const repo of [playerRepositories.get(bob.localSeat.seatId)!, bobReplay.repository]) {
+        const views = await repo.listEventViewsV2(host.room.id);
+        expect(exportEventsV2ToMarkdown(views)).toContain("公开邮戳");
+        for (const value of [JSON.stringify(bobFrames), JSON.stringify(views), exportEventsV2ToHtml(views)]) {
+          expect(value).not.toContain(privateBody);
+          expect(value).not.toContain(asset.assetId);
+        }
+      }
+    } finally { for (const player of replayed) player.stop(); fixture.stop(); }
+  });
+
+  it("binds checks to the original public action and serializes two KPs' approval and no-roll decisions", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, bob, tableSeatId } = fixture;
+    try {
+      await bob.selectGameRole("keeper");
+      const character = scenarioCharacter(alice.localSeat.seatId);
+      await alice.submitConfirmed({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId, character } });
+      await alice.submitConfirmed({ type: "chat.message", audience: { kind: "room" }, payload: { message: "我检查邮戳。", format: "plain" } });
+      const [sourceMessageId] = host.world.publicActionAuthors.keys();
+      expect(sourceMessageId).toBeTruthy();
+      const action = { sourceMessageId, actionCorrelationId: "stamp-action" };
+      const request = { characterId: character.id, skillName: "侦查", reason: "辨认邮戳" };
+      const requestId = await alice.requestCheck({ ...request, ...action });
+      await eventually(() => bob.world.checkRequests.has(requestId));
+      await expect(host.requestCheck({ ...request, sourceMessageId })).rejects.toThrow(/已有检定/);
+      await expect(bob.requestCheck({ ...request, actionCorrelationId: action.actionCorrelationId })).rejects.toThrow(/已有检定/);
+      await expect(host.resolveCheckWithoutDice({ requestId, actionCorrelationId: "other", note: "忽略" })).rejects.toThrow(/不符/);
+      await expect(bob.approveCheck({ requestId, target: 60, sourceMessageId: crypto.randomUUID() })).rejects.toThrow(/不符/);
+      const results = await Promise.allSettled([
+        host.approveCheck({ requestId, target: 60, ...action }),
+        bob.approveCheck({ requestId, target: 50 }),
+      ]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(host.world.checkAuthorizations.get(requestId)).toMatchObject(action);
+      await expect(bob.resolveCheckWithoutDice({ requestId, ...action, note: "无需再投" })).rejects.toThrow();
+      const next = await alice.requestCheck({ ...request, actionCorrelationId: "spoken-action" });
+      await eventually(() => bob.world.checkRequests.has(next));
+      await bob.resolveCheckWithoutDice({ requestId: next, actionCorrelationId: "spoken-action", note: "可以直接看清" });
+      expect(host.world.checkClosures.get(next)?.outcome).toBe("no-roll");
+      await expect(host.approveCheck({ requestId: next, target: 60 })).rejects.toThrow(/closed/);
+      await expect(host.requestCheck({ ...request, actionCorrelationId: "spoken-action" })).rejects.toThrow(/已有检定/);
+    } finally { fixture.stop(); }
   });
 
   it("restarts the same preview draft at seq 1 after clear while rejecting earlier frames", async () => {
@@ -2603,6 +3157,58 @@ it("converts legacy seats without replacing occupied cards and defers incompatib
   } finally { newcomer?.stop(); player.stop(); host.stop(); }
 });
 
+const privateHook = "AmberClaimerOnly";
+const privateSource = "CobaltKeeperSource";
+
+function pregenModule(revision = 1) {
+  const timestamp = "2026-12-01T00:00:00.000Z";
+  const span = { passageId: "passage-private", sourceId: "source-private", utf16Start: 0, utf16End: privateSource.length };
+  const anchors = [{ ...span, exactQuote: privateSource }];
+  const pkg = modulePackageV2Schema.parse({
+    schemaVersion: 2, moduleId: "table-v23", revision,
+    metadata: { title: "报社来信", authors: [], language: "zh", summary: "", createdAt: timestamp, updatedAt: timestamp },
+    overview: privateSource,
+    sourceDocuments: [{ id: span.sourceId, name: "内部原文", mediaType: "text/plain", fileSha256: "a".repeat(64),
+      normalizedTextSha256: "b".repeat(64), utf16Length: privateSource.length }],
+    passages: [{ ...span, headingPath: [], kind: "keeper_note", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+    items: [{ id: "letter", trueName: "HiddenItemName", publicName: "信封", publicAppearance: "邮戳模糊",
+      keeperTruth: privateSource, portable: true, initialHolder: { kind: "unplaced" }, anchors }],
+    pregenCharacters: [{
+      id: "reporter", name: "记者", occupation: "新闻记者", characteristics: scenarioCharacter("owner").characteristics,
+      skills: { "Spot Hidden": 65, 聆聽: 55 }, initialItemIds: ["letter"], publicBackstory: "收到一封来信。",
+      secretHook: revision === 1 ? privateHook : "LaterRevisionHook", anchors,
+    }, {
+      id: "editor", name: "编辑", occupation: "编辑", characteristics: scenarioCharacter("owner").characteristics, skills: {},
+      initialItemIds: [], publicBackstory: "负责校对。", anchors,
+    }],
+    chapters: [], scenes: [], locations: [], locationEdges: [], npcs: [], checks: [], clues: [], handouts: [],
+    sentinelRules: [], endings: [], keeperNotes: [], diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+    extensions: buildSessionZeroExtension({ eraSetting: "1920s", publicPitch: "寻找记者", contentWarnings: ["失踪"],
+      kpPacingNotes: ["KeeperPacingOnly"] }),
+  });
+  return { package: asModulePackageV1View(pkg), sourceText: privateSource };
+}
+
+async function mountPregens({ host, repository, alice, bob }: Awaited<ReturnType<typeof chargenFixture>>) {
+  const stored = pregenModule();
+  await repository.saveModule(stored, "restore");
+  await host.switchModule({ moduleId: stored.package.moduleId, revision: 1, title: "本地旧标题" });
+  await eventually(() => [alice, bob].every(player => player.world.activeModule?.revision === 1));
+  return stored;
+}
+
+// 用新连接和空缓存回放，避免本地残留视图掩盖同步遗漏。
+async function replaySeat(hub: MemoryTransportHub, player: RoomSessionV2, host: RoomSessionV2) {
+  player.stop();
+  const room = { ...player.room, localPeerId: `${player.room.localPeerId}-replay` };
+  const repository = new MemoryRepository();
+  const session = new RoomSessionV2({ room, displayName: player.localSeat.displayName, repository,
+    transport: hub.create(participant(room, player.localSeat.displayName), room.hostPeerId) });
+  await session.start();
+  await eventually(() => session.isAuthenticated && session.lastContiguousSequence === host.lastContiguousSequence);
+  return { session, repository };
+}
+
 async function chargenFixture(hub = new MemoryTransportHub(), clock?: () => Date, playerClock?: (name: string) => Date, sharedTable = true) {
   const hostRoom = roomRecord("chargen-host-peer", "host", "chargen-host");
   const repository = new MemoryRepository();
@@ -2614,11 +3220,14 @@ async function chargenFixture(hub = new MemoryTransportHub(), clock?: () => Date
     await host.selectGameRole("keeper");
   }
   const players: RoomSessionV2[] = [];
+  const playerRepositories = new Map<string, MemoryRepository>();
   for (const name of ["alice", "bob"]) {
     const invitation = await host.issueSeatInvitation(name, `chargen-${name}`);
     await saveLocalSeatSecret(hostRoom.id, invitation.seatId, invitation.seatSecret);
     const room = playerRoom(invitation, `chargen-${name}-peer`);
-    const player = new RoomSessionV2({ room, displayName: name, repository: new MemoryRepository(), transport: hub.create(participant(room, name), hostRoom.hostPeerId), clock: playerClock ? () => playerClock(name) : clock });
+    const playerRepository = new MemoryRepository();
+    playerRepositories.set(room.localSeatId!, playerRepository);
+    const player = new RoomSessionV2({ room, displayName: name, repository: playerRepository, transport: hub.create(participant(room, name), hostRoom.hostPeerId), clock: playerClock ? () => playerClock(name) : clock });
     players.push(player);
     await player.start();
     await eventually(() => player.isAuthenticated && (!sharedTable || player.world.members.has(player.localSeat.seatId)));
@@ -2632,7 +3241,7 @@ async function chargenFixture(hub = new MemoryTransportHub(), clock?: () => Date
   const tableSeatId = [...host.world.tableSeats.values()].find(seat => seat.occupantSeatId === alice.localSeat.seatId)!.tableSeatId;
   await eventually(() => alice.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId)
     && bob.world.seatEpochs.get(tableSeatId) === host.world.seatEpochs.get(tableSeatId));
-  return { hub, host, alice, bob, repository, tableSeatId, stop: () => { alice.stop(); bob.stop(); host.stop(); } };
+  return { hub, host, alice, bob, repository, playerRepositories, tableSeatId, stop: () => { alice.stop(); bob.stop(); host.stop(); } };
 }
 
 /** Frozen auth/sync envelopes inspected from commit 4f9cacb. */

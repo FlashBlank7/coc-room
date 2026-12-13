@@ -431,7 +431,8 @@ it("shares the in-room human KP's verified drawer with the entity browser and re
   const props = { modulePackage, world, selectedSourceId: modulePackage.scenes[0]!.id };
   const ui = render(<KeeperSceneReconstructionV2 {...props} session={session} />);
   expect(getKeeperModule).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "打开完整原模组辅助器" }));
+  fireEvent.click(screen.getByText("现场回顾", { exact: false, selector: "summary" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查阅完整模组" }));
   fireEvent.click(screen.getByRole("tab", { name: /线索/ }));
   fireEvent.click(screen.getByText("核对原文 · 1 处"));
   fireEvent.click(await screen.findByRole("button", { name: /在原文中定位/ }));

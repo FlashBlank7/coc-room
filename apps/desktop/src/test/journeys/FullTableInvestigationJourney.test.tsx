@@ -28,6 +28,7 @@ import {
   detectSceneEntriesV2,
   handleModuleSceneDropV2,
 } from "../../components/room/v2/investigation-workspace-helpers";
+import { clickDirector, directorSession, placeInvestigator } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -220,7 +221,7 @@ const secretPrepAsset: AssetDescriptorV1 = {
   height: 360,
 };
 
-describe("table investigation core (components + V2 protocol; not file import, RoomSession/P2P, or browser E2E)", () => {
+describe("table investigation core (components + V2 protocol; not file import, live P2P, or browser E2E)", () => {
   it("sequences map play, a ruled check and one shared clue without publishing KP-only canaries", async () => {
     const authority = new TableJourneyAuthority();
 
@@ -362,21 +363,24 @@ describe("table investigation core (components + V2 protocol; not file import, R
         session={mockSession(authority.world, miniHostSeat, characterPlacementSubmit)}
       />,
     );
-    for (const canary of [
-      privateCanaryTokens.scene,
-      privateCanaryTokens.keeperNotes,
-      privateCanaryTokens.location,
-      privateCanaryTokens.npc,
-      privateCanaryTokens.npcMotivation,
-      privateCanaryTokens.npcTrait,
-      privateCanaryTokens.clue,
-      privateCanaryTokens.checkPurpose,
-      privateCanaryTokens.checkSuccess,
-      privateCanaryTokens.checkFailure,
-    ]) {
-      expect(document.body.textContent).toContain(canary);
+    const director = screen.getByLabelText("沙盒导演台");
+    const secrets = privateCanaryTokens;
+    clickDirector(/剧情与检定备忘/);
+    for (const token of [secrets.scene, secrets.keeperNotes, secrets.moduleKeeperNote,
+      secrets.checkPurpose, secrets.checkSuccess, secrets.checkFailure]) {
+      expect(director.textContent).toContain(token);
     }
-    fireEvent.click(screen.getByRole("button", { name: "放置角色棋子" }));
+    clickDirector(/人物牌堆/);
+    for (const token of [secrets.npc, secrets.npcMotivation, secrets.npcTrait]) {
+      expect(director.textContent).toContain(token);
+    }
+    clickDirector(/线索与纸条/);
+    expect(director.textContent).toContain(secrets.clue);
+    clickDirector(/舞台与换场/);
+    clickDirector("地点舞台：后台唱片室");
+    expect(director.textContent).toContain(secrets.location);
+    expect(characterPlacementSubmit).not.toHaveBeenCalled();
+    await placeInvestigator(miniInvestigator.name);
     await waitFor(() => expect(characterPlacementSubmit).toHaveBeenCalledTimes(2));
     authority.commitCalls(miniHostSeat, characterPlacementSubmit);
     cleanup();
@@ -399,7 +403,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
         session={mockSession(authority.world, miniHostSeat, companionPlacementSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "放置角色棋子" }));
+    await placeInvestigator(companionInvestigator.name);
     await waitFor(() => expect(companionPlacementSubmit).toHaveBeenCalledTimes(2));
     expect(proposalAt(companionPlacementSubmit, 0, "entity.upserted").payload.entity).toMatchObject({
       kind: "character",
@@ -462,54 +466,62 @@ describe("table investigation core (components + V2 protocol; not file import, R
         session={mockSession(authority.world, miniHostSeat, presentationSubmit)}
       />,
     );
-    expect(screen.getByLabelText("调查员进入了另一个场景").textContent).toContain(miniInvestigator.name);
+    clickDirector(miniInvestigator.name + " 的棋子移到了「后台唱片室」，要切换场景吗？");
+    expect(presentationSubmit).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByLabelText("玩家可见的开场描述").hasAttribute("disabled")).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: tableStory.opening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "向所有人呈现这个场景" }));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
     await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(2));
     assertNoPrivateCanaries(presentationSubmit.mock.calls);
     authority.commitCalls(miniHostSeat, presentationSubmit);
     cleanup();
 
-    const locationSubmit = vi.fn().mockResolvedValue("confirmed");
+    // 地点现在是独立舞台，先验收上一幕公开开场，再切换到地点。
+    const openingId = authority.aliceWorld.activeSceneEntityId!;
+    expect(authority.aliceWorld.entities.get(openingId)?.description).toBe(tableStory.opening);
+    const keeper = directorSession(authority, proposal => authority.commit(miniHostSeat, proposal));
+    const locationSubmit = keeper.submitConfirmed;
     render(
       <KeeperModuleWorkbenchV2
         modulePackage={structuredModule}
         world={authority.world}
         board={requireBoard(authority.world, mapBoard.boardId)}
-        session={mockSession(authority.world, miniHostSeat, locationSubmit)}
+        session={keeper.session}
       />,
     );
+    clickDirector("地点舞台：后台唱片室");
     await waitFor(() => expect((screen.getByLabelText(`玩家可见介绍：${structuredModule.locations[0]!.name}`) as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(`玩家可见介绍：${structuredModule.locations[0]!.name}`), { target: { value: structuredModule.locations[0]!.playerDescription } });
-    fireEvent.click(screen.getByRole("button", { name: "让地点在当前情境登场" }));
-    await waitFor(() => expect(locationSubmit).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
+    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(2));
     expect(serializedCalls(locationSubmit)).toContain(tableStory.location);
     assertNoPrivateCanaries(locationSubmit.mock.calls);
-    authority.commitCalls(miniHostSeat, locationSubmit);
+    expect(authority.aliceWorld.activeSceneEntityId).not.toBe(openingId);
     cleanup();
 
     // Publishing an NPC and placing a visual token are separate choices. The
     // public summary reaches the room first; no map mutation is implicit.
-    const npcSubmit = vi.fn().mockResolvedValue("confirmed");
+    const npcKeeper = directorSession(authority, proposal => authority.commit(miniHostSeat, proposal));
+    const npcSubmit = npcKeeper.submitConfirmed;
     render(
       <KeeperModuleWorkbenchV2
         modulePackage={structuredModule}
         world={authority.world}
         board={requireBoard(authority.world, mapBoard.boardId)}
-        session={mockSession(authority.world, miniHostSeat, npcSubmit)}
+        session={npcKeeper.session}
       />,
     );
+    clickDirector(/人物牌堆/);
     await waitFor(() => expect((screen.getByLabelText(`玩家可见介绍：${structuredModule.npcs[0]!.name}`) as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(`玩家可见介绍：${structuredModule.npcs[0]!.name}`), { target: { value: structuredModule.npcs[0]!.playerDescription } });
-    fireEvent.click(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }));
-    await waitFor(() => expect(npcSubmit).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "让 TA 登场" }));
+    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(2));
     expect(serializedCalls(npcSubmit)).toContain(tableStory.npc);
     expect(serializedCalls(npcSubmit)).not.toContain("board.item.upserted");
     assertNoPrivateCanaries(npcSubmit.mock.calls);
-    authority.commitCalls(miniHostSeat, npcSubmit);
+    expect(npcKeeper.session.isNpcOnStage(proposalAt(npcSubmit, 0, "entity.upserted").payload.entity.entityId)).toBe(true);
     cleanup();
 
     const npcPlacementSubmit = vi.fn().mockResolvedValue("confirmed");
@@ -521,7 +533,10 @@ describe("table investigation core (components + V2 protocol; not file import, R
         session={mockSession(authority.world, miniHostSeat, npcPlacementSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "放一个 NPC 棋子到当前画面" }));
+    clickDirector(/人物牌堆/);
+    const placeNpc = screen.getByRole<HTMLButtonElement>("button", { name: "放到地图中央" });
+    await waitFor(() => expect(placeNpc.disabled).toBe(false));
+    fireEvent.click(placeNpc);
     await waitFor(() => expect(npcPlacementSubmit).toHaveBeenCalledTimes(1));
     expect(proposalAt(npcPlacementSubmit, 0, "board.item.upserted").payload.item.reference).toMatchObject({ kind: "entity" });
     authority.commitCalls(miniHostSeat, npcPlacementSubmit);
@@ -529,7 +544,8 @@ describe("table investigation core (components + V2 protocol; not file import, R
 
     renderRoom(authority.aliceWorld, miniPlayerSeat, vi.fn().mockResolvedValue("confirmed"), authority.aliceViews);
     const currentSituation = screen.getByLabelText("当前情境");
-    expect(within(currentSituation).getByText(tableStory.opening)).toBeTruthy();
+    fireEvent.click(within(currentSituation).getByRole("button", { name: "展开详情" }));
+    expect(within(currentSituation).queryByText(tableStory.opening)).toBeNull();
     expect(within(currentSituation).getByText(tableStory.location)).toBeTruthy();
     expect(within(currentSituation).getByText(tableStory.npc)).toBeTruthy();
     assertNoPrivateCanaries(document.body.textContent);
@@ -562,7 +578,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
     fireEvent.change(screen.getByLabelText("行动目标"), { target: { value: "确认唱片机的异常来源" } });
     fireEvent.change(screen.getByLabelText("你想怎么做"), { target: { value: tableStory.action } });
     fireEvent.change(screen.getByLabelText("使用技能或属性"), { target: { value: "skill:skill-spot" } });
-    fireEvent.click(screen.getByRole("button", { name: "提交行动，请 KP 裁定" }));
+    fireEvent.click(screen.getByRole("button", { name: "请 KP 裁定" }));
     await waitFor(() => expect(requestSubmit).toHaveBeenCalledTimes(1));
     const requestProposal = proposalAt(requestSubmit, 0, "check.requested");
     expect(requestProposal).toMatchObject({
@@ -589,7 +605,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "需要检定" }));
-    fireEvent.click(screen.getByRole("button", { name: "需要普通检定" }));
+    fireEvent.click(screen.getByRole("button", { name: "常规检定" }));
     await waitFor(() => expect(authorizeSubmit).toHaveBeenCalledTimes(1));
     const authorizationProposal = proposalAt(authorizeSubmit, 0, "check.authorized");
     expect(authorizationProposal).toMatchObject({
@@ -645,7 +661,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
     fireEvent.change(screen.getByLabelText(/^检定叙述结果：/), {
       target: { value: tableStory.consequence },
     });
-    fireEvent.click(screen.getByRole("button", { name: "发布这次叙述结果" }));
+    fireEvent.click(screen.getByRole("button", { name: "发送检定结果" }));
     await waitFor(() => expect(consequenceSubmit).toHaveBeenCalledTimes(1));
     const consequenceProposal = proposalAt(consequenceSubmit, 0, "check.outcome.described");
     expect(consequenceProposal.payload).toEqual({
@@ -670,10 +686,13 @@ describe("table investigation core (components + V2 protocol; not file import, R
         modulePackage={structuredModule}
         world={authority.world}
         board={requireBoard(authority.world, mapBoard.boardId)}
-        session={mockSession(authority.world, miniHostSeat, clueSubmit)}
+        session={directorSession(authority, clueSubmit).session}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "公开到调查案卷" }));
+    clickDirector(/线索与纸条/);
+    const clueCard = within(screen.getByRole("article", { name: "倒放的曲序" }));
+    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "公开给全桌" });
+    fireEvent.click(publish);
     await waitFor(() => expect(clueSubmit).toHaveBeenCalledTimes(1));
     const clueProposal = proposalAt(clueSubmit, 0, "artifact.upserted");
     expect(clueProposal).toMatchObject({
@@ -725,7 +744,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
       />,
     );
     expect(within(screen.getByLabelText("调查案卷")).getAllByText(miniInvestigation.publicClueText)).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "加入我的线索栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入我的重点" }));
     await waitFor(() => expect(aliceClaimSubmit).toHaveBeenCalledTimes(1));
     const aliceClaimProposal = proposalAt(aliceClaimSubmit, 0, "clue.claimed");
     authority.commit(miniPlayerSeat, aliceClaimProposal);
@@ -760,7 +779,7 @@ describe("table investigation core (components + V2 protocol; not file import, R
       />,
     );
     expect((screen.getByRole("button", { name: "已放到大家的推理板" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "加入我的线索栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入我的重点" }));
     await waitFor(() => expect(companionClaimSubmit).toHaveBeenCalledTimes(1));
     const companionClaimProposal = proposalAt(companionClaimSubmit, 0, "clue.claimed");
     authority.commit(companionSeat, companionClaimProposal);

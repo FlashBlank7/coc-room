@@ -22,6 +22,7 @@ import {
   detectSceneEntriesV2,
   handleModuleSceneDropV2,
 } from "../../components/room/v2/investigation-workspace-helpers";
+import { clickDirector, directorSession, placeInvestigator } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -106,6 +107,10 @@ const mapModule: ModulePackageV1 = {
 describe("segmented task journey: map-assisted investigation (not browser E2E)", () => {
   it("carries UI proposals through host sequencing into the player's durable map and scene view", async () => {
     const authority = new MapJourneyAuthority();
+    authority.commit(miniHostSeat, {
+      type: "module.switched", audience: roomAudience,
+      payload: { moduleId: mapModule.moduleId, revision: mapModule.revision, title: mapModule.metadata.title },
+    });
 
     // 1. The KP creates and activates a map from the room's optional visual
     // aid prompt. The two proposals still have to pass the real host
@@ -205,7 +210,7 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
         session={mockSession(authority.world, miniHostSeat, characterPlacementSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "放置角色棋子" }));
+    await placeInvestigator(miniInvestigator.name);
     await waitFor(() => expect(characterPlacementSubmit).toHaveBeenCalledTimes(2));
     authority.commitCalls(miniHostSeat, characterPlacementSubmit);
     cleanup();
@@ -305,55 +310,63 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
         session={mockSession(authority.world, miniHostSeat, presentationSubmit)}
       />,
     );
-    expect(screen.getByRole("status", { name: "调查员进入了另一个场景" }).textContent).toContain(miniInvestigator.name);
+    clickDirector(miniInvestigator.name + " 的棋子移到了「后台唱片室」，要切换场景吗？");
+    expect(presentationSubmit).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByLabelText("玩家可见的开场描述").hasAttribute("disabled")).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: mapInvestigation.publicOpening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "向所有人呈现这个场景" }));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
     await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(2));
     expect(serializedCalls(presentationSubmit)).not.toContain(miniInvestigation.secrets.sceneSynopsis);
     expect(serializedCalls(presentationSubmit)).not.toContain(miniInvestigation.secrets.keeperNotes);
     authority.commitCalls(miniHostSeat, presentationSubmit);
     cleanup();
 
-    const locationSubmit = vi.fn().mockResolvedValue("confirmed");
+    // 地点现在是独立舞台，先验收上一幕公开开场，再切换到地点。
+    const openingId = authority.playerWorld.activeSceneEntityId!;
+    expect(authority.playerWorld.entities.get(openingId)?.description).toBe(mapInvestigation.publicOpening);
+    const keeper = directorSession(authority, proposal => authority.commit(miniHostSeat, proposal));
+    const locationSubmit = keeper.submitConfirmed;
     render(
       <KeeperModuleWorkbenchV2
         modulePackage={mapModule}
         world={authority.world}
         board={requireBoard(authority.world, boardId)}
-        session={mockSession(authority.world, miniHostSeat, locationSubmit)}
+        session={keeper.session}
       />,
     );
+    clickDirector("地点舞台：后台唱片室");
     const locationIntroduction = screen.getByLabelText(`玩家可见介绍：${mapModule.locations[0]!.name}`) as HTMLTextAreaElement;
     await waitFor(() => expect(locationIntroduction.disabled).toBe(false));
     fireEvent.change(locationIntroduction, { target: { value: mapInvestigation.publicLocation } });
-    fireEvent.click(screen.getByRole("button", { name: "让地点在当前情境登场" }));
-    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
+    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(2));
     expect(serializedCalls(locationSubmit)).toContain(mapInvestigation.publicLocation);
     expect(serializedCalls(locationSubmit)).not.toContain(mapInvestigation.secrets.location);
-    authority.commitCalls(miniHostSeat, locationSubmit);
+    expect(authority.playerWorld.activeSceneEntityId).not.toBe(openingId);
     cleanup();
 
-    const npcSubmit = vi.fn().mockResolvedValue("confirmed");
+    const npcKeeper = directorSession(authority, proposal => authority.commit(miniHostSeat, proposal));
+    const npcSubmit = npcKeeper.submitConfirmed;
     render(
       <KeeperModuleWorkbenchV2
         modulePackage={mapModule}
         world={authority.world}
         board={requireBoard(authority.world, boardId)}
-        session={mockSession(authority.world, miniHostSeat, npcSubmit)}
+        session={npcKeeper.session}
       />,
     );
+    clickDirector(/人物牌堆/);
     const npcIntroduction = screen.getByLabelText(`玩家可见介绍：${mapModule.npcs[0]!.name}`) as HTMLTextAreaElement;
     await waitFor(() => expect(npcIntroduction.disabled).toBe(false));
     fireEvent.change(npcIntroduction, { target: { value: mapInvestigation.publicNpc } });
-    fireEvent.click(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }));
-    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "让 TA 登场" }));
+    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(2));
     expect(serializedCalls(npcSubmit)).toContain(mapInvestigation.publicNpc);
     expect(serializedCalls(npcSubmit)).not.toContain(mapInvestigation.secrets.npc);
     expect(serializedCalls(npcSubmit)).not.toContain("board.item.upserted");
-    authority.commitCalls(miniHostSeat, npcSubmit);
+    expect(npcKeeper.session.isNpcOnStage(proposalAt(npcSubmit, 0, "entity.upserted").payload.entity.entityId)).toBe(true);
     cleanup();
 
     const npcPlacementSubmit = vi.fn().mockResolvedValue("confirmed");
@@ -365,13 +378,16 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
         session={mockSession(authority.world, miniHostSeat, npcPlacementSubmit)}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "放一个 NPC 棋子到当前画面" }));
+    clickDirector(/人物牌堆/);
+    const placeNpc = screen.getByRole<HTMLButtonElement>("button", { name: "放到地图中央" });
+    await waitFor(() => expect(placeNpc.disabled).toBe(false));
+    fireEvent.click(placeNpc);
     await waitFor(() => expect(npcPlacementSubmit).toHaveBeenCalledTimes(1));
     authority.commitCalls(miniHostSeat, npcPlacementSubmit);
     cleanup();
 
     // 6. A fresh player mount derives everything from its own projected event
-    // views. Public framing, location and NPC remain visible across remounts;
+    // views. The current location and NPC remain visible across remounts;
     // no KP-only module field ever entered that replica or the rendered DOM.
     const finalPlayerSubmit = vi.fn().mockResolvedValue("submitted");
     const renderFinalPlayerRoom = () => renderRoom(
@@ -531,11 +547,10 @@ function mockCanvasBounds(element: HTMLElement): void {
 
 function assertPlayerSituation(): void {
   const currentSituation = screen.getByLabelText("当前情境");
+  fireEvent.click(within(currentSituation).getByRole("button", { name: "展开详情" }));
   expect(within(currentSituation).getByRole("heading", { level: 2, name: "后台唱片室" })).toBeTruthy();
-  expect(within(currentSituation).getByText(mapInvestigation.publicOpening)).toBeTruthy();
-  const locations = within(currentSituation).getByLabelText("当前情境中的地点");
-  expect(within(locations).getByText("后台唱片室")).toBeTruthy();
-  expect(within(locations).getByText(mapInvestigation.publicLocation)).toBeTruthy();
+  expect(within(currentSituation).queryByText(mapInvestigation.publicOpening)).toBeNull();
+  expect(within(currentSituation).getByText(mapInvestigation.publicLocation)).toBeTruthy();
   const npcs = within(currentSituation).getByLabelText("当前情境中的人物");
   expect(within(npcs).getByText("藤原真一")).toBeTruthy();
   expect(within(npcs).getByText(mapInvestigation.publicNpc)).toBeTruthy();

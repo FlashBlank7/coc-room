@@ -2,6 +2,7 @@ mod assets;
 mod authority_storage;
 mod codex_discovery;
 mod codex_image;
+mod module_library;
 mod module_parse;
 mod npc_reply;
 mod seat_credentials;
@@ -692,6 +693,12 @@ pub fn run() {
             sql: include_str!("../migrations/0006_module_drafts.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "本地模组原件引用及历史资料登记",
+            sql: include_str!("../migrations/0007_module_library.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     let builder = tauri::Builder::default();
@@ -776,6 +783,10 @@ pub fn run() {
                 Box::new(tauri::generate_handler![
                     save_deepseek_key,
                     authority_storage::save_authority_event_v2,
+                    module_library::stage_module_pdf,
+                    module_library::module_library_write,
+                    module_library::load_module_pdf,
+                    module_library::module_pdf_metadata,
                     has_deepseek_key,
                     delete_deepseek_key,
                     seat_credentials::save_room_seat_secret,

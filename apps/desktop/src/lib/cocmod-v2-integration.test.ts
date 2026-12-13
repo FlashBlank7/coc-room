@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -229,10 +229,13 @@ describe("V2 module archive and room workbench", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     let view = render(createElement(ModulesView));
     const expectDiagnostics = async () => {
-      const reminders = await screen.findByLabelText("模组处理提醒");
-      expect(reminders.textContent).toMatch(/隔离.*missing-key.*原稿没有定义该物品/);
-      expect(reminders.textContent).toMatch(/歧义.*301/);
-      expect(screen.getAllByText(blueprint.diagnostics.warnings[0]!)).toHaveLength(1);
+      const summary = await screen.findByText("解析自检备注 · 不影响直接开团");
+      fireEvent.click(summary);
+      const reminders = within(summary.closest("details")!);
+      expect(reminders.getByText(/这项资料.*第 3 页「三楼」：原文「😀B」.*原稿没有定义该物品.*关联尚未确认，请对照原文检查/)).toBeTruthy();
+      expect(reminders.getByText(/301.*第 3 页.*也可能指公寓 301、301暗室，请结合原文确认/)).toBeTruthy();
+      expect(reminders.getAllByText(blueprint.diagnostics.warnings[0]!)).toHaveLength(1);
+      expect(summary.closest("details")!.textContent).not.toMatch(/missing-key|passage-box|source-apartment|location-301|location-secret/);
     };
     try {
       fireEvent.change(screen.getByLabelText("导入模组包文件"), { target: { files: [file] } });
@@ -241,7 +244,7 @@ describe("V2 module archive and room workbench", () => {
       view = render(createElement(ModulesView));
       await expectDiagnostics();
       expect(screen.getByLabelText(`已保存模组：${blueprint.metadata.title}`).getAttribute("aria-current")).toBe("true");
-      fireEvent.click(await screen.findByText("历史版本、导出与删除"));
+      fireEvent.click(await screen.findByText("历史版本 · 备份导出 · 删除"));
       fireEvent.click(await screen.findByLabelText(`备份${blueprint.metadata.title} v1（含已保存原文）`));
       await waitFor(() => expect(capture).toHaveBeenCalledOnce());
       const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -253,6 +256,7 @@ describe("V2 module archive and room workbench", () => {
       const restored = await parseCocmodPackage(new Uint8Array(buffer));
       expect(restored.vectors).toEqual(vectors);
       expect(restored.sourceText).toBe(sourceText);
+      expect(restored.blueprintV2?.diagnostics).toEqual(blueprint.diagnostics);
     } finally {
       view.unmount();
       click.mockRestore();
@@ -261,7 +265,7 @@ describe("V2 module archive and room workbench", () => {
     }
   });
 
-  it("disables publication of an unwritten manual clue even without a scene guard", async () => {
+  it("keeps an unwritten manual clue private until the keeper edits and publishes it from the clue drawer", async () => {
     const blueprint = fixture();
     blueprint.scenes = [];
     blueprint.items[0]!.initialHolder = { kind: "unplaced" };
@@ -271,13 +275,32 @@ describe("V2 module archive and room workbench", () => {
     const modulePackage = asModulePackageV1View(modulePackageV2Schema.parse(blueprint));
     const world = createRoomWorldStateV2("manual-publication");
     const submitConfirmed = vi.fn();
-    const session = { isHost: true, world, localSeat: miniHostSeat, submitConfirmed } as unknown as RoomSessionV2;
+    const deliverClueV2 = vi.fn<RoomSessionV2["deliverClueV2"]>().mockResolvedValue("artifact-manual");
+    const session = { isHost: true, world, localSeat: miniHostSeat, submitConfirmed, deliverClueV2 } as unknown as RoomSessionV2;
     render(createElement(KeeperModuleWorkbenchV2, { modulePackage, world, session }));
-    const publish = screen.getByRole("button", { name: "公开到调查案卷" });
+    const drawers = within(screen.getByRole("group", { name: "导演台抽屉" }));
+    expect(drawers.getAllByRole("button")).toHaveLength(4);
+    fireEvent.click(drawers.getByRole("button", { name: "🗂️ 线索与纸条" }));
+    const clue = within(screen.getByRole("article", { name: "一张便条" }));
+    const publish = clue.getByRole("button", { name: "公开给全桌" });
+    const publicDraft = clue.getByRole("textbox", { name: "玩家可见草稿：一张便条" });
+    expect(publicDraft).toHaveProperty("value", "");
     expect(publish).toHaveProperty("disabled", true);
-    expect(screen.getByText("需先填写玩家可见正文后才能公开")).toBeTruthy();
+    expect(clue.getByText(keeperTruth, { exact: false })).toBeTruthy();
     fireEvent.click(publish);
+    expect(deliverClueV2).not.toHaveBeenCalled();
     expect(submitConfirmed).not.toHaveBeenCalled();
+    fireEvent.change(publicDraft, { target: { value: "   " } });
+    expect(publish).toHaveProperty("disabled", true);
+    fireEvent.change(publicDraft, { target: { value: "便条上写着：请去三楼。" } });
+    expect(publish).toHaveProperty("disabled", false);
+    expect(deliverClueV2).not.toHaveBeenCalled();
+    fireEvent.click(publish);
+    await waitFor(() => expect(deliverClueV2).toHaveBeenCalledOnce());
+    expect(deliverClueV2).toHaveBeenCalledWith({
+      clueId: "clue-manual", kind: "clue", title: "一张便条", content: "便条上写着：请去三楼。", targetSeatIds: undefined,
+    });
+    expect((await clue.findByRole("status")).textContent).toBe("已公开给全桌");
   });
 
   it.each([0, 120_000])("keeps complete, bounded opening-scene evidence with %i units of unanchored text", padding => {

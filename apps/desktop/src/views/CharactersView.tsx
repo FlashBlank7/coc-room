@@ -2,7 +2,7 @@ import { sessionCanKeep } from "../components/room/v2/table-authority-ui";
 import { useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowLeft, Download, Loader2, LockKeyhole, Plus, Save, Sparkles, Trash2, Upload, UserRound } from "lucide-react";
 import {
-  coc7CharacterSchema, extractModuleV2Blueprint, isRetiredCharacter,
+  coc7CharacterSchema, isRetiredCharacter,
   readChargenExtension, sessionSkillSuccessKey, writeChargenExtension, type Coc7Character, type RoomWorldStateV2,
 } from "@coc-room/protocol";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -25,8 +25,10 @@ import { allocateExistingSkillValues, applyOccupationProfile, enableSkillAllocat
 import { auditCharacterCreation, characterPromptWithBriefing, currentCharacterBriefing, evaluateCharacterReadiness } from "../lib/character-creation-guidance";
 import { characterAssignmentConditions, prepareGeneratedCharacter } from "../lib/table-seating";
 import { cloneAsFreshInvestigator } from "../lib/rules/chargen-rules-engine";
-import { convertModuleV2PregenToCharacter } from "../lib/rules/template-characters";
-import { resolveModuleSourceTier } from "../lib/rules/official-modules";
+import { CharacterEntrySelector } from "../components/characters/wizard/CharacterEntrySelector";
+import { QuickInvestigatorWizard } from "../components/characters/wizard/QuickInvestigatorWizard";
+import { PregenClaimDeck, PregenSecretCard } from "../components/room/v2/PregenClaimDeck";
+import { SharedLibraryPicker } from "../components/room/v2/SharedTableSeatsV2";
 import { finalizeCharacterWeapons } from "../components/characters/weapons/CarriedWeaponsList";
 import { characterDraftSnapshot, createWorkbenchCharacter as createCharacter, placeWorkbenchCharacter, prepareWorkbenchCharacter,
   readViewCharacterDraft, useCharacterWorkbench, useWorkbenchDraftSession, workbenchScenarioLines,
@@ -239,7 +241,7 @@ export function CharactersView({
     ownRoomCharacter?.updatedAt ?? null,
   );
   const [roomEditBaseConditions, setRoomEditBaseConditions] = useState(() => liveEditConditions(worldV2, ownRoomCharacter?.id));
-  const [creationEntry, setCreationEntry] = useState<"wizard" | "direct">(() => targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
+  const [creationEntry, setCreationEntry] = useState<"wizard" | "direct" | "landing">(() => !currentRoom ? "landing" : targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
   const { wizardSession, wizardState, setWizardState, wizardSessionRef, wizardRevision, wizardFingerprint } = useWorkbenchDraftSession(
     wizardScope, Boolean(targetTableId && !targetTableSeat?.characterId), draft, privateNotes,
   );
@@ -248,10 +250,7 @@ export function CharactersView({
   const [aiPhase, setAiPhase] = useState<"awaiting_approval" | "queued" | "running">("awaiting_approval");
   const [previewStep, setPreviewStep] = useState<WizardPreviewState>();
   const [finishedCard, setFinishedCard] = useState<Coc7Character>();
-  const [modulePregenSource, setModulePregenSource] = useState<{
-    blueprint: NonNullable<ReturnType<typeof extractModuleV2Blueprint>>;
-    originTier?: NonNullable<RoomWorldStateV2["activeModule"]>["originTier"];
-  }>();
+  const [entryTab, setEntryTab] = useState<"pregen" | "create" | "library">();
   const placementRef = useRef<PendingPlacement>();
   const reconciledPlacement = useRef<PlacementBaseline>();
   const targetAtEntry = useRef<PlacementBaseline | undefined>(targetTableSeat && worldV2 ? {
@@ -401,14 +400,24 @@ export function CharactersView({
   ));
   const characterBriefing = currentCharacterBriefing(worldV2);
   const characterAudit = auditCharacterCreation(draft, characterBriefing);
-  const activeModule = targetTableId ? worldV2?.activeModule : undefined;
+  const activeModule = currentRoom && (!worldV2?.roomId || worldV2.roomId === currentRoom.id) ? worldV2?.activeModule : undefined;
+  const ownSeat = sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId
+    && targetTableSeat?.gameRole === "investigator" && targetTableSeat.occupantKind === "human";
+  // 先选入场方式。浏览公开卡牌与旧卡不创建空草稿，也不会读本机的主持原件。
+  const hasDeck = !!(ownSeat && worldV2?.sessionPhase === "pre_game" && activeModule?.pregenDirectory?.length);
+  const hasClaim = !!(sessionV2 && worldV2?.pregenClaimEventIdsBySeat?.has(sessionV2.localSeat.seatId));
+  const tab = entryTab === "library" ? "library"
+    : hasDeck && (entryTab === "pregen" || (!entryTab && !dirty)) && !hasClaim ? "pregen" : "create";
+  const browsingDeck = hasDeck && wizardSession.entry === "selector" && wizardSession.step === 0;
+  const picking = !!(ownSeat && !targetTableSeat?.characterId && tab !== "create" && !recoverableDraft);
+
   const connectedRoom = Boolean(currentRoom && sessionV2?.room.id === currentRoom.id && sessionV2.isAuthenticated
     && (!worldV2?.roomId || worldV2.roomId === currentRoom.id));
   const startedEmpty = targetAtEntry.current ? !targetAtEntry.current.seat.characterId : !targetTableSeat?.characterId;
-  const showWizard = creationEntry === "wizard" && !recoverableDraft && draftContextScope === draftStorageScope
+  const showWizard = creationEntry === "wizard" && !recoverableDraft && !(hasClaim && targetTableSeat?.characterId) && draftContextScope === draftStorageScope
     && (!targetTableId || startedEmpty)
     && (!targetTableId || canManageTarget || Boolean(targetAtEntry.current));
-  const broadcastTableSeatId = !recoverableDraft && !finishedCard && draftContextScope === draftStorageScope
+  const broadcastTableSeatId = !picking && !recoverableDraft && !finishedCard && draftContextScope === draftStorageScope
     && targetTableSeat?.occupantSeatId === sessionV2?.localSeat.seatId
     && targetTableSeat?.occupantKind === "human" && (!targetTableSeat.characterId || targetTableSeat.characterId === draft.id)
     && (!worldV2?.sharedTable || targetTableSeat.gameRole === "investigator")
@@ -416,12 +425,14 @@ export function CharactersView({
   const { briefing: roomAiBriefing, context: publicScenarioContext, rollOnTable, clearPreview } = useCharacterWorkbench({
     session: sessionV2, world: worldV2, connected: connectedRoom, previewSeatId: broadcastTableSeatId, inRoomOverlay: Boolean(workbench),
     draft, seatBaseline: targetAtEntry,
-    previewStep: showWizard ? previewStep ?? { mode: "guided", stepIndex: 0, stepLabel: "选择车卡方式" }
+    previewStep: showWizard ? wizardSession.entry === "selector"
+      ? { mode: "guided", stepIndex: wizardSession.step, stepLabel: ["选择职业", "分配技能", "背景与心爱之物"][wizardSession.step] ?? "车卡中" }
+      : previewStep ?? { mode: "guided", stepIndex: 0, stepLabel: "选择车卡方式" }
       : { mode: "manual", stepIndex: 0, stepLabel: "编辑卡面" },
   });
   const scenarioLines = workbenchScenarioLines(publicScenarioContext);
-  const scenarioBanner = scenarioLines.length ? <aside aria-label="本团时空背景与车卡指引" className="rounded-xl border border-brass/30 bg-zinc-950/55 p-4">
-    <h2 className="font-serif text-brass">🌌 本团时空背景与车卡指引</h2>
+  const scenarioBanner = scenarioLines.length ? <aside aria-label="本团背景与车卡要求" className="rounded-xl border border-brass/30 bg-zinc-950/55 p-4">
+    <h2 className="font-serif text-brass">本团背景与车卡要求</h2>
     {scenarioLines.map((line, index) => <p key={index} className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">{line}</p>)}
   </aside> : null;
   const characterReady = identityReady && attributesReady && skillsReady && characterAudit.issues.length === 0;
@@ -441,21 +452,21 @@ export function CharactersView({
       }
     : selectedRoomCharacter
     ? roomNeedsSync
-      ? { href: "#character-save-actions", label: "保存这次角色修改", detail: "同步成功后就回到现场，不必再从菜单绕一圈。" }
+      ? { href: "#character-save-actions", label: "保存这次角色修改", detail: "保存后返回现场。" }
       : dirty
         ? { href: "#character-save-actions", label: "保存只留在本机的修改", detail: "房间角色卡没有变化；先保存私人笔记或本机资料，再回到现场。" }
         : { href: "#character-save-actions", label: "调查员已经在现场", detail: "这张卡已经可以用于行动与检定；现在可以直接回到跑团现场。" }
     : !identityReady
       ? { href: "#character-identity", label: "先写姓名与职业", detail: "让大家知道你将扮演谁。" }
     : !attributesReady
-      ? { href: "#character-attributes", label: "检查九项属性", detail: "按本团采用的车卡方式填写数值。" }
+      ? { href: "#character-attributes", label: "检查八项属性和幸运", detail: "按本团采用的车卡方式填写数值。" }
       : !skillsReady
         ? { href: "#character-skills", label: "添加常用技能", detail: "至少添加一项你最常使用的技能。" }
         : characterAudit.issues.length > 0 ? { href: "#character-group-guidance", label: "先完成本团车卡要求", detail: characterAudit.issues[0]! }
         : {
             href: "#character-save-actions",
             label: currentRoom ? "可以带入房间" : "基本资料可以保存",
-            detail: currentRoom ? "背景、装备和笔记都可以之后边玩边补。" : "这表示主要字段已填写，不代表完成了本团的点数规则校验。",
+            detail: currentRoom ? "背景、装备和笔记都可以之后边玩边补。" : "基本资料已齐，点数和房规还需与 KP 确认。",
           };
   const canContinueToLiveRoom = Boolean(currentRoom && selectedRoomCharacter && !roomNeedsSync && !dirty);
   const roomPaused = Boolean(
@@ -465,20 +476,6 @@ export function CharactersView({
     ? canManageTarget
     : !currentRoom || isLocallyOwnedDraft || Boolean(session && !roomPaused && canKeep);
   const canEdit = hasEditPermission && !recoverableDraft && savingTarget === undefined && !finishedCard;
-
-  useEffect(() => {
-    setModulePregenSource(undefined);
-    if (!sessionV2 || !activeModule || activeModule.pregenDirectory || !showWizard) return;
-    let active = true;
-    void getRepository().then(repository => repository.getModule(activeModule.moduleId, activeModule.revision))
-      .then(record => {
-        if (!active || !record) return;
-        const blueprint = extractModuleV2Blueprint(record.package);
-        const originTier = record.package.extensions.originTier;
-        if (blueprint) setModulePregenSource({ blueprint, originTier: originTier === "official" || originTier === "module" || originTier === "custom" ? originTier : undefined });
-      }).catch(() => { /* The built-in templates remain available without a local module package. */ });
-    return () => { active = false; };
-  }, [activeModule?.moduleId, activeModule?.revision, activeModule?.pregenDirectory, sessionV2, showWizard]);
 
   const refreshPersonalLibrary = async () => {
     const repository = await getRepository();
@@ -531,7 +528,7 @@ export function CharactersView({
 
   useEffect(() => {
     if (
-      (!dirty && creationEntry !== "wizard" && !wizardState.aiDraftState.prompt && !wizardState.aiDraftState.candidatePreview
+      (!dirty && (creationEntry !== "wizard" || picking || hasClaim || browsingDeck) && !wizardState.aiDraftState.prompt && !wizardState.aiDraftState.candidatePreview
         && !hasScopedAiCompletion(wizardSessionRef.current.draftId))
       || !hasEditPermission
       || recoverableDraft
@@ -547,7 +544,7 @@ export function CharactersView({
       roomEditBaseConditions,
       draftStorageScope === characterDraftStorageScope(wizardSessionRef.current.scope) ? wizardSessionRef.current : undefined,
     );
-  }, [dirty, draft, draftContextScope, draftStorageScope, hasEditPermission, privateNotes, recoverableDraft, roomEditBaseUpdatedAt, roomEditBaseConditions, savingTarget, wizardState, creationEntry, finishedCard]);
+  }, [dirty, draft, draftContextScope, draftStorageScope, hasEditPermission, privateNotes, recoverableDraft, roomEditBaseUpdatedAt, roomEditBaseConditions, savingTarget, wizardState, creationEntry, finishedCard, picking, hasClaim, browsingDeck]);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -581,6 +578,7 @@ export function CharactersView({
     const next = own ?? createCharacter(effectiveLocalOwnerId, displayName);
     const nextPrivateNotes = personalCharacters.find((record) => record.characterId === (next.ownerPeerId === localOwnerId ? libraryCardId(next, worldV2) : next.id))?.privateNotes ?? "";
     setDraft(next);
+    setEntryTab(undefined);
     setDraftContextScope(draftStorageScope);
     setPrivateNotes(nextPrivateNotes);
     setCleanSnapshot(characterDraftSnapshot(next, nextPrivateNotes));
@@ -594,9 +592,9 @@ export function CharactersView({
     setFinishedCard(undefined);
     setWizardState(createWizardSession(wizardScope));
     setPreviewStep(undefined);
-    setCreationEntry(targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
+    setCreationEntry(!currentRoom ? "landing" : targetTableId && !targetTableSeat?.characterId ? "wizard" : "direct");
     setError(preservedPreviousDraft
-      ? "调查环境或席位已经切换；上一处的未保存草稿仍留在它自己的恢复点，不会带入这里。"
+      ? "已切换房间或座位。原来的草稿仍保存在对应位置。"
       : undefined);
   }, [currentRoom, dirty, displayName, draftContextScope, draftStorageScope, effectiveLocalOwnerId, own, personalCharacters, roomCharacters, targetTableId, targetTableSeat, worldV2]);
 
@@ -677,7 +675,7 @@ export function CharactersView({
   };
 
   const checkpointCurrentDraft = () => {
-    if (recoverableDraft || finishedCard || !hasEditPermission || draftContextScope !== draftStorageScope
+    if (((picking || browsingDeck || hasClaim) && !dirtyRef.current && !hasScopedAiCompletion(wizardSessionRef.current.draftId)) || recoverableDraft || finishedCard || !hasEditPermission || draftContextScope !== draftStorageScope
       || (!dirtyRef.current && creationEntry !== "wizard" && !wizardSessionRef.current.aiDraftState.prompt
         && !wizardSessionRef.current.aiDraftState.candidatePreview && !hasScopedAiCompletion(wizardSessionRef.current.draftId))) return;
     writeRecoverableCharacterDraft(
@@ -695,6 +693,7 @@ export function CharactersView({
   const restoreRecoveredDraft = () => {
     if (!recoverableDraft) return;
     autoSelectedForRoomRef.current = currentRoom?.id;
+    setEntryTab("create");
     setDraft(recoverableDraft.character);
     setPrivateNotes(recoverableDraft.privateNotes);
     setCleanSnapshot(undefined);
@@ -851,11 +850,12 @@ export function CharactersView({
     };
     await repository.savePersonalCharacterV2(record);
     setPersonalCharacters(records => [record, ...records.filter(item => item.characterId !== record.characterId)]);
+    return record;
   };
 
-  const completeChargen = async (candidate: Coc7Character) => {
+  const saveCompletedRecord = async (candidate: Coc7Character) => {
     if (saveInFlightRef.current) throw new Error("正在保存，请稍候。");
-    if (!personalLibraryReady) throw new Error("个人角色库尚未就绪，请稍后重试。");
+    if (!personalLibraryReady) throw new Error("我的角色库尚未就绪，请稍后重试。");
     const readiness = evaluateCharacterReadiness(candidate, targetTableId ? characterBriefing : undefined);
     if (!readiness.ready) throw new Error(readiness.errors[0]);
     checkpointCurrentDraft();
@@ -864,7 +864,7 @@ export function CharactersView({
     setSavingTarget("personal");
     try {
       const character = prepareWorkbenchCharacter(candidate, effectiveLocalOwnerId);
-      await persistPersonalCharacter(character, privateNotes);
+      const saved = await persistPersonalCharacter(character, privateNotes);
       clearPreview();
       clearSavedRecovery(savedSession);
       setDraft(character);
@@ -873,20 +873,26 @@ export function CharactersView({
       setPreviewStep(undefined);
       dirtyRef.current = false;
       setError(undefined);
-      return character;
+      return saved;
     } finally {
       saveInFlightRef.current = false;
       setSavingTarget(undefined);
     }
   };
 
+  const completeChargen = async (candidate: Coc7Character) => (await saveCompletedRecord(candidate)).character;
   const placeCompletedCharacter = async (candidate: Coc7Character) => {
-    if (saveInFlightRef.current) throw new Error("正在等待席位确认，请稍候。");
-    if (!sessionV2 || !worldV2 || !targetTableId) throw new Error("房间连接不可用。角色已保存在个人库。");
-    if (finishedCard?.id !== candidate.id) throw new Error("请先完成车卡并保存到个人角色库。");
-    if (isRetiredCharacter(candidate)) throw new Error("退场角色须以模板新建后才能入座。");
-    const finishedRecord = personalCharacters.find(record => record.characterId === finishedCard.id);
-    if (!finishedRecord) throw new Error("个人角色库中尚未找到这张成品卡。");
+    const record = personalCharacters.find(item => item.characterId === finishedCard?.id);
+    if (!record || finishedCard?.id !== candidate.id) throw new Error("请先完成车卡并存入我的角色库。");
+    await placeSavedRecord(record);
+  };
+
+  // 上桌只用刚才实际保存的版本，避免在同一点击中读到 React 更新前的角色库。
+  const placeSavedRecord = async (finishedRecord: PersonalCharacterV2) => {
+    if (saveInFlightRef.current) throw new Error("正在等待座位确认，请稍候。");
+    if (!sessionV2 || !worldV2 || !targetTableId) throw new Error("角色已存入我的角色库。恢复连接后，再从座位选择这张卡。");
+    const finishedCard = finishedRecord.character;
+    if (isRetiredCharacter(finishedCard)) throw new Error("这位调查员已退场，可以用这张卡创建新角色。");
     saveInFlightRef.current = true;
     setSavingTarget("room");
     try {
@@ -913,11 +919,11 @@ export function CharactersView({
     saveInFlightRef.current = true;
     setSavingTarget("personal");
     try {
-      if (!isLocallyOwnedDraft) throw new Error("只能把自己的角色保存到个人角色库");
+      if (!isLocallyOwnedDraft) throw new Error("只能把自己的角色保存到我的角色库");
       const character = prepareCharacterForSave();
       await persistPersonalCharacter(character, privateNotes);
       if (characterDraftSnapshot(liveDraftRef.current, livePrivateNotesRef.current) !== submittedSnapshot) {
-        setError("较早的版本已保存，但保存期间出现了新修改；新修改仍保留在表单和恢复草稿中，请再次保存。");
+        setError("保存期间又有修改，请再保存一次。");
         return;
       }
       clearSavedRecovery(savedSession);
@@ -946,7 +952,7 @@ export function CharactersView({
       if (targetTableId && (!targetTableSeat || !canManageTarget)) throw new Error("这个座位已不属于你，请回到现场重新选择座位。");
       if (roomPaused) throw new Error("房主当前离线，房间已暂停");
       if (!canManageTarget && !canKeep && !isLocallyOwnedDraft) throw new Error("玩家只能把自己的角色带入房间");
-      if (roomVersionConflict) throw new Error("房间里的角色卡已经更新，不能用旧编辑稿直接覆盖。请先备份草稿，再改用房间最新版。");
+      if (roomVersionConflict) throw new Error("团友或 KP 刚更新了这张卡。可以先把草稿存入我的角色库，再载入房间里的新版。");
       if (!selectedRoomCharacter && isRetiredCharacter(draft)) throw new Error("退场角色须以模板新建后才能入座。");
       if (!selectedRoomCharacter && !characterReady) throw new Error(characterAudit.issues[0] ?? "请先填写姓名、职业、属性和至少一项常用技能");
       if (targetTableSeat && targetTableSeat.characterId !== draft.id) throw new Error("请先完成车卡，再单独确认放入座位。");
@@ -966,7 +972,7 @@ export function CharactersView({
       }
       if (characterDraftSnapshot(liveDraftRef.current, livePrivateNotesRef.current) !== submittedSnapshot) {
         setPendingRoomSnapshot(roomCharacterSnapshot(character));
-        setError("房间已经接受较早的版本，但保存期间出现了新修改；新修改仍保留在表单和恢复草稿中，请再次保存。");
+        setError("房间已收到上一版。保存期间又有修改，请再保存一次。");
         return;
       }
       clearPreview();
@@ -1116,7 +1122,7 @@ export function CharactersView({
     if (!file) return;
     try {
       if (!confirmDiscardChanges("导入另一张角色卡")) return;
-      if (file.size > 32 * 1024 * 1024) throw new Error(".cocchar 超过 32 MiB，已拒绝导入");
+      if (file.size > 32 * 1024 * 1024) throw new Error("角色卡文件不能超过 32 MiB，请选择较小的文件。");
       await importCoccharBytes(new Uint8Array(await file.arrayBuffer()));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -1161,7 +1167,7 @@ export function CharactersView({
       <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
         {inPersonalLibrary && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-400">我的本机角色</span>}
         {inCurrentRoom && <span className="rounded bg-amber-950/40 px-1.5 py-0.5 text-amber-300">本房间</span>}
-        {isRetiredCharacter(character) && <span className="rounded border border-zinc-500 px-1.5 py-0.5 text-zinc-200">已退场 RetiredPC</span>}
+        {isRetiredCharacter(character) && <span className="rounded border border-zinc-500 px-1.5 py-0.5 text-zinc-200">已退场</span>}
       </div>
     </button>
     <TitleBadgesBar character={character} equippedOnly />
@@ -1170,31 +1176,10 @@ export function CharactersView({
     </article>;
   };
 
-  const activePregenModule = modulePregenSource?.blueprint.moduleId === activeModule?.moduleId
-    && modulePregenSource?.blueprint.revision === activeModule?.revision ? modulePregenSource : undefined;
-  const publicPregens = activeModule?.pregenDirectory;
-  const pregens = publicPregens ?? activePregenModule?.blueprint.pregenCharacters;
-  const pregenOrigin = activeModule && resolveModuleSourceTier(activeModule.title, activeModule.originTier ?? activePregenModule?.originTier);
-  const canClaimPublishedPregen = Boolean(sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId);
-  const claimTemplate = async (id: string) => {
-    const template = pregens?.find(item => item.id === id);
-    if (!activeModule || !template) throw new Error("该模组版本的预设卡已不可用。");
-    if (publicPregens && sessionV2) {
-      await sessionV2.claimModulePregen({ moduleId: activeModule.moduleId, moduleRevision: activeModule.revision, pregenId: id });
-      const selected = sessionV2.world.activeModule;
-      if (!selected || selected.moduleId !== activeModule.moduleId || selected.revision !== activeModule.revision) throw new Error("本桌模组已更换，请从新的目录选择预设卡。");
-    }
-    const blueprint = { anchors: [], ...template };
-    const { character, secretHook } = convertModuleV2PregenToCharacter(blueprint, {
-      moduleId: activeModule.moduleId, revision: activeModule.revision, title: activeModule.title, sourceTier: pregenOrigin,
-      items: publicPregens ? undefined : activePregenModule?.blueprint.items, ownerPeerId: effectiveLocalOwnerId, playerName: displayName,
-    });
-    return { character, privateNotes: secretHook };
-  };
-  const directChargen = Boolean(targetTableId && targetAtEntry.current && !targetAtEntry.current.seat.characterId);
+  const directChargen = Boolean(targetTableId && targetAtEntry.current && !targetAtEntry.current.seat.characterId && !hasClaim);
   const directScopedAi = Boolean(characterAi?.complete && canEdit
     && (!selectedRoomCharacter || draft.ownerPeerId === localOwnerId));
-  const visibleJobEntry = !showWizard ? directScopedAi ? "full-ai" : undefined
+  const visibleJobEntry = showWizard && wizardSession.entry === "selector" && wizardSession.step === 2 && !picking ? "step7-backstory" : !showWizard ? directScopedAi ? "full-ai" : undefined
     : wizardSession.entry !== "guided" ? undefined
       : wizardSession.method === "ai" ? "full-ai"
         : wizardSession.method !== "template" && wizardSession.step === 6 ? "step7-backstory" : undefined;
@@ -1214,10 +1199,10 @@ export function CharactersView({
       briefing={roomAiBriefing ?? (targetTableId ? characterBriefing : undefined)} publicScenarioContext={publicScenarioContext}
       disabled={!canEdit} lateApprovedCompletion={lateApprovedScopedDraft}
       onConsumeLateApprovedCompletion={consumeLateApprovedScopedDraft} />
-    {lateApprovedCharacterAssist && <aside aria-label="刚审批完成的角色辅助候选" className="grid gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/15 p-3">
-      <p className="text-sm text-emerald-200">收到房主刚审批完成的角色辅助候选</p>
+    {lateApprovedCharacterAssist && <aside aria-label="AI 角色草稿" className="grid gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/15 p-3">
+      <p className="text-sm text-emerald-200">你申请的角色草稿已生成。</p>
       <details key={lateApprovedCharacterAssist.jobId}>
-        <summary className="cursor-pointer text-sm text-brass">查看候选</summary>
+        <summary className="cursor-pointer text-sm text-brass">查看草稿</summary>
         {"candidate" in lateApprovedCharacterAssist.result
           ? <p className="mt-2 whitespace-pre-wrap text-sm">{lateApprovedCharacterAssist.result.candidate}</p>
           : <ul className="mt-2 list-inside list-disc text-sm">{lateApprovedCharacterAssist.result.titles.map(title => <li key={title}>{title}</li>)}</ul>}
@@ -1226,11 +1211,41 @@ export function CharactersView({
     </aside>}
   </>;
 
+  const landing = creationEntry === "landing" && !currentRoom && !recoverableDraft && !selectedPersonalRecord && !dirty;
+  const fullSheet = () => {
+    setWizardState(current => ({ ...current, entry: "full" }));
+    setCreationEntry("direct");
+  };
+  const openQuickStep = (step: number) => {
+    setEntryTab("create");
+    setCreationEntry("wizard");
+    setWizardState(current => ({ ...current, entry: "selector", method: "guided", step }));
+  };
+  const finishQuick = async () => {
+    if (saveInFlightRef.current) return;
+    setError(undefined);
+    let saved = finishedCard ? selectedPersonalRecord : undefined;
+    try {
+      saved ??= await saveCompletedRecord(draft);
+      if (targetTableId) await placeSavedRecord(saved);
+      else loadCleanDraft(saved.character);
+    } catch {
+      setError(saved ? "角色已存入我的角色库。入座还没确认，请先查看座位，或再次确认入座。" : "暂时没能保存角色卡，请检查姓名、职业和点数后再试。");
+    }
+  };
+  const quickWizard = <QuickInvestigatorWizard key={wizardSession.draftId} character={draft}
+    step={wizardSession.step} onStep={openQuickStep} onChange={next => editDraft(() => next)}
+    onFull={fullSheet} onFinish={finishQuick} inRoom={Boolean(targetTableId)}
+    brief={activeModule?.sessionZeroBrief} briefing={roomAiBriefing ?? characterBriefing}
+    busy={!!savingTarget || !hasEditPermission} canSave={personalLibraryReady} saved={!!finishedCard}
+    ai={{ draftId: wizardSession.draftId, baselineRevision: wizardSession.editRevision,
+      publicScenarioContext, requestCompletion: characterAi?.complete }} />;
+  const secret = ownSeat && sessionV2 && hasClaim ? <PregenSecretCard session={sessionV2} /> : null;
   if (showWizard) return <main className="h-full overflow-y-auto p-4 md:p-7">
     <div className="mx-auto grid max-w-5xl gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-serif text-3xl">{targetTableId ? "现场车卡" : "新建调查员"}</h1>
-        {workbench && !finishedCard && <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
+      <header className={workbench ? "flex justify-end empty:hidden" : "flex flex-wrap items-center justify-between gap-3"}>
+        {!workbench && <h1 className="font-serif text-3xl">{targetTableId ? "现场车卡" : "新建调查员"}</h1>}
+        {workbench && !finishedCard && !picking && (dirty || wizardSession.entry !== "selector" || wizardSession.step > 0) && <Button variant="ghost" disabled={Boolean(savingTarget)} onClick={() => {
           if (!confirmDiscardChanges("返回席位")) return;
           clearCurrentRecovery();
           workbench.onAbandon?.();
@@ -1239,11 +1254,36 @@ export function CharactersView({
           checkpointCurrentDraft();
           if (targetTableId) useAppStore.getState().setActiveView("room");
           else { setRecoverableDraft(readViewCharacterDraft(wizardScope, targetTableId)); setCreationEntry("direct"); }
-        }}>{targetTableId ? "暂回现场" : "返回角色库"}</Button>}
+        }}>{targetTableId ? "暂回现场" : "返回我的角色库"}</Button>}
       </header>
       {scenarioBanner}
       {lateApprovalNotices}
-      <GuidedCharacterWizard
+      {ownSeat && !targetTableSeat?.characterId && !finishedCard && <nav aria-label="选择调查员" className="flex flex-wrap gap-2">
+        {hasDeck && <Button type="button" disabled={!!savingTarget} variant={tab === "pregen" ? "primary" : "secondary"}
+          aria-pressed={tab === "pregen"} onClick={() => setEntryTab("pregen")}>认领本团预设角色</Button>}
+        <Button type="button" disabled={!!savingTarget} variant={tab === "create" ? "primary" : "secondary"}
+          aria-pressed={tab === "create"} onClick={() => setEntryTab("create")}>自建新调查员</Button>
+        <Button type="button" disabled={!!savingTarget} variant={tab === "library" ? "primary" : "secondary"}
+          aria-pressed={tab === "library"} onClick={() => setEntryTab("library")}>从我的角色库选老卡</Button>
+      </nav>}
+      {secret}
+      {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
+      {picking && tab === "pregen" && sessionV2 ? <PregenClaimDeck session={sessionV2} disabled={!!savingTarget} />
+        : picking && targetTableSeat ? <SharedLibraryPicker cards={personalCharacters} seat={targetTableSeat}
+          briefing={characterBriefing} disabled={!!savingTarget || !personalLibraryReady}
+          onClone={record => cloneCharacter(record.character)}
+          onPlace={record => void placeSavedRecord(record).catch(() => setError("还没确认是否入座，请先查看自己的座位。"))} />
+        : wizardSession.entry === "selector" ? <>
+          {quickWizard}
+          {!finishedCard && <details><summary className="cursor-pointer text-sm text-brass">其他车卡方式 · 经典投骰、模板与 AI</summary>
+            <div className="mt-3"><CharacterEntrySelector inRoom={Boolean(targetTableId)} disabled={!!savingTarget}
+              onSelect={method => {
+                if (method === "direct") return fullSheet();
+                setWizardState(current => ({ ...current, entry: "guided", method: method === "classic_dice" ? "classic" : method,
+                  step: method === "classic_dice" ? 1 : 0, returnStep: null }));
+              }} /></div>
+          </details>}
+        </> : <GuidedCharacterWizard
         key={draftStorageScope}
         character={draft}
         wizardSession={wizardSession}
@@ -1264,7 +1304,7 @@ export function CharactersView({
         onComplete={completeChargen}
         briefingInContextBanner={Boolean(publicScenarioContext?.briefingText)}
         onAssign={targetTableId ? placeCompletedCharacter : undefined}
-        onDirectEdit={() => { setWizardState(current => ({ ...current, entry: "full" })); setCreationEntry("direct"); }}
+        onDirectEdit={fullSheet}
         briefing={roomAiBriefing ?? (targetTableId ? characterBriefing : undefined)}
         inRoom={Boolean(targetTableId)}
         partyOccupations={targetTableId ? [...(worldV2?.tableSeats.values() ?? [])].flatMap(seat => {
@@ -1272,22 +1312,15 @@ export function CharactersView({
             ? worldV2?.latestCharacters.get(seat.characterId)?.occupation : undefined;
           return occupation ? [occupation] : [];
         }) : undefined}
-        publicTemplates={activeModule && pregens?.map(template => ({
-          id: template.id, name: template.name, occupation: template.occupation, publicBackstory: template.publicBackstory,
-          sourceTitle: activeModule.title, originTier: pregenOrigin,
-          unavailableReason: publicPregens && !canClaimPublishedPregen ? "请从自己的调查员席位认领。" : undefined,
-        }))}
-        onClaimTemplate={pregens && (!publicPregens || canClaimPublishedPregen) ? claimTemplate : undefined}
-        onTemplatePrivateNotes={setPrivateNotes}
         roomRollCharacteristic={targetTableId && sessionV2 && targetTableSeat?.occupantSeatId === sessionV2.localSeat.seatId ? rollOnTable : undefined}
         onPreviewChange={(step, status) => setPreviewStep(status === "finished" ? undefined : step)}
         aiCompletionProps={{ publicScenarioContext, requestCompletion: characterAi?.complete, onBusyChange: busy => {
           if (busy) checkpointCurrentDraft();
         } }}
-      />
+      />}
       {!personalLibraryReady && (personalLibraryReadError
-        ? <p role="alert">读取个人角色库失败。<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重试读取角色库</Button></p>
-        : <p role="status" className="text-sm text-zinc-400">正在读取个人角色库…</p>)}
+        ? <p role="alert">读取我的角色库失败。<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重新读取我的角色库</Button></p>
+        : <p role="status" className="text-sm text-zinc-400">正在读取我的角色库…</p>)}
     </div>
   </main>;
 
@@ -1300,41 +1333,42 @@ export function CharactersView({
               <p className="text-xs uppercase tracking-[.3em] text-brass">调查员档案</p>
               <h1 className="mt-2 font-serif text-3xl">{targetTableSeat ? `${targetTableSeat.name} · 调查员` : "我的调查员"}</h1>
               {targetTableSeat && <p className="mt-2 text-sm text-zinc-400">{targetTableSeat.characterId
-                ? "正在编辑房间里的实时角色卡。" : "完成车卡后存入个人角色库，再选择是否放入这个座位。"}</p>}
+                ? "正在修改本桌使用的角色卡。" : "完成车卡后存入我的角色库，再选择是否放入这个座位。"}</p>}
               {targetTableId && !hasEditPermission && <p role="alert" className="mt-2 text-sm text-amber-300">这个座位已不属于你，请回到现场选择座位。未保存的编辑稿仍保留在本机。</p>}
               <p className="mt-1 text-sm text-zinc-400">
-                先填姓名、属性和常用技能，再按本团规则与 KP 核对；背景与装备可以边玩边补。
+                {landing ? "选个职业，再定技能和入场动机。" : "姓名、属性和技能填好后，可以与 KP 核对房规。"}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               {currentRoom && !workbench && <Button disabled={Boolean(savingTarget)} variant="ghost" onClick={() => useAppStore.getState().setActiveView("room")}><ArrowLeft className="mr-2 h-4 w-4" />回到现场</Button>}
-              {canEdit && !selectedRoomCharacter && !selectedPersonalRecord && (!targetTableId || directChargen)
+              {!landing && canEdit && !selectedRoomCharacter && !selectedPersonalRecord && (!targetTableId || directChargen)
                 && <Button variant="secondary" onClick={() => { setWizardState(current => ({ ...current, entry: "guided" })); setCreationEntry("wizard"); }}>切换车卡方式</Button>}
               <input ref={browserImportRef} type="file" accept=".cocchar,application/zip" className="hidden" onChange={(event) => void importBrowserCocchar(event)} />
               <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} variant="secondary" onClick={() => void importCocchar()}><Upload className="mr-2 h-4 w-4" />从文件导入</Button>
-              <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget)} variant="secondary" onClick={() => void exportCocchar()}><Download className="mr-2 h-4 w-4" />备份到文件</Button>
+              {!landing && <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget) || !personalLibraryReady} variant="secondary" onClick={() => void exportCocchar()}><Download className="mr-2 h-4 w-4" />备份角色卡（含私人笔记）</Button>}
             </div>
           </div>
         </header>
 
         {scenarioBanner}
+        {secret}
         {lateApprovalNotices}
         {recoverableDraft && <section aria-label="发现未保存的角色草稿" className="rounded-xl border border-amber-700/60 bg-amber-950/25 p-4">
           <p className="text-xs font-semibold uppercase tracking-[.18em] text-amber-300">发现这次编辑留下的草稿</p>
           <h2 className="mt-2 font-semibold text-zinc-100">要继续编辑“{recoverableDraft.character.name}”吗？</h2>
           <p className="mt-1 text-sm leading-6 text-zinc-400">{readTransientCharacterDraft(draftStorageScope) === recoverableDraft
-            ? "这份编辑暂存在当前页面的内存中，回到这里可以继续，但刷新后只能恢复上次成功写入的版本。"
-            : "草稿只保存在这台电脑的当前浏览器标签页中，尚未进入个人角色库，也没有发布给房间。恢复后仍需由你明确保存或带入。"}</p>
+            ? "这份草稿还没保存成功。刷新前请先保存，避免丢失修改。"
+            : "草稿只保存在这台电脑的当前浏览器标签页中，尚未进入我的角色库，也没有发布给房间。恢复后仍需由你明确保存或带入。"}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button onClick={restoreRecoveredDraft}>{recoverableDraft.wizardSession && recoverableDraft.wizardSession.entry !== "full" ? `继续车卡（第 ${Math.min(8, recoverableDraft.wizardSession.step + 1)} 步）` : "继续编辑草稿"}</Button>
-            <Button variant="ghost" className="text-red-300" onClick={() => { if (window.confirm("确定放弃这份草稿？此操作会删除本机恢复点。")) clearCurrentRecovery(); }}>放弃草稿</Button>
+            <Button variant="ghost" className="text-red-300" onClick={() => { if (window.confirm("确定放弃这份草稿？放弃后将无法恢复。")) clearCurrentRecovery(); }}>放弃草稿</Button>
           </div>
         </section>}
 
         <div className="grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
           <Panel className="content-start lg:sticky lg:top-0">
             <h2 className="mb-1 font-semibold">角色</h2>
-            <p className="mb-3 text-xs leading-5 text-zinc-500">个人库只属于这台电脑；本房间调查员是团友正在使用的角色。</p>
+            <p className="mb-3 text-xs leading-5 text-zinc-500">我的角色库保存在本机。房间里的角色卡由本桌使用。</p>
             <div className="grid gap-2">
               <section aria-label="我的角色库" className="grid gap-2">
                 <h3 className="text-[11px] font-semibold uppercase tracking-[.16em] text-zinc-500">我的角色库 · {personalCharacterChoices.length}</h3>
@@ -1355,7 +1389,7 @@ export function CharactersView({
             </div>
           </Panel>
 
-          <Panel className="grid gap-8">
+          {landing ? quickWizard : <Panel className="grid gap-8">
             {!recoverableDraft && !directChargen && <section aria-label="角色创建进度" className="rounded-xl border border-amber-900/50 bg-amber-950/15 p-4">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -1373,14 +1407,14 @@ export function CharactersView({
                         ? roomNeedsSync ? "去保存修改" : "去保存本机修改"
                         : !characterReady ? "继续填写" : currentRoom ? "去带入房间" : "去保存"}
                     </a>
-                  : <span role="status" className="inline-flex h-10 items-center text-sm text-zinc-400"><Loader2 className="mr-2 h-4 w-4 animate-spin" />读取角色库</span>}
+                  : <span role="status" className="inline-flex h-10 items-center text-sm text-zinc-400"><Loader2 className="mr-2 h-4 w-4 animate-spin" />读取我的角色库</span>}
               </div>
               <ol className={`mt-4 grid gap-2 text-sm ${currentRoom && !selectedRoomCharacter ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
                 <ReadinessStep ready={identityReady} label="1. 身份" pending="填写姓名与职业" />
                 <ReadinessStep ready={attributesReady} label="2. 属性已填" pending="填写属性数值" />
                 <ReadinessStep ready={skillsReady} label="3. 技能已填" pending="至少添加一项" />
               </ol>
-              <p className="mt-3 text-xs leading-5 text-zinc-500">这里检查的是跑团所需的基本字段，不会假定所有团都采用同一种属性生成或技能点规则。</p>
+              <p className="mt-3 text-xs leading-5 text-zinc-500">这里只检查基本资料，属性和技能点按本团房规准备。</p>
             </section>}
 
             {!canEdit && !recoverableDraft && !finishedCard && (
@@ -1389,7 +1423,7 @@ export function CharactersView({
                 {roomPaused
                   ? "房主已离线，房间暂停；房主回来后才能新建、修改或同步角色卡。"
                   : savingTarget
-                    ? savingTarget === "room" ? "正在等待房间确认角色卡；完成前暂时锁定编辑，避免吞掉新的修改。" : "正在保存到个人角色库；完成前暂时锁定编辑，避免吞掉新的修改。"
+                    ? savingTarget === "room" ? "正在等待房间确认角色卡，请稍候。" : "正在保存角色卡，请稍候。"
                   : session
                   ? "只有角色所有者与主持人可以修改这张角色卡。"
                   : currentRoom
@@ -1400,14 +1434,14 @@ export function CharactersView({
             {canEdit && currentRoom && (!session || roomPaused) && (
               <div className="flex items-center gap-2 rounded-lg border border-amber-900/60 bg-amber-950/15 px-4 py-3 text-sm text-amber-100">
                 <LockKeyhole className="h-4 w-4 shrink-0" />
-                现在仍可编辑并保存到个人角色库；重新连接房间后，才能把角色卡带入或更新到当前房间。
+                现在仍可编辑并保存到我的角色库；重新连接房间后，才能把角色卡带入或更新到当前房间。
               </div>
             )}
 
             {roomVersionConflict && (
-              <div aria-label="角色草稿版本冲突" className="rounded-lg border border-amber-700/60 bg-amber-950/20 p-4 text-sm text-amber-100">
-                <p className="font-medium">房间里的这张角色卡已经在草稿保存后更新。</p>
-                <p className="mt-1 leading-6 text-amber-100/75">为避免回滚 KP 或另一端的新修改，恢复草稿不能直接发回房间。你可以先保存到个人角色库留作备份，再改用房间最新版继续编辑。</p>
+              <div aria-label="房间里的角色卡已更新" className="rounded-lg border border-amber-700/60 bg-amber-950/20 p-4 text-sm text-amber-100">
+                <p className="font-medium">房间里的角色卡已更新。</p>
+                <p className="mt-1 leading-6 text-amber-100/75">可以先把自己的草稿存入我的角色库，再查看房间最新版。</p>
                 {selectedRoomCharacter && <Button className="mt-3" variant="secondary" onClick={() => {
                   if (!confirmDiscardChanges("改用房间最新版")) return;
                   clearCurrentRecovery();
@@ -1441,23 +1475,27 @@ export function CharactersView({
                   <Button className="justify-self-start" disabled={aiBusy || roomPaused || !aiPrompt.trim()} onClick={() => void generateCharacterDraft()}>
                     {aiBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}用 AI 生成草稿
                   </Button>
-                  {aiBusy && <p role="status" className="text-xs leading-5 text-zinc-400">{aiPhase === "running" ? "正在生成角色草稿…" : aiPhase === "queued" ? "已获同意，排队等待生成…" : aiDraftStage ?? "等待房主同意…"}</p>}
+                  {aiBusy && <p role="status" className="text-xs leading-5 text-zinc-400">{aiPhase === "running" ? "正在生成角色草稿…" : aiPhase === "queued" ? "房主已同意，正在等待生成…" : aiDraftStage ?? "等待房主同意…"}</p>}
                   {aiBusy && <Button variant="ghost" onClick={() => { aiAbort.current?.abort(); aiAbort.current = undefined; setAiBusy(false); }}>停止生成，保留草稿</Button>}
                   </>}
                   {!aiBusy && lateApprovedDraft && <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-900/60 bg-emerald-950/15 p-3">
                     <p className="text-xs leading-5 text-emerald-200">你此前申请的 AI 车卡已生成完毕：“{lateApprovedDraft.name}”。</p>
                     <Button variant="secondary" onClick={() => {
-                      if (!confirmDiscardChanges(`载入“${lateApprovedDraft.name}”`)) return;
-                      setDraft(coc7CharacterSchema.parse(lateApprovedDraft));
-                      setPrivateNotes("");
+                      if (!confirmDiscardChanges(`载入“${lateApprovedDraft.name}”，保留私人笔记`)) return;
+                      // AI 只替换公开卡面，私人笔记仍留在本机当前草稿。
+                      setDraft(coc7CharacterSchema.parse({ ...lateApprovedDraft, ownerPeerId: effectiveLocalOwnerId }));
+                      setCleanSnapshot(undefined);
+                      setRoomEditBaseUpdatedAt(null);
+                      setRoomEditBaseConditions(undefined);
+                      setPendingRoomSnapshot(undefined);
                       onConsumeLateApprovedDraft?.();
-                    }}>载入这份草稿</Button>
+                    }}>载入这份草稿，保留私人笔记</Button>
                     <Button variant="ghost" onClick={() => onConsumeLateApprovedDraft?.()}>忽略</Button>
                   </div>}
                   {aiDraftNotice && <p className="text-xs leading-5 text-amber-200">{aiDraftNotice}</p>}
                   <details className="text-xs text-zinc-500">
                     <summary className="cursor-pointer">这段描述会发到哪里？</summary>
-                    <p className="mt-2 leading-5">请求由房主本机的受限 AI 通道处理，只能生成角色草稿，不能读取房间记录、模组或本机文件。房主决定使用哪项服务。</p>
+                    <p className="mt-2 leading-5">这份申请将交给房主配置的 AI 生成。请勿填写不想分享的私人信息。</p>
                   </details>
                 </div>
               </details>
@@ -1479,7 +1517,7 @@ export function CharactersView({
                   ? <img src={avatarUrl} alt={`${draft.name || "调查员"}的人设图`} className="h-36 w-28 rounded object-cover" />
                   : <div className="grid h-36 w-28 place-items-center rounded border border-dashed border-zinc-700 text-xs text-zinc-600">暂无人设图</div>}
                 <div className="grid min-w-48 flex-1 gap-2">
-                  <p className="text-xs leading-5 text-zinc-500">人设图保存在本机角色库，会随 .cocchar 一起导出。</p>
+                  <p className="text-xs leading-5 text-zinc-500">人设图保存在我的角色库，会随角色卡一起导出。</p>
                   {portraitAuthorization && <div role="radiogroup" aria-label="人设图画风" className="flex flex-wrap gap-2">
                     {PORTRAIT_STYLES.map((style) => <button
                       key={style.id}
@@ -1500,7 +1538,7 @@ export function CharactersView({
                   </div>}
                   {portraitAuthorization && <div className="flex flex-wrap gap-2">
                     <Button variant="secondary" disabled={portraitBusy || !isLocallyOwnedDraft} onClick={() => void generatePortrait()}>
-                      {portraitBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}按人设与当前模组生成人设图
+                      {portraitBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}生成人设图并保存为头像
                     </Button>
                     {portraitBusy && <Button variant="ghost" onClick={() => void codexImageExecutor.cancel(portraitAuthorization)}>停止</Button>}
                   </div>}
@@ -1536,7 +1574,7 @@ export function CharactersView({
               </div>
             </Section>
 
-            <Section id="character-attributes" title="2. 九项属性" description={legacyRoomEditor ? "生命、魔法、移动力等会自动计算。" : "按本团采用的车卡方式填写。确认后可应用联动技能值和派生属性。"}>
+            <Section id="character-attributes" title="2. 八项属性和幸运" description={legacyRoomEditor ? "生命、魔法、移动力等会自动计算。" : "确认后可按属性更新相关技能、生命和魔法等数值。"}>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
                 {(Object.entries(characteristicLabels) as Array<[CharacteristicKey, string]>).map(([key, label]) => (
                   <Field key={key} label={label} hint={describeCharacteristic(key, draft.characteristics[key])}>
@@ -1581,7 +1619,7 @@ export function CharactersView({
             </Section>
 
             <Section id="character-skills" title="3. 常用技能" description={legacyRoomEditor ? "克苏鲁神话技能会自动降低最大理智。" : "克苏鲁神话技能变化后，可应用规则调整以更新最大理智。"}>
-              {selectedRoomCharacter && <div className="mb-4 grid gap-2 rounded border border-zinc-700 p-3 text-sm"><label>技能编辑方式<select aria-label="技能编辑方式" className="ml-2 rounded bg-zinc-900 p-2" disabled={!canEdit} value={editingCreation ? "creation" : "current"} onChange={(event) => setSkillEditMode(event.target.value as "creation" | "current")}><option value="creation">车卡分配 · 调整职业点与兴趣点</option><option value="current">跑团当前值 · 记录成长与剧情变化</option></select></label><p className="text-xs text-zinc-400">切换不会改变现有数值。调整车卡投入会重算对应技能；有成长记录时，请保留当前值或核对后再调整。</p></div>}
+              {selectedRoomCharacter && <div className="mb-4 grid gap-2 rounded border border-zinc-700 p-3 text-sm"><label>技能编辑方式<select aria-label="技能编辑方式" className="ml-2 rounded bg-zinc-900 p-2" disabled={!canEdit} value={editingCreation ? "creation" : "current"} onChange={(event) => setSkillEditMode(event.target.value as "creation" | "current")}><option value="creation">分配初始技能点</option><option value="current">记录目前的技能值</option></select></label><p className="text-xs text-zinc-400">切换不会改变现有数值。调整车卡投入会重算对应技能；有成长记录时，请保留当前值或核对后再调整。</p></div>}
               {editingCreation && <CharacterSkillBudgetEditor character={draft} briefing={characterBriefing} disabled={!canEdit} onChange={(character) => editDraft(() => character, true)} />}
               <div className="grid gap-3">
                 {draft.skills.map((skill) => {
@@ -1701,7 +1739,7 @@ export function CharactersView({
               </Field>
             </Section>
 
-            <Section title="只给自己看的笔记" description="不会发给房主或其他玩家；备份角色时会一起保存。" collapsible defaultOpen={privateNotes.trim().length > 0}>
+            <Section title="只给自己看的笔记" description="带入房间时不会分享私人笔记。导出的角色卡文件会包含这些笔记。" collapsible defaultOpen={privateNotes.trim().length > 0}>
               <Field label="仅自己可见">
                 <Textarea
                   disabled={!canEdit || !isLocallyOwnedDraft || !personalLibraryReady}
@@ -1716,16 +1754,16 @@ export function CharactersView({
             <div id="character-save-actions" className="sticky bottom-0 grid scroll-mt-6 gap-2 border-t border-zinc-800 bg-panel/95 py-4 backdrop-blur">
               <div className="flex flex-wrap items-center gap-3">
                 {directChargen && !finishedCard && <Button disabled={Boolean(recoverableDraft) || Boolean(savingTarget) || !personalLibraryReady || !directReadiness.ready}
-                  onClick={completeDirectChargen}>完成车卡</Button>}
-                {directChargen && finishedCard && <><span role="status" className="text-sm text-emerald-200">已存入个人角色库</span>
-                  <Button disabled={Boolean(savingTarget)} onClick={placeDirectChargen}>放入当前座位</Button></>}
+                  onClick={completeDirectChargen}>完成并存入我的角色库</Button>}
+                {directChargen && finishedCard && <><span role="status" className="text-sm text-emerald-200">已存入我的角色库</span>
+                  <Button disabled={Boolean(savingTarget)} onClick={placeDirectChargen}>将这张卡带入本桌</Button></>}
                 {!directChargen && isLocallyOwnedDraft && (
                   <Button
                     variant={currentRoom ? "secondary" : "primary"}
                     onClick={() => void saveToPersonalLibrary()}
                     disabled={!canEdit || !personalNeedsSave || !personalLibraryReady}
                   >
-                    {savingTarget === "personal" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{savingTarget === "personal" ? "正在保存到角色库…" : "保存到我的角色库"}
+                    {savingTarget === "personal" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{savingTarget === "personal" ? "正在保存到我的角色库…" : "保存到我的角色库"}
                   </Button>
                 )}
                 {!directChargen && currentRoom && (
@@ -1743,17 +1781,17 @@ export function CharactersView({
                 {error && <span className="max-w-2xl text-sm text-red-400">{error}</span>}
               </div>
               {!personalLibraryReady && (personalLibraryReadError
-                ? <div role="alert" className="text-sm text-amber-200">本机角色库读取失败，当前修改仍保留：{personalLibraryReadError}<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重试读取角色库</Button></div>
-                : <p role="status" className="text-sm text-zinc-400">正在读取本机角色库；读取完成后即可保存。</p>)}
+                ? <div role="alert" className="text-sm text-amber-200">暂时无法读取我的角色库，当前修改仍保留。<Button variant="secondary" onClick={() => void loadInitialPersonalLibrary()}>重新读取我的角色库</Button></div>
+                : <p role="status" className="text-sm text-zinc-400">正在读取我的角色库，稍后即可保存。</p>)}
               {directChargen && !finishedCard && directReadiness.errors.length > 0 && <p className="text-xs text-zinc-400">{directReadiness.errors.join(" ")}</p>}
               {!directChargen && currentRoom && isLocallyOwnedDraft && (
                 <p className="text-xs text-zinc-500">
-                  “保存到我的角色库”只存本机；“{selectedRoomCharacter ? "更新房间角色卡" : "带入房间"}”会让团友看到角色卡，但私密笔记始终只留给你。
+                  带入房间时，团友可以看到卡面，私人笔记不会分享。备份文件会包含私人笔记。
                 </p>
               )}
               {needsTablePlacement && <p className="text-sm text-brass">这张卡尚未选择座位。先保存到我的角色库，再回到现场，在座位上选择这张卡即可。</p>}
             </div>
-          </Panel>
+          </Panel>}
         </div>
       </div>
     </div>

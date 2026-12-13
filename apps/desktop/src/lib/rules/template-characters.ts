@@ -31,22 +31,30 @@ function createCard(name: string, occupation: string, age: number, characteristi
 
 const characteristicNames: Record<string, keyof Coc7Characteristics> = {
   力量: "str", 体质: "con", 体型: "siz", 敏捷: "dex", 外貌: "app", 智力: "int", 意志: "pow", 教育: "edu", 幸运: "luck",
+  體質: "con", 體型: "siz", 幸運: "luck",
 };
 const midpoint: Coc7Characteristics = { str: 50, con: 50, siz: 50, dex: 50, app: 50, int: 50, pow: 50, edu: 50, luck: 50 };
 
-function translateCharacteristics(values: Record<string, number>): Coc7Characteristics {
-  const characteristics = { ...midpoint };
-  const seen = new Set<string>();
+function suppliedCharacteristics(values: Record<string, number>): Partial<Coc7Characteristics> {
+  const characteristics: Partial<Coc7Characteristics> = {};
   for (const [label, value] of Object.entries(values)) {
     const normalized = label.normalize("NFKC").trim().toLowerCase();
     const key = Object.hasOwn(midpoint, normalized) ? normalized as keyof Coc7Characteristics
       : Object.hasOwn(characteristicNames, normalized) ? characteristicNames[normalized] : undefined;
     if (!key) continue;
-    if (seen.has(key)) throw new Error(`预设卡的属性重复：${label}`);
-    seen.add(key);
+    if (Object.hasOwn(characteristics, key)) throw new Error(`预设卡的属性重复：${label}`);
     characteristics[key] = value;
   }
-  return coc7CharacteristicsSchema.parse(characteristics);
+  return characteristics;
+}
+
+/** 现场认领只认可原卡实有的八项核心属性，幸运可缺省。离线编辑仍可打开残缺模板。 */
+export function validatePregenCharacterStats(pregen: Pick<PregenCharacterBlueprintV2, "characteristics">): void {
+  const supplied = suppliedCharacteristics(pregen.characteristics);
+  const result = coc7CharacteristicsSchema.safeParse({ luck: midpoint.luck, ...supplied });
+  if (!result.success || Object.entries(result.data).some(([key, value]) => key !== "luck" && value <= 0)) {
+    throw new Error("该预设角色卡仍有核心属性待守秘人在备团台补齐，暂不可直接认领。");
+  }
 }
 
 function pregenSkills(values: Record<string, number>, characteristics: Coc7Characteristics): Coc7Skill[] {
@@ -84,7 +92,7 @@ function attachWeapons(card: Coc7Character, ids: readonly string[]): Coc7Charact
  * Keep the entire public text when it exceeds the character background field's limit. */
 export function convertModuleV2PregenToCharacter(input: PregenCharacterBlueprintV2, moduleMeta: ModuleMeta) {
   const pregen = pregenCharacterBlueprintV2Schema.parse(input);
-  const characteristics = translateCharacteristics(pregen.characteristics);
+  const characteristics = coc7CharacteristicsSchema.parse({ ...midpoint, ...suppliedCharacteristics(pregen.characteristics) });
   const skills = pregenSkills(pregen.skills, characteristics);
   const title = "title" in moduleMeta ? moduleMeta.title : moduleMeta.metadata.title;
   let character = createCard(pregen.name, pregen.occupation, 25, characteristics, skills, moduleMeta);

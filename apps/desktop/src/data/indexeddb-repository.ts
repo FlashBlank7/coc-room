@@ -1,4 +1,6 @@
 import {
+  originalSourceV1Schema,
+  type OriginalSourceV1,
   assetDescriptorV1Schema,
   coc7CharacterSchema,
   roomEventSchema,
@@ -17,7 +19,6 @@ import {
   parsePersonalCharacterSnapshots,
   preparePersonalCharacterSettlementV2,
   serializeModuleDraftForStorage,
-  serializeModulePackageForStorage,
   type AssetGrantV2,
   type LocalRepository,
   type ModuleListOptions,
@@ -31,8 +32,13 @@ import {
   type StoredModuleDraft,
 } from "./repository";
 
+import {
+  assertModuleHead, assertOriginalMatches, assertSameOriginal, checkedOriginalRead, checkSourceKey, prepareModuleSave, stampBoundOriginal, verifyOriginalSource,
+  type ModuleOriginalSource, type ModuleSaveInput, type ModuleSaveMode, type OriginalSourceKey,
+} from "./module-source-store";
+
 export const WEB_REPOSITORY_DATABASE_NAME = "coc-room-web-dev";
-export const WEB_REPOSITORY_SCHEMA_VERSION = 3;
+export const WEB_REPOSITORY_SCHEMA_VERSION = 4;
 
 const STORE_NAMES = {
   rooms: "rooms",
@@ -44,6 +50,8 @@ const STORE_NAMES = {
   personalCharactersV2: "personal-characters-v2",
   modules: "modules",
   moduleDrafts: "module-drafts",
+  sources: "module-sources",
+  sourceRefs: "module-source-refs",
   settings: "settings",
 } as const;
 
@@ -57,6 +65,8 @@ export interface StoredValue<T> {
 
 export interface WebRepositoryTransaction {
   get<T>(storeName: WebStoreName, key: string): Promise<T | undefined>;
+  keys?(storeName: WebStoreName): Promise<string[]>;
+  has?(storeName: WebStoreName, key: string): Promise<boolean>;
   getAll<T>(storeName: WebStoreName): Promise<Array<StoredValue<T>>>;
   put<T>(storeName: WebStoreName, key: string, value: T): Promise<void>;
   delete(storeName: WebStoreName, key: string): Promise<void>;
@@ -96,6 +106,8 @@ export const WEB_REPOSITORY_MIGRATIONS: readonly Migration[] = [
     version: 3,
     stores: [STORE_NAMES.moduleDrafts],
   },
+  // 原件按内容存一份，修订和独立草稿仅持有私有引用。
+  { version: 4, stores: [STORE_NAMES.sources, STORE_NAMES.sourceRefs] },
 ] as const;
 
 const activeDatabases = new Set<IDBDatabase>();
@@ -188,6 +200,8 @@ class BrowserIndexedDbStorage implements WebRepositoryStorage {
         );
         return record === undefined ? undefined : clone(record.value);
       },
+      keys: async name => (await requestResult(transaction.objectStore(name).getAllKeys())).map(String),
+      has: async (name, key) => (await requestResult(transaction.objectStore(name).getKey(key))) !== undefined,
       getAll: async <Value>(storeName: WebStoreName) => {
         const records = await requestResult(
           transaction.objectStore(storeName).getAll() as IDBRequest<Array<StoredValue<Value>>>,
@@ -259,6 +273,54 @@ async function deleteDatabase(factory: IDBFactory): Promise<void> {
     request.onerror = () => reject(request.error ?? new Error("Unable to clear the browser database"));
     request.onblocked = () => reject(new Error("Close other CoC Room tabs before clearing browser data"));
   });
+}
+
+interface SourceRef { moduleId: string; key: OriginalSourceKey; original: OriginalSourceV1 }
+const sourceStores = [STORE_NAMES.sourceRefs, STORE_NAMES.sources];
+const moduleStores = [STORE_NAMES.modules, ...sourceStores];
+
+// 只遍历原有复合键，不加载全部历史 JSON。长度前缀允许模组编号包含冒号。
+async function moduleKeys(tx: WebRepositoryTransaction, moduleId?: string) {
+  const keys = tx.keys ? await tx.keys(STORE_NAMES.modules) : (await tx.getAll(STORE_NAMES.modules)).map(r => r.key);
+  const result: { key: string; id: string; revision: number }[] = [];
+  for (const key of keys) {
+    const parts = /^\d+:([^|]+)\|\d+:(\d+)$/.exec(key);
+    if (!parts?.[1] || (moduleId !== undefined && parts[1] !== moduleId)) continue;
+    result.push({ key, id: parts[1], revision: Number(parts[2]) });
+  }
+  return result;
+}
+
+async function bindOriginal(tx: WebRepositoryTransaction, ref: SourceRef, bytes?: Uint8Array) {
+  const key = compositeKey(ref.moduleId, ref.key);
+  const existing = await tx.get<SourceRef>(STORE_NAMES.sourceRefs, key);
+  const digest = ref.original.sha256.toLowerCase();
+  if (existing) assertSameOriginal(existing.original, ref.original);
+  const exists = tx.has ? await tx.has(STORE_NAMES.sources, digest) : !!await tx.get(STORE_NAMES.sources, digest);
+  if (!exists) {
+    if (!bytes) return; // 普通分享包可能只带摘要，不能伪造已存在的原件。
+    await tx.put(STORE_NAMES.sources, digest, bytes);
+  } else if (!bytes && !existing) {
+    // 复用既有字节时比对已验证的长度，无需再复制整份 PDF。
+    const prior = (await tx.getAll<SourceRef>(STORE_NAMES.sourceRefs))
+      .find(row => row.value.original.sha256.toLowerCase() === digest);
+    if (prior?.value.original.byteLength !== ref.original.byteLength) throw new Error("原件长度不符");
+  }
+  await tx.put(STORE_NAMES.sourceRefs, key, ref);
+}
+
+async function releaseOriginals(tx: WebRepositoryTransaction, moduleId: string, key?: OriginalSourceKey) {
+  const candidates = new Set<string>();
+  const retained = new Set<string>();
+  // 同一写事务内释放引用和最后一份字节，不能误删其他修订、模组或草稿的原件。
+  for (const row of await tx.getAll<SourceRef>(STORE_NAMES.sourceRefs)) {
+    const digest = row.value.original.sha256.toLowerCase();
+    if (row.value.moduleId === moduleId && (key === undefined || key === row.value.key)) {
+      await tx.delete(STORE_NAMES.sourceRefs, row.key);
+      candidates.add(digest);
+    } else retained.add(digest);
+  }
+  for (const hash of candidates) if (!retained.has(hash)) await tx.delete(STORE_NAMES.sources, hash);
 }
 
 export class IndexedDbRepository implements LocalRepository {
@@ -548,74 +610,101 @@ export class IndexedDbRepository implements LocalRepository {
       transaction.delete(STORE_NAMES.personalCharactersV2, characterId));
   }
 
-  async saveModule(candidate: StoredModule, mode?: "restore"): Promise<void> {
-    const rawPackage = serializeModulePackageForStorage(candidate.package);
-    const stored = { package: rawPackage, sourceText: candidate.sourceText };
-    await this.storage.transaction([STORE_NAMES.modules], "readwrite", async (transaction) => {
-      const key = compositeKey(rawPackage.moduleId, rawPackage.revision);
-      if (mode === "restore") {
-        const existing = await transaction.get<RawStoredModule>(STORE_NAMES.modules, key);
-        if (existing) {
-          return assertSameModuleBackup({ ...existing, package: hydrateStoredModulePackage(existing.package) }, stored);
-        }
-        return transaction.put(STORE_NAMES.modules, key, stored);
+  async saveModule(candidate: ModuleSaveInput, mode?: ModuleSaveMode): Promise<void> {
+    // Web Crypto 必须先于事务完成，否则 IndexedDB 在等待摘要时可能自动提交。
+    const { stored, expectedBaseRevision, restore, original, upload } = await prepareModuleSave(candidate, mode);
+    const { moduleId, revision } = stored.package;
+    await this.storage.transaction(moduleStores, "readwrite", async tx => {
+      const key = compositeKey(moduleId, revision);
+      // 重叠写事务串行调度。基线、不可变修订和 PDF 引用必须共用这一次提交。
+      const existing = restore ? await tx.get<RawStoredModule>(STORE_NAMES.modules, key) : undefined;
+      if (existing) assertSameModuleBackup(existing, stored);
+      if (!restore) {
+        const head = (await moduleKeys(tx, moduleId)).reduce((max, row) => Math.max(max, row.revision), 0);
+        assertModuleHead(head, revision, expectedBaseRevision);
       }
-      const revisions = (await transaction.getAll<RawStoredModule>(STORE_NAMES.modules))
-        .map(({ value }) => value)
-        .filter((record) => record.package.moduleId === rawPackage.moduleId);
-      const latest = revisions.sort((left, right) => right.package.revision - left.package.revision)[0];
-      if (latest && rawPackage.revision <= latest.package.revision) {
-        throw new Error(`Module revision must be newer than saved v${latest.package.revision}`);
-      }
-      await transaction.put(STORE_NAMES.modules, key, stored);
+      const bound = await tx.get<SourceRef>(STORE_NAMES.sourceRefs, key);
+      if (bound) stampBoundOriginal(stored.package, bound.original, restore);
+      if (original) await bindOriginal(tx, { moduleId, key: revision, original }, upload?.bytes);
+      if (!existing) await tx.put(STORE_NAMES.modules, key, stored);
     });
   }
 
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
-    const revisions = await this.listModules({ moduleId, latestOnly: false });
-    return revision === undefined
-      ? revisions[0]
-      : revisions.find((stored) => stored.package.revision === revision);
+    if (revision === undefined) return (await this.listModules({ moduleId }))[0];
+    return this.storage.transaction([STORE_NAMES.modules], "readonly", async tx => {
+      const row = await tx.get<RawStoredModule>(STORE_NAMES.modules, compositeKey(moduleId, revision));
+      return row && { package: hydrateStoredModulePackage(row.package), sourceText: row.sourceText };
+    });
   }
 
-  async listModules(options: ModuleListOptions = {}): Promise<StoredModule[]> {
-    const { latestOnly = true, moduleId } = options;
-    return this.storage.transaction([STORE_NAMES.modules], "readonly", async (transaction) => {
-      const grouped = new Map<string, StoredModule[]>();
-      for (const { value } of await transaction.getAll<RawStoredModule>(STORE_NAMES.modules)) {
-        const stored: StoredModule = {
-          package: hydrateStoredModulePackage(value.package),
-          sourceText: value.sourceText,
-        };
-        if (moduleId && stored.package.moduleId !== moduleId) continue;
-        const revisions = grouped.get(stored.package.moduleId) ?? [];
-        revisions.push(stored);
-        grouped.set(stored.package.moduleId, revisions);
-      }
-      const values = [...grouped.values()].flatMap((revisions) => {
-        revisions.sort((left, right) => right.package.revision - left.package.revision);
-        return latestOnly ? revisions.slice(0, 1) : revisions;
-      });
-      return values
-        .sort((left, right) => moduleId
-          ? right.package.revision - left.package.revision
-          : right.package.metadata.updatedAt.localeCompare(left.package.metadata.updatedAt)
-            || left.package.moduleId.localeCompare(right.package.moduleId)
-            || right.package.revision - left.package.revision);
+  listModuleRevisions(moduleId: string) { return this.listModules({ moduleId, latestOnly: false }); }
+
+  async listModules({ latestOnly = true, moduleId }: ModuleListOptions = {}): Promise<StoredModule[]> {
+    return this.storage.transaction([STORE_NAMES.modules], "readonly", async tx => {
+      const keys = await moduleKeys(tx, moduleId);
+      const latest = new Map<string, number>();
+      for (const { id, revision } of keys) latest.set(id, Math.max(latest.get(id) ?? 0, revision));
+      const rows = keys.filter(row => !latestOnly || latest.get(row.id) === row.revision);
+      const values = await Promise.all(rows.map(async ({ key }) => {
+        const row = await tx.get<RawStoredModule>(STORE_NAMES.modules, key);
+        if (!row) throw new Error("书架修订记录缺失");
+        return { package: hydrateStoredModulePackage(row.package), sourceText: row.sourceText };
+      }));
+      return values.sort((left, right) => moduleId
+        ? right.package.revision - left.package.revision
+        : right.package.metadata.updatedAt.localeCompare(left.package.metadata.updatedAt)
+          || left.package.moduleId.localeCompare(right.package.moduleId)
+          || right.package.revision - left.package.revision);
     });
   }
 
   async deleteModule(moduleId: string): Promise<void> {
-    await this.storage.transaction([STORE_NAMES.modules], "readwrite", async (transaction) => {
-      for (const record of await transaction.getAll<RawStoredModule>(STORE_NAMES.modules)) {
-        if (record.value.package.moduleId === moduleId) await transaction.delete(STORE_NAMES.modules, record.key);
-      }
+    await this.storage.transaction(moduleStores, "readwrite", async tx => {
+      for (const { key } of await moduleKeys(tx, moduleId)) await tx.delete(STORE_NAMES.modules, key);
+      await releaseOriginals(tx, moduleId);
     });
   }
 
   async deleteModuleRevision(moduleId: string, revision: number): Promise<void> {
-    await this.storage.transaction([STORE_NAMES.modules], "readwrite", (transaction) =>
-      transaction.delete(STORE_NAMES.modules, compositeKey(moduleId, revision)));
+    await this.storage.transaction(moduleStores, "readwrite", async tx => {
+      await tx.delete(STORE_NAMES.modules, compositeKey(moduleId, revision));
+      await releaseOriginals(tx, moduleId, revision);
+    });
+  }
+
+  async saveModuleOriginalSource(moduleId: string, key: OriginalSourceKey, source: ModuleOriginalSource) {
+    key = checkSourceKey(moduleId, key);
+    const { original, bytes } = await verifyOriginalSource(source, key);
+    await this.storage.transaction(moduleStores, "readwrite", async tx => {
+      if (typeof key === "number") {
+        const row = await tx.get<RawStoredModule>(STORE_NAMES.modules, compositeKey(moduleId, key));
+        if (row) assertOriginalMatches(row.package, original);
+      }
+      await bindOriginal(tx, { moduleId, key, original }, bytes);
+    });
+    return original;
+  }
+
+  async loadModuleOriginalSource(moduleId: string, key: OriginalSourceKey) {
+    key = checkSourceKey(moduleId, key);
+    const result = await this.storage.transaction(sourceStores, "readonly", async tx => {
+      // 摘要不是访问授权，必须先找到此模组自己的引用。
+      const ref = await tx.get<SourceRef>(STORE_NAMES.sourceRefs, compositeKey(moduleId, key)) ??
+        (typeof key === "string" ? (await tx.getAll<SourceRef>(STORE_NAMES.sourceRefs))
+          .find(row => row.value.moduleId === moduleId && row.value.original.sha256.toLowerCase() === key)?.value : undefined);
+      if (!ref) return undefined;
+      const meta = originalSourceV1Schema.parse(ref.original);
+      const bytes = await tx.get<Uint8Array>(STORE_NAMES.sources, meta.sha256.toLowerCase());
+      if (!bytes) throw new Error("书架原件缺失");
+      return { meta, bytes };
+    });
+    return result && checkedOriginalRead(result.meta, result.bytes);
+  }
+
+  async deleteModuleOriginalSource(moduleId: string, key: OriginalSourceKey) {
+    key = checkSourceKey(moduleId, key);
+    await this.storage.transaction(sourceStores, "readwrite", tx => releaseOriginals(tx, moduleId, key));
   }
 
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {

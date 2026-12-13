@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { type KeeperGuideV1, type KeeperReview, type ModulePackageV1 } from "@coc-room/protocol";
 import { miniModule } from "../test/scenarios/mini-investigation";
-import { keeperInputHash, prepareKeeperGuide } from "./keeper-workflow";
+import { keeperExtractionInputs, keeperInputHash, prepareKeeperGuide } from "./keeper-workflow";
 import { generateKeeperGuide, runKeeperGuideStep, type GenerateKeeperGuideOptions } from "./keeper-guide";
 
 vi.mock("./keeper-guide", async (original) => ({ ...await original<typeof import("./keeper-guide")>(), generateKeeperGuide: vi.fn(), runKeeperGuideStep: vi.fn() }));
@@ -35,6 +35,66 @@ it("keeps the input identity across a formal revision save but changes it with s
   const original = await keeperInputHash(modulePackage, sourceText, "codex", "");
   expect(await keeperInputHash({ ...modulePackage, revision: 20, metadata: { ...modulePackage.metadata, updatedAt: new Date().toISOString() } }, sourceText, "codex", "")).toBe(original);
   expect(await keeperInputHash(modulePackage, sourceText + "new source", "codex", "")).not.toBe(original);
+  const noDocument = { ...modulePackage, sourceDocuments: [] };
+  expect(await keeperInputHash(noDocument, sourceText, "codex", "")).not.toBe(await keeperInputHash(noDocument, sourceText + "尾部更正", "codex", ""));
+});
+
+it("checkpoints every oversized extraction page and resumes without resending finished pages", async () => {
+  const abort = new AbortController();
+  const longSource = sourceText + "长篇原文。".repeat(60_000) + "仅在末尾出现的条件。";
+  let saved: KeeperGuideV1 | undefined;
+  await expect(prepareKeeperGuide({ ...options(), semanticReview: false, sourceText: longSource, signal: abort.signal, onPartial: (guide) => {
+    saved = guide;
+    if (guide.workflow?.stage === "extract" && guide.workflow.evidence?.facts.length) abort.abort(new Error("stop after first source page"));
+  } })).rejects.toThrow("stop after first source page");
+  const firstInput = vi.mocked(runKeeperGuideStep).mock.calls[0]![0].inputDigest;
+  expect(saved?.workflow?.evidence?.facts[0]?.id).toBe("b0-0");
+  vi.mocked(runKeeperGuideStep).mockClear();
+  const resumed = await prepareKeeperGuide({ ...options(saved), semanticReview: false, sourceText: longSource });
+  expect(vi.mocked(runKeeperGuideStep).mock.calls.filter(([, context]) => context?.workflowStage === "extract").every(([request]) => JSON.stringify(request.inputDigest) !== JSON.stringify(firstInput))).toBe(true);
+  expect(resumed.workflow?.stage).toBe("complete");
+  expect(resumed.workflow?.evidence?.facts.filter((entry) => entry.id === "b0-0")).toHaveLength(1);
+});
+
+it("keeps oversized directories and Unicode source boundaries in bounded complete JSON pages", () => {
+  const source = "🔑".repeat(170_000) + "结尾限制";
+  const scenes = Array.from({ length: 2_000 }, (_, index) => ({ ...modulePackage.scenes[0]!, id: `scene-${index}`, name: "场".repeat(240) }));
+  const sourceDocuments = Array.from({ length: 100 }, (_, index) => ({ id: `source-${index}`, name: "原".repeat(240), mediaType: "text/plain" as const, contentHash: "a".repeat(64) }));
+  const pages = keeperExtractionInputs({ ...options(), modulePackage: { ...modulePackage, scenes, sourceDocuments } });
+  expect(pages.every((page) => JSON.stringify(page).length < 300_000)).toBe(true);
+  expect(pages.map((page) => JSON.stringify(page)).join("")).toContain("scene-1999");
+  expect(pages.map((page) => JSON.stringify(page)).join("")).toContain("source-99");
+  const unicodePages = keeperExtractionInputs({ ...options(), sourceText: source });
+  const chunks = unicodePages.flatMap((page) => (page.sources ?? []) as { text: string }[]).map((entry) => entry.text);
+  expect(chunks.join("")).toContain("结尾限制");
+  expect(chunks.every((chunk) => Array.from(chunk).every((char) => char.length === 2 || char.charCodeAt(0) < 0xd800 || char.charCodeAt(0) > 0xdfff))).toBe(true);
+});
+
+it("bounds a large global ledger with checked summaries while retaining every original fact and quote", async () => {
+  const facts = Array.from({ length: 240 }, (_, index) => ({ ...fact, id: `fact-${index}`, note: { ...note, text: `${index}：${note.text}`.repeat(24) } }));
+  vi.mocked(runKeeperGuideStep).mockImplementation(async (request, context = {}) => {
+    if (context.guideEvidenceSummary) {
+      const required = context.guideSummaryRequiredFactMarkers as string[];
+      expect(JSON.stringify({ ...request.inputDigest, ...context }).length).toBeLessThan(300_000);
+      return { facts: [{ ...fact, note: { ...note, text: `所有条件均保留。${required.join("")}` } }] };
+    }
+    if (context.workflowStage === "extract") return { facts };
+    return { scenes: request.modulePackage.scenes.map((scene) => ({ sceneId: scene.id, factIds: [], purpose: "调查", alternativeRoutes: note })) };
+  });
+  const result = await prepareKeeperGuide({ ...options(), semanticReview: false });
+  expect(result.workflow?.evidence?.facts).toEqual(facts);
+  expect(result.workflow?.plan?.scenes[0]?.factIds).toEqual(facts.map((entry) => entry.id));
+  expect(vi.mocked(generateKeeperGuide).mock.calls[0]![0].workflowContext).toMatchObject({ guideEvidenceCoverage: true });
+  expect(JSON.stringify(vi.mocked(generateKeeperGuide).mock.calls[0]![0].workflowContext).length).toBeLessThan(300_000);
+});
+
+it("rejects a summary that omits a fact marker and retains the complete original ledger", async () => {
+  const facts = Array.from({ length: 201 }, (_, index) => ({ ...fact, id: `fact-${index}` }));
+  vi.mocked(runKeeperGuideStep).mockImplementation(async (_request, context = {}) => context.guideEvidenceSummary ? { facts: [fact] } : { facts });
+  let saved: KeeperGuideV1 | undefined;
+  await expect(prepareKeeperGuide({ ...options(), semanticReview: false, onPartial: (guide) => { saved = guide; } })).rejects.toThrow("遗漏了事实编号");
+  expect(saved?.workflow?.evidence?.facts).toEqual(facts);
+  expect(generateKeeperGuide).not.toHaveBeenCalled();
 });
 
 it("extracts, plans, independently reviews and repairs, then audits the merged result", async () => {

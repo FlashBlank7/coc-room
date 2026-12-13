@@ -8,7 +8,7 @@ import {
   isKeeperV2,
   deriveRoomWorldStateFromViewsV2,
   assertSharedTableCanOpenV2,
-  projectRoomEventV2,
+  projectRoomEventFromWorldV2,
   roomCommandV2Schema,
   peerMessageSchema,
   roomEventViewV2Schema,
@@ -25,7 +25,18 @@ import {
   chargenPreviewMessageSchema,
   sanitizePublicChargenPreview,
   type ActiveModuleSelectionV2,
-  createPublicPregenDirectoryV2,
+  type ModulePackageV2,
+  pregenCardIdV2,
+  anyModulePackageSchema,
+  createPregenSecretNoticeV2,
+  isPregenSecretNoticeV2,
+  createClueDeliveryV2,
+  createStagePresenceV2,
+  publicEntityProfileKeyV2,
+  chatMessageEventV2Schema,
+  systemNoticeEventV2Schema,
+  entityIdSchema,
+  type PublicEntityProfileV2,
   asModulePackageV1View,
   extractModuleV2Blueprint,
   moduleSwitchedEventV2Schema,
@@ -64,6 +75,10 @@ import {
 import { ActionError } from "../lib/action-error";
 import { RoomTransport, type ConnectionPath, type RoomWireMessage } from "./RoomTransport";
 import { SceneChangeDeliveryWindow } from "./SceneChangeDeliveryWindow";
+import {
+  authenticatedClaimSender, pregenClaimSender, preparePregenDelivery, roomModuleCatalog,
+  type PregenClaimEvent, type PregenOverrides,
+} from "./room-v23-helpers";
 import { relayChannelId } from "../lib/room-relay";
 import {
   AssetTransferManager,
@@ -84,11 +99,88 @@ const MAX_SYNC_PAGE_RETRIES = 3;
 // newer authenticated join while finalizing its room and vault writes.
 const guestRoomPersistence = new WeakMap<LocalRepository, Map<string, Promise<void>>>();
 // KP 私密升级只传 V2 蓝图；超长原文仅从网络副本省略，保留本机完整资料。
-function keeperModuleForWire({ package: pkg, sourceText }: StoredModule) {
+function keeperModuleForWire({ package: pkg, sourceText }: StoredModule, recipient: "authority" | "co-keeper") {
   const encoder = new TextEncoder();
   const wireSource = encoder.encode(sourceText).byteLength > MAX_KP_WIRE_SOURCE_TEXT_UTF8_BYTES
     ? undefined : sourceText;
-  const module = { package: extractModuleV2Blueprint(pkg) ?? pkg, sourceText: wireSource };
+  const original = extractModuleV2Blueprint(pkg) ?? pkg;
+  // 只有向权威房主补交原件时保留秘密。按 JSON 字段过滤所有嵌套扩展，不修改缓存蓝图。
+  const module = { package: original, sourceText: wireSource };
+  if (recipient === "co-keeper") {
+    const compact = (text: string) => text.normalize("NFC").replace(/\s+/gu, "");
+    const hooks = new Set<string>();
+    const hookAnchorIds = new Set<string>();
+    const sourceAnchors: unknown[][] = [];
+    const isHookAnchor = (anchor: unknown): anchor is Record<string, unknown> => {
+      if (!anchor || typeof anchor !== "object") return false;
+      const { id, anchorId, passageId } = anchor as Record<string, unknown>;
+      return [id, anchorId, passageId].some(key => typeof key === "string" && hookAnchorIds.has(key));
+    };
+    const collectHook = (value: unknown): void => {
+      if (typeof value === "string") {
+        if (value.trim()) hooks.add(compact(value.trim()));
+        // 合并动机可能来自不同段落；每行和每句也必须单独保护。
+        for (const line of value.split(/\r?\n/u)) {
+          if (line.trim().length >= 6) hooks.add(compact(line.trim()));
+          for (const sentence of line.split(/[。！？；;]+/u)) {
+            if (sentence.trim().length >= 6) hooks.add(compact(sentence.trim()));
+          }
+        }
+      } else if (Array.isArray(value)) value.forEach(collectHook);
+      else if (value && typeof value === "object") {
+        for (const [key, attached] of Object.entries(value)) {
+          if (["id", "anchorId", "passageId", "anchorIds", "passageIds"].includes(key)) {
+            for (const id of Array.isArray(attached) ? attached : [attached]) if (typeof id === "string") hookAnchorIds.add(id);
+          } else if (["text", "quote", "exactQuote", "excerpt", "content", "hook"].includes(key)
+            || (attached && typeof attached === "object")) collectHook(attached);
+        }
+      }
+    };
+    const serialized = JSON.stringify(original, (key, value: unknown) => {
+      if (key === "sourceAnchors" && Array.isArray(value)) sourceAnchors.push(value);
+      if (key !== "secretHook") return value;
+      collectHook(value);
+      return undefined;
+    });
+    // 先收齐编号再回查引文，避免字段顺序或仅引用编号的秘密漏过原文过滤。
+    if (hookAnchorIds.size) for (const anchors of sourceAnchors) {
+      for (const anchor of anchors) {
+        if (!isHookAnchor(anchor)) continue;
+        collectHook(anchor.quote);
+        collectHook(anchor.exactQuote);
+        collectHook(anchor.excerpt);
+      }
+    }
+    // 正式原文不可改写，以免破坏偏移与摘要；扩展副本仅遮盖命中片段，保留其余内容。
+    const containsHook = (value: string) => {
+      if (!hooks.size) return false;
+      const text = compact(value);
+      for (const hook of hooks) if (text.includes(hook)) return true;
+      return false;
+    };
+    const redact = (value: string) => {
+      const text = value.normalize("NFC");
+      const offsets: number[] = [];
+      let searchable = "";
+      for (let i = 0; i < text.length; i++) if (!/\s/u.test(text[i]!)) {
+        offsets.push(i);
+        searchable += text[i];
+      }
+      // 用紧凑文本的位置映射遮盖所有命中，避免把任意长秘密编译成正则表达式。
+      const hidden = new Uint8Array(text.length);
+      for (const hook of hooks) for (let start = searchable.indexOf(hook); start >= 0; start = searchable.indexOf(hook, start + 1)) {
+        hidden.fill(1, offsets[start]!, offsets[start + hook.length - 1]! + 1);
+      }
+      return text.split("").map((char, i) => hidden[i] ? "█" : char).join("");
+    };
+    if (wireSource && containsHook(wireSource)) module.sourceText = undefined;
+    module.package = anyModulePackageSchema.parse(JSON.parse(serialized, (key, value: unknown) => {
+      if ((key === "exactQuote" || key === "excerpt") && typeof value === "string" && containsHook(value)) return undefined;
+      if ((key === "normalizedText" || key === "quote") && typeof value === "string" && containsHook(value)) return redact(value);
+      if (key === "sourceAnchors" && Array.isArray(value) && hookAnchorIds.size) return value.filter(anchor => !isHookAnchor(anchor));
+      return value;
+    }));
+  }
   // JSON 转义也占网络容量；给固定消息封装留 1 KiB，超限先省原文，包本体超限则明示原因。
   const payloadLimit = MAX_RELAY_MESSAGE_BYTES - 1024;
   if (encoder.encode(JSON.stringify(module)).byteLength > payloadLimit) module.sourceText = undefined;
@@ -99,6 +191,14 @@ function keeperModuleForWire({ package: pkg, sourceText }: StoredModule) {
 }
 
 type ModulePregenClaim = NonNullable<Extract<RoomEventV2, { type: "chat.message" }>["payload"]["pregenClaim"]>;
+type CheckRequestInput = Extract<RoomEventProposalV2, { type: "check.requested" }>["payload"];
+type CheckApprovalInput = Extract<RoomEventProposalV2, { type: "check.authorized" }>["payload"];
+type CheckCorrelation = Pick<CheckRequestInput, "sourceMessageId" | "actionCorrelationId">;
+
+// 系统席位仅在房主的串行队列内使用，房主本人可以同时担任调查员。
+const tableService: SeatV2 = {
+  seatId: "system:table", role: "host", gameRole: "keeper", displayName: "桌上规则", extensions: {},
+};
 
 interface RoomTransportV2Like {
   onWireMessage?: (fromPeerId: string, message: RoomWireMessage) => void;
@@ -162,6 +262,8 @@ interface PendingSync {
 }
 
 interface PendingCommandConfirmation {
+  readonly waitForClaim?: boolean;
+  throughSequence?: number;
   readonly resolve: () => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof globalThis.setTimeout>;
@@ -366,18 +468,44 @@ export class RoomSessionV2 {
 
   get canKeep(): boolean { return this.gameRole === "keeper"; }
 
-  /** Claim from the published directory. The authority delivers the private hook to this seat. */
-  async claimModulePregen(claim: ModulePregenClaim, commandId = globalThis.crypto.randomUUID()): Promise<string> {
-    if (!this.isHost && !this.hostChargenConnectionId) throw new Error("房主连接尚未支持领取模组预设卡");
+  /** 按当前公开目录认领。只有姓名与性别可改，卡面数值始终由房主生成。 */
+  async claimPregenCharacter(pregenId: string, overrides: PregenOverrides = {}): Promise<string> {
     const selected = this.world.activeModule;
+    if (!selected) throw new Error("请先选择本桌模组");
+    return this.claimModulePregen({ moduleId: selected.moduleId, moduleRevision: selected.revision, pregenId }, undefined, overrides);
+  }
+
+  /** 兼容旧车卡入口，重试沿用原命令编号，确认包含绑卡和秘密交付。 */
+  async claimModulePregen(claim: ModulePregenClaim, commandId = globalThis.crypto.randomUUID(), overrides: PregenOverrides = {}): Promise<string> {
+    if (!this.isHost && (!this.hostChargenConnectionId || !this.hostSlice1ConnectionId)) throw new Error("房主连接尚未支持领取模组预设卡");
+    const world = this.world;
+    const selected = world.activeModule;
     const pregen = selected?.pregenDirectory?.find(row => row.id === claim.pregenId);
     if (!pregen || selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision) {
       throw new Error("预设卡与本桌选定的模组修订不符");
     }
-    return this.submitConfirmed({ type: "chat.message", audience: { kind: "room" },
-      payload: { message: `领取模组预设卡「${pregen.name}」`, format: "plain", pregenClaim: claim } }, commandId);
+    this.requireCommandConnection(commandId);
+    const command = createRoomCommandV2(this.room.id, pregenClaimSender(world, this.localSeat, overrides), {
+      type: "chat.message", audience: { kind: "room" },
+      payload: { message: `领取模组预设卡「${pregen.name}」`, format: "plain", pregenClaim: claim },
+    }, commandId, this.clock().toISOString());
+    if (!this.isHost) return this.awaitCommandAck(command, 30_000, undefined, true);
+    await this.enqueueCommand(command, this.localSeat);
+    return commandId;
   }
 
+  /** 另一位 KP 在开场前按原认领编号解除，不能撤回已经读过的秘密。 */
+  async releasePregenClaim(claimantSeatId: string): Promise<string> {
+    if (!this.canKeep) throw new Error("只有 KP 可以解除预设卡认领");
+    const claimEventId = this.world.pregenClaimEventIdsBySeat.get(claimantSeatId);
+    if (!claimEventId) throw new Error("该席位没有有效的预设卡认领");
+    return this.submitConfirmed({
+      type: "system.notice", audience: { kind: "room" },
+      payload: { level: "info", message: "KP 已解除预设卡认领", pregenRelease: { claimantSeatId, claimEventId } },
+    });
+  }
+
+  /** 主持原件仅走独立的 KP 资料通道，绝不作为玩家视图发送。 */
   async getKeeperModule(): Promise<StoredModule | undefined> {
     if (!this.canKeep) throw new Error("只有 KP 可以读取主持模组资料");
     const selected = this.world.activeModule;
@@ -386,16 +514,20 @@ export class RoomSessionV2 {
     return this.requestKeeperModule();
   }
 
-  /** Explicitly supply the selected local revision to the room authority. */
+  /** 显式向房主提供修订，恢复本桌待交付的卡片，不自动切换模组。 */
   async provideKeeperModule(module: StoredModule): Promise<void> {
     if (!this.canKeep) throw new Error("只有 KP 可以提供主持模组资料");
-    if (this.isHost) { await this.repository.saveModule(module, "restore"); return; }
+    if (this.isHost) return this.queueAuthorityOperation(async () => {
+      if (!this.canKeep) throw new Error("KP 身份已经变更");
+      await this.repository.saveModule(module, "restore");
+      await this.recoverPendingPregens();
+    });
     await this.requestKeeperModule(module);
   }
 
   private requestKeeperModule(module?: StoredModule): Promise<StoredModule | undefined> {
     const requestId = globalThis.crypto.randomUUID();
-    const wireModule = module && keeperModuleForWire(module);
+    const wireModule = module && keeperModuleForWire(module, "authority");
     return new Promise((resolve, reject) => {
       const timer = globalThis.setTimeout(() => { this.keeperModuleRequests.delete(requestId); reject(new Error("等待房间模组资料超时")); }, 30_000);
       this.keeperModuleRequests.set(requestId, { resolve, reject, timer, offer: module !== undefined });
@@ -421,6 +553,7 @@ export class RoomSessionV2 {
     return this.localProjection().world;
   }
 
+  /** 本机展示、AI 上下文与战报均消费逐席投影，权威日志包含私密原文。 */
   projectForSeat(seatId: string): { world: RoomWorldStateV2; views: RoomEventViewV2[] } {
     if (!this.isHost && seatId !== this.localSeat.seatId) throw new Error("只能读取自己的可见内容");
     const raw = this.sequencer?.world ?? this.replica.deriveWorld();
@@ -433,7 +566,7 @@ export class RoomSessionV2 {
     }));
     const views = this.sequencer
       ? this.sequencer.viewsAfter(member, 0)
-      : this.replica.orderedViews().map(view => view.view === "full" ? projectRoomEventV2(view.event, member, raw.eventAudiences.get(view.event.eventId)) : view);
+      : this.replica.orderedViews().map(view => view.view === "full" ? projectRoomEventFromWorldV2(raw, view.event, member) : view);
     return { views, world: deriveRoomWorldStateFromViewsV2(views) };
   }
 
@@ -471,6 +604,7 @@ export class RoomSessionV2 {
     await this.submitConfirmed({ type: "table.member.updated", audience: { kind: "room" }, payload: { seatId: this.localSeat.seatId, gameRole } });
   }
 
+  /** 只提交选版意图，公开目录由房主组装。协议按模组身份决定复用现场或回到入场阶段。 */
   async switchModule(selection: ActiveModuleSelectionV2 | null, expectedModuleRevision?: number): Promise<void> {
     if (selection === null && expectedModuleRevision !== undefined) throw new Error("升级模组时必须指定目标版本。");
     const proposal: RoomEventProposalV2 = selection === null
@@ -481,6 +615,103 @@ export class RoomSessionV2 {
             ...(selection.publicIntro !== undefined && { publicIntro: selection.publicIntro }) } };
     if (expectedModuleRevision === undefined) await this.submitConfirmed(proposal);
     else await this.submitConfirmed(proposal, undefined, undefined, expectedModuleRevision);
+  }
+
+  /** 按模组、类型和来源编号查已公开的名片，跨舞台复用，绝不回退到主持原文。 */
+  getPublicEntityProfile(kind: PublicEntityProfileV2["kind"], sourceId: string): PublicEntityProfileV2 | undefined {
+    const world = this.world;
+    return world.publicEntityProfiles.get(publicEntityProfileKeyV2(world.activeModule?.moduleId ?? world.sessionId ?? this.room.id, kind, sourceId));
+  }
+
+  /** 发布或修订公开名片，保留已有房间实体和未改动的展示资料，返回房间实体编号。 */
+  async publishPublicEntityProfile(input: {
+    kind: PublicEntityProfileV2["kind"]; sourceId: string; name?: string; description?: string; artifactIds?: readonly string[];
+  }): Promise<string> {
+    if (!this.canKeep) throw new Error("只有 KP 可以发布人物或地点");
+    const world = this.world;
+    const { kind, sourceId } = input;
+    const moduleId = world.activeModule?.moduleId ?? world.sessionId ?? this.room.id;
+    const profile = world.publicEntityProfiles.get(publicEntityProfileKeyV2(moduleId, kind, sourceId));
+    const previous = profile && world.entities.get(profile.roomEntityId);
+    if (previous && (previous.kind !== kind || previous.audience.kind !== "room")) throw new Error("实体已变更，请重新选择");
+    const name = input.name ?? previous?.name;
+    if (!name?.trim()) throw new Error("请填写公开名称");
+    const entityId = previous?.entityId ?? globalThis.crypto.randomUUID();
+    const sourceRef = { moduleId, kind, id: entityIdSchema.parse(sourceId), ...(world.activeModule && { revision: world.activeModule.revision }) };
+    await this.submitConfirmed({
+      type: "entity.upserted", audience: { kind: "room" },
+      payload: { entity: {
+        schemaVersion: 2, entityId, kind, revision: (previous?.revision ?? 0) + 1,
+        audience: { kind: "room" }, name, description: input.description ?? previous?.description ?? "",
+        artifactIds: [...(input.artifactIds ?? previous?.artifactIds ?? [])],
+        data: { ...previous?.data, sourceRef }, extensions: previous?.extensions ?? {},
+      } },
+    });
+    return entityId;
+  }
+
+  /** 聚焦已有舞台实例，回访时沿用该实例的地点记忆。 */
+  async focusStage(sceneEntityId: string): Promise<string> {
+    return this.submitConfirmed({ type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId } });
+  }
+
+  /** 登退场绑定当前舞台与最新公开 NPC 修订，迟到的换场操作由权威端拒绝。 */
+  async setNpcStagePresence(npcEntityId: string, present: boolean): Promise<string> {
+    const world = this.world;
+    const npc = world.entities.get(npcEntityId);
+    if (!npc || !world.activeSceneEntityId) throw new Error("请先选择当前舞台和已公开的人物");
+    return this.submitConfirmed(createStagePresenceV2(npc, world.activeSceneEntityId, present));
+  }
+
+  /** 只查本舞台当前在场集合，过去登过场不代表仍在这里。 */
+  isNpcOnStage(npcEntityId: string): boolean {
+    const { activeSceneEntityId, currentStagePresence } = this.world;
+    return !!activeSceneEntityId && !!currentStagePresence.get(activeSceneEntityId)?.has(npcEntityId);
+  }
+
+  /** 每次发行使用新编号，只发本次确认的正文和附件。私发目标是成员席位，省略才公开。 */
+  async deliverClueV2(input: {
+    clueId?: string; kind?: "clue" | "handout"; title: string; content: string;
+    targetSeatIds?: readonly string[]; attachments?: readonly AssetDescriptorV1[];
+  }): Promise<string> {
+    if (!this.canKeep) throw new Error("只有 KP 可以发放线索或资料");
+    const artifactId = globalThis.crypto.randomUUID();
+    await this.submitConfirmed(createClueDeliveryV2({
+      artifactId, sourceEntityId: input.clueId, kind: input.kind ?? "clue", title: input.title, body: input.content,
+      targetSeatIds: input.targetSeatIds, attachments: input.attachments,
+    }));
+    return artifactId;
+  }
+
+  /** 聊天行动和快捷申请可共用关联编号。由房主串行核对作者与唯一性，返回申请编号。 */
+  async requestCheck(input: Omit<CheckRequestInput, "requestId" | "characterName"> & {
+    requestId?: string; characterName?: string; audience?: AudienceV2;
+  }): Promise<string> {
+    const { audience = { kind: "room" }, requestId = globalThis.crypto.randomUUID(), ...payload } = input;
+    const characterName = payload.characterName ?? this.world.latestCharacters.get(input.characterId)?.name;
+    if (!characterName) throw new Error("请选择本桌调查员");
+    await this.submitConfirmed({ type: "check.requested", audience, payload: { ...payload, requestId, characterName } });
+    return requestId;
+  }
+
+  /** 批准沿用申请可见范围；协议会继承遗漏的行动编号并拒绝重复裁定。 */
+  async approveCheck(input: Pick<CheckApprovalInput, "requestId" | "target"> & Partial<CheckApprovalInput>): Promise<string> {
+    const request = this.world.checkRequests.get(input.requestId);
+    if (!request) throw new Error("未找到检定申请");
+    return this.submitConfirmed({ type: "check.authorized", audience: request.audience,
+      payload: { requiredDifficulty: "regular", bonusDice: 0, penaltyDice: 0, note: "", ...input } });
+  }
+
+  /** 免骰事件只允许申请编号。先核对关联，再由房主按唯一申请关闭，避免两位 KP 重复裁定。 */
+  async resolveCheckWithoutDice(input: CheckCorrelation & { requestId: string; note: string }): Promise<string> {
+    const request = this.world.checkRequests.get(input.requestId);
+    if (!request) throw new Error("未找到检定申请");
+    if ((input.sourceMessageId !== undefined && input.sourceMessageId !== request.sourceMessageId)
+      || (input.actionCorrelationId !== undefined && input.actionCorrelationId !== request.actionCorrelationId)) {
+      throw new Error("免骰裁定与原行动不符");
+    }
+    return this.submitConfirmed({ type: "check.closed", audience: request.audience,
+      payload: { requestId: input.requestId, outcome: "no-roll", note: input.note, onlyIfPending: true } });
   }
 
   async removeTableSeat(tableSeatId: string): Promise<void> {
@@ -569,6 +800,8 @@ export class RoomSessionV2 {
       this.authenticatedByPeer.set(this.room.localPeerId, this.localSeat);
       this.peerBySeat.set(this.localSeat.seatId, this.room.localPeerId);
       if (this.sequencer.world.sharedTable) await this.ensureHumanTableSeat(this.localSeat);
+      // 崩溃可能发生在认领、绑卡、通知任意两次落库之间。先按权威日志恢复，再开放连接。
+      await this.queueAuthorityOperation(() => this.recoverPendingPregens());
     }
 
     this.transport.onWireMessage = (fromPeerId, message) => {
@@ -825,7 +1058,7 @@ export class RoomSessionV2 {
     return this.awaitCommandAck(command, timeoutMs);
   }
 
-  private awaitCommandAck(command: RoomCommandV2, timeoutMs: number, expectedModuleRevision?: number): Promise<string> {
+  private awaitCommandAck(command: RoomCommandV2, timeoutMs: number, expectedModuleRevision?: number, waitForClaim = false): Promise<string> {
     const { commandId } = command;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 120_000) throw new RangeError("命令确认超时必须在 1 到 120 秒之间");
     if (this.pendingCommandConfirmations.has(commandId)) throw new Error("命令 ID 正在等待确认");
@@ -838,6 +1071,7 @@ export class RoomSessionV2 {
         reject(new ActionError("ack_timeout", "等待房主确认超时", { commandId, committedUnknown: true }));
       }, timeoutMs);
       this.pendingCommandConfirmations.set(commandId, {
+        waitForClaim,
         resolve: () => resolve(commandId),
         reject,
         timer,
@@ -1359,6 +1593,8 @@ export class RoomSessionV2 {
           }, globalThis.crypto.randomUUID(), this.clock().toISOString()), seat);
         }
       }
+      // 在认证队列中补发，再由首次同步逐席投影。新连接号不能改变认领归属。
+      await this.recoverPendingPregens();
       this.authenticatedByPeer.set(peerId, seat);
       this.protocolUpdateNotices.delete(peerId);
       this.peerBySeat.set(seat.seatId, peerId);
@@ -1483,18 +1719,25 @@ export class RoomSessionV2 {
             // 网络省略原文不代表删除；同版重送沿用房主已有原文，缺省值满足存储契约。
             const existing = message.module.sourceText === undefined
               ? await this.repository.getModule(pkg.moduleId, pkg.revision) : undefined;
-            if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("KP 身份已经变更");
-            // 确认消息丢失后允许原样重试，同版不同内容仍由仓库拒绝。
-            await this.repository.saveModule({
-              package: pkg, sourceText: message.module.sourceText ?? existing?.sourceText ?? "",
-            }, "restore");
+            // 远端 KP 补齐原修订后同样触发恢复。保存和补发共享命令队列，避免与换团、解除交错。
+            await this.queueAuthorityOperation(async () => {
+              if (this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId || !isKeeperV2(this.effectiveSeat(seat))) {
+                throw new Error("KP 身份已经变更");
+              }
+              await this.repository.saveModule({
+                package: pkg, sourceText: message.module.sourceText ?? existing?.sourceText ?? "",
+              }, "restore");
+              await this.recoverPendingPregens();
+            });
             this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true });
           } else {
             const ref = this.authorityWorld.activeModule;
             const module = ref && await this.repository.getModule(ref.moduleId, ref.revision);
             // Recheck after I/O in case the requester changed role meanwhile.
-            if (!isKeeperV2(this.effectiveSeat(seat))) throw new Error("KP 身份已经变更");
-            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true, ...(module ? { module: keeperModuleForWire(module) } : {}) });
+            if (this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId || !isKeeperV2(this.effectiveSeat(seat))) {
+              throw new Error("KP 身份已经变更");
+            }
+            this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: true, ...(module ? { module: keeperModuleForWire(module, "co-keeper") } : {}) });
           }
         } catch (error) {
           this.transport.sendToPeer(peerId, { kind: "v2.keeper.module.result", requestId: message.requestId, ok: false, message: safeCommandError(error) });
@@ -1506,7 +1749,11 @@ export class RoomSessionV2 {
         return;
       case "v2.sync.request":
         this.negotiateChargenPreview(peerId, seat, message.seat);
-        await this.beginSync(peerId, seat, message.requestId, message.lastSequence);
+        // 快照不能读到已编号却尚未落库的认领、角色卡或秘密。
+        await this.queueAuthorityOperation(async () => {
+          if (this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId) return;
+          await this.beginSync(peerId, seat, message.requestId, message.lastSequence);
+        });
         return;
       case "v2.sync.ack":
         await this.ackSync(peerId, message);
@@ -1613,6 +1860,11 @@ export class RoomSessionV2 {
   private async commitCommand(command: RoomCommandV2, seat: SeatV2, peerId?: string, expectedModuleRevision?: number): Promise<void> {
     try {
       const sequencer = this.requireSequencer();
+      // 认领编号全桌可见。待补发期间也不能让其他命令抢占这条秘密通知的幂等键。
+      const reserved = sequencer.findById(command.commandId);
+      if (seat !== tableService && reserved?.type === "chat.message" && reserved.payload.pregenClaim) {
+        throw new Error("认领事件编号仅可用于房主交付秘密");
+      }
       if (command.type === "event.submit" && command.proposal.type === "module.switched" && command.proposal.audience.kind === "room"
         && !sequencer.preflightCommand(command, this.effectiveSeat(seat)).duplicate) {
         const selection = moduleSwitchedEventV2Schema.shape.payload.parse(command.proposal.payload);
@@ -1627,18 +1879,15 @@ export class RoomSessionV2 {
         }
         const stored = await this.repository.getModule(selection.moduleId, selection.revision);
         if (expectedModuleRevision !== undefined && !stored) throw new RoomCommandRejectedError("房主未保存目标版本。", "CONFLICT");
-        if (stored) {
-          const blueprint = extractModuleV2Blueprint(stored.package);
-          const { era, publicIntro, originTier } = stored.package.extensions;
-          const { era: _remoteEra, publicIntro: _remoteIntro, ...selectionWithoutIntro } = selection;
-          const payload = moduleSwitchedEventV2Schema.shape.payload.parse({
-            ...selectionWithoutIntro, title: stored.package.metadata.title,
-            ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }),
-            ...(originTier !== undefined && { originTier }),
-            ...(blueprint && { pregenDirectory: createPublicPregenDirectoryV2(blueprint.pregenCharacters) }),
-          });
-          command = { ...command, proposal: { ...command.proposal, payload } };
-        }
+        // 禁止转发提案中的目录、锚点或 KP 字段。缺原包的旧桌只能挂载基本介绍。
+        const { era, publicIntro, originTier } = stored?.package.extensions ?? selection;
+        const payload = moduleSwitchedEventV2Schema.shape.payload.parse({
+          moduleId: selection.moduleId, revision: selection.revision, title: stored?.package.metadata.title ?? selection.title,
+          ...(era !== undefined && { era }), ...(publicIntro !== undefined && { publicIntro }),
+          ...(originTier !== undefined && { originTier }),
+          ...(stored && roomModuleCatalog(stored.package)),
+        });
+        command = { ...command, proposal: { ...command.proposal, payload } };
       }
       // Revalidate the live identity inside the serialized queue. A preceding
       // role change or AI removal must invalidate already prepared work.
@@ -1665,18 +1914,31 @@ export class RoomSessionV2 {
           throw new RoomCommandRejectedError("该席位已为受邀朋友预留，请先撤销邀请或改选其他空座", "CONFLICT");
         }
       }
-      const { event, duplicate } = sequencer.commitCommand(command, this.effectiveSeat(seat));
-      let privateHook: string | undefined;
-      if (event.type === "chat.message" && event.payload.pregenClaim) {
-        const delivered = duplicate && sequencer.eventsAfter(event.sequence).some(item =>
-          item.type === "system.notice" && item.causedByCommandId === event.eventId);
-        if (!delivered) privateHook = await this.readClaimedPregenHook(event.payload.pregenClaim);
+      // 即使房主本人也不能从通用提交入口跳过绑卡，伪造一次已交付回执。
+      if (seat !== tableService && command.type === "event.submit" && command.proposal.type === "system.notice"
+        && systemNoticeEventV2Schema.shape.payload.parse(command.proposal.payload).pregenSecret) {
+        throw new Error("预设卡秘密只能由房主在绑卡后自动交付");
       }
+      const actor = command.type === "event.submit" && command.proposal.type === "chat.message"
+        && chatMessageEventV2Schema.shape.payload.parse(command.proposal.payload).pregenClaim
+        ? authenticatedClaimSender(this.effectiveSeat(seat), command.sender) : this.effectiveSeat(seat);
+      const { event, duplicate } = sequencer.commitCommand(command, actor);
+      // 先用原修订和席位写保护预检整张卡。转换或校验失败时未持久化、未广播认领。
+      const claim = event.type === "chat.message" && event.payload.pregenClaim ? event : undefined;
+      // 补偿解除已结束这次交付。重传旧命令不能把历史认领事件误当作成功绑卡的回执。
+      if (claim && duplicate && sequencer.world.pregenClaimEventIdsBySeat.get(claim.sender.seatId) !== claim.eventId) {
+        throw new RoomCommandRejectedError("这次预设卡认领已解除，请重新选择角色卡。", "CONFLICT");
+      }
+      const delivery = claim && await this.pendingPregenDelivery(claim, duplicate);
       if (!duplicate) {
         assertViewFitsSyncPage({ view: "full", event });
-        if (event.type === "module.switched" && event.payload.pregenDirectory) assertViewFitsSyncPage(encodeLegacyChargenViewV2({ view: "full", event }));
+        if (event.type === "module.switched") assertViewFitsSyncPage(encodeLegacyChargenViewV2({ view: "full", event }));
         await this.persistEventAssetReferences(event);
-        await this.repository.saveAuthorityEventV2(event);
+        if (claim || (seat === tableService && (event.type === "table.seat.character.assigned" || isPregenSecretNoticeV2(event)))) {
+          await this.persistPregenEvent(event);
+        } else {
+          await this.repository.saveAuthorityEventV2(event);
+        }
         this.replica.apply({ view: "full", event });
         this.refreshGameplaySeats();
         if (event.type === "table.member.updated") {
@@ -1702,11 +1964,8 @@ export class RoomSessionV2 {
         }
         for (const [targetPeerId, targetSeat] of this.authenticatedByPeer) {
           if (targetPeerId === this.room.localPeerId) continue;
-          const view = projectRoomEventV2(
-            event,
-            this.effectiveSeat(targetSeat),
-            sequencer.world.eventAudiences.get(event.eventId),
-          );
+          // 即时发送与历史同步使用同一投影规则。KP 身份也不能放行他人的认领秘密。
+          const view = projectRoomEventFromWorldV2(sequencer.world, event, this.effectiveSeat(targetSeat));
           await this.persistDeliveredAssetGrants(targetSeat, view);
           this.sendEventViewToPeer(targetPeerId, view);
         }
@@ -1717,21 +1976,24 @@ export class RoomSessionV2 {
             // EventViewReplicaV2 removes duplicates and applies sequence order.
             for (const [targetPeerId, targetSeat] of this.authenticatedByPeer) {
               if (targetPeerId === this.room.localPeerId) continue;
-              const view = projectRoomEventV2(event, this.effectiveSeat(targetSeat), this.requireSequencer().world.eventAudiences.get(event.eventId));
+              const view = projectRoomEventFromWorldV2(this.authorityWorld, event, this.effectiveSeat(targetSeat));
               this.sendEventViewToPeer(targetPeerId, view);
             }
           });
         }
       }
-      if (privateHook) await this.deliverPregenSecretHook(event, privateHook);
+      if (delivery) await delivery();
+      if (event.type === "module.switched") await this.recoverPendingPregens();
       if (peerId) {
+        // 以本次交付的最后一个事件确认，编号和序号必须成对，旧命令重试也不能指向无关事件。
+        const receipt = claim ? this.pregenReceipt(claim) : event;
         this.transport.sendToPeer(peerId, {
           kind: "v2.command.result",
           protocolVersion: 2,
           commandId: command.commandId,
           ok: true,
-          eventId: event.eventId,
-          sequence: event.sequence,
+          eventId: receipt.eventId,
+          sequence: receipt.sequence,
         });
       }
     } catch (error) {
@@ -1751,43 +2013,124 @@ export class RoomSessionV2 {
     }
   }
 
-  private async readClaimedPregenHook(claim: ModulePregenClaim): Promise<string | undefined> {
-    const world = this.requireSequencer().world;
-    const selected = world.activeModule;
-    if (selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision) throw new Error("本桌模组已更换");
-    const stored = await this.repository.getModule(claim.moduleId, claim.moduleRevision);
-    const pregen = stored && extractModuleV2Blueprint(stored.package)?.pregenCharacters.find(row => row.id === claim.pregenId);
-    if (!pregen) throw new Error("房主缺少该版本的预设卡");
-    return pregen.secretHook;
+  /** 串行队列内重试一次，沿用同一事件和序号。回执丢失时先读回，仍走正常广播路径。 */
+  private async persistPregenEvent(event: RoomEventV2): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.repository.saveAuthorityEventV2(event);
+        return;
+      } catch (error) {
+        const [stored] = await this.repository.listAuthorityEventsV2(this.room.id, event.sequence - 1);
+        if (stored && JSON.stringify(stored) === JSON.stringify(event)) return;
+        if (stored || attempt > 0) throw error;
+      }
+    }
   }
 
-  /** Run in the authority queue. A retry of the claim reuses the private notice's command ID. */
-  private async deliverPregenSecretHook(event: RoomEventV2, hook: string): Promise<void> {
-    const service: SeatV2 = { seatId: "system:table", role: "host", gameRole: "keeper", displayName: "桌上规则", extensions: {} };
-    const notice = createRoomCommandV2(this.room.id, service, {
-      type: "system.notice", audience: { kind: "seats", seatIds: [event.sender.seatId] },
-      payload: { level: "info", message: hook },
-    }, event.eventId, this.clock().toISOString());
-    await this.commitCommand(notice, service);
+  /** 只认可房主系统实际写入的卡片和通知。冒用相同卡号的普通角色事件不能充当交付凭证。 */
+  private pregenReceipt(claim: PregenClaimEvent): RoomEventV2 {
+    const id = pregenCardIdV2(claim.eventId);
+    return this.requireSequencer().eventsAfter(claim.sequence).reverse().find(event =>
+      event.sender.role === "host" && event.sender.seatId === tableService.seatId && (
+        (event.type === "table.seat.character.assigned" && event.payload.character?.id === id)
+        || (isPregenSecretNoticeV2(event) && event.causedByCommandId === claim.eventId)
+      )) ?? claim;
+  }
+
+  /** 仅在权威队列内准备交付。升级保留原认领，绝不能用新修订的同名卡替换旧秘密。 */
+  private async pendingPregenDelivery(event: PregenClaimEvent, persisted: boolean): Promise<(() => Promise<void>) | undefined> {
+    const world = this.authorityWorld;
+    const claim = event.payload.pregenClaim;
+    const owner = event.sender.seatId;
+    if (!claim || world.activeModule?.moduleId !== claim.moduleId
+      || world.pregenClaimEventIdsBySeat.get(owner) !== event.eventId
+      || world.deliveredPregenClaimIds.has(event.eventId) || this.seats.get(owner)?.disabled) return;
+    const stored = await this.repository.getModule(claim.moduleId, claim.moduleRevision);
+    const pkg = stored && extractModuleV2Blueprint(stored.package);
+    if (!pkg) throw new Error("房主缺少该版本的预设卡");
+    try {
+      return this.preparePregenCommands(event, pkg);
+    } catch (error) {
+      // 首次预检失败还没有认领事件。旧档补交时若原卡无法通过校验，解除空占的认领。
+      if (persisted) await this.releaseUndeliveredPregen(event);
+      throw error;
+    }
+  }
+
+  private preparePregenCommands(event: PregenClaimEvent, pkg: ModulePackageV2): () => Promise<void> {
+    const world = this.authorityWorld;
+    const owner = event.sender.seatId;
+    const { assignment, secretHook } = preparePregenDelivery(world, event, pkg);
+    if (!assignment && this.pregenReceipt(event).type !== "table.seat.character.assigned") {
+      throw new Error("未找到房主绑定的预设卡记录");
+    }
+    const cardCommand = assignment && createRoomCommandV2(this.room.id, tableService, assignment, undefined, this.clock().toISOString());
+    if (cardCommand) this.requireSequencer().preflightCommand(cardCommand, tableService);
+    return async () => {
+      // 认领是持久化的待办。只有角色卡成功落库并仍归原成员时才发密，断线不改变收件人。
+      if (cardCommand) {
+        try {
+          await this.commitCommand(cardCommand, tableService);
+        } catch (error) {
+          await this.releaseUndeliveredPregen(event);
+          throw error;
+        }
+      }
+      if (!secretHook) return;
+      const id = pregenCardIdV2(event.eventId);
+      if (this.authorityWorld.latestCharacters.get(id)?.ownerPeerId !== owner
+        || ![...this.authorityWorld.tableSeats.values()].some(row => row.occupantSeatId === owner && row.characterId === id)) {
+        throw new Error("角色卡尚未绑定原认领席位");
+      }
+      // 通知命令固定使用认领事件编号，重试、重启和远端 KP 重传都不会重复发密。
+      await this.commitCommand(createRoomCommandV2(this.room.id, tableService,
+        createPregenSecretNoticeV2(event, secretHook), event.eventId, this.clock().toISOString()), tableService);
+    };
+  }
+
+  /** 绑卡彻底失败时用公开解除补偿认领。若卡已写入则保留进度，等原席位补收通知。 */
+  private async releaseUndeliveredPregen(event: PregenClaimEvent): Promise<void> {
+    const world = this.authorityWorld;
+    const claimantSeatId = event.sender.seatId;
+    if (world.sessionPhase !== "pre_game" || world.pregenClaimEventIdsBySeat.get(claimantSeatId) !== event.eventId
+      || world.latestCharacters.has(pregenCardIdV2(event.eventId))) return;
+    await this.commitCommand(createRoomCommandV2(this.room.id, tableService, {
+      type: "system.notice", audience: { kind: "room" },
+      payload: { level: "warning", message: "预设卡未能绑定，已解除本次认领。",
+        pregenRelease: { claimantSeatId, claimEventId: event.eventId } },
+    }), tableService);
+  }
+
+  /** 按有效认领补齐缺失步骤。单张卡缺原包或写入失败不得阻塞其他成员认证、同步。 */
+  private async recoverPendingPregens(): Promise<void> {
+    for (const claimId of this.authorityWorld.pregenClaimEventIdsBySeat.values()) {
+      if (this.authorityWorld.deliveredPregenClaimIds.has(claimId)) continue;
+      const event = this.requireSequencer().findById(claimId);
+      if (event?.type !== "chat.message") continue;
+      try {
+        const delivery = await this.pendingPregenDelivery(event, true);
+        await delivery?.();
+      } catch (error) {
+        this.reportError(error);
+      }
+    }
   }
 
   private async beginSync(peerId: string, seat: SeatV2, requestId: string, lastSequence: number): Promise<void> {
     const sequencer = this.requireSequencer();
     seat = this.effectiveSeat(seat);
     const boundedSequence = Math.min(lastSequence, sequencer.lastSequence);
-      // Validate and paginate the same snapshot, including history behind the cursor.
-      const history = sequencer.viewsAfter(seat, 0);
-      if (!this.chargenConnections.get(peerId)?.slice1 && history.some(view => !this.ensurePeerCanReadView(peerId, view))) return;
-      const views: RoomEventViewV2[] = [];
-      for (const view of history) {
-        if ((view.view === "full" ? view.event.sequence : view.sequence) > boundedSequence) {
-          views.push(this.wireEventViewForPeer(peerId, view));
-          continue;
-        }
+    // 先按当前认证席位投影整份历史，再分页或补发游标之前的可见记录。
+    const history = sequencer.viewsAfter(seat, 0);
+    if (!this.chargenConnections.get(peerId)?.slice1 && history.some(view => !this.ensurePeerCanReadView(peerId, view))) return;
+    const views: RoomEventViewV2[] = [];
+    for (const view of history) {
+      if (viewSequence(view) > boundedSequence) {
+        views.push(this.wireEventViewForPeer(peerId, view));
+        continue;
+      }
       await this.persistDeliveredAssetGrants(seat, view);
-      // A reconnect cursor can already be past an audience expansion. Replay
-      // redacted-to-full upgrades independently of the forward-only cursor.
-        if (view.view === "full" && (!isAudienceMemberV2(view.event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
+      if (view.view === "full" && (!isAudienceMemberV2(view.event.audience, seat) || (sequencer.world.sharedTable && isKeeperV2(seat)))) {
         this.sendEventViewToPeer(peerId, view);
       }
     }
@@ -1813,6 +2156,8 @@ export class RoomSessionV2 {
       return;
     }
     for (const view of views) await this.persistDeliveredAssetGrants(seat, view);
+    // 等待附件授权时，连接可能已断开或 KP 已改身份，禁止继续发送旧快照。
+    if (this.syncByPeer.get(peerId) !== pending || this.authenticatedByPeer.get(peerId)?.seatId !== seat.seatId) return;
     const wire = {
       kind: "v2.sync.page",
       requestId: pending.requestId,
@@ -1896,9 +2241,19 @@ export class RoomSessionV2 {
   }
 
   private async receiveView(candidate: RoomEventViewV2, emit = true): Promise<void> {
-    const view = normalizeLegacyChargenViewV2(candidate);
+    const normalized = normalizeLegacyChargenViewV2(candidate);
+    // 旧房主可能向 KP 补发原版桌上规则通知。落库前按本人席位再次过滤这类固定收件人事件。
+    const view = normalized.view === "full" && isPregenSecretNoticeV2(normalized.event)
+      ? projectRoomEventFromWorldV2(this.replica.deriveWorld(), normalized.event, this.localSeat) : normalized;
     await this.repository.saveEventViewV2(view);
     this.replica.apply(view);
+    // ACK 可能先于卡片或通知抵达。只在这些视图连续且落库后结束认领等待。
+    for (const [id, pending] of this.pendingCommandConfirmations) {
+      if (pending.throughSequence === undefined || pending.throughSequence > this.replica.lastContiguousSequence) continue;
+      globalThis.clearTimeout(pending.timer);
+      this.pendingCommandConfirmations.delete(id);
+      pending.resolve();
+    }
     if (emit) this.emitProjection();
     if (this.replica.missingSequences().length > 0) this.scheduleRepair();
   }
@@ -2148,7 +2503,9 @@ export class RoomSessionV2 {
       if (peerId === this.room.localPeerId) continue;
       if (!isAudienceMemberV2(expandedAudience, seat)) continue;
       for (const event of candidates) {
-        const view: RoomEventViewV2 = { view: "full", event };
+        // 扩权也必须逐条投影，禁止把权威原件直接包装成完整视图补发。
+        const view = projectRoomEventFromWorldV2(sequencer.world, event, this.effectiveSeat(seat));
+        if (view.view !== "full") continue;
         await this.persistDeliveredAssetGrants(seat, view);
         this.sendEventViewToPeer(peerId, view);
       }
@@ -2177,9 +2534,10 @@ export class RoomSessionV2 {
     if (this.requireSequencer().world.sharedTable) {
       const member = this.effectiveSeat(seat);
       const descriptor = JSON.stringify(asset);
+      // 附件授权与正文使用相同投影，旧授权不能绕过身份变化或定向发行范围。
       const entitled = this.requireSequencer().eventsAfter(0).some(event =>
-        isAudienceMemberV2(this.requireSequencer().world.eventAudiences.get(event.eventId) ?? event.audience, member)
-        && assetDescriptorsInEvent(event).some(candidate => JSON.stringify(candidate) === descriptor));
+        assetDescriptorsInEvent(event).some(candidate => JSON.stringify(candidate) === descriptor)
+        && projectRoomEventFromWorldV2(this.authorityWorld, event, member).view === "full");
       if (!entitled) return false;
     }
     return this.repository.hasAssetGrantV2(this.room.id, seat.seatId, asset);
@@ -2439,6 +2797,10 @@ export class RoomSessionV2 {
     this.uploadLeases.delete(message.commandId);
     const pending = this.pendingCommandConfirmations.get(message.commandId);
     if (!pending) return;
+    if (pending.waitForClaim && message.ok && message.sequence !== undefined && message.sequence > this.replica.lastContiguousSequence) {
+      pending.throughSequence = message.sequence;
+      return;
+    }
     globalThis.clearTimeout(pending.timer);
     this.pendingCommandConfirmations.delete(message.commandId);
     if (message.ok) pending.resolve();
@@ -2447,12 +2809,17 @@ export class RoomSessionV2 {
 
   private async rebuildSequencer(): Promise<void> {
     if (!this.isHost) return;
+    const authority = await this.repository.listAuthorityEventsV2(this.room.id);
     this.sequencer = new HostEventSequencerV2(this.room.id, {
-      initialEvents: await this.repository.listAuthorityEventsV2(this.room.id),
+      initialEvents: authority,
       isSeatCredentialDisabled: seatId => this.seats.get(seatId)?.disabled === true,
       clock: this.clock,
       ...(this.rng ? { rng: this.rng } : {}),
     });
+    // 写入可能已提交但回执丢失。用落库记录补齐房主游标，后续序号不能永久卡在缺口之后。
+    for (const event of authority) {
+      if (event.sequence > this.replica.lastContiguousSequence) this.replica.apply({ view: "full", event });
+    }
   }
 
   private requireHost(): void {

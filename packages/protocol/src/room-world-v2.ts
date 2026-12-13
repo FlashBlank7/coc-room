@@ -2,6 +2,7 @@ import {
   expandAudienceV2,
   isAudienceMemberV2,
   isKeeperV2,
+  isPregenSecretNoticeV2,
   type TableMemberV2,
   LEGACY_TABLE_SEAT_LIMIT,
   SHARED_TABLE_SEAT_LIMIT,
@@ -25,6 +26,7 @@ import {
   type TableSeatV2,
 } from "./schemas/room-v2.js";
 import type { Coc7Character } from "./schemas/character.js";
+import { entityIdSchema } from "./schemas/common.js";
 import { CHARGEN_EXTENSION_NAMESPACE, isRetiredCharacter, readChargenExtension } from "./schemas/character-chargen-ext.js";
 import { validateHouseRuleConsistency } from "./schemas/character-briefing.js";
 import type { CharacterBriefingV1 } from "./schemas/character-briefing.js";
@@ -48,7 +50,7 @@ export type NpcSessionMessageV2 = Extract<RoomEventV2, { type: "npc.session.mess
 };
 export type ActiveAudioCueV2 = Extract<RoomEventV2, { type: "audio.cued" }>["payload"];
 export type ActiveModuleV2 = Extract<RoomEventV2, { type: "module.switched" }>["payload"];
-export type ActiveModuleSelectionV2 = Pick<ActiveModuleV2, "moduleId" | "revision" | "title" | "era" | "publicIntro">;
+export type ActiveModuleSelectionV2 = Pick<ActiveModuleV2, "moduleId" | "revision" | "title" | "era" | "publicIntro" | "sessionZeroBrief">;
 export type CheckRequestV2 = Extract<RoomEventV2, { type: "check.requested" }>["payload"] & {
   readonly requestEventId?: string;
   readonly requestedSequence?: number;
@@ -87,7 +89,54 @@ export type ClueClaimV2 = Extract<RoomEventV2, { type: "clue.claimed" }>["payloa
   readonly claimedAt: string;
 };
 
-export interface RoomWorldStateV2 {
+// 仅索引已向全桌发布的资料；不复制可能含私密字段的自由 data、extensions 或蓝图。
+export interface PublicEntityProfileV2 {
+  readonly moduleId: string;
+  readonly kind: "npc" | "location";
+  readonly entityId: string;
+  readonly roomEntityId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly artifactIds: readonly string[];
+}
+
+// 编号本身允许冒号，使用元组编码避免不同模组和实体类型的键相撞。
+export function publicEntityProfileKeyV2(moduleId: string, kind: PublicEntityProfileV2["kind"], entityId: string): string {
+  return JSON.stringify([moduleId, kind, entityId]);
+}
+
+// 只读索引按变更复制。保密事件索引跨团保留，避免换模组后旧秘密被扩权。
+interface SessionProjectionV2 {
+  sessionPhase: "pre_game" | "playing";
+  claimedPregenIdsBySeat: ReadonlyMap<string, string>;
+  pregenClaimEventIdsBySeat: ReadonlyMap<string, string>;
+  deliveredPregenClaimIds: ReadonlySet<string>;
+  fixedAudienceEventIds: ReadonlySet<string>;
+  publicEntityProfiles: ReadonlyMap<string, PublicEntityProfileV2>;
+  visitedLocationIds: ReadonlySet<string>;
+  currentStagePresence: ReadonlyMap<string, ReadonlySet<string>>;
+  stageAppearanceHistory: ReadonlyMap<string, ReadonlySet<string>>;
+  publicActionAuthors: ReadonlyMap<string, string>;
+  checkRequestIdsByAction: ReadonlyMap<string, string>;
+}
+
+function sessionProjection(state?: SessionProjectionV2): SessionProjectionV2 {
+  return {
+    sessionPhase: state?.sessionPhase ?? "pre_game",
+    claimedPregenIdsBySeat: state?.claimedPregenIdsBySeat ?? new Map(),
+    pregenClaimEventIdsBySeat: state?.pregenClaimEventIdsBySeat ?? new Map(),
+    deliveredPregenClaimIds: state?.deliveredPregenClaimIds ?? new Set(),
+    fixedAudienceEventIds: state?.fixedAudienceEventIds ?? new Set(),
+    publicEntityProfiles: state?.publicEntityProfiles ?? new Map(),
+    visitedLocationIds: state?.visitedLocationIds ?? new Set(),
+    currentStagePresence: state?.currentStagePresence ?? new Map(),
+    stageAppearanceHistory: state?.stageAppearanceHistory ?? new Map(),
+    publicActionAuthors: state?.publicActionAuthors ?? new Map(),
+    checkRequestIdsByAction: state?.checkRequestIdsByAction ?? new Map(),
+  };
+}
+
+export interface RoomWorldStateV2 extends Readonly<SessionProjectionV2> {
   readonly tableActivities: ActivityState;
   readonly tableChecks: CheckTableState;
   readonly tableInventory: InventoryState;
@@ -132,6 +181,7 @@ export interface RoomWorldStateV2 {
 
 export function createRoomWorldStateV2(roomId?: string): RoomWorldStateV2 {
   return {
+    ...sessionProjection(),
     ...(roomId === undefined ? {} : { roomId }),
     lastSequence: 0,
     tableActivities: createActivityState(),
@@ -217,6 +267,7 @@ function reduceParsedRoomEventV2(
   }
 
   const state: MutableRoomWorldStateV2 = {
+    ...sessionProjection(candidateState),
     roomId: candidateState.roomId ?? event.roomId,
     lastSequence: event.sequence,
     tableActivities: candidateState.tableActivities,
@@ -345,6 +396,8 @@ function reduceParsedRoomEventV2(
     }
     case "chat.message":
       if (event.payload.pregenClaim) {
+        // 认领本身公开，秘密另发。以认证成员为键，换椅子或断线不会换人。
+        requirePublicTableEvent(event);
         const claim = event.payload.pregenClaim;
         const selected = state.activeModule;
         if (selected?.moduleId !== claim.moduleId || selected.revision !== claim.moduleRevision
@@ -354,12 +407,60 @@ function reduceParsedRoomEventV2(
         if (![...state.tableSeats.values()].some(seat => seat.occupantSeatId === event.sender.seatId && activeInvestigatorSeat(seat))) {
           throw new Error("只有已入座的调查员可以领取预设卡");
         }
+        const seatId = event.sender.seatId;
+        const taken = [...state.claimedPregenIdsBySeat.values()].includes(claim.pregenId);
+        const previous = state.claimedPregenIdsBySeat.get(seatId);
+        // 旧档曾允许重复领取，回放保留首个有效归属；新命令一律在串行提交时拒绝。
+        if (!options.replay) {
+          if (state.sessionPhase !== "pre_game") throw new Error("开场后不能再领取或更换预设卡");
+          if (previous) throw new Error("你已领取预设卡，换卡前请另一位 KP 解除认领");
+          if (taken) throw new Error("这张预设卡已被其他调查员领取，请选择另一张");
+        }
+        if (!taken && !previous) {
+          state.claimedPregenIdsBySeat = new Map(state.claimedPregenIdsBySeat).set(seatId, claim.pregenId);
+          state.pregenClaimEventIdsBySeat = new Map(state.pregenClaimEventIdsBySeat).set(seatId, event.eventId);
+        }
+      } else if (event.audience.kind === "room" && !event.payload.persona && !isKeeperV2(event.sender)) {
+        // 只索引公开的本人行动，不把私聊、扮演 NPC 或认领消息当成检定依据。
+        state.publicActionAuthors = new Map(state.publicActionAuthors).set(event.eventId, event.sender.seatId);
       }
       if (event.payload.persona !== undefined && !isKeeperV2(event.sender)) {
         throw new Error("only the host may speak as an NPC");
       }
       break;
     case "system.notice":
+      // 解除必须公开且由另一位 KP 操作，避免玩家切为 KP 后自行轮领全部秘密。
+      if (event.payload.pregenRelease) {
+        requirePublicTableEvent(event);
+        const { claimantSeatId, claimEventId } = event.payload.pregenRelease;
+        if (!isKeeperV2(event.sender) || event.sender.seatId === claimantSeatId) throw new Error("请由另一位 KP 解除认领");
+        if (state.sessionPhase !== "pre_game") throw new Error("开场后不能解除预设卡认领");
+        if (state.pregenClaimEventIdsBySeat.get(claimantSeatId) !== claimEventId) throw new Error("预设卡认领记录已变更");
+        // 卡可能随空椅转交，按认领事件匹配，不能清掉原成员后来换上的其他卡。
+        const cardId = pregenCardIdV2(claimEventId);
+        for (const seat of state.tableSeats.values()) {
+          if (seat.characterId !== cardId) continue;
+          if (!options.replay) requireCharacterNotAwaitingRoll(state, cardId);
+          unbindSeatCharacter(state, seat);
+        }
+        const claims = new Map(state.claimedPregenIdsBySeat);
+        const receipts = new Map(state.pregenClaimEventIdsBySeat);
+        claims.delete(claimantSeatId);
+        receipts.delete(claimantSeatId);
+        state.claimedPregenIdsBySeat = claims;
+        state.pregenClaimEventIdsBySeat = receipts;
+      } else if (isPregenSecretNoticeV2(event)) {
+        // 只接受房主权威投递。回放旧通知时保留历史收件席位，不把正文写进世界快照。
+        const claimId = event.payload.pregenSecret?.claimEventId ?? event.causedByCommandId;
+        const target = event.audience.kind === "seats" && event.audience.seatIds.length === 1 ? event.audience.seatIds[0] : undefined;
+        if (event.sender.role !== "host" || !claimId || !target) throw new Error("预设卡秘密必须由房主单独交付");
+        if (!options.replay || event.payload.pregenSecret) {
+          if (state.pregenClaimEventIdsBySeat.get(target) !== claimId) throw new Error("预设卡秘密收件人与当前认领记录不符");
+          if (state.deliveredPregenClaimIds.has(claimId)) throw new Error("该次认领的秘密已经交付");
+        }
+        state.deliveredPregenClaimIds = new Set(state.deliveredPregenClaimIds).add(claimId);
+        state.fixedAudienceEventIds = new Set(state.fixedAudienceEventIds).add(event.eventId);
+      }
       break;
     case "dice.result": {
       state.tableStory = recordNpcRollReceiptV2(state, event);
@@ -491,8 +592,7 @@ function reduceParsedRoomEventV2(
         const portrait = event.payload.portrait === undefined && seat.characterId === character.id ? seat.portrait : event.payload.portrait;
         state.tableSeats.set(seat.tableSeatId, { ...base, characterId: character.id, ...(portrait ? { portrait } : {}) });
       } else {
-        const { characterId: _character, portrait: _portrait, ...empty } = seat;
-        state.tableSeats.set(seat.tableSeatId, empty);
+        unbindSeatCharacter(state, seat);
       }
       break;
     }
@@ -553,6 +653,20 @@ function reduceParsedRoomEventV2(
       }
       if (character.name !== event.payload.characterName) {
         throw new Error("check request character name does not match the room character");
+      }
+      // 原聊天与快捷行动任一编号已用即冲突。撤回或免骰裁定也不重新开放同一行动。
+      const { sourceMessageId, actionCorrelationId, requestId } = event.payload;
+      if (sourceMessageId || actionCorrelationId) {
+        if (sourceMessageId && state.publicActionAuthors.get(sourceMessageId) !== character.ownerPeerId) {
+          throw new Error("行动必须来自该调查员的公开聊天消息");
+        }
+        const actions = new Map(state.checkRequestIdsByAction);
+        for (const id of new Set([sourceMessageId, actionCorrelationId])) {
+          if (!id) continue;
+          if (actions.has(id)) throw new Error("这次行动已有检定申请或裁定，请查看原记录");
+          actions.set(id, requestId);
+        }
+        state.checkRequestIdsByAction = actions;
       }
       if (!options.projected && (event.payload.weaponInstanceId || event.payload.skillId)) validateCharacterCheckBinding(character, event.payload);
       if (event.payload.pushOfRequestId !== undefined) {
@@ -627,6 +741,11 @@ function reduceParsedRoomEventV2(
       }
       const request = state.checkRequests.get(event.payload.requestId);
       if (request === undefined) throw new Error(`check request ${event.payload.requestId} does not exist`);
+      // 批准可以省略关联字段并继承原申请，但不能把裁定改绑到另一条行动。
+      if ((event.payload.sourceMessageId && event.payload.sourceMessageId !== request.sourceMessageId)
+        || (event.payload.actionCorrelationId && event.payload.actionCorrelationId !== request.actionCorrelationId)) {
+        throw new Error("检定批准与原行动不符");
+      }
       if (!isSameAudienceV2(event.audience, request.audience)) {
         throw new Error(`check ${event.payload.requestId} authorization must use the request audience`);
       }
@@ -645,6 +764,8 @@ function reduceParsedRoomEventV2(
       }
       state.checkAuthorizations.set(event.payload.requestId, {
         ...event.payload,
+        ...(request.sourceMessageId && { sourceMessageId: request.sourceMessageId }),
+        ...(request.actionCorrelationId && { actionCorrelationId: request.actionCorrelationId }),
         skillName,
         ...(weaponInstanceId ? { weaponInstanceId } : {}),
         ...(skillId ? { skillId } : {}),
@@ -782,8 +903,18 @@ function reduceParsedRoomEventV2(
       break;
     }
     case "module.switched":
-      if (event.payload.pregenDirectory && event.audience.kind !== "room") throw new Error("预设卡公开目录必须让全房间可见");
-      if (state.activeModule?.moduleId !== event.payload.moduleId) state.sessionId = event.eventId;
+      // 公开入场信息须与整桌同步。同模组原位升级保留已开场状态和认领，不能借升级重新取密。
+      if (event.audience.kind !== "room" && (!options.replay || event.payload.pregenDirectory || event.payload.sessionZeroBrief)) {
+        throw new Error("入场资料与预设卡公开目录必须让全房间可见");
+      }
+      if (state.activeModule?.moduleId !== event.payload.moduleId) {
+        resetSession(state, event.eventId);
+      } else if (state.sessionPhase === "pre_game" || event.payload.revision < state.activeModule.revision) {
+        // 准备阶段的私下预览或回退旧修订都不等于继续当前调查。保留同模组的领卡限制。
+        state.activeSceneEntityId = undefined;
+        state.sessionPhase = "pre_game";
+        state.currentStagePresence = new Map();
+      }
       if (state.characterBriefing
         && ((state.characterBriefing.moduleId !== undefined && state.characterBriefing.moduleId !== event.payload.moduleId)
           || (state.characterBriefing.moduleRevision !== undefined && state.characterBriefing.moduleRevision !== event.payload.revision))) {
@@ -794,6 +925,8 @@ function reduceParsedRoomEventV2(
     case "module.unmounted":
       requirePublicTableEvent(event);
       if (event.sender.role !== "host" && !isKeeperV2(event.sender)) throw new Error("Only a keeper or creator may unmount a module");
+      // 卸载立即回到开场前，旧焦点不再触发本桌的开场判断。
+      resetSession(state, event.eventId);
       state.activeModule = undefined;
       if (state.characterBriefing?.moduleId !== undefined || state.characterBriefing?.moduleRevision !== undefined) clearModuleCharacterBriefing(state);
       break;
@@ -813,10 +946,31 @@ function reduceParsedRoomEventV2(
       state.defaultVisibility = event.payload.defaultVisibility;
       break;
     case "artifact.upserted":
+      // 私发实例只能由 KP 发行，逐版冻结目标，正文与附件共同受限。
+      if (event.payload.artifact.targetSeatIds) {
+        if (!isKeeperV2(event.sender)) throw new Error("只有 KP 可以定向发放线索或资料");
+        // 按认证成员而非桌椅号发放。离线成员保留座位，历史修订保留原收件人。
+        if (state.sharedTable && event.payload.artifact.revision === 1 && event.payload.artifact.targetSeatIds.some(id =>
+          ![...state.tableSeats.values()].some(seat => seat.occupantSeatId === id && activeInvestigatorSeat(seat)))) {
+          throw new Error("请指定已入座的调查员接收私发资料");
+        }
+        state.fixedAudienceEventIds = new Set(state.fixedAudienceEventIds).add(event.eventId);
+      }
+      // 旧式资料也不能靠直接升版扩权，否则未收到第一版的席位无法重放后续版本。
+      if (!options.replay && (event.payload.artifact.kind === "clue" || event.payload.artifact.kind === "handout")) {
+        const artifact = event.payload.artifact;
+        requireExactPayloadAudience(event.audience, artifact.audience, "线索或资料");
+        const previous = state.artifacts.get(artifact.artifactId);
+        if (previous && !isSameAudienceV2(previous.audience, artifact.audience)) {
+          throw new Error("私发资料不能通过修订更改可见范围，请另发公开稿");
+        }
+      }
       applyArtifact(state, event.payload.artifact, event.audience);
       break;
     case "entity.upserted":
       applyEntity(state, event.payload.entity, event.audience);
+      // 名片更新和登退场是独立意图，只有显式指令才能改变在场集合。
+      recordEntityPresentation(state, event);
       break;
     case "scene.focused": {
       if (!isKeeperV2(event.sender)) throw new Error("only the host may focus the current scene");
@@ -827,7 +981,7 @@ function reduceParsedRoomEventV2(
         const locationId = event.payload.sceneEntityId;
         if (!Object.hasOwn(state.tableActivities.locations, locationId)) throw new Error(`scene entity ${locationId} does not exist`);
         if (event.audience.kind !== "room") throw new Error("shared location focus must use room audience");
-        state.activeSceneEntityId = locationId;
+        focusStage(state, locationId, true);
         break;
       }
       if (scene.kind !== "scene" && scene.kind !== "location") {
@@ -836,7 +990,7 @@ function reduceParsedRoomEventV2(
       if (!isSameAudienceV2(event.audience, scene.audience)) {
         throw new Error(`scene focus must use scene ${scene.entityId} audience`);
       }
-      state.activeSceneEntityId = scene.entityId;
+      focusStage(state, scene.entityId, event.audience.kind === "room");
       break;
     }
     case "npc.session.upserted":
@@ -928,10 +1082,13 @@ function reduceParsedRoomEventV2(
       break;
   }
 
-  if (event.type.startsWith("table.seat.") || event.type.startsWith("table.member.")) {
+  if (event.type.startsWith("table.seat.") || event.type.startsWith("table.member.")
+    || event.type === "module.switched" || event.type === "module.unmounted"
+    || (event.type === "system.notice" && event.payload.pregenRelease)) {
     for (const [id, seat] of state.tableSeats) {
       const previous = candidateState.tableSeats.get(id);
       if (previous && previous.occupantSeatId === seat.occupantSeatId && previous.gameRole === seat.gameRole
+        && previous.characterId === seat.characterId
         && !(event.type === "table.seat.character.assigned" && event.payload.tableSeatId === id)) continue;
       const character = seat.characterId && state.latestCharacters.get(seat.characterId);
       if (!options.replay && character && activeInvestigatorSeat(seat) && isRetiredCharacter(character)) throw new Error("已退场角色不能进入调查员席位");
@@ -1048,7 +1205,7 @@ export function projectRoomViewsForSeatV2(
   });
 }
 
-interface MutableRoomWorldStateV2 {
+interface MutableRoomWorldStateV2 extends SessionProjectionV2 {
   tableActivities: ActivityState;
   tableChecks: CheckTableState;
   tableInventory: InventoryState;
@@ -1086,6 +1243,73 @@ interface MutableRoomWorldStateV2 {
 
 function requirePublicTableEvent(event: RoomEventV2): void {
   if (event.audience.kind !== "room") throw new Error("桌上座位变更必须让全房间可见");
+}
+
+// 清除这一团的舞台、行动与认领索引。保留事件、旧实体和永久冻结的投递边界供回放。
+function resetSession(state: MutableRoomWorldStateV2, sessionId: string): void {
+  // 先解绑再清认领；兼容旧档直接使用模板编号的卡，其他来源的个人卡继续留桌。
+  const pregenIds = new Set(state.claimedPregenIdsBySeat.values());
+  for (const seat of state.tableSeats.values()) {
+    if (seat.characterId && (seat.characterId.startsWith("pregen:") || pregenIds.has(seat.characterId))) {
+      unbindSeatCharacter(state, seat);
+    }
+  }
+  Object.assign(state, sessionProjection(), { fixedAudienceEventIds: state.fixedAudienceEventIds });
+  state.sessionId = sessionId;
+  state.activeSceneEntityId = undefined;
+}
+
+// 私人查看不会替全桌开场。地点按房间实例记忆，同一模板的两个实例互不覆盖。
+function focusStage(state: MutableRoomWorldStateV2, id: string, shared: boolean): void {
+  state.activeSceneEntityId = id;
+  if (!shared) return;
+  state.sessionPhase = "playing";
+  state.visitedLocationIds = new Set(state.visitedLocationIds).add(id);
+}
+
+// 复用现有桌面发布的 sourceRef，仅提取合法身份；无来源的自建实体用房间编号。
+function recordEntityPresentation(
+  state: MutableRoomWorldStateV2,
+  event: Extract<RoomEventV2, { type: "entity.upserted" }>,
+): void {
+  const { entity, stagePresence } = event.payload;
+  const isPublic = entity.audience.kind === "room" && event.audience.kind === "room";
+  if (stagePresence) {
+    // 登场和退场只能针对当前公开舞台，迟到的旧舞台指令不能覆盖新焦点。
+    const { sceneEntityId, present } = stagePresence;
+    if (!isKeeperV2(event.sender) || !isPublic || entity.kind !== "npc") throw new Error("只有 KP 能安排公开人物登退场");
+    if (state.activeSceneEntityId !== sceneEntityId || !state.visitedLocationIds.has(sceneEntityId)) {
+      throw new Error("当前舞台已变更，请重新选择人物");
+    }
+    const here = new Set(state.currentStagePresence.get(sceneEntityId));
+    if (present) {
+      here.add(entity.entityId);
+      const history = new Set(state.stageAppearanceHistory.get(sceneEntityId)).add(entity.entityId);
+      state.stageAppearanceHistory = new Map(state.stageAppearanceHistory).set(sceneEntityId, history);
+    } else {
+      // 离场只改当前集合，不能根据历史登场记录把人物重新放回现场。
+      here.delete(entity.entityId);
+    }
+    state.currentStagePresence = new Map(state.currentStagePresence).set(sceneEntityId, here);
+  }
+  if (!isPublic || (entity.kind !== "npc" && entity.kind !== "location")) return;
+  const ref = entity.data.sourceRef;
+  const moduleId = state.activeModule?.moduleId ?? state.sessionId;
+  let entityId = entity.entityId;
+  if (ref && typeof ref === "object" && "moduleId" in ref && "kind" in ref && "id" in ref) {
+    // 旧模组的实体仍可回看，不能在新团中冒充同名的蓝图对象。
+    const sourceId = entityIdSchema.safeParse(ref.id);
+    if (ref.moduleId !== moduleId || ref.kind !== entity.kind || !sourceId.success) {
+      if (stagePresence) throw new Error("人物与本桌模组不符");
+      return;
+    }
+    entityId = sourceId.data;
+  }
+  const key = publicEntityProfileKeyV2(moduleId, entity.kind, entityId);
+  state.publicEntityProfiles = new Map(state.publicEntityProfiles).set(key, {
+    moduleId, kind: entity.kind, entityId, roomEntityId: entity.entityId, name: entity.name,
+    description: entity.description, artifactIds: [...entity.artifactIds],
+  });
 }
 
 function clearModuleCharacterBriefing(state: MutableRoomWorldStateV2): void {
@@ -1162,6 +1386,16 @@ function withoutSeatMedia(seat: TableSeatV2): TableSeatV2 {
   return rest;
 }
 
+/** 认领、重试和解除必须引用同一张房间卡，不以可重复的模组模板编号匹配。 */
+export function pregenCardIdV2(claimEventId: string): string {
+  return `pregen:${claimEventId}`;
+}
+
+function unbindSeatCharacter(state: MutableRoomWorldStateV2, seat: TableSeatV2): void {
+  const { characterId: _character, portrait: _portrait, ...empty } = seat;
+  state.tableSeats.set(seat.tableSeatId, empty);
+}
+
 function requireTableControl(seat: TableSeatV2, sender: RoomEventV2["sender"]): void {
   if (sender.role === "host" && seat.occupantKind !== "human") return;
   if (!isKeeperV2(sender) && seat.occupantSeatId !== sender.seatId) throw new Error("只能调整自己座位上的角色卡");
@@ -1225,6 +1459,11 @@ function applyArtifact(
   const previous = state.artifacts.get(artifact.artifactId);
   requireNextRevision(previous?.revision, artifact.revision, `artifact ${artifact.artifactId}`);
   if (previous !== undefined) {
+    // 私发记录禁止增删定向标记、改绑来源或扩大范围。公开版须使用独立编号从第 1 版开始。
+    if ((previous.targetSeatIds || artifact.targetSeatIds) && (!previous.targetSeatIds || !artifact.targetSeatIds
+      || previous.sourceEntityId !== artifact.sourceEntityId || !isSameAudienceV2(previous.audience, artifact.audience))) {
+      throw new Error("私发资料的收件人和来源不能更改，请单独发行新版本");
+    }
     if (previous.kind !== artifact.kind) {
       throw new Error(`artifact ${artifact.artifactId} cannot change kind`);
     }
@@ -1434,6 +1673,8 @@ function applyAudienceExpansion(
 ): void {
   switch (target.kind) {
     case "event": {
+      // 即使只针对单条历史事件也不允许绕过认领者专属或私发资料的限制。
+      if (state.fixedAudienceEventIds.has(target.eventId)) throw new Error("专属通知和私发资料不能扩大可见范围");
       // Investigation audience is selected at reveal time; generic expansion
       // cannot turn a present-only revelation into an unintended room broadcast.
       if (Object.values(state.tableActivities.investigations).some(activity => activity.revealedByEventId === target.eventId)) {
@@ -1446,6 +1687,8 @@ function applyAudienceExpansion(
     }
     case "artifact": {
       const current = requireArtifact(state, target.artifactId);
+      // 普通旧资料仍可按原规则共享，定向发行必须另发独立公开稿。
+      if (current.targetSeatIds) throw new Error("私发资料不能扩大可见范围，请另发公开稿");
       state.artifacts.set(target.artifactId, {
         ...current,
         audience: expandAudienceV2(current.audience, next),
@@ -1840,6 +2083,7 @@ function cloneBoardValue<T>(value: T, seen: WeakMap<object, unknown>): T {
 
 function freezeStateShape(state: MutableRoomWorldStateV2): RoomWorldStateV2 {
   return {
+    ...sessionProjection(state),
     roomId: state.roomId,
     lastSequence: state.lastSequence,
     tableActivities: state.tableActivities,

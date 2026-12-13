@@ -1,4 +1,5 @@
 export * from "./dice.js";
+export * from "./coc7-skills.js";
 export * from "./event-log.js";
 export * from "./event-log-v2.js";
 export * from "./export.js";
@@ -17,6 +18,7 @@ export * from "./schemas/character-chargen-ext.js";
 export * from "./schemas/character-briefing.js";
 export * from "./schemas/common.js";
 export * from "./schemas/module.js";
+export * from "./schemas/module-extensions.js";
 export * from "./schemas/module-v2.js";
 export * from "./schemas/relay.js";
 export * from "./schemas/room.js";

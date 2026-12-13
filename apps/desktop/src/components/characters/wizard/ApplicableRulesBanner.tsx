@@ -12,7 +12,7 @@ export interface ApplicableRulesBannerProps extends RuleAdjustmentOptions {
   disabled?: boolean;
 }
 
-const displayValue = (value: unknown) => value === undefined ? "未设置" : typeof value === "object" ? JSON.stringify(value) : String(value);
+const displayValue = (value: unknown) => value === undefined || value === null ? "未设置" : typeof value === "string" || typeof value === "number" ? String(value) : "暂时无法显示数值";
 
 /** Discovery is pure. Only the two explicit decision buttons can change the card. */
 export function ApplicableRulesBanner({ character, onChange, disabled, resourceMode }: ApplicableRulesBannerProps) {
@@ -41,8 +41,8 @@ export function ApplicableRulesBanner({ character, onChange, disabled, resourceM
   };
 
   return <section aria-label="可应用的规则调整" className="grid gap-3 rounded-lg border border-brass/50 bg-brass/5 p-3">
-    <h3 className="text-sm font-semibold text-brass">检测到新卡有可应用的规则调整</h3>
-    <p className="text-xs text-zinc-400">下面的规则可能改动已锁定的字段；仅在点击「应用所选规则」后生效。</p>
+    <h3 className="text-sm font-semibold text-brass">有几项数值可以按规则调整</h3>
+    <p className="text-xs text-zinc-400">请先核对，确认后才会修改角色卡。这也可能调整你已锁定的数值。</p>
     {suggestions.map(item => {
       const key = `${item.ruleId}:${item.basisHash}`;
       return <div key={key} className="grid gap-1 text-sm">

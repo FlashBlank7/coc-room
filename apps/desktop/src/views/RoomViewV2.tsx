@@ -9,6 +9,7 @@ import { publicReferenceForEvent, readPublicEventReferenceDrop, resolvePublicEve
 import type { InventoryModuleItemV2 } from "../components/room/v2/SeatInventoryDrawerV2";
 import { TableSageV2 } from "../components/room/v2/TableSageV2";
 import { useSourceReader } from "../components/module/ModuleSourceReaderPane";
+import { useModuleOriginalPdf } from "../components/modules/useModuleOriginalPdf";
 import { StoryEventCard, TableClueSharing, TableStoryTools } from "../components/room/v2/TableStoryTools";
 import { isActivityAction, isTableCheckAction, tableActionLabel } from "@coc-room/protocol";
 import { characteristicBandSuffix } from "../lib/characteristic-bands";
@@ -18,6 +19,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown, Check, Clapperboard, Copy, Dices, Download, FileText, FolderKanban, ImagePlus, Loader2, LogOut, Map, MoreHorizontal, Music, Play, Plus, RefreshCw, Send, Sparkles, Square, UserRound, UsersRound, Volume2, VolumeX, Wrench, X } from "lucide-react";
 import {
   createPublicTextResolver,
+  publicEntityProfileKeyV2,
   extractModuleV2Blueprint,
   characterBriefingSchema,
   chatEventReferenceV2Schema,
@@ -106,6 +108,7 @@ import {
   type SceneNpcDraft,
 } from "../ai/npc-scene-reply";
 import { KeeperGuideContentV2 } from "../components/modules/KeeperGuidePanelV2";
+import { publicStageTitle } from "../components/room/v2/room-publication-copy";
 import { presentModuleSceneV2 } from "../components/room/v2/investigation-workspace-helpers";
 import { CanvasSceneEntryV2 } from "../components/room/v2/CanvasSceneEntryV2";
 import { useAppStore } from "../store/app-store";
@@ -218,8 +221,8 @@ const HUMAN_RECORD_CATEGORIES: ReadonlyArray<{ readonly id: HumanRecordCategory;
 ];
 
 const ALL_AI_GENTLE_BANNER_MESSAGES = {
-  withoutHumanKeeper: "当前桌上还没有真人入座领队。AI 角色定位为缺人补位的“工具人队友”，无人拍板带节奏时容易在查档细节上反复横跳；建议至少由一位真人担任调查员或 KP 把控主线。",
-  withHumanKeeper: "当前还没有真人调查员入座。AI 调查员定位为缺人补位的“工具人队友”，缺少真人玩家拍板时容易在细节上发散拖沓；建议至少有一位真人调查员带队推进，或由 KP 主动收束节奏。",
+  withoutHumanKeeper: "目前还没有真人担任 KP 或调查员。可以继续观察 AI 试团，也可以选一个角色加入。",
+  withHumanKeeper: "目前调查员都由 AI 扮演。你可以按自己的节奏主持，也可以邀请朋友加入。",
 };
 
 type ChatDraft = { storageKey: string; message: string; references: ChatEventReferenceV2[] };
@@ -425,11 +428,12 @@ export function RoomViewV2({
   }, [message]);
   const tableComposerRef = useRef<TableCheckComposerHandle>(null);
   const [checkPreset, setCheckPreset] = useState<TableCheckPreset>();
-  const [attachedCheck, setAttachedCheck] = useState(false);
+  const [checkSendLabel, setCheckSendLabel] = useState<string>();
   const [openCheckQueue, setOpenCheckQueue] = useState(false);
   const [expandedBoardMessage, setExpandedBoardMessage] = useState<string>();
   const [focusCause, setFocusCause] = useState<{eventId: string; request: number}>();
   const messageFlight = useRef(false);
+  const [openingTitle, setOpeningTitle] = useState("");
   const [openingPreview, setOpeningPreview] = useState<string>();
   const [checkOutcomeDrafts, setCheckOutcomeDrafts] = useState<Record<string, string>>({});
   const [dice, setDice] = useState("1d100");
@@ -489,6 +493,8 @@ export function RoomViewV2({
   const [imageCapabilities, setImageCapabilities] = useState<CodexImageCapabilities>();
   const [imageKind, setImageKind] = useState<CodexImageJobKind>("location");
   const [imageDescription, setImageDescription] = useState("");
+  // 生成要求可能含 KP 资料，发布时只用另行填写的图片说明。
+  const [imageCaption, setImageCaption] = useState("");
   const [imageStyle, setImageStyle] = useState("");
   const [imageTarget, setImageTarget] = useState("");
   const [localImageEntityId, setLocalImageEntityId] = useState("");
@@ -512,8 +518,14 @@ export function RoomViewV2({
     && keeperModule.package.revision === world.activeModule.revision ? keeperModule : undefined;
   const activeModulePackage = activeKeeperModule?.package;
   // 只有当前桌、当前修订且有 KP 权限的本机原文可进入阅读器。
-  const keeperSourceReader = useSourceReader(activeModulePackage, { sourceText: activeKeeperModule?.sourceText });
-  const keeperSourceOptions = { sourceTextBySourceId: keeperSourceReader.texts, onJumpToSource: keeperSourceReader.jump };
+  const originalPdf = useModuleOriginalPdf(sessionCanUseHumanKeeperWorkbench(session, world) ? activeModulePackage : undefined);
+  const keeperSourceReader = useSourceReader(activeModulePackage, { sourceText: activeKeeperModule?.sourceText, originalPdf });
+  const openSource: typeof keeperSourceReader.jump = target => {
+    // 原文在桌面旁独立展开，避免导演台弹窗继续拦截阅读栏的键盘操作。
+    setMobileToolsOpen(false);
+    keeperSourceReader.jump(target);
+  };
+  const keeperSourceOptions = { originalPdf, sourceTextBySourceId: keeperSourceReader.texts, onJumpToSource: openSource };
   const settlementOrigin = moduleSourceTierSchema.safeParse(world.activeModule?.originTier
     ?? activeModulePackage?.extensions.originTier ?? activeModulePackage?.extensions.sourceTier);
   const [focusCharacterRequest, setFocusCharacterRequest] = useState<{ characterId: string; nonce: number }>();
@@ -543,7 +555,7 @@ export function RoomViewV2({
   const activeSceneCandidate = activeSceneLocation
     ? { kind: "location" as const, entityId: activeSceneLocation.locationId,
       name: activeSceneLocation.name, description: activeSceneLocation.text }
-    : world.activeSceneEntityId ? world.entities.get(world.activeSceneEntityId) : undefined;
+    : world.activeSceneEntityId ? stageEntity(world, world.entities.get(world.activeSceneEntityId)) : undefined;
   // 旧桌的公开场景不查 KP 模组。标题、提示和两种横幅共用同一个展示副本。
   const activeScene = activeSceneCandidate?.kind === "scene" || activeSceneCandidate?.kind === "location"
     ? { entityId: activeSceneCandidate.entityId, name: publicSceneText(activeSceneCandidate.name) || "当前场景",
@@ -584,8 +596,11 @@ export function RoomViewV2({
     ? `${activeScene.name} #${activeSceneNamesakes.findIndex(location => location.locationId === activeSceneLocation.locationId) + 1}`
     : activeScene?.name;
   const activeScenePresentations = activeScene
-    ? [...world.entities.values()].filter((entity) => entity.entityId !== activeScene.entityId && entityPresentedInScene(entity, activeScene.entityId))
-    : [];
+    ? [...world.entities.values()].flatMap(entity => {
+      if (entity.entityId === activeScene.entityId || (entity.kind !== "location" && entity.kind !== "npc")
+        || !entityPresentedInScene(world, entity, activeScene.entityId)) return [];
+      return [stageEntity(world, entity)];
+    }) : [];
   const activeSceneLocations = activeScenePresentations.filter(({ kind }) => kind === "location");
   const activeSceneNpcs = activeScenePresentations.filter(({ kind }) => kind === "npc");
   const pendingModuleSceneEntries = useMemo(
@@ -604,7 +619,7 @@ export function RoomViewV2({
     : undefined;
   const caseFileBackgroundAsset = caseFileBackgroundArtifact?.asset ?? caseFileBackgroundArtifact?.attachments[0];
   const caseFileBackgroundResolution = useManagedAssetUrl(caseFileBackgroundAsset, resolveAsset);
-  const imageDraftUrl = useManagedAssetUrl(imageDraft?.asset).url;
+  const { url: imageDraftUrl, state: imagePreviewState } = useManagedAssetUrl(imageDraft?.asset);
   const imageKeeperAuthorization = useMemo(() => {
     if (
       !sessionCanKeep(session)
@@ -622,6 +637,7 @@ export function RoomViewV2({
     ? world.entities.get(localImageEntityId)
     : undefined;
   const selectedImageTargetLabel = imageTargetOptions.find(({ value }) => value === imageTarget)?.label;
+  const checkAuthors = useMemo(() => new Set(tableCharacters(world).map(card => card.ownerPeerId)), [world]);
   const commandsDisabled = readOnly || !session || (!session.isHost && authenticationState !== "authenticated");
   const visibleEvents = useMemo(
     () => views.filter((view): view is Extract<RoomEventViewV2, { view: "full" }> => view.view === "full"),
@@ -650,9 +666,9 @@ export function RoomViewV2({
       }
     };
     sessionEntryArchive.current = sessionEntryArchive.current.catch(() => undefined).then(save);
-    void sessionEntryArchive.current.catch(cause => {
+    void sessionEntryArchive.current.catch(() => {
       for (const { key } of ownEntries) scheduledEntryArchives.current.delete(key);
-      setConnectionError(`开团快照保存失败：${cause instanceof Error ? cause.message : String(cause)}`);
+      setConnectionError("未能保存开团时的角色卡，请在结团时核对数值。");
     });
   }, [entryCharacters, readOnly, room.id, session, settlementSessionId]);
   const publicSessionEvents = useMemo(() => {
@@ -837,7 +853,6 @@ export function RoomViewV2({
     } else {
       setActiveRoomTab("scene");
       setCheckPreset({ ...attack });
-      setAttachedCheck(true);
     }
   };
   const jumpToCheck = (checkId: string) => {
@@ -910,7 +925,7 @@ export function RoomViewV2({
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const focusFrame = window.requestAnimationFrame(() => {
       const target = focusStoryOnOpen.current
-        ? mobileToolsPanelRef.current?.querySelector<HTMLElement>('[aria-label="触发剧情的事件"]')
+        ? mobileToolsPanelRef.current?.querySelector<HTMLElement>('[aria-label="根据哪件事推进剧情？"]')
         : mobileToolsCloseRef.current;
       target?.focus({ preventScroll: true });
       focusStoryOnOpen.current = false;
@@ -1289,7 +1304,7 @@ export function RoomViewV2({
       });
       setActiveRoomTab("clues");
     } else {
-      const presentedSceneId = activeScene && presentNewEntityInActiveScene
+      const presentedSceneId = !secretDraft && activeScene && presentNewEntityInActiveScene
         ? activeScene.entityId
         : undefined;
       const entity: RoomEntityV2 = {
@@ -1307,7 +1322,8 @@ export function RoomViewV2({
       await session.submitConfirmed({
         type: "entity.upserted",
         audience,
-        payload: { entity },
+        payload: { entity, ...(entity.kind === "npc" && audience.kind === "room" && presentedSceneId
+          && world.visitedLocationIds.has(presentedSceneId) && { stagePresence: { sceneEntityId: presentedSceneId, present: true } }) },
       });
       if (presentedSceneId) setActiveRoomTab("scene");
     }
@@ -1318,7 +1334,11 @@ export function RoomViewV2({
 
   const presentEntityInActiveScene = (entity: RoomEntityV2) => run(async () => {
     if (!sessionCanKeep(session) || !activeScene || (entity.kind !== "location" && entity.kind !== "npc")) return;
-    await attachEntityPresentationV2(session, entity, activeScene.entityId);
+    if (entity.kind === "npc" && entity.audience.kind === "room" && world.visitedLocationIds.has(activeScene.entityId)) {
+      await session.setNpcStagePresence(entity.entityId, true);
+    } else {
+      await attachEntityPresentationV2(session, entity, activeScene.entityId);
+    }
     setActiveRoomTab("scene");
     setMobileToolsOpen(false);
   });
@@ -1560,7 +1580,7 @@ export function RoomViewV2({
     if (!session?.isHost || !trimmed) return;
     const existing = seats.find((seat) => seat.role === "player" && seat.displayName.trim() === trimmed);
     if (existing) {
-      if (!window.confirm(`房间里已有「${existing.displayName}」的席位。要直接为 TA 换一份新邀请（旧邀请立即失效），而不是创建重复席位吗？`)) return;
+      if (!window.confirm(`已有名为「${existing.displayName}」的座位。是同一位朋友吗？换新邀请后，旧邀请会立即失效。`)) return;
       const rotated = await session.rotateSeatInvitation(existing.seatId);
       setLatestInvitation(encodeInvitationV2(rotated));
       setLatestInvitationMeta({ seatId: rotated.seatId, displayName: existing.displayName, credentialVersion: rotated.credentialVersion });
@@ -1646,6 +1666,7 @@ export function RoomViewV2({
         description: imageDescription,
         ...(imageStyle.trim() ? { style: imageStyle } : {}),
       }, imageKeeperAuthorization);
+      setImageCaption("");
       setImageDraft(draft);
     } finally {
       setImageBusy(false);
@@ -1658,15 +1679,15 @@ export function RoomViewV2({
   });
 
   const bindImageDraft = () => run(async () => {
-    if (!sessionCanKeep(session) || !imageDraft || !imageTarget) return;
+    if (!sessionCanKeep(session) || !imageDraft || !imageDraftUrl || imageBusy || !imageTarget) return;
     if (!roomImageTargetOptions(imageDraft.kind, world).some(({ value }) => value === imageTarget)) {
       throw new Error("这项内容已经不再适合使用这类图片。请重新选择用途后再确认。");
     }
-    const [targetKind, encodedTargetId] = imageTarget.split(":", 2);
-    const targetId = encodedTargetId ?? "";
+    const targetKind = imageTarget.split(":", 1)[0];
+    const targetId = imageTarget.slice(imageTarget.indexOf(":") + 1);
     const targetBoard = targetKind === "board" ? world.boards.get(targetId) : undefined;
     const targetEntity = targetKind === "entity" ? world.entities.get(targetId) : undefined;
-    if (!targetBoard && !targetEntity) throw new Error("图片绑定目标已经不存在");
+    if (!targetBoard && !targetEntity) throw new Error("所选人物或地点已不存在，请重新选择图片用途。");
     const audience = targetBoard?.audience ?? targetEntity!.audience;
     const artifactId = globalThis.crypto.randomUUID();
     await addManagedAssetReference({
@@ -1692,7 +1713,7 @@ export function RoomViewV2({
                 ? "location-background"
                 : "image",
           title: targetBoard ? `${targetBoard.name} 背景` : `${targetEntity!.name} 图像`,
-          description: imageDescription.trim(),
+          description: imageCaption.trim(),
           body: "",
           attachments: [],
           asset: imageDraft.asset,
@@ -1825,7 +1846,7 @@ export function RoomViewV2({
     if (!session || !librarySettlementRevision) throw new Error("请重新打开清算面板以读取角色库。");
     const [repository, revisions] = await Promise.all([getRepository(), librarySettlementRevision]);
     if (!revisions) throw new Error("打开清算时未能读取角色库，请重新打开清算面板。");
-    if (!repository.settlePersonalCharacterV2) throw new Error("当前角色库不支持条件清算保存。");
+    if (!repository.settlePersonalCharacterV2) throw new Error("当前角色库暂时不能保存结团结果，请保留房间记录。");
     const latest = session.world ?? world;
     const controlled = latest.latestCharacters.get(after.id);
     const assignedSeat = [...latest.tableSeats.values()].find(seat => seat.characterId === after.id);
@@ -1841,7 +1862,7 @@ export function RoomViewV2({
       || (latest.sessionId ?? latest.roomId) !== settlementSessionId) {
       throw new Error("只有本局由你控制的调查员可以存回个人角色库。");
     }
-    if (JSON.stringify(controlled) !== JSON.stringify(after)) throw new Error("房间卡面已更新，请同步后重试保存。");
+    if (JSON.stringify(controlled) !== JSON.stringify(after)) throw new Error("角色卡刚有更新，请核对最新版后再保存。");
     const history = readChargenExtension(controlled)?.settlementHistory;
     const record = history?.find(item => item.id === settlementId) ?? history?.find(item => item.sessionId === settlementSessionId);
     if (!record) throw new Error("这张卡还没有本局清算记录。");
@@ -1851,7 +1872,7 @@ export function RoomViewV2({
     const libraryRecord = (await repository.listPersonalCharactersV2()).find(item => item.characterId === libraryCardId);
     const snapshot = libraryRecord && personalSessionSnapshot(libraryRecord, controlled, settlementSessionId);
     const preSessionCard = snapshot?.character ?? entryCharacters?.get(controlled.id);
-    if (!preSessionCard) throw new Error("缺少本局入场卡面，不能以清算面板打开时的卡面替代。请完成房间历史同步后重试。");
+    if (!preSessionCard) throw new Error("暂时找不到开团时的角色卡。请等房间记录加载完成后再试。");
     const saved = await repository.settlePersonalCharacterV2({
       characterId: libraryCardId,
       expectedRevision: revisions.get(libraryCardId) ?? 0,
@@ -1925,8 +1946,7 @@ export function RoomViewV2({
     }
   };
 
-  // 一键开场: the module's own first scene (keeper-guide first step wins, then
-  // chapter order) published as the opening without a detour through forms.
+  // 推荐开场只用于预览，KP 确认标题和玩家稿后再公开。
   const quickOpeningScene = (() => {
     if (!activeModulePackage || activeModulePackage.scenes.length === 0) return undefined;
     const guideSceneId = activeModulePackage.keeperGuide?.preparation?.scenes[0]?.sceneId
@@ -1940,18 +1960,20 @@ export function RoomViewV2({
     const byChapter = chapterSceneId
       ? activeModulePackage.scenes.find((scene) => scene.id === chapterSceneId)
       : undefined;
-    return byGuide ?? byChapter ?? activeModulePackage.scenes[0];
+    const scene = byGuide ?? byChapter ?? activeModulePackage.scenes[0];
+    return scene && { ...scene, name: publicStageTitle(activeModulePackage, scene.name) };
   })();
 
   useEffect(() => setOpeningPreview(undefined), [room.id, activeModulePackage?.moduleId, activeModulePackage?.revision]);
 
   const presentQuickOpening = () => run(async () => {
-    if (!sessionCanKeep(session) || !activeModulePackage || !quickOpeningScene || !openingPreview?.trim()) return;
-    await presentModuleSceneV2(session, activeModulePackage, quickOpeningScene, openingPreview.trim());
+    if (!sessionCanKeep(session) || !activeModulePackage || !quickOpeningScene || !openingTitle.trim() || !openingPreview?.trim()) return;
+    await presentModuleSceneV2(session, activeModulePackage, { ...quickOpeningScene, name: openingTitle.trim() }, openingPreview.trim());
     setOpeningPreview(undefined);
   });
 
   function openToolAt(id: string) {
+    setRoomDialog(undefined);
     setMobileToolsOpen(true);
     requestAnimationFrame(() => {
       const scroll = toolsScrollRef.current;
@@ -1968,6 +1990,7 @@ export function RoomViewV2({
   };
   const openQuickOpening = () => {
     if (!quickOpeningScene) return;
+    setOpeningTitle(quickOpeningScene.name);
     setOpeningPreview(quickOpeningScene.playerDescription ?? activeModulePackage?.keeperGuide?.preparation?.scenes.find(scene => scene.sceneId === quickOpeningScene.id)?.openingDraft ?? "");
   };
 
@@ -2001,7 +2024,7 @@ export function RoomViewV2({
       </details>}
     </div>
     <div className="mb-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-      <p className="text-xs text-zinc-500">画面是现场的辅助，不会替代上方的情境与行动记录。</p>
+      <p className="text-xs text-zinc-500">需要地图或场景图时，再打开画布。</p>
       {sessionCanKeep(session) && !readOnly && <div className="flex flex-wrap items-start justify-end gap-2">
         {hasManagedAssetStore() && <BoardBackgroundPublisherV2
           key={board.boardId}
@@ -2050,9 +2073,9 @@ export function RoomViewV2({
           <div className="flex gap-2"><Input aria-label={sharedRoom ? "要邀请的朋友称呼" : "玩家称呼"} maxLength={80} value={newSeatName} onChange={(event) => setNewSeatName(event.target.value)} placeholder="例如：小林" /><Button disabled={commandsDisabled || !newSeatName.trim()} onClick={() => void issueInvitation()}>{sharedRoom ? "生成专属邀请" : "生成邀请"}</Button></div>
           {roomRelayIsLoopback && <p className="text-[11px] leading-4 text-amber-300">本机中继（{roomRelayHost}）：邀请只在这台电脑上有效，跨设备请换公网中继后重新建房。</p>}
           {latestInvitation && <>
-            {latestInvitationMeta && <p className="text-xs font-medium text-brass">当前专属邀请：发给「{latestInvitationMeta.displayName}」（第 {latestInvitationMeta.credentialVersion} 版 · 尾码 {latestInvitation.slice(-8)}）</p>}
+            {latestInvitationMeta && <p className="text-xs font-medium text-brass">「{latestInvitationMeta.displayName}」的专属邀请</p>}
             <p aria-label={sharedRoom ? "朋友邀请内容" : undefined} className="select-all break-all rounded bg-zinc-950 p-2 font-mono text-[10px] leading-4 text-zinc-500">{latestInvitation}</p>
-            <Button variant="secondary" onClick={() => void copyLatestInvitation()}>{invitationCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{invitationCopied ? world.sharedTable ? "已复制，可以发给这位朋友" : "已复制，可以发给这位玩家" : world.sharedTable ? "复制并发给这位朋友" : "复制并发给这位玩家"}</Button>
+            <Button variant="secondary" onClick={() => void copyLatestInvitation()}>{invitationCopied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{invitationCopied ? "已复制，请单独发给对方。" : "复制邀请"}</Button>
           </>}
           <p className="text-[11px] leading-4 text-zinc-600">每人使用自己的邀请。复制后请单独发给这位朋友。</p>
           <div className="border-t border-zinc-800 pt-3"><h3 className="mb-2 text-xs font-semibold text-zinc-400">{world.sharedTable ? "朋友在线状态" : "玩家状态"}</h3><div className="grid gap-2 text-sm">{seats.map((seat) => <div key={seat.seatId} className="flex items-center justify-between gap-2"><span className="truncate">{seat.displayName}{world.sharedTable ? world.members.get(seat.seatId)?.gameRole === "keeper" ? "（KP）" : world.members.get(seat.seatId)?.gameRole === "unassigned" ? "（未分工）" : "（调查员）" : isKeeperV2(seat) ? "（KP）" : ""}</span><div className="flex shrink-0 items-center gap-2"><span className="text-xs text-zinc-500">{seat.peerId ? pathLabel(paths[seat.peerId]) : "离线"}</span>{session?.isHost && seat.role === "player" && <><button type="button" aria-label={`为 ${seat.displayName} 换新邀请`} className="text-[11px] text-brass hover:underline" onClick={() => void rotateInvitation(seat.seatId)}>换新邀请</button><button type="button" aria-label={seat.peerId ? `踢出 ${seat.displayName}` : `删除 ${seat.displayName} 的邀请`} className="text-[11px] text-red-400 hover:underline" onClick={() => void revokeSeat(seat)}>{seat.peerId ? "踢出并撤销" : "删除邀请"}</button></>}</div></div>)}</div></div>
@@ -2071,25 +2094,26 @@ export function RoomViewV2({
     onDismissIntroReplacement={() => setOfferIntroReplacement(false)}
   />;
   const openingForm = openingPreview !== undefined && <section aria-label="开场公开预览" className="mt-3 grid gap-3 rounded-xl border border-emerald-900/60 bg-zinc-950 p-4">
-    <h3 className="text-sm font-semibold text-zinc-200">{quickOpeningScene?.name}</h3>
-    <p className="text-xs text-zinc-400">这一段会原样公开给全桌。主持摘要和私密笔记不会带入。</p>
+    <Input aria-label="开场公开幕名" maxLength={240} value={openingTitle} onChange={event => setOpeningTitle(event.target.value)} />
+    <p className="text-xs text-zinc-400">场景名称和下方描述将向全桌公开，请检查两处内容。</p>
     {!openingPreview.trim() && <p className="text-xs text-amber-200">这份资料还没有玩家开场文案。先写下眼前情境，或在备团中补全；不会用主持摘要代替。</p>}
     <Textarea aria-label="开场公开正文" maxLength={8_000} value={openingPreview} onChange={event => setOpeningPreview(event.target.value)} />
-    <div className="flex flex-wrap gap-2"><Button disabled={commandsDisabled || !openingPreview.trim()} onClick={() => void presentQuickOpening()}>确认开场，向所有玩家呈现</Button><Button variant="ghost" onClick={() => setOpeningPreview(undefined)}>收起预览</Button></div>
+    <div className="flex flex-wrap gap-2"><Button disabled={commandsDisabled || !openingTitle.trim() || !openingPreview.trim()} onClick={() => void presentQuickOpening()}>确认开场，向所有玩家呈现</Button><Button variant="ghost" onClick={() => setOpeningPreview(undefined)}>收起预览</Button></div>
   </section>;
   const setupOpening = sessionCanKeep(session) ? <>
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {quickOpeningScene && <Button type="button" variant="secondary" disabled={commandsDisabled} onClick={openKeeperSceneWorkbench}>选择并呈现开场</Button>}
-      <Button type="button" disabled={commandsDisabled} onClick={quickOpeningScene ? openQuickOpening : openSetupManualOpening}>🕯️ 开启第一幕 · 潜入时空</Button>
-      {quickOpeningScene && <Button type="button" variant="ghost" disabled={commandsDisabled} onClick={openSetupManualOpening}>手动开场</Button>}
+      {activeModulePackage && <Button type="button" variant="secondary" disabled={commandsDisabled} onClick={openKeeperSceneWorkbench}>{quickOpeningScene ? "选择开场场景" : "打开沙盒导演台"}</Button>}
+      <Button type="button" disabled={commandsDisabled} onClick={quickOpeningScene ? openQuickOpening : openSetupManualOpening}>{quickOpeningScene ? "预览推荐开场" : "手写开场"}</Button>
+      {quickOpeningScene && <Button type="button" variant="ghost" disabled={commandsDisabled} onClick={openSetupManualOpening}>手写开场</Button>}
     </div>
     {openingForm}
-    {activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2 moduleTitle={world.activeModule?.title ?? "当前模组"} onManual={openSetupManualOpening} onRepair={openPreparation} />}
+    {activeModuleHasNoScenes && <Button variant="ghost" onClick={openPreparation}>去备团页补充场景</Button>}
   </> : <p className="text-right text-xs text-zinc-400">等待 KP 呈现开场</p>;
   const roomMenuItem = "flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-zinc-300 hover:bg-zinc-800 focus-visible:outline-brass";
   return (
     <div style={{ "--room-tools-width": `${toolsWidth}px` } as CSSProperties} className="relative grid h-full min-h-0 grid-cols-1 grid-rows-1">
       {activeKeeperModule && keeperSourceReader.drawer}
+      {!readOnly && <StageTransition key={room.id} stageId={activeScene?.entityId} name={activeSceneLabel} />}
       <section aria-hidden={mobileToolsOpen ? true : undefined} className="flex min-h-0 flex-col lg:border-r lg:border-zinc-800">
         {roomDialog === "settlement" && session && <SessionSettlementModal
           key={settlementSessionId} session={session} world={world} sessionId={settlementSessionId} settlementId={settlementId}
@@ -2122,7 +2146,7 @@ export function RoomViewV2({
         {aiControls && roomDialog === "ai" && <RoomTaskDialog title="AI 席位设置" onClose={() => setRoomDialog(undefined)}>{aiControls}</RoomTaskDialog>}
         {sharedRoom && session && (session.isHost || sessionCanKeep(session)) && roomDialog === "parties" && <RoomTaskDialog title="分头调查" onClose={() => setRoomDialog(undefined)}><InvestigationPartiesV2 session={session} world={world} disabled={commandsDisabled}/></RoomTaskDialog>}
         {!readOnly && session && roomDialog === "currentCheck" && <RoomTaskDialog title="当前行动" onClose={() => setRoomDialog(undefined)}>
-          <CheckNegotiationV2 world={world} session={session} readOnly={readOnly} waitingForKeeperOutcome={playerWaitingForKeeperOutcome} onError={setConnectionError}/>
+          <CheckNegotiationV2 world={world} eventViews={views} modulePackage={activeModulePackage} session={session} readOnly={readOnly} waitingForKeeperOutcome={playerWaitingForKeeperOutcome} onError={setConnectionError}/>
           {keeperNeedsToDescribeOutcome && unresolvedCheckRolls.map((roll) => {
             const requestId = roll.payload.checkRequestId!;
             const request = world.checkRequests.get(requestId);
@@ -2146,34 +2170,37 @@ export function RoomViewV2({
               <h2 className="text-sm font-semibold text-emerald-100">{succeeded
                 ? `描述 ${request.characterName} 这次成功带来的变化`
                 : wasPushed
-                  ? `结算 ${request.characterName} 强推前声明的严重代价`
+                  ? `${request.characterName} 强推失败，之前说好的代价是什么？`
                   : `说明 ${request.characterName} 这次失败目前如何表现`}</h2>
               <p className="mt-1 text-xs leading-5 text-zinc-400">{succeeded
-                ? "说清玩家达成了什么、现场发生了什么变化；若获得线索，再把对应内容公开到调查案卷。"
+                ? "说明行动取得了什么成果、现场有何变化。"
                 : wasPushed
-                  ? "强推失败后不要让玩家无事发生地再试一次。落实此前声明的代价，同时让故事继续向前。"
-                  : "先说明眼前的尝试为什么没有奏效。玩家收到这段结果后，才能换一种有实际区别的做法申请一次强推。"}</p>
-              <p className="mt-2 rounded-lg bg-black/20 px-3 py-2 text-xs leading-5 text-zinc-300"><b>{request.characterName}</b> 想要“{request.goal ?? request.reason}”，做法是“{request.approach ?? request.reason}”。</p>
+                  ? "按之前约定的代价，描述这次失败带来的变化。"
+                  : "先说明为什么失败。玩家想强推时，需要换一种做法。"}</p>
+              <p className="mt-2 rounded-lg bg-black/20 px-3 py-2 text-xs leading-5 text-zinc-300"><b>{request.characterName}</b> {request.goal && request.approach ? `想要“${request.goal}”，做法是“${request.approach}”。` : request.goal ?? request.approach ?? request.reason}</p>
               <Textarea className="mt-3" aria-label={`检定叙述结果：${request.characterName}`} aria-required="true" maxLength={4_000} value={draftText} onChange={(event) => setCheckOutcomeDrafts((current) => ({ ...current, [requestId]: event.target.value }))} placeholder={succeeded ? "例如：夹层发出轻响，一封折叠的信落进你手中。" : wasPushed ? "写下此前声明的严重代价，以及故事如何继续。" : "例如：锁芯没有转动，里面却传来一声金属碰撞；你可以换一种做法再试。"} />
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button disabled={commandsDisabled || !draftText.trim()} onClick={() => void publishOutcome(draftText.trim())}>发布这次叙述结果</Button>
-                <Button variant="secondary" disabled={commandsDisabled} onClick={() => void publishOutcome("（KP 已在桌面上口头描述了这次结果。）")}>记录为已口头描述</Button>
-                {activeModulePackage && <Button variant="ghost" onClick={openKeeperSceneWorkbench}>查看当前场景的线索</Button>}
+                <Button disabled={commandsDisabled || !draftText.trim()} onClick={() => void publishOutcome(draftText.trim())}>发送检定结果</Button>
+                <Button variant="secondary" disabled={commandsDisabled} onClick={() => void publishOutcome("（KP 已说明本次检定的结果。）")}>结果已说明</Button>
+                {activeModulePackage && <Button variant="ghost" onClick={openKeeperSceneWorkbench}>查看关联线索</Button>}
               </div>
             </section>;
           })}
           {keeperNeedsToDecideClue && latestCheckOutcomeEvent && <section aria-label="KP 下一步" className="mx-auto mb-5 max-w-4xl rounded-xl border border-emerald-800/50 bg-emerald-950/15 p-4">
             <h2 className="text-sm font-semibold text-emerald-100">这次行动带来了线索吗？</h2>
-            <p className="mt-1 text-xs leading-5 text-zinc-400">如果玩家因此得到了新信息，把玩家可见的正文公开到共同案卷；没有线索时直接继续现场。</p>
+            <p className="mt-1 text-xs leading-5 text-zinc-400">有新发现时，可以把线索加入调查案卷。</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button onClick={() => activeModulePackage ? openKeeperSceneWorkbench() : setActiveRoomTab("clues")}>{activeModulePackage ? "公开当前场景的线索" : "写一条公开线索"}</Button>
+              <Button onClick={() => {
+                if (activeModulePackage) openKeeperSceneWorkbench();
+                else { setRoomDialog(undefined); setActiveRoomTab("clues"); }
+              }}>{activeModulePackage ? "查看关联线索" : "写一条公开线索"}</Button>
               <Button variant="secondary" onClick={() => setDismissedCluePromptForEventId(latestCheckOutcomeEvent.eventId)}>这次没有线索，继续</Button>
             </div>
           </section>}
 
         </RoomTaskDialog>}
         {!readOnly && sessionCanKeep(session) && roomDialog === "directCheck" && <RoomTaskDialog title="KP 直接发起检定" onClose={() => setRoomDialog(undefined)}>
-          <DirectCheckComposer presentation="embedded" session={session} world={world} preset={directCheckPreset} disabled={commandsDisabled} onError={setConnectionError}/>
+          <DirectCheckComposer presentation="embedded" session={session} world={world} preset={directCheckPreset} disabled={commandsDisabled} onError={setConnectionError} onSent={() => setRoomDialog(undefined)}/>
         </RoomTaskDialog>}
         <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-950 px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -2186,11 +2213,11 @@ export function RoomViewV2({
             <p className="mt-1 text-xs text-zinc-500">{readOnly
               ? "正在查看本机保存的记录"
               : world.sharedTable && session?.isHost && room.relayUrl === "local://table"
-                ? "本机桌面 · 可随时邀请朋友加入"
+                ? "本机开桌 · 启用联机后可邀请朋友"
                 : session?.isHost || authenticationState === "authenticated"
                 ? world.sharedTable ? `${seats.filter(({ peerId }) => peerId).length} 位真人在线` : sessionCanKeep(session) ? `${playerSeats.filter(({ peerId }) => peerId).length} 位调查员在线` : "已进入调查"
                 : authenticationState === "failed"
-                    ? "席位验证失败：邀请可能已被换新，请向 KP 索取新邀请串"
+                    ? "邀请验证失败，请让房主重新邀请你。"
                     : "正在确认你的邀请…"}</p>
             {activeScene && <p aria-label="当前场景状态" data-scene-instance-id={activeScene.entityId}
               title={activeSceneLabel} className="mt-1 w-fit max-w-full truncate rounded-full border border-brass/30 bg-brass/10 px-2 py-0.5 text-[11px] text-brass">当前场景：<b>{activeSceneLabel}</b></p>}
@@ -2318,12 +2345,14 @@ export function RoomViewV2({
                 onClick={() => setSceneDockMode(sceneDockMode === "compact" ? "expanded" : "compact")}>{sceneDockMode === "compact" ? "展开详情" : "收起"}</Button>
               <Button type="button" variant="ghost" className="h-8 px-2 text-xs" aria-controls="room-scene-details"
                 onClick={() => setSceneDockMode(sceneDockMode === "large" ? "expanded" : "large")}>{sceneDockMode === "large" ? "缩小" : "放大"}</Button>
+              {originalPdf && activeModulePackage && <Button type="button" variant="ghost" className="h-8 px-2 text-xs text-brass"
+                onClick={() => openSource({ sourceId: activeModulePackage.sourceDocuments[0]?.id ?? activeModulePackage.moduleId, start: 0, end: 0 })}>原版 PDF 伴读</Button>}
               {backgroundControl}
             </div>
           </div>
           {backgroundPanel}
-          <div id="room-scene-details" hidden={sceneDockMode === "compact"}
-            className={`min-h-0 overflow-y-auto overscroll-contain border-t border-zinc-800 bg-gradient-to-br from-brass/10 to-zinc-950 ${sceneDockMode === "large" ? "max-h-[65vh]" : "max-h-[38vh]"}`}>
+          <div id="room-scene-details" key={activeScene?.entityId} hidden={sceneDockMode === "compact"}
+            className={`min-h-0 resize-y overflow-y-auto overscroll-contain border-t border-zinc-800 bg-gradient-to-br from-brass/10 to-zinc-950 ${sceneDockMode === "large" ? "max-h-[65vh]" : "max-h-[38vh]"}`}>
             {sceneDockMode !== "compact" && <div className="mx-auto max-w-6xl">
                 {activeScene ? <div className="p-5 sm:p-7"><div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.2em] text-brass"><Clapperboard className="h-4 w-4" />当前情境</div><h2 className="mt-3 font-serif text-3xl text-ink">{activeScene.name}</h2>{activeScene.description ? <p className="mt-3 max-w-3xl whitespace-pre-wrap text-sm leading-7 text-zinc-300">{activeScene.description}</p> : <p className="mt-3 text-sm text-zinc-500">KP 已推进到这里，正在描述现场。</p>}{activeScenePresentations.length > 0 && <div className="mt-5 grid gap-3 border-t border-white/10 pt-4 md:grid-cols-2">{activeSceneLocations.length > 0 && <section aria-label="当前情境中的地点"><h3 className="flex items-center gap-2 text-xs font-semibold text-zinc-400"><Map className="h-3.5 w-3.5 text-brass" />眼前的地点</h3><div className="mt-2 grid gap-2">{activeSceneLocations.map((entity) => <article key={entity.entityId} className="rounded-lg bg-black/20 p-3"><b className="text-sm text-zinc-100">{entity.name}</b>{entity.description && <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-zinc-400">{entity.description}</p>}<VisibleEntityArtifactMediaV2 entity={entity} artifacts={world.artifacts} resolveAsset={resolveAsset} /></article>)}</div></section>}{activeSceneNpcs.length > 0 && <section aria-label="当前情境中的人物"><h3 className="flex items-center gap-2 text-xs font-semibold text-zinc-400"><UserRound className="h-3.5 w-3.5 text-brass" />已经登场</h3><div className="mt-2 grid gap-2">{activeSceneNpcs.map((entity) => <SceneNpcCard key={entity.entityId} entity={entity} artifacts={world.artifacts} resolveAsset={resolveAsset} isHost={sessionCanKeep(session) === true} readOnly={readOnly} speaking={speakAsEntityId === entity.entityId} drafting={npcDraftBusyEntityId === entity.entityId} onSpeakAs={() => beginSpeakAsNpc(entity)} onDraftReply={() => requestNpcDraft(entity)} onStopDraft={cancelNpcDraft} />)}</div></section>}</div>}</div> : <div className="p-5 sm:p-7">
                   {readOnly ? <>
@@ -2334,26 +2363,20 @@ export function RoomViewV2({
                     <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">{activeModulePackage
                       ? activeModuleHasScenes
                         ? "从本机模组中选择场景，再单独写下玩家此刻能感知到的开场。场景摘要和主持人笔记只留在你的导演台。"
-                        : "模组已经载入，但结构化结果中没有场景。你可以先写一段只包含玩家可感知信息的临时开场，或返回模组库补全解析结果。"
+                        : "这份模组还没有场景。可以手写开场，或回到备团页补充。"
                       : activeModuleLoadError
                         ? "本机模组资料暂时不可用。你可以先用不引用模组私密内容的临时开场继续跑团，之后再恢复备团资料。"
                         : `正在读取《${world.activeModule.title}》的本地备团资料。`}</p>
                     <div className="mt-4 flex flex-wrap gap-2">
-                      {activeModuleHasScenes && quickOpeningScene && <Button onClick={() => setOpeningPreview(quickOpeningScene.playerDescription ?? activeModulePackage?.keeperGuide?.preparation?.scenes.find((scene) => scene.sceneId === quickOpeningScene.id)?.openingDraft ?? "")}><Play className="mr-2 h-4 w-4" />准备开场：{quickOpeningScene.name}</Button>}
-                      {activeModuleHasScenes && <Button variant="secondary" onClick={openKeeperSceneWorkbench}><Clapperboard className="mr-2 h-4 w-4" />选择并呈现开场</Button>}
+                      {activeModuleHasScenes && quickOpeningScene && <Button onClick={openQuickOpening}><Play className="mr-2 h-4 w-4" />预览推荐开场 · {quickOpeningScene.name}</Button>}
+                      {activeModuleHasScenes && <Button variant="secondary" onClick={openKeeperSceneWorkbench}><Clapperboard className="mr-2 h-4 w-4" />选择开场场景</Button>}
                       {activeModuleLoadError && <Button onClick={openManualScenePresenter}><Clapperboard className="mr-2 h-4 w-4" />先用临时开场继续</Button>}
                       {activeModuleLoadError && <Button variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>}
                     </div>
-                    {openingPreview !== undefined && <section aria-label="开场公开预览" className="mt-4 grid gap-3 rounded-xl border border-emerald-900/60 bg-zinc-950 p-4">
-                      <p className="text-sm text-emerald-200">确认调查员此刻看到、听到的内容</p>
-                      <p className="text-xs leading-5 text-zinc-400">只会向所有玩家发送下方文字。主持摘要、真相和笔记留在你的备团资料中。</p>
-                      {!openingPreview.trim() && <p className="text-xs text-amber-200">这份资料还没有玩家开场文案。先写下眼前情境，或在备团中补全；不会用主持摘要代替。</p>}
-                      <Textarea aria-label="开场公开正文" maxLength={8_000} value={openingPreview} onChange={(event) => setOpeningPreview(event.target.value)} />
-                      <div className="flex gap-2"><Button disabled={commandsDisabled || !openingPreview.trim()} onClick={() => void presentQuickOpening()}>确认开场，向所有玩家呈现</Button><Button variant="ghost" onClick={() => setOpeningPreview(undefined)}>收起预览</Button></div>
-                    </section>}
+                    {openingForm}
                   </> : <>
                     <h2 className="mt-2 font-serif text-2xl text-zinc-300">先呈现第一幕</h2>
-                    <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">没有模组也能直接开场：只写调查员此刻能看见、听见或感受到的内容。也可以先去备团，再从结构化场景开始。</p>
+                    <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">没有模组也能直接开场。写下调查员此刻能感受到的内容，或先去备团，再选择模组中的场景。</p>
                     <div className="mt-4 flex flex-wrap gap-2">
                       <Button onClick={openManualScenePresenter}><Clapperboard className="mr-2 h-4 w-4" />临时开场（不使用模组）</Button>
                       <Button variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-4 w-4" />去 KP 备团</Button>
@@ -2380,8 +2403,8 @@ export function RoomViewV2({
           {!sharedRoom && !readOnly && session && <TableSeatingV2 session={session} world={world} participants={seats} resolveAsset={resolveAsset} disabled={commandsDisabled} requestCharacterDraft={requestCharacterDraft} aiDraftStage={aiDraftStage} />}
           {sessionCanKeep(session) && activeRoomTab !== "scene" && unresolvedCheckRolls.length > 0 && <section aria-label="待叙述检定提醒" className="mx-auto mb-4 max-w-4xl rounded-xl border border-amber-800/60 bg-amber-950/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs leading-5 text-amber-200">有 {unresolvedCheckRolls.length} 项检定等待你的叙述结果；对应玩家在收到结果前无法继续行动。</p>
-              <Button variant="secondary" onClick={() => setActiveRoomTab("scene")}>去发布叙述</Button>
+              <p className="text-xs leading-5 text-amber-200">有 {unresolvedCheckRolls.length} 次检定还没说明结果。若玩家想强推，请先交代失败的后果。</p>
+              <Button variant="secondary" onClick={openPlayerCheckAction}>说明检定结果</Button>
             </div>
           </section>}
           {activeRoomTab === "scene" && <>
@@ -2392,7 +2415,7 @@ export function RoomViewV2({
               <div className="min-w-0">
                 <p className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.18em] text-zinc-600"><Map className="h-3.5 w-3.5" />可选视觉辅助</p>
                 <h2 className="mt-1 truncate font-serif text-lg text-zinc-200">{board?.name ?? "本场暂不使用画面"}</h2>
-                <p className="mt-1 text-xs leading-5 text-zinc-500">{board ? `${board.items.length} 个项目 · 需要辨认方位或移动棋子时再展开` : "当前情境与行动不依赖地图；需要方位、氛围图或关系板时再创建。"}</p>
+                <p className="mt-1 text-xs leading-5 text-zinc-500">{board ? `${board.items.length} 个项目 · 需要辨认方位或移动棋子时再展开` : "没有地图也可以继续调查。"}</p>
               </div>
               {board ? <Button
                 type="button"
@@ -2416,8 +2439,7 @@ export function RoomViewV2({
           </section>
 
           {showFirstInvitationCard && <section aria-label="发送第一份玩家邀请" className="mx-auto mb-5 max-w-4xl rounded-2xl border border-brass/40 bg-gradient-to-br from-brass/15 via-amber-950/10 to-zinc-950 p-5 sm:p-6">
-            <p className="text-[10px] font-semibold uppercase tracking-[.2em] text-brass">开团第 1 步</p>
-            <h2 className="mt-2 font-serif text-2xl text-ink">{latestInvitation ? "把这份专属邀请发给玩家" : "邀请第一位调查员"}</h2>
+            <h2 className="mt-2 font-serif text-2xl text-ink">{latestInvitation ? "把这份专属邀请发给玩家" : "邀请朋友（可选）"}</h2>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">{latestInvitation
               ? "邀请已经生成。复制前它会一直留在这里；把完整内容发给刚才填写的玩家，对方粘贴后即可加入。"
               : "先输入这位朋友的称呼。每个人会得到一份只属于自己的邀请，对方只需完整粘贴，不必理解其中的连接信息。"}</p>
@@ -2427,12 +2449,12 @@ export function RoomViewV2({
               <Button className="sm:shrink-0" disabled={commandsDisabled || !newSeatName.trim()} onClick={() => void issueInvitation()}><UsersRound className="mr-2 h-4 w-4" />生成专属邀请</Button>
             </div> : <div className="mt-4 grid gap-3">
               <p aria-label="第一份玩家邀请内容" className="select-all break-all rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-[10px] leading-5 text-zinc-500">{latestInvitation}</p>
-              <Button onClick={() => void copyLatestInvitation()}><Copy className="mr-2 h-4 w-4" />{world.sharedTable ? "复制并发给这位朋友" : "复制并发给这位玩家"}</Button>
+              <Button onClick={() => void copyLatestInvitation()}><Copy className="mr-2 h-4 w-4" />复制邀请</Button>
             </div>}
           </section>}
           {!readOnly && session && !sessionCanKeep(session) && !world.tableSeats?.size && ownRoomCharacters.length === 0 && <section aria-label="下一步" className="mx-auto mb-5 max-w-4xl rounded-xl border border-amber-800/50 bg-amber-950/15 p-4">
             <h2 className="text-sm font-semibold text-amber-100">先带入你的调查员</h2>
-            <p className="mt-1 text-xs leading-5 text-zinc-400">你可以先听 KP 描述；准备行动和检定前，只需创建或选择一张角色卡。</p>
+            <p className="mt-1 text-xs leading-5 text-zinc-400">可以先了解现场情况，准备行动时再选择调查员。</p>
             <Button className="mt-3" onClick={() => setActiveView("characters")}><UserRound className="mr-2 h-4 w-4" />去选择调查员</Button>
           </section>}
           {!readOnly && sessionCanKeep(session) && <div className="mx-auto max-w-4xl">
@@ -2440,7 +2462,7 @@ export function RoomViewV2({
             <Button variant="secondary" className="mb-4" onClick={() => { setDirectCheckPreset(undefined); setRoomDialog("directCheck"); }}>KP 直接发起检定</Button>
           </div>}
           </details>
-          {!readOnly && sessionCanKeep(session) && (pendingCheckRequests.length > 0 || keeperNeedsToDescribeOutcome) && <div className="mx-auto mb-3 flex max-w-4xl items-center justify-between gap-2 text-xs text-zinc-400" aria-label="待处理行动提示"><span>{pendingCheckRequests.length + unresolvedCheckRolls.length} 个行动等待裁定或叙述结果</span><button type="button" className="rounded px-2 py-1 text-brass hover:bg-zinc-800" onClick={openPlayerCheckAction}>处理当前行动</button></div>}
+          {!readOnly && sessionCanKeep(session) && (pendingCheckRequests.length > 0 || keeperNeedsToDescribeOutcome) && <div className="mx-auto mb-3 flex max-w-4xl items-center justify-between gap-2 text-xs text-zinc-400" aria-label="待处理行动提示"><span>有 {pendingCheckRequests.length + unresolvedCheckRolls.length} 项行动待处理</span><button type="button" className="rounded px-2 py-1 text-brass hover:bg-zinc-800" onClick={openPlayerCheckAction}>处理当前行动</button></div>}
           {!readOnly && session && !sessionCanKeep(session) && board?.kind === "map" && playerMovableMapItems.length > 0 && <section aria-label="地图行动提示" className="mx-auto mb-5 max-w-4xl rounded-xl border border-sky-800/50 bg-sky-950/15 p-4">
             <h2 className="text-sm font-semibold text-sky-100">你可以在当前地图上移动自己的棋子</h2>
             <p className="mt-1 text-xs leading-5 text-zinc-400">用移动表达你准备前往的位置；地图不会自动公开场景、人物或线索，KP 会根据行动继续描述。</p>
@@ -2454,7 +2476,19 @@ export function RoomViewV2({
               <TableActivityLauncher session={session} world={world} modulePackage={activeModulePackage} sourceText={activeKeeperModule?.sourceText} disabled={commandsDisabled}/>
             </div>}
             <div className="grid gap-2">{liveStoryEvents.length === 0 ? <p className="py-8 text-center text-sm text-zinc-500">还没有消息</p> : liveStoryEvents.map((event) => {
-              let card: React.ReactNode = <V2EventCard live event={event} views={views} resolveAsset={resolveAsset}/>;
+              // 只接收协议已索引的调查员公开行动。原发言和快捷申请共用房主的去重记录。
+              const source = event.type === "chat.message" && event.audience.kind === "room" && !event.payload.persona
+                && !event.payload.pregenClaim && !isKeeperV2(event.sender) && event.sender.gameRole !== "unassigned"
+                && world.publicActionAuthors.get(event.eventId) === event.sender.seatId && checkAuthors.has(event.sender.seatId)
+                && !world.checkRequestIdsByAction.has(event.eventId) && !commandsDisabled && sessionCanKeep(session)
+                ? event : undefined;
+              let card: React.ReactNode = <V2EventCard live event={event} views={views} resolveAsset={resolveAsset}
+                onRequestCheck={source && (() => {
+                  setDirectCheckPreset({ skill: "", difficulty: "regular", sourceAction: {
+                    sourceMessageId: source.eventId, text: source.payload.message.slice(0, 1000),
+                  } });
+                  openRoomTask("directCheck");
+                })} />;
               if (session && event.type === "table.action") {
                 const action = event.payload.action;
                 if (isActivityAction(action)) {
@@ -2481,7 +2515,7 @@ export function RoomViewV2({
               aria-label={unseenPublicMaterialIncludesSupportingMaterial ? `查看 ${unseenPublicMaterialCount} 项新资料` : `查看 ${unseenPublicMaterialCount} 条新线索`}
               onClick={() => setActiveRoomTab("clues")}
               className="mt-3 flex w-full flex-col justify-between gap-1 rounded-xl border border-emerald-800/50 bg-emerald-950/15 px-4 py-3 text-left text-sm text-emerald-100 hover:bg-emerald-950/30 sm:flex-row sm:items-center"
-            ><span>{unseenPublicMaterialCount} {unseenPublicMaterialIncludesSupportingMaterial ? "项新资料" : "条新线索"}已进入共同案卷</span><span className="text-xs text-emerald-300">{sessionCanKeep(session) ? "打开案卷确认公开结果 →" : unseenPublicMaterialIncludesSupportingMaterial ? "打开案卷查看正文与附件 →" : "查看后决定是否加入我的线索栏 →"}</span></button>}
+            ><span>{unseenPublicMaterialCount} {unseenPublicMaterialIncludesSupportingMaterial ? "项新资料" : "条新线索"}已进入共同案卷</span><span className="text-xs text-emerald-300">{sessionCanKeep(session) ? "打开案卷确认公开结果 →" : unseenPublicMaterialIncludesSupportingMaterial ? "打开案卷查看正文与附件 →" : "查看新线索 →"}</span></button>}
           </section>
           </>}
 
@@ -2499,7 +2533,7 @@ export function RoomViewV2({
             />
             <Panel className="grid gap-3 p-4" aria-label="共享推理板">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                <div><h2 className="font-serif text-lg">共享推理板</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-zinc-500">这是案卷的一张可选关系图，不会替代上方的公开线索。所有能看见它的人都可以摆放未锁定内容和连接关系。</p></div>
+                <div><h2 className="font-serif text-lg">共享推理板</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-zinc-500">把线索放到推理板上，和团友一起整理它们之间的联系。</p></div>
                 {!readOnly && sessionCanKeep(session) && <Button className="shrink-0" variant="secondary" onClick={() => void createCaseFileBoard()}><Plus className="mr-2 h-4 w-4" />新建推理板</Button>}
               </div>
               {evidenceBoards.length > 1 && <Field label="正在查看"><select aria-label="选择共享推理板" className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={caseFileBoard?.boardId ?? ""} onChange={(event) => setCaseFileBoardId(event.target.value)}>{evidenceBoards.map((candidate) => <option key={candidate.boardId} value={candidate.boardId}>{candidate.name}</option>)}</select></Field>}
@@ -2527,26 +2561,26 @@ export function RoomViewV2({
               listMode="supporting-materials"
               heading="手记与笔记"
               description="这里收纳大家共同补充的手记、笔记和私密线索。已经公开的线索统一显示在上方调查案卷，不再重复一遍。"
-              emptyMessage="还没有手记、笔记或仅你可见的线索。"
+              emptyMessage="暂时没有手记、笔记或私密线索。"
               resolveAsset={resolveAsset}
             />
           </div>
           }
 
           {activeRoomTab === "record" && <section aria-labelledby="room-record" className="mx-auto max-w-4xl">
-            <div className="mb-4"><h2 id="room-record" className="font-serif text-2xl">团务记录</h2><p className="mt-1 text-sm text-zinc-500">这里只保留人能读懂的对话、检定与重要公开事件；拖拽和同步细节不会打扰阅读。</p></div>
+            <div className="mb-4"><h2 id="room-record" className="font-serif text-2xl">团务记录</h2><p className="mt-1 text-sm text-zinc-500">在这里回顾对话、检定和重要发现。</p></div>
             <div className="mb-4 grid gap-3 rounded-xl border border-brass/30 bg-brass/5 p-4">
               <div className="flex flex-wrap gap-2" role="group" aria-label="保存与导出记录">
                 <Button variant="secondary" disabled={exportState.status === "working"} onClick={() => void exportTranscript("html")}><Download className="mr-2 h-4 w-4" />导出 HTML</Button>
                 <Button variant="secondary" disabled={exportState.status === "working"} onClick={() => void exportTranscript("md")}><Download className="mr-2 h-4 w-4" />导出 Markdown</Button>
                 <Button disabled={archiveState === "working"} onClick={() => void archiveTranscript()}>{archiveState === "working" ? "正在归档…" : "归档到本机"}</Button>
               </div>
-              <p className="text-xs leading-5 text-zinc-500">保存本席位有权查看的全部记录，不受下方筛选影响。HTML 可以离线打开；归档后可从大厅「已归档记录」阅读。分享前请检查本席位的私密内容。</p>
+              <p className="text-xs leading-5 text-zinc-500">导出包含你能查看的全部记录，不受筛选影响。分享前请检查私密内容。归档后可从大厅「已归档记录」阅读。</p>
               {archiveState === "saved" && <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-emerald-200"><span>已归档到本机，可在大厅反复阅读和下载。</span><Button variant="ghost" onClick={() => setActiveView("lobby")}>去大厅查看归档</Button></div>}
               {archiveState === "error" && <p role="alert" className="text-sm text-red-200">归档没有完成，原记录仍在本机。请重试「归档到本机」，或先导出 HTML 备份。</p>}
             </div>
-            {commemorativeCopies.length > 0 && <section aria-label="收藏的队友纪念快照" className="mb-4 grid gap-2 rounded-xl border border-zinc-800 p-4">
-              <h3 className="text-sm font-medium text-brass">收藏的队友纪念快照</h3>
+            {commemorativeCopies.length > 0 && <section aria-label="收藏的队友纪念卡" className="mb-4 grid gap-2 rounded-xl border border-zinc-800 p-4">
+              <h3 className="text-sm font-medium text-brass">收藏的队友纪念卡</h3>
               {commemorativeCopies.map(({ id, character, savedAt }) => <details key={id} className="rounded border border-zinc-800 p-2 text-sm">
                 <summary className="cursor-pointer">{character.name} · {savedAt.slice(0, 10)}</summary>
                 <p className="my-2 text-zinc-300">{character.occupation} · {isRetiredCharacter(character) ? "已退场" : "继续调查"}</p>
@@ -2580,7 +2614,7 @@ export function RoomViewV2({
               <p className="text-[11px] leading-4 text-zinc-600">筛选只改变当前屏幕；导出仍会包含你有权查看的全部记录。</p>
             </div>}
             <div className="grid gap-2">{humanRecordEvents.length === 0
-              ? <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-600">还没有可读记录。</p>
+              ? <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-600">还没有跑团记录。</p>
               : filteredRecordEvents.length === 0
                 ? <p className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-sm text-zinc-600">没有找到符合条件的记录。换个关键词，或清除筛选后再看。</p>
                 : filteredRecordEvents.map((event) => <V2EventCard key={event.eventId} event={event} views={views} resolveAsset={resolveAsset} />)}</div>
@@ -2621,8 +2655,8 @@ export function RoomViewV2({
             <span className="flex items-center gap-1.5 rounded-full border border-brass/40 bg-brass/10 px-2.5 py-1 text-brass"><UserRound className="h-3.5 w-3.5" />正在以「{speakAsNpc.name}」的身份发言</span>
             <button type="button" aria-label="回到自己的身份" className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" onClick={() => setSpeakAsEntityId(undefined)}><X className="h-3.5 w-3.5" /></button>
           </div>}
-          {session && <div className={attachedCheck ? "mx-auto mb-2 max-h-[35vh] max-w-4xl overflow-y-auto" : "mx-auto max-w-4xl"}>
-            <TableCheckComposer compact ref={tableComposerRef} session={session} world={world} message={message} preset={checkPreset} onAttachmentChange={setAttachedCheck} onDetach={()=>messageInputRef.current?.focus({ preventScroll: true })} disabled={commandsDisabled} onConsumed={()=>{setMessage("");}} onError={setConnectionError}/>
+          {session && <div className={checkSendLabel ? "mx-auto mb-2 max-h-[35vh] max-w-4xl overflow-y-auto" : "mx-auto max-w-4xl"}>
+            <TableCheckComposer key={chatDraftKey} compact ref={tableComposerRef} session={session} world={world} message={message} preset={checkPreset} onSendLabelChange={setCheckSendLabel} onDetach={()=>messageInputRef.current?.focus({ preventScroll: true })} disabled={commandsDisabled} onOpenAction={openPlayerCheckAction} onConsumed={sent => setMessage(current => current === sent ? "" : current)} onError={setConnectionError}/>
           </div>}
           {messageReferences.length > 0 && <section aria-label="发言引用" className="mx-auto mb-2 grid max-h-32 max-w-4xl gap-1 overflow-y-auto">{messageReferences.map(reference=><div key={reference.eventId} className="flex items-start gap-2"><div className="min-w-0 flex-1"><PublicEventReferenceV2 reference={reference} views={views}/></div><button type="button" aria-label={`移除引用：${resolvePublicEventReference(reference, views)?.title ?? "内容"}`} className="mt-2 p-1 text-zinc-500 hover:text-ink" onClick={()=>setMessageReferences(current=>current.filter(item=>item.eventId!==reference.eventId))}><X className="h-3.5 w-3.5"/></button></div>)}</section>}
           <div className="mx-auto flex max-w-4xl items-end gap-1.5 sm:gap-2">
@@ -2645,7 +2679,7 @@ export function RoomViewV2({
             <Textarea
               ref={messageInputRef}
               onDragOver={event=>{if(event.dataTransfer.types.includes(TABLE_SKILL_DRAG_MIME) || event.dataTransfer.types.includes(ROOM_EVENT_REFERENCE_MIME)) event.preventDefault();}}
-              onDrop={event=>{const reference=readPublicEventReferenceDrop(event.dataTransfer);if(reference){event.preventDefault();attachMessageReference(reference);return;}const preset=parseTableCheckDrop(event.dataTransfer);if(preset){event.preventDefault();setCheckPreset(preset);setAttachedCheck(true);}}}
+              onDrop={event=>{const reference=readPublicEventReferenceDrop(event.dataTransfer);if(reference){event.preventDefault();attachMessageReference(reference);return;}const preset=parseTableCheckDrop(event.dataTransfer);if(preset){event.preventDefault();setCheckPreset(preset);}}}
               rows={1}
               value={message}
               disabled={commandsDisabled}
@@ -2661,8 +2695,8 @@ export function RoomViewV2({
               }}
             />
             </div>
-            {session && <TableSageV2 draft={message} actor={sageActor} visibleMessages={sageMessages} contextKey={room.id + ":" + session.localSeat.seatId} disabled={commandsDisabled} onSelectSkill={skill=>{setCheckPreset({skill,difficulty:"regular"});setAttachedCheck(true);}} onInsertDraft={text=>{setMessage(text);messageInputRef.current?.focus({ preventScroll: true });}}/>}
-            <Button className="h-11 w-9 shrink-0 px-0 sm:w-11" aria-label="发送消息" title="发送消息" disabled={commandsDisabled || (!message.trim() && !attachedCheck && !messageReferences.length)} onClick={() => void sendChat()}><Send className="h-4 w-4" /></Button>
+            {session && <TableSageV2 draft={message} actor={sageActor} visibleMessages={sageMessages} contextKey={room.id + ":" + session.localSeat.seatId} disabled={commandsDisabled} onSelectSkill={skill=>{setCheckPreset({skill,difficulty:"regular"});}} onInsertDraft={text=>{setMessage(text);messageInputRef.current?.focus({ preventScroll: true });}}/>}
+            <Button className="h-11 w-9 shrink-0 px-0 sm:w-11" aria-label={checkSendLabel ?? "发送消息"} title={checkSendLabel ?? "发送消息"} disabled={commandsDisabled || (!message.trim() && !checkSendLabel && !messageReferences.length)} onClick={() => void sendChat()}><Send className="h-4 w-4" /></Button>
           </div>
         </div>}
       </section>
@@ -2701,6 +2735,22 @@ export function RoomViewV2({
           <button ref={mobileToolsCloseRef} type="button" aria-label="关闭工具" onClick={() => setMobileToolsOpen(false)} className="grid h-11 w-11 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-ink"><X className="h-5 w-5" /></button>
         </div>
         <div ref={toolsScrollRef} data-room-tools-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+        {!readOnly && sessionCanKeep(session) && activeModulePackage && <KeeperModuleWorkbenchV2
+          {...keeperSourceOptions}
+          modulePackage={activeModulePackage}
+          world={world}
+          eventViews={views}
+          board={board}
+          session={session}
+          readOnly={readOnly}
+          onError={setConnectionError}
+          onSpeakAs={entity => { setMobileToolsOpen(false); beginSpeakAsNpc(entity); }}
+          onPrepareCheck={(preset) => {
+            setDirectCheckPreset(preset);
+            setMobileToolsOpen(false);
+            setRoomDialog("directCheck");
+          }}
+        />}
         {!readOnly && session && (sessionCanKeep(session) || ownRoomCharacters.length > 0) && <Button variant="secondary" className="mb-4 w-full" onClick={openPlayerCheckAction}>当前行动{roomActionCount > 0 ? `（${roomActionCount}）` : ""}</Button>}
         {!readOnly && session && (sessionCanKeep(session) ? tableCharacters(world) : ownRoomCharacters).map(character => {
           const extension = readChargenExtension(character);
@@ -2731,10 +2781,10 @@ export function RoomViewV2({
           onOpenAction={openPlayerCheckAction}
           onAcknowledgeClosure={(eventId) => setAcknowledgedPlayerClosureEventId(eventId)}
         />}
-        <Panel className="mb-4 grid gap-3 border-brass/20 p-4">
+        {(!activeModulePackage || readOnly || !sessionCanKeep(session) || activeModuleHasNoScenes) && <Panel className="mb-4 grid gap-3 border-brass/20 p-4">
           <div className="flex items-center justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-brass">{sessionCanKeep(session) ? "导演台" : "我的桌面"}</p><h2 className="mt-1 font-serif text-xl">{sessionCanKeep(session) ? "下一步做什么" : "当前状态"}</h2></div><span className={`h-2.5 w-2.5 rounded-full ${readOnly ? "bg-zinc-600" : authenticationState === "authenticated" || session?.isHost ? "bg-emerald-400" : "bg-amber-400"}`} /></div>
           {readOnly ? <p className="text-sm leading-6 text-zinc-500">这是本机保存的只读记录。你仍可查看案卷并导出。</p> : sessionCanKeep(session) ? <>
-            {(!world.activeModule || Boolean(activeModuleLoadError) || activeModuleHasNoScenes) && <>
+            {(!world.activeModule || Boolean(activeModuleLoadError) || activeModuleHasNoScenes || sharedRoom && !playStarted) && <>
               {activeModuleHasNoScenes && <ZeroSceneModuleRecoveryV2
                 moduleTitle={world.activeModule?.title ?? activeModulePackage?.metadata.title ?? "当前模组"}
                 onManual={openManualScenePresenter}
@@ -2745,31 +2795,18 @@ export function RoomViewV2({
               {!world.activeModule && <div className="rounded-lg bg-zinc-950 p-3"><p className="text-xs leading-5 text-zinc-500">也可以先把模组整理成场景、人物与线索，再从导演台逐步公开。</p><Button className="mt-3 h-8 text-xs" variant="secondary" onClick={openPreparation}><FolderKanban className="mr-2 h-3.5 w-3.5" />去 KP 备团</Button></div>}
             </>}
             {world.activeModule && activeModuleLoading && <p role="status" className="rounded-lg bg-zinc-950 p-3 text-sm text-zinc-400"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />正在打开《{world.activeModule.title}》的备团资料…</p>}
-            {world.activeModule && !activeModuleLoading && activeModuleHasScenes && <p className="rounded-lg bg-emerald-950/20 p-3 text-sm text-emerald-200">已打开《{world.activeModule.title}》。从下面选择当前场景，并只公开玩家此刻应该知道的内容。</p>}
             {world.activeModule && !activeModuleLoading && activeModuleLoadError && <div role="alert" className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-100">这局引用了《{world.activeModule.title}》，但本机暂时打不开对应的备团资料。</p><p className="mt-1 text-xs leading-5 text-zinc-400">玩家已经收到的内容和记录不受影响。可以重新读取，或去模组库重新导入/换用正确版本。</p><div className="mt-3 flex flex-wrap gap-2"><Button className="h-8 text-xs" variant="secondary" onClick={() => setActiveModuleLoadAttempt((attempt) => attempt + 1)}><RefreshCw className="mr-2 h-3.5 w-3.5" />重新读取</Button><Button className="h-8 text-xs" variant="ghost" onClick={openPreparation}><FolderKanban className="mr-2 h-3.5 w-3.5" />去模组库处理</Button></div><details className="mt-2 text-[11px] text-zinc-600"><summary className="cursor-pointer">查看失败原因</summary><p className="mt-1 break-words">{activeModuleLoadError}</p></details></div>}
-            {playerSeats.length === 0 && <p className="text-xs leading-5 text-amber-300">{sharedRoom ? "从房间菜单可以邀请朋友入座。" : "还没有邀请玩家。第一份专属邀请已经放在现场顶部，生成并复制后直接发给对方即可。"}</p>}
+            {playerSeats.length === 0 && <p className="text-xs leading-5 text-amber-300">{sharedRoom ? "房主可从房间菜单邀请朋友。" : "需要邀请朋友时，房主可以生成专属邀请。"}</p>}
             {pendingCheckRequests.length > 0 && <p className="text-xs text-amber-200">有 {pendingCheckRequests.length} 个行动等你裁定，可打开「当前行动」处理。</p>}
             {playerSeats.length > 0 && <p className="text-xs text-zinc-500">{playerSeats.filter(({ peerId }) => peerId).length}/{playerSeats.length} 位{world.sharedTable ? "朋友" : "调查员"}在线 · {world.latestCharacters.size} 张房间角色卡</p>}
-          </> : world.sharedTable && session?.gameRole === "unassigned" ? <div className="rounded-lg bg-brass/10 p-3"><p className="text-sm">先选择本团分工</p><p className="mt-1 text-xs text-zinc-400">你已经有自己的座位。点屏幕顶部自己的席位选择身份。</p><Button className="mt-3" variant="secondary" onClick={() => { setMobileToolsOpen(false); if (playStarted) setSetupExpanded(true); requestAnimationFrame(() => document.getElementById("room-own-table-seat")?.click()); }}>选择我的分工</Button></div> : ownRoomCharacters.length === 0 ? <div className="rounded-lg bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-200">你还没有带入调查员</p><p className="mt-1 text-xs leading-5 text-zinc-500">可以先听 KP 开场，但检定和个人线索需要一张房间角色卡。</p><Button className="mt-3 h-8 text-xs" onClick={() => setActiveView("characters")}><UserRound className="mr-2 h-3.5 w-3.5" />创建或选择调查员</Button></div> : ownRoomCharacters.map((character) => <div key={character.id} className="rounded-lg bg-zinc-950 p-3"><div className="flex items-center justify-between"><b className="text-sm">{character.name}</b><button type="button" onClick={() => setActiveView("characters")} className="text-[11px] text-brass hover:underline">打开角色卡</button></div><div className="mt-2 grid grid-cols-3 gap-2 text-center text-[11px]"><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">HP <b className="text-ink">{character.derived.hitPoints}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">SAN <b className="text-ink">{character.derived.sanity}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">幸运 <b className="text-ink">{character.characteristics.luck}</b></span></div></div>)}
-        </Panel>
+          </> : world.sharedTable && session?.gameRole === "unassigned" ? <div className="rounded-lg bg-brass/10 p-3"><p className="text-sm">先选择本团分工</p><p className="mt-1 text-xs text-zinc-400">你已经有自己的座位。点屏幕顶部自己的席位选择身份。</p><Button className="mt-3" variant="secondary" onClick={() => { setMobileToolsOpen(false); if (playStarted) setSetupExpanded(true); requestAnimationFrame(() => document.getElementById("room-own-table-seat")?.click()); }}>选择我的分工</Button></div> : ownRoomCharacters.length === 0 ? <div className="rounded-lg bg-amber-950/20 p-3"><p className="text-sm font-medium text-amber-200">你还没有带入调查员</p><p className="mt-1 text-xs leading-5 text-zinc-500">可以先看开场。需要检定或整理个人线索时，再带入调查员。</p><Button className="mt-3 h-8 text-xs" onClick={() => setActiveView("characters")}><UserRound className="mr-2 h-3.5 w-3.5" />创建或选择调查员</Button></div> : ownRoomCharacters.map((character) => <div key={character.id} className="rounded-lg bg-zinc-950 p-3"><div className="flex items-center justify-between"><b className="text-sm">{character.name}</b><button type="button" onClick={() => setActiveView("characters")} className="text-[11px] text-brass hover:underline">打开角色卡</button></div><div className="mt-2 grid grid-cols-3 gap-2 text-center text-[11px]"><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">HP <b className="text-ink">{character.derived.hitPoints}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">SAN <b className="text-ink">{character.derived.sanity}</b></span><span className="rounded bg-zinc-900 p-1.5 text-zinc-400">幸运 <b className="text-ink">{character.characteristics.luck}</b></span></div></div>)}
+        </Panel>}
+
+        {!readOnly && sessionCanKeep(session) && activeModuleHasScenes && sharedRoom && !playStarted &&
+          <ManualScenePresenterV2 world={world} session={session} readOnly={readOnly} onError={setConnectionError} />}
 
         {!sharedRoom && !showFirstInvitationCard && !readOnly && room.relayUrl !== "local://table" && session?.isHost &&
-          <ToolDisclosure title="玩家与邀请" icon={UsersRound} hint={playerSeats.length ? `已邀请 ${playerSeats.length} 位调查员` : "先邀请第一位调查员"}>{invitationControls}</ToolDisclosure>}
-
-        {!readOnly && sessionCanKeep(session) && activeModulePackage && activeModuleHasScenes && <KeeperModuleWorkbenchV2
-          {...keeperSourceOptions}
-          modulePackage={activeModulePackage}
-          world={world}
-          board={board}
-          session={session}
-          readOnly={readOnly}
-          onError={setConnectionError}
-          onPrepareCheck={(preset) => {
-            setDirectCheckPreset(preset);
-            setMobileToolsOpen(false);
-            setRoomDialog("directCheck");
-          }}
-        />}
+          <ToolDisclosure title="玩家与邀请" icon={UsersRound} hint={playerSeats.length ? `已邀请 ${playerSeats.length} 位调查员` : "邀请朋友（可选）"}>{invitationControls}</ToolDisclosure>}
 
         {!readOnly && sessionCanKeep(session) && board && <ToolDisclosure title="画面与棋子" icon={Map} hint={selectedBoardItem ? `已选：${selectedBoardItem.label || "未命名项目"}` : `${board.items.length} 个项目`}>
           <Panel className="grid gap-3 p-4">
@@ -2810,7 +2847,7 @@ export function RoomViewV2({
           </div>}
         </Panel></ToolDisclosure>}
 
-        {!readOnly && <ToolDisclosure title="自由掷骰" icon={Dices} hint="没有检定上下文时使用">
+        {!readOnly && <ToolDisclosure title="自由掷骰" icon={Dices} hint="临时掷骰，不关联行动。">
         <Panel className="grid gap-3 p-4">
           <div className="flex items-center gap-2"><Dices className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">临时掷骰</h2></div>
           <Field label="骰式"><Input value={dice} disabled={commandsDisabled} onChange={(event) => setDice(event.target.value)} /></Field>
@@ -2821,9 +2858,9 @@ export function RoomViewV2({
         {!readOnly && sessionCanKeep(session) && <ToolDisclosure title="地点与人物图片" icon={ImagePlus} hint="本地上传 · 先预览再公开">
         <Panel className="grid gap-3 p-4">
           <div className="flex items-center gap-2"><ImagePlus className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">为已发布内容添加图片</h2></div>
-          <p className="text-[11px] leading-5 text-zinc-500">选择地点、NPC 或调查员，再从电脑或模组素材选图。确认前只有 KP 本机能看到预览，房间事件中不会出现图片描述符。</p>
-          <Field label="图片要绑定到哪里"><select
-            aria-label="本地图片绑定目标"
+          <p className="text-[11px] leading-5 text-zinc-500">选择人物或地点，再上传图片。确认公开前只有你能预览。</p>
+          <Field label="这张图片用于哪里？"><select
+            aria-label="这张图片用于哪里？"
             className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm"
             value={localImageEntityId}
             onChange={(event) => setLocalImageEntityId(event.target.value)}
@@ -2841,10 +2878,10 @@ export function RoomViewV2({
                 onPublish={publishLocalEntityImage}
                 onError={setConnectionError}
               />
-            : <p role="alert" className="rounded border border-amber-900/60 bg-amber-950/15 p-3 text-xs leading-5 text-amber-200">当前浏览器不支持开发资源库，不能安全导入图片。请使用启用了 IndexedDB 与 Web Crypto 的本机网页，或桌面应用；这项能力不依赖 AI 凭据。</p>)}
+            : <p role="alert" className="rounded border border-amber-900/60 bg-amber-950/15 p-3 text-xs leading-5 text-amber-200">当前浏览器无法导入图片。可以换用桌面应用，或继续无图跑团。</p>)}
         </Panel></ToolDisclosure>}
 
-        {!readOnly && sessionCanKeep(session) && <ToolDisclosure title="图片草稿" icon={Sparkles} hint="低频 · 生成后审核">
+        {!readOnly && sessionCanKeep(session) && <ToolDisclosure title="图片草稿" icon={Sparkles} hint="生成图片，确认后公开">
         <Panel className="grid gap-3 p-4">
           <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-brass" /><h2 className="text-sm font-semibold">生成一张图片草稿</h2></div>
           <p className="text-[11px] leading-4 text-zinc-500">一次只生成一张。图片先留给 KP 检查，确认前不会出现在玩家画面或资料中。</p>
@@ -2860,9 +2897,9 @@ export function RoomViewV2({
           <Field label="要生成什么"><select aria-label="图片类型" className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={imageKind} onChange={(event) => { setImageKind(event.target.value as CodexImageJobKind); setImageTarget(""); setImageDraft(undefined); }}>
             <option value="location">地点背景</option><option value="npc">NPC 肖像</option><option value="character">调查员肖像</option><option value="textlessMap">无文字地图</option>
           </select></Field>
-          <Field label="生成后准备用在哪里" hint="先确定用途，避免花费额度后才发现没有合法位置。"><select aria-label="图片使用位置" className="h-10 rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={imageTarget} onChange={(event) => setImageTarget(event.target.value)}><option value="">选择一个位置</option>{imageTargetOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></Field>
+          <Field label="生成后准备用在哪里" hint="先选择图片用途，再开始生成。"><select aria-label="图片使用位置" className="h-10 rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={imageTarget} onChange={(event) => { setImageTarget(event.target.value); setImageCaption(""); }}><option value="">选择一个位置</option>{imageTargetOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></Field>
           {imageTargetOptions.length === 0 && <p className="rounded border border-dashed border-zinc-800 p-3 text-xs leading-5 text-zinc-500">{imageTargetEmptyMessage(imageKind)}</p>}
-          <Textarea aria-label="图片内容" value={imageDescription} maxLength={4_000} onChange={(event) => setImageDescription(event.target.value)} placeholder="描述画面，例如：雨夜里的旧剧院后门，昏暗煤气灯。地图中不要要求生成文字，地名可在画面上另行标注。" />
+          <Textarea aria-label="图片生成要求" value={imageDescription} maxLength={4_000} onChange={(event) => setImageDescription(event.target.value)} placeholder="描述画面，例如：雨夜里的旧剧院后门，昏暗煤气灯。地图中不要要求生成文字，地名可在画面上另行标注。" />
           <Button variant="secondary" className="justify-self-start" disabled={!imageTarget} onClick={() => {
             const composed = composeImageDescription(imageKind, imageTarget, world);
             if (composed) setImageDescription(composed);
@@ -2870,14 +2907,16 @@ export function RoomViewV2({
           <Field label="画面风格（可留空）"><Input value={imageStyle} maxLength={500} onChange={(event) => setImageStyle(event.target.value)} placeholder="例如：旧纸蚀刻、昏暗写实" /></Field>
           <div className="flex gap-2">
             <Button className="flex-1" disabled={imageBusy || checkingImageCapabilities || !imageTarget || !imageDescription.trim() || imageCapabilities?.imageGeneration !== true} onClick={() => void generateImageDraft()}>
-              {imageBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}生成一个候选
+              {imageBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}生成图片草稿
             </Button>
             {imageBusy && <Button variant="secondary" onClick={() => void cancelImageDraftGeneration()}><Square className="mr-2 h-4 w-4" />立即停止</Button>}
           </div>
           {imageDraft && <div className="grid gap-3 rounded-lg border border-amber-800/50 bg-amber-950/10 p-3">
+            {imagePreviewState === "error" && <p role="alert">图片暂时无法预览，请重新生成或选择本机图片。</p>}
             {imageDraftUrl && <img src={imageDraftUrl} alt="待审核的 Codex 图片草稿" className="max-h-56 w-full rounded object-contain" />}
-            <p className="text-[11px] text-amber-200">只有你能看到 · 确认后才会用于{selectedImageTargetLabel ? `“${selectedImageTargetLabel}”` : "刚才选择的位置"}</p>
-            <div className="flex gap-2"><Button disabled={!imageTarget} onClick={() => void bindImageDraft()}><Check className="mr-2 h-4 w-4" />确认并用于这里</Button><Button variant="secondary" onClick={() => setImageDraft(undefined)}>不要这张</Button></div>
+            <p className="text-[11px] text-amber-200">请核对图片和说明。确认后，两者都会发给能查看{selectedImageTargetLabel ?? "所选资料"}的人。生成要求不会随图发送。</p>
+            <Textarea aria-label="图片说明（选填，随图发送）" value={imageCaption} maxLength={4000} onChange={event => setImageCaption(event.target.value)} placeholder="图片说明（选填，随图发送）" />
+            <div className="flex gap-2"><Button disabled={!imageTarget || !imageDraftUrl || imageBusy} onClick={() => void bindImageDraft()}><Check className="mr-2 h-4 w-4" />确认发布图片和说明</Button><Button variant="secondary" onClick={() => setImageDraft(undefined)}>不要这张</Button></div>
           </div>}
         </Panel></ToolDisclosure>}
 
@@ -2919,21 +2958,21 @@ export function RoomViewV2({
           <h2 className="text-sm font-semibold">临时创建一项内容</h2>
           <select aria-label="内容类型" className="h-10 rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm" value={sessionCanKeep(session) ? entityKind : "clue"} onChange={(event) => setEntityKind(event.target.value as typeof entityKind)}>{sessionCanKeep(session) && <><option value="location">地点</option><option value="npc">人物</option></>}<option value="clue">线索</option></select>
           <Field label="名称"><Input value={entityName} onChange={(event) => setEntityName(event.target.value)} /></Field>
-          <Field label={entityKind === "clue" ? "线索正文" : "玩家会看到的描述"}><Textarea value={entityDescription} onChange={(event) => setEntityDescription(event.target.value)} placeholder="KP 私密资料不要放在这里" /></Field>
-          <label className="flex items-center gap-2 text-xs text-zinc-400"><input type="checkbox" checked={secretDraft} onChange={(event) => setSecretDraft(event.target.checked)} />只给我和 KP 看</label>
-          {sessionCanKeep(session) && entityKind !== "clue" && activeScene && <label className="flex items-start gap-2 rounded-md border border-brass/20 bg-brass/5 p-3 text-xs leading-5 text-zinc-300"><input className="mt-1" type="checkbox" checked={presentNewEntityInActiveScene} onChange={(event) => setPresentNewEntityInActiveScene(event.target.checked)} />创建后立即在当前情境“{activeScene.name}”登场</label>}
+          <Field label={entityKind === "clue" ? "线索正文" : secretDraft ? "仅 KP 可见的描述" : "玩家会看到的描述"}><Textarea value={entityDescription} onChange={(event) => setEntityDescription(event.target.value)} placeholder="KP 私密资料不要放在这里" /></Field>
+          <label className="flex items-center gap-2 text-xs text-zinc-400"><input type="checkbox" checked={secretDraft} onChange={(event) => setSecretDraft(event.target.checked)} />{sessionCanKeep(session) ? "仅 KP 可见" : "仅我和 KP 可见"}</label>
+          {sessionCanKeep(session) && !secretDraft && entityKind !== "clue" && activeScene && <label className="flex items-start gap-2 rounded-md border border-brass/20 bg-brass/5 p-3 text-xs leading-5 text-zinc-300"><input className="mt-1" type="checkbox" checked={presentNewEntityInActiveScene} onChange={(event) => setPresentNewEntityInActiveScene(event.target.checked)} />创建后立即在当前情境“{activeScene.name}”登场</label>}
           {sessionCanKeep(session) && entityKind !== "clue" && !activeScene && <p className="rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs leading-5 text-zinc-500">当前还没有情境。内容会保留在下方；KP 开场后可点“让它在当前情境登场”。</p>}
-          <Button disabled={commandsDisabled || entityCreating || !entityName.trim() || (entityKind === "clue" && !entityDescription.trim())} onClick={() => void createEntity()}>{entityCreating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{entityKind === "clue" ? (secretDraft ? "保存私密线索" : "公开到调查案卷") : activeScene && presentNewEntityInActiveScene ? "创建并在当前情境登场" : "创建这项内容"}</Button>
+          <Button disabled={commandsDisabled || entityCreating || !entityName.trim() || (entityKind === "clue" && !entityDescription.trim())} onClick={() => void createEntity()}>{entityCreating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{entityKind === "clue" ? (secretDraft ? "保存私密线索" : "公开到调查案卷") : secretDraft ? "保存为 KP 私密资料" : activeScene && presentNewEntityInActiveScene ? "创建并在当前情境登场" : "向全桌公开"}</Button>
           <div className="grid gap-2">{[...world.entities.values()].map((entity) => {
-            const canPresentHere = Boolean(sessionCanKeep(session) && activeScene && (entity.kind === "location" || entity.kind === "npc"));
-            const presentedHere = Boolean(activeScene && entityPresentedInScene(entity, activeScene.entityId));
+            const canPresentHere = Boolean(sessionCanKeep(session) && entity.audience.kind === "room" && activeScene && (entity.kind === "location" || entity.kind === "npc"));
+            const presentedHere = Boolean(activeScene && entityPresentedInScene(world, entity, activeScene.entityId));
             return <div key={entity.entityId} className="rounded-md bg-zinc-950 p-3"><div className="flex items-center justify-between"><div><b className="text-sm">{entity.name}</b><span className="ml-2 text-[10px] text-zinc-600">{roomEntityKindLabel(entity.kind)}</span></div><div className="flex flex-wrap justify-end gap-2">{canPresentHere && (presentedHere ? <span className="text-[10px] text-emerald-400">已在当前情境</span> : <button className="text-xs text-brass hover:underline" onClick={() => void presentEntityInActiveScene(entity)}>让它在当前情境登场</button>)}{board && (sessionCanKeep(session) || (board.kind === "evidence" && entity.kind === "clue")) && isAudienceSubsetV2(board.audience, entity.audience) && <button className="text-xs text-brass hover:underline" onClick={() => void placeEntity(entity)}>放到当前画面</button>}{entity.kind === "npc" && sessionCanKeep(session) && !readOnly && <button className="text-xs text-brass hover:underline" onClick={() => beginSpeakAsNpc(entity)}>以TA的身份发言</button>}</div></div><p className="mt-1 line-clamp-3 text-xs leading-5 text-zinc-500">{entity.description}</p></div>;
           })}</div>
         </Panel></ToolDisclosure>}
 
         <details className="mt-2 rounded-lg border border-zinc-800 px-3 py-2 text-xs text-zinc-600">
           <summary className="cursor-pointer hover:text-zinc-400">连接与隐私详情</summary>
-          <p className="mt-2 leading-5">本机已保存 {visibleEvents.length} 条你有权查看的记录。另有 {views.length - visibleEvents.length} 个不可见的顺序标记，用来在重连后继续补齐；其中没有正文、内容类别或附件信息。</p>
+          <p className="mt-2 leading-5">本机已保存 {visibleEvents.length} 条你可以查看的记录。重连后会继续更新。</p>
         </details>
         </div>
       </aside>
@@ -2960,6 +2999,36 @@ function writeSeenPublicMaterialSequence(storageKey: string, sequence: number): 
   }
 }
 
+// 只为本次开桌后的实际换场提示，初次载入和同一地点改名不重播。
+function StageTransition({ stageId, name }: { stageId?: string; name?: string }) {
+  const previous = useRef(stageId);
+  const [show, setShow] = useState(false);
+  const banner = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const changed = previous.current !== stageId;
+    previous.current = stageId;
+    if (!stageId || !changed) { setShow(false); return; }
+    setShow(true);
+    const timer = window.setTimeout(() => setShow(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [stageId]);
+  useEffect(() => {
+    if (!show || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const animation = banner.current?.animate?.([
+      { opacity: 0, transform: "translateY(-10px)" },
+      { opacity: 1, transform: "translateY(0)", offset: .18 },
+      { opacity: 1, offset: .8 },
+      { opacity: 0 },
+    ], 3000);
+    return () => animation?.cancel();
+  }, [show, stageId]);
+  return show && name ? <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-0 top-[18%] z-40 flex justify-center px-4">
+    <div ref={banner} className="max-w-2xl break-words border-y border-brass/70 bg-gradient-to-r from-zinc-950/90 via-stone-900 to-zinc-950/90 px-8 py-4 text-center font-serif text-lg tracking-widest text-amber-100 shadow-2xl sm:text-2xl">
+      📍 场景切换 · {name}
+    </div>
+  </div> : null;
+}
+
 function ZeroSceneModuleRecoveryV2({
   moduleTitle,
   onManual,
@@ -2972,14 +3041,14 @@ function ZeroSceneModuleRecoveryV2({
   readonly compact?: boolean;
 }) {
   return <section
-    aria-label="零场景模组恢复"
+    aria-label="模组还没有场景"
     className={`${compact ? "rounded-lg" : "border-t"} border-amber-900/60 bg-amber-950/15 p-4`}
   >
     <p className="text-sm font-medium text-amber-100">《{moduleTitle}》暂时没有可呈现的场景</p>
     <p className="mt-1 text-xs leading-5 text-zinc-500">临时开场只会公开你手动填写的标题和描述，不会自动读取或发布模组中的其他资料。</p>
     <div className="mt-3 flex flex-wrap gap-2">
       <Button className="h-8 text-xs" onClick={onManual}><Clapperboard className="mr-2 h-3.5 w-3.5" />临时开场</Button>
-      <Button className="h-8 text-xs" variant="secondary" onClick={onRepair}><FolderKanban className="mr-2 h-3.5 w-3.5" />返回模组库修复</Button>
+      <Button className="h-8 text-xs" variant="secondary" onClick={onRepair}><FolderKanban className="mr-2 h-3.5 w-3.5" />去备团页补充场景</Button>
     </div>
   </section>;
 }
@@ -3027,7 +3096,7 @@ function PlayerCheckHandoffBanner({
   return <section
     role="status"
     aria-live="polite"
-    aria-label={compact ? "工具中的玩家裁定交接" : "玩家裁定交接"}
+    aria-label={compact ? "工具中的行动结果" : "行动结果"}
     className={compact
       ? "mb-4 grid gap-3 rounded-xl border border-amber-800/60 bg-amber-950/20 p-3"
       : "grid gap-3 border-b border-amber-900/60 bg-amber-950/20 px-4 py-3 sm:px-5"}
@@ -3036,14 +3105,14 @@ function PlayerCheckHandoffBanner({
       {readyAuthorization && readyRequest && <article className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-sm font-semibold text-amber-100">{readyIsPush ? "KP 已说明强推代价" : "KP 已允许这次检定"}</h2>
-          <p className="mt-1 text-xs leading-5 text-zinc-400">{readyRequest.characterName} · {readyAuthorization.skillName ?? readyRequest.skillName} {readyAuthorization.target}{readyIsPush ? "；先读清再次失败的后果，再决定是否承担。" : "；检定参数已经确定，可以掷骰。"}</p>
+          <p className="mt-1 text-xs leading-5 text-zinc-400">{readyRequest.characterName} · {readyAuthorization.skillName ?? readyRequest.skillName} {readyAuthorization.target}{readyIsPush ? "。确认再次失败的代价，再决定是否强推。" : "。KP 已确认检定，可以掷骰了。"}</p>
         </div>
         <Button className="shrink-0" onClick={onOpenAction}>{readyIsPush ? "查看代价并决定" : "回到现场掷骰"}</Button>
       </article>}
       {closure && <article className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${readyAuthorization && readyRequest ? "border-t border-amber-900/50 pt-3" : ""}`}>
         <div>
           <h2 className="text-sm font-semibold text-amber-100">{closure.payload.outcome === "no-roll" ? "这项行动无需掷骰" : "KP 判断这项做法当前不可行"}</h2>
-          <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-zinc-300">{closure.payload.note || (closure.payload.outcome === "no-roll" ? "KP 会直接按叙事推进。" : "可以换一种做法继续调查。")}</p>
+          <p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-zinc-300">{closure.payload.note || (closure.payload.outcome === "no-roll" ? "不用掷骰，按 KP 的描述继续调查。" : "可以换一种做法继续调查。")}</p>
         </div>
         <Button className="shrink-0" variant="secondary" onClick={() => onAcknowledgeClosure(closure.eventId)}>知道了，继续</Button>
       </article>}
@@ -3417,11 +3486,13 @@ function eventAccentClass(event: RoomEventV2): string {
 function V2EventCard({
   event,
   live = false,
+  onRequestCheck,
   views = [],
   resolveAsset,
 }: {
   event: RoomEventV2;
   live?: boolean;
+  onRequestCheck?(): void;
   views?: readonly RoomEventViewV2[];
   resolveAsset?: (asset: AssetDescriptorV1) => Promise<string>;
 }) {
@@ -3438,6 +3509,8 @@ function V2EventCard({
         <time dateTime={event.occurredAt} className="text-[10px] text-zinc-500">
           {new Date(event.occurredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </time>
+        {onRequestCheck && <button type="button" className="shrink-0 rounded px-2 py-1 text-brass hover:bg-brass/10 focus-visible:underline"
+          onClick={onRequestCheck}>🎲 要求检定</button>}
       </header>
       {event.payload.references?.map(reference => <PublicEventReferenceV2 key={reference.eventId} reference={reference} views={views}/>)}
       <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{event.payload.message}</p>
@@ -3537,7 +3610,28 @@ function canSeatMoveBoardItem(
   return world.latestCharacters.get(entity.data.characterId)?.ownerPeerId === session.localSeat.seatId;
 }
 
-function entityPresentedInScene(entity: RoomEntityV2, sceneEntityId: string): boolean {
+// 只读公开名片，保留房间实例身份。不同模组、不同实例和私密草稿不能相互覆盖。
+function stageEntity(world: RoomWorldStateV2, entity: RoomEntityV2): RoomEntityV2;
+function stageEntity(world: RoomWorldStateV2, entity?: RoomEntityV2): RoomEntityV2 | undefined;
+function stageEntity(world: RoomWorldStateV2, entity?: RoomEntityV2) {
+  if (!entity || (entity.kind !== "npc" && entity.kind !== "location") || entity.audience.kind !== "room") return entity;
+  const ref = entity.data.sourceRef;
+  const moduleId = world.activeModule?.moduleId ?? world.sessionId ?? world.roomId;
+  const id = ref && typeof ref === "object" && "moduleId" in ref && ref.moduleId === moduleId
+    && "kind" in ref && ref.kind === entity.kind && "id" in ref && typeof ref.id === "string" ? ref.id : entity.entityId;
+  const profile = moduleId ? world.publicEntityProfiles.get(publicEntityProfileKeyV2(moduleId, entity.kind, id)) : undefined;
+  const current = profile?.roomEntityId === entity.entityId ? profile : entity;
+  return { ...entity, name: publicSceneText(current.name), description: publicSceneText(current.description),
+    artifactIds: [...current.artifactIds] };
+}
+
+function entityPresentedInScene(world: RoomWorldStateV2, entity: RoomEntityV2, sceneEntityId: string): boolean {
+  if (entity.audience.kind !== "room") return false;
+  // 舞台有登退场记录时，空集合也代表已退场。仅旧桌沿用原来的场景标记。
+  if (entity.kind === "npc") {
+    const present = world.currentStagePresence.get(sceneEntityId);
+    if (present) return present.has(entity.entityId);
+  }
   return Array.isArray(entity.data.presentedInSceneEntityIds)
     && entity.data.presentedInSceneEntityIds.some((value) => value === sceneEntityId);
 }
@@ -3568,7 +3662,7 @@ function LiveRoomConnectionDetails({ session, ...details }: ComponentProps<typeo
             writeForceRelayPreference(enabled);
             refreshPreference();
           }} />
-        🛡️ 跨国稳健模式（强制 WSS 中继）
+        始终使用中继连接
       </label>, panel,
     )}
   </div>;
@@ -3710,7 +3804,7 @@ function imageTargetEmptyMessage(kind: CodexImageJobKind): string {
 
 function imageCapabilityMessage(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);
-  if (/desktop|桌面|安全桥/i.test(detail)) return "本页没有本地 AI 安全桥；请用 pnpm dev 的 KP 页或桌面应用生成图片，不影响网页跑团。";
+  if (/desktop|桌面|安全桥/i.test(detail)) return "当前网页不能生成图片。可使用桌面应用，或直接上传已有图片。";
   if (/login|auth|登录|凭据/i.test(detail)) return "Codex 尚未登录，完成登录后可生成图片；不影响其他功能。";
   return "图片生成暂不可用；不影响聊天、检定和场景推进。";
 }

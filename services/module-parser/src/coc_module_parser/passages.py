@@ -22,6 +22,7 @@ from typing import Literal, NotRequired, TypedDict, cast
 
 from .inputs import (
     InputError, LoadedSource, MAX_PDF_PAGES, MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES,
+    PDFIUM_LOCK,
     _read_zip_source,
 )
 from .text import normalize_text
@@ -201,6 +202,14 @@ _KEEPER = re.compile(
     r"^(?:\[(?:KP框|守秘人框)\]|keeper\s+box\s*[:：]|\[!(?:WARNING|CAUTION|IMPORTANT)\])", re.I
 )
 _READ_ALOUD = re.compile(r"朗读|朗讀|读给玩家|讀給玩家|向玩家宣读|read[ -]?aloud|boxed\s+text|読み上げ", re.I)
+# 即使没有空行，准备说明、名册与实际开场也各自保留原文证据。
+_PURPOSE = re.compile(
+    r"^(?:[準准][備备][開开]始|[開开]幕[場场]景|[導导]入|守[密秘]人[須须]知|公示信息|[調调]查[員员][動动][機机]|"
+    r"[車车]卡要求|[帶带][團团]建[議议]|[時时]代背景|[內内]容[預预]警|[預预][設设](?:[調调]查[員员]|角色卡?)|"
+    r"玩家角色|[規规][則则]教[學学])(?:\s*[:：]|$)")
+_ACTION_BREAK = re.compile(
+    r"(?<=[。！？])(?=\s*(?:[調调]查[員员][們们]?|你[們们]?|一行人).{0,12}"
+    r"(?:抵[達达]|[來来]到|[進进]入|敲[開开]|[駛驶]入|推[開开]|聚集|醒[來来]|站在))")
 _HANDOUT = re.compile(r"手[册冊]资料|手递|手遞|玩家资料|玩家資料|线索卡|線索卡|handout|ハンドアウト", re.I)
 _STAT = re.compile(r"属性|屬性|数据块|數據塊|能力值|stat(?:istic)?[ _-]?block|characteristics|\bSTR\s*[:：=]?\s*\d|\b(?:DEX|CON|POW|SIZ|APP|INT|EDU)\s*[:：=]?\s*\d", re.I)
 _SENTINELS: tuple[tuple[SentinelTag, re.Pattern[str]], ...] = (
@@ -358,7 +367,7 @@ def _slices(
             continue
         heading = _HEADING.fullmatch(value)
         is_setext = number + 1 < len(lines) and bool(re.fullmatch(r"[ \t]*(?:={3,}|-{3,})[ \t]*\n?", lines[number + 1]))
-        if heading or is_setext or (len(value) <= 100 and _NUMBERED_HEADING.fullmatch(value)):
+        if heading or (is_setext and not (linewise and value.isdecimal())) or (len(value) <= 100 and _NUMBERED_HEADING.fullmatch(value)):
             flush()
             callout = None
             level = len(heading.group(1)) if heading else (1 if is_setext and "=" in lines[number + 1] else 2)
@@ -378,6 +387,19 @@ def _slices(
             flush()
             callout = "keeper_box"
         kind: PassageKind = "table" if table else callout or ("read_aloud" if value.startswith(">") else "prose")
+        if not table and not callout and (_PURPOSE.match(value) or _ACTION_BREAK.search(value)
+                or (not linewise and re.match(r"^(?:[調调]查[員员]|你[們们]?|一行人|NPC[:：]|人物[:：])", value))):
+            # 按原串边界切开同一行的教学和实际行动，保留原始 UTF-16 坐标。
+            flush()
+            pos = a
+            for boundary in _ACTION_BREAK.finditer(value):
+                result.append(_Slice(pos, a + boundary.start(), kind, origin=origin))
+                pos = a + boundary.end()
+                while pos < b and text[pos].isspace():
+                    pos += 1
+            if pos < b:
+                result.append(_Slice(pos, b, kind, origin=origin))
+            continue
         extraction: ExtractionOrigin = "table_structured" if table else origin
         if pending is not None and ((linewise and not table) or pending[2:] != (kind, extraction)
                                     or (table and not in_table and table_width is not None and width != table_width)):
@@ -442,6 +464,14 @@ def _pdf_bytes(value: str | Path | bytes) -> bytes:
 
 
 def _pdf_geometry(
+    data: bytes, text: str, regions: list[tuple[int, int, int]],
+) -> tuple[dict[int, list[_Geometry]], dict[int, tuple[float, float]]]:
+    # 几何读取与页面渲染共享 PDFium 全局状态，整个文档生命周期必须互斥。
+    with PDFIUM_LOCK:
+        return _pdf_geometry_locked(data, text, regions)
+
+
+def _pdf_geometry_locked(
     data: bytes, text: str, regions: list[tuple[int, int, int]],
 ) -> tuple[dict[int, list[_Geometry]], dict[int, tuple[float, float]]]:
     """Match actual PDF glyph rectangles back to immutable source spans.
@@ -638,7 +668,9 @@ def _reading_order(
     if len(body_sizes) >= 3:
         body_size = median(body_sizes)
         for i, (block, point) in enumerate(digital):
+            # 页边的数字可能比正文大，不应成为后续几十页的章节名称。
             if (block.kind == "prose" and block.end - block.start <= 120
+                    and not text[block.start:block.end].isdecimal()
                     and height * 0.06 < point.y < height * 0.96
                     and point.size >= body_size * 1.4):
                 label = _title(text[block.start:block.end])

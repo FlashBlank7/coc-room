@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRoomCommandV2, HostEventSequencerV2, type KeeperGuideV1, type ModulePackageV1, type RoomEventProposalV2, type ScenePublicEntityV1 } from "@coc-room/protocol";
 import { KeeperModuleWorkbenchV2 } from "../../components/room/v2/InvestigationWorkspaceV2";
 import { generateKeeperGuide } from "../../ai/keeper-guide";
 import { getRepository } from "../../data/repository";
-import type { RoomSessionV2 } from "../../network/RoomSessionV2";
+import { clickDirector, directorSession } from "./director-session";
 import { miniModule, miniHostSeat } from "../scenarios/mini-investigation";
 
 vi.mock("../../ai/keeper-guide", () => ({ generateKeeperGuide: vi.fn() }));
@@ -30,17 +30,24 @@ function fixture(withGuide = true): ModulePackageV1 {
 }
 function room(id: string) {
   const authority = new HostEventSequencerV2(id);
-  const submitConfirmed = vi.fn(async (proposal: RoomEventProposalV2) => { authority.commitCommand(createRoomCommandV2(id, miniHostSeat, proposal), miniHostSeat); return "accepted"; });
-  const session = { isHost: true, localSeat: miniHostSeat, get world() { return authority.world; }, submitConfirmed } as unknown as RoomSessionV2;
-  return { authority, session, submitConfirmed };
+  return { authority, ...directorSession(authority, proposal => {
+    authority.commitCommand(createRoomCommandV2(id, miniHostSeat, proposal), miniHostSeat);
+  }) };
 }
+
+function bookmark(sceneId: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: /剧情书签/ }), { target: { value: sceneId } });
+}
+
+const locationText = () => screen.getByLabelText<HTMLTextAreaElement>("玩家可见介绍：扬屋");
+const opening = () => screen.getByLabelText<HTMLTextAreaElement>("玩家可见的开场描述");
+const present = () => clickDirector("切换并呈现舞台");
 
 it("keeps unpublished opening drafts per scene across browsing and navigation, including an intentionally empty draft", async () => {
   const modulePackage = fixture();
   const { authority, session, submitConfirmed } = room("room-opening-drafts");
-  const opening = () => screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement;
   const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：扬屋") as HTMLTextAreaElement).disabled).toBe(false));
+  await waitFor(() => expect(opening().disabled).toBe(false));
   fireEvent.change(opening(), { target: { value: "KP 临场改写：侍女领你们进了会客室。" } });
   fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
   expect(opening().value).toBe("你们再次来到扬屋。");
@@ -56,52 +63,64 @@ it("keeps unpublished opening drafts per scene across browsing and navigation, i
   await waitFor(() => expect(opening().value).toBe("KP 临场改写：侍女领你们进了会客室。"));
   fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
   expect(opening().value).toBe("");
-  expect(screen.getByRole("button", { name: "向所有人呈现这个场景" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
   const otherRoom = room("room-opening-drafts-other");
   restored.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={otherRoom.session} world={otherRoom.authority.world} />);
   await waitFor(() => expect(opening().disabled).toBe(false));
+  expect(opening().value).toBe("你们来听取委托。");
+  clickDirector("模组场景：失踪后调查");
   expect(opening().value).toBe("你们再次来到扬屋。");
   expect(submitConfirmed).not.toHaveBeenCalled();
+  expect(otherRoom.submitConfirmed).not.toHaveBeenCalled();
 });
 
 it("keeps the same location's later state out of the opening and isolates handwritten copy per scene", async () => {
   const modulePackage = fixture();
   const { authority, session, submitConfirmed } = room("room-stage-isolation");
   const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  const input = () => screen.getByLabelText("玩家可见介绍：扬屋") as HTMLTextAreaElement;
-  await waitFor(() => expect(input().disabled).toBe(false));
-  expect(input().value).toBe(introductions(false)[0]!.text);
-  expect(input().value).not.toContain("失踪");
-  fireEvent.change(input(), { target: { value: "你们在扬屋的会客室落座。" } });
-  fireEvent.click(screen.getByRole("button", { name: "向所有人呈现这个场景" }));
+  const refresh = () => view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
+  await waitFor(() => expect(opening().disabled).toBe(false));
+  present();
   await waitFor(() => expect(authority.world.activeSceneEntityId).toBeTruthy());
-  view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  fireEvent.click(screen.getByRole("button", { name: "让地点在当前情境登场" }));
-  await waitFor(() => expect([...authority.world.entities.values()].some((entity) => entity.description === "你们在扬屋的会客室落座。")).toBe(true));
-  expect(submitConfirmed.mock.calls.filter(([proposal]) => proposal.type === "entity.upserted" && proposal.payload.entity.kind === "location")).toHaveLength(1);
-  expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/GLOBAL_FUTURE|KEEPER_ONLY_CONDITION|KP_SECRET/);
-  view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
+  refresh();
   const before = submitConfirmed.mock.calls.length;
-  expect(screen.getByRole("button", { name: "已呈现，修改后可更新" }).hasAttribute("disabled")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "已呈现，修改后可更新" }));
+  present();
+  await waitFor(() => expect(opening().disabled).toBe(false));
   expect(submitConfirmed).toHaveBeenCalledTimes(before);
-  fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), { target: { value: "侍女送来了茶水。" } });
-  fireEvent.click(screen.getByRole("button", { name: "更新当前情境" }));
+  fireEvent.change(opening(), { target: { value: "侍女送来了茶水。" } });
+  present();
   await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(before + 1));
   expect(submitConfirmed.mock.calls.at(-1)![0].type).toBe("entity.upserted");
-  fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
-  expect(input().value).toBe(introductions(true)[0]!.text);
-  fireEvent.change(input(), { target: { value: "后来调查时，现场的首饰已经被收走。" } });
-  fireEvent.click(screen.getByRole("button", { name: "模组场景：初次会面" }));
-  expect(input().value).toBe("你们在扬屋的会客室落座。");
+  refresh();
+
+  clickDirector("地点舞台：扬屋");
+  expect(locationText().value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "切换并呈现舞台" }).disabled).toBe(true);
+  bookmark("scene-meeting");
+  expect(locationText().value).toBe(introductions(false)[0]!.text);
+  expect(locationText().value).not.toContain("失踪");
+  fireEvent.change(locationText(), { target: { value: "你们在扬屋的会客室落座。" } });
+  bookmark("scene-later");
+  expect(locationText().value).toBe(introductions(true)[0]!.text);
+  fireEvent.change(locationText(), { target: { value: "后来调查时，现场的首饰已经被收走。" } });
+  bookmark("scene-meeting");
+  expect(locationText().value).toBe("你们在扬屋的会客室落座。");
+  expect(submitConfirmed).toHaveBeenCalledTimes(before + 1);
   const repository = await getRepository();
-  const key = `room-publication:${JSON.stringify([authority.world.roomId, modulePackage.moduleId, modulePackage.revision])}`;
+  const key = "room-publication:" + JSON.stringify([authority.world.roomId, modulePackage.moduleId, modulePackage.revision]);
   await waitFor(async () => expect(await repository.getSetting(key)).toContain("首饰已经被收走"));
   view.unmount();
   render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  await waitFor(() => expect(input().value).toBe("你们在扬屋的会客室落座。"));
-  fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
-  expect(input().value).toBe("后来调查时，现场的首饰已经被收走。");
+  clickDirector("地点舞台：扬屋");
+  bookmark("scene-meeting");
+  await waitFor(() => expect(locationText().value).toBe("你们在扬屋的会客室落座。"));
+  bookmark("scene-later");
+  expect(locationText().value).toBe("后来调查时，现场的首饰已经被收走。");
+  bookmark("scene-meeting");
+  present();
+  await waitFor(() => expect(authority.world.entities.get(authority.world.activeSceneEntityId!)?.description).toBe("你们在扬屋的会客室落座。"));
+  expect(submitConfirmed.mock.calls.filter(([proposal]) => proposal.type === "entity.upserted" && proposal.payload.entity.kind === "location")).toHaveLength(1);
+  expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/GLOBAL_FUTURE|KEEPER_ONLY_CONDITION|KP_SECRET|失踪|首饰/);
 });
 
 it("organizes only the current scene of an old package in place and preserves an in-progress handwritten introduction", async () => {
@@ -109,28 +128,31 @@ it("organizes only the current scene of an old package in place and preserves an
   const { authority, session, submitConfirmed } = room("room-stage-generation");
   let finish!: (guide: KeeperGuideV1) => void;
   vi.mocked(generateKeeperGuide).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-  render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：扬屋") as HTMLTextAreaElement).disabled).toBe(false));
-  expect((screen.getByLabelText("玩家可见介绍：扬屋") as HTMLTextAreaElement).value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "整理本幕人物与地点介绍" }));
+  const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
+  clickDirector("地点舞台：扬屋");
+  bookmark("scene-meeting");
+  await waitFor(() => expect(locationText().disabled).toBe(false));
+  expect(locationText().value).toBe("");
+  fireEvent.click(screen.getByText("人物和地点介绍"));
+  clickDirector("让 AI 起草本幕人物和地点介绍");
   await waitFor(() => expect(generateKeeperGuide).toHaveBeenCalledOnce());
   expect(vi.mocked(generateKeeperGuide).mock.calls[0]![0].modulePackage.scenes.map((scene) => scene.id)).toEqual(["scene-meeting"]);
   expect(vi.mocked(generateKeeperGuide).mock.calls[0]![0].preparationScope).toBe("scene-publications");
-  fireEvent.change(screen.getByLabelText("玩家可见介绍：扬屋"), { target: { value: "KP 手写的会面场所。" } });
+  fireEvent.change(locationText(), { target: { value: "KP 手写的会面场所。" } });
   finish(guide());
-  await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：映夜") as HTMLTextAreaElement).value).toBe("映夜正等候你们。"));
-  expect((screen.getByLabelText("玩家可见介绍：扬屋") as HTMLTextAreaElement).value).toBe("KP 手写的会面场所。");
+  await screen.findByText("可在地点或人物卡中选用。");
+  expect(locationText().value).toBe("KP 手写的会面场所。");
   expect(submitConfirmed).not.toHaveBeenCalled();
   expect(modulePackage.keeperGuide).toBeUndefined();
-  expect(screen.getByLabelText("本幕登场参考：映夜").textContent).toContain("KEEPER_ONLY_CONDITION");
-  fireEvent.click(screen.getByText("准备一起登场的内容"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "映夜" }));
-  fireEvent.click(screen.getByRole("button", { name: "预览一起登场" }));
-  const preview = screen.getByLabelText("成组呈现公开预览");
-  expect(preview.textContent).toContain("映夜正等候你们。");
-  expect(preview.textContent).not.toMatch(/GLOBAL_FUTURE|KEEPER_ONLY_CONDITION|KP_SECRET/);
-  fireEvent.click(within(preview).getByRole("button", { name: "确认呈现场景与 1 项内容" }));
-  await waitFor(() => expect([...authority.world.entities.values()].some((entity) => entity.kind === "npc")).toBe(true));
+  present();
+  await waitFor(() => expect(authority.world.activeSceneEntityId).toBeTruthy());
+  view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
+  clickDirector(/人物牌堆/);
+  expect(screen.getByLabelText<HTMLTextAreaElement>("玩家可见介绍：映夜").value).toBe("映夜正等候你们。");
+  fireEvent.click(screen.getByText("其他介绍与登场时机"));
+  expect(screen.getByText("KEEPER_ONLY_CONDITION")).toBeTruthy();
+  clickDirector("让 TA 登场");
+  await waitFor(() => expect(session.getPublicEntityProfile("npc", "npc-yingye")?.description).toBe("映夜正等候你们。"));
   expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/GLOBAL_FUTURE|KEEPER_ONLY_CONDITION|KP_SECRET/);
 });
 
@@ -143,24 +165,32 @@ it("publishes the chosen player-known alias and keeps a handwritten name scoped 
   ];
   const { authority, session, submitConfirmed } = room("room-public-alias");
   const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  const name = () => screen.getByLabelText("玩家可见名称：KP_SECRET_REAL_NAME") as HTMLInputElement;
-  await waitFor(() => expect(name().disabled).toBe(false));
+  const name = () => screen.getByLabelText<HTMLInputElement>("公开名称：KP_SECRET_REAL_NAME");
+  await waitFor(() => expect(opening().disabled).toBe(false));
+  present();
+  await waitFor(() => expect(authority.world.activeSceneEntityId).toBeTruthy());
+  view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
+  clickDirector(/人物牌堆/);
   expect(name().value).toBe("");
-  fireEvent.click(screen.getAllByRole("button", { name: "采用本幕介绍：KP_SECRET_REAL_NAME" })[1]!);
+  expect(screen.getByLabelText<HTMLTextAreaElement>("玩家可见介绍：KP_SECRET_REAL_NAME").value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "让 TA 登场" }).disabled).toBe(true);
+  fireEvent.click(screen.getByText("其他介绍与登场时机"));
+  clickDirector("采用这段介绍：蝴蝶");
   expect(name().value).toBe("蝴蝶");
   fireEvent.change(name(), { target: { value: "自称蝴蝶的访客" } });
-  fireEvent.click(screen.getByText("准备一起登场的内容"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "自称蝴蝶的访客" }));
-  fireEvent.click(screen.getByRole("button", { name: "预览一起登场" }));
-  const preview = screen.getByLabelText("成组呈现公开预览");
-  expect(preview.textContent).toContain("自称蝴蝶的访客");
-  expect(preview.textContent).not.toContain("KP_SECRET_REAL_NAME");
-  fireEvent.click(within(preview).getByRole("button", { name: "确认呈现场景与 1 项内容" }));
-  await waitFor(() => expect([...authority.world.entities.values()].some((entity) => entity.name === "自称蝴蝶的访客")).toBe(true));
-  expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/KP_SECRET|KEEPER_ONLY/);
-  view.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={session} world={authority.world} />);
-  fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
+  clickDirector(/舞台与换场/);
+  clickDirector("模组场景：失踪后调查");
+  clickDirector(/人物牌堆/);
   expect(name().value).toBe("映夜");
-  fireEvent.click(screen.getByRole("button", { name: "模组场景：初次会面" }));
+  clickDirector(/舞台与换场/);
+  clickDirector("模组场景：初次会面");
+  clickDirector(/人物牌堆/);
   expect(name().value).toBe("自称蝴蝶的访客");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("玩家可见介绍：KP_SECRET_REAL_NAME").value).toBe("访客自称蝴蝶。");
+  expect(session.getPublicEntityProfile("npc", "npc-yingye")).toBeUndefined();
+  clickDirector("让 TA 登场");
+  await waitFor(() => expect(session.getPublicEntityProfile("npc", "npc-yingye")).toMatchObject({
+    name: "自称蝴蝶的访客", description: "访客自称蝴蝶。",
+  }));
+  expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/KP_SECRET|KEEPER_ONLY|GLOBAL_FUTURE/);
 });

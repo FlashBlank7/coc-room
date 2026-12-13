@@ -77,7 +77,7 @@ describe("SettingsView network diagnostics", () => {
     render(<SettingsView />);
 
     const connectionCheck = screen.getByText("联机遇到问题？运行连接检查").closest("details") as HTMLDetailsElement;
-    const developmentReset = screen.getByText("开发调试：重置网页数据").closest("details") as HTMLDetailsElement;
+    const developmentReset = screen.getByText("删除此网站保存的本机跑团资料").closest("details") as HTMLDetailsElement;
     expect(connectionCheck.open).toBe(false);
     expect(developmentReset.open).toBe(false);
 
@@ -96,13 +96,13 @@ describe("SettingsView network diagnostics", () => {
       "relay",
     ));
     const result = await screen.findByRole("status");
-    expect(result).toHaveTextContent("备用连接可用");
-    expect(result).toHaveTextContent("本机回环联调检查（不含跨机公网验证） · http://127.0.0.1:8787");
+    expect(result).toHaveTextContent("本次中继连接测试通过。");
+    expect(result).toHaveTextContent("本机连接测试，尚未验证其他设备能否加入。 · http://127.0.0.1:8787");
     expect(screen.queryByText(/100,000 字节/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("查看本次检查详情"));
     expect(screen.getByText(/98 KB/)).toHaveTextContent("不到 1 秒");
     fireEvent.click(screen.getByText("房间连接设置（通常不用改）"));
-    fireEvent.change(screen.getByLabelText("公网信令/中继节点"), { target: { value: "https://other.example.test" } });
+    fireEvent.change(screen.getByLabelText("联机服务器地址"), { target: { value: "https://other.example.test" } });
     expect(result).toHaveTextContent("以上是旧结果");
     expect(result).not.toHaveTextContent("https://other.example.test");
   });
@@ -115,7 +115,7 @@ describe("SettingsView network diagnostics", () => {
     fireEvent.click(screen.getByRole("button", { name: "检测直连" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("房间仍可使用备用连接");
+    expect(alert).toHaveTextContent("本次直连测试未通过。可以继续测试备用连接。");
     const detail = screen.getByText("查看本次检查详情").closest("details") as HTMLDetailsElement;
     expect(detail.open).toBe(false);
     fireEvent.click(screen.getByText("查看本次检查详情"));
@@ -129,7 +129,7 @@ describe("SettingsView network diagnostics", () => {
     fireEvent.click(screen.getByRole("button", { name: "检测 Codex" }));
 
     await waitFor(() => expect(getCodexStatus).toHaveBeenCalledOnce());
-    expect(await screen.findByRole("status")).toHaveTextContent("文字整理与草稿功能已就绪");
+    expect(await screen.findByRole("status")).toHaveTextContent("Codex 已可使用");
     expect(screen.getByRole("status")).toHaveTextContent("codex-cli test");
     expect(screen.queryByLabelText("DeepSeek API Key")).toBeNull();
   });
@@ -138,9 +138,9 @@ describe("SettingsView network diagnostics", () => {
     document.head.innerHTML = "";
     render(<SettingsView />);
 
-    expect(screen.getByRole("status", { name: "本地 AI 在当前网页不可用" })).toHaveTextContent("玩家页的预期安全边界");
+    expect(screen.getByRole("status", { name: "本地 AI 在当前网页不可用" })).toHaveTextContent("当前网页不能直接使用本机 Codex。");
     expect(screen.getByRole("button", { name: "检测 Codex" })).toBeDisabled();
-    expect(screen.getByText(/不会伪装成“Codex 未安装”/)).toBeInTheDocument();
+    expect(screen.getByText("当前网页无法检测本机 Codex 的安装和登录状态。")).toBeInTheDocument();
     expect(getCodexStatus).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("AI 文字服务"), { target: { value: "deepseek" } });
@@ -161,7 +161,7 @@ describe("SettingsView network diagnostics", () => {
     render(<SettingsView />);
 
     const codexCard = screen.getByText("Codex 是否可以使用").parentElement!;
-    expect(within(codexCard).getByText(/角色草稿和 NPC 文字辅助/)).toBeInTheDocument();
+    expect(within(codexCard).getByText("检测通过后，可用 Codex 整理模组、生成角色草稿和辅助 NPC 发言。")).toBeInTheDocument();
     fireEvent.click(within(codexCard).getByRole("button", { name: "检测 Codex" }));
 
     const feedback = await within(codexCard).findByRole("alert");
@@ -186,16 +186,16 @@ describe("SettingsView network diagnostics", () => {
 
   it("defaults KP input to standard and saves the experimental compact choice with existing settings", async () => {
     const first = render(<SettingsView />);
-    expect(screen.getByLabelText("AI KP 输入")).toHaveValue("standard");
-    fireEvent.change(screen.getByLabelText("AI KP 输入"), { target: { value: "compact" } });
+    expect(screen.getByLabelText("AI 每轮阅读的资料")).toHaveValue("standard");
+    fireEvent.change(screen.getByLabelText("AI 每轮阅读的资料"), { target: { value: "compact" } });
     expect(useAppStore.getState().keeperInputMode).toBe("standard");
     fireEvent.click(screen.getByRole("button", { name: "保存 AI 设置" }));
     await waitFor(() => expect(useAppStore.getState().keeperInputMode).toBe("compact"));
     expect(await (await getRepository()).getSetting("keeperInputMode")).toBe("compact");
     first.unmount();
     render(<SettingsView />);
-    expect(screen.getByLabelText("AI KP 输入")).toHaveValue("compact");
-    fireEvent.change(screen.getByLabelText("AI KP 输入"), { target: { value: "standard" } });
+    expect(screen.getByLabelText("AI 每轮阅读的资料")).toHaveValue("compact");
+    fireEvent.change(screen.getByLabelText("AI 每轮阅读的资料"), { target: { value: "standard" } });
     fireEvent.click(screen.getByRole("button", { name: "保存 AI 设置" }));
     await waitFor(() => expect(useAppStore.getState().keeperInputMode).toBe("standard"));
     expect(await (await getRepository()).getSetting("keeperInputMode")).toBe("standard");
@@ -227,7 +227,7 @@ describe("SettingsView network diagnostics", () => {
     render(<SettingsView />);
 
     fireEvent.click(screen.getByText("房间连接设置（通常不用改）"));
-    fireEvent.change(screen.getByLabelText("公网信令/中继节点"), {
+    fireEvent.change(screen.getByLabelText("联机服务器地址"), {
       target: { value: "https://relay.example.test/prefix/v1/rooms" },
     });
     expect(useAppStore.getState().relayUrl).toBe("http://127.0.0.1:8787");
@@ -235,13 +235,13 @@ describe("SettingsView network diagnostics", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存中继地址" }));
 
     await waitFor(() => expect(useAppStore.getState().relayUrl).toBe("https://relay.example.test/prefix"));
-    expect(screen.getByLabelText("公网信令/中继节点")).toHaveValue("https://relay.example.test/prefix");
+    expect(screen.getByLabelText("联机服务器地址")).toHaveValue("https://relay.example.test/prefix");
   });
 
   it("saves AI preferences while an independent relay draft is invalid", async () => {
     render(<SettingsView />);
     fireEvent.click(screen.getByText("房间连接设置（通常不用改）"));
-    const relay = screen.getByLabelText("公网信令/中继节点");
+    const relay = screen.getByLabelText("联机服务器地址");
     fireEvent.change(relay, { target: { value: "http://public.example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "保存中继地址" }));
     expect(await screen.findByText(/公网中继必须使用 HTTPS/)).toBeInTheDocument();

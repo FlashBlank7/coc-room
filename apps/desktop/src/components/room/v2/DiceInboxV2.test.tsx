@@ -23,24 +23,24 @@ function character(): Coc7Character {
     background:{personalDescription:"私人外貌",ideologyAndBeliefs:"秘密信仰",significantPeople:"",meaningfulLocations:"",treasuredPossessions:"",traits:"",injuriesAndScars:"",phobiasAndManias:"",arcaneTomesSpellsAndArtifacts:"",encountersWithStrangeEntities:""},notes:"KP 秘密笔记",updatedAt:"2026-11-28T00:00:00Z",extensions:{secret:"私人扩展"}};
 }
 describe("public room event inbox",()=>{
-  it("counts incoming real public events, clears on opening and remembers reads across remount/replay", async()=>{
+  it("counts incoming events visible to the KP, clears on opening and remembers reads across remount/replay", async()=>{
     const session = {isHost:true,localSeat:{seatId:"keeper"}} as RoomSessionV2;
     const world = createRoomWorldStateV2("room");
     const privateEvent = {...dice(2),audience:{kind:"host" as const}};
     const firstViews = views(dice(1),privateEvent);
     const ui = render(<TableCheckFloatingDice session={session} world={world} views={firstViews}/>);
-    expect(screen.getByLabelText("2 条未读房间事件")).toBeTruthy();
+    expect(screen.getByLabelText("2 条未读动态")).toBeTruthy();
     fireEvent.click(screen.getByRole("button",{name:"展开骰子，0 条待批准检定"}));
     expect(screen.getByLabelText("骰子收件箱").textContent).toContain("房间事件收件箱 · 2");
-    await waitFor(()=>expect(screen.queryByLabelText("1 条未读房间事件")).toBeNull());
+    await waitFor(()=>expect(screen.queryByLabelText(/条未读动态$/)).toBeNull());
     ui.unmount();
     const replay=render(<TableCheckFloatingDice session={session} world={world} views={firstViews}/>);
-    expect(screen.queryByLabelText("1 条未读房间事件")).toBeNull();
+    expect(screen.queryByLabelText(/条未读动态$/)).toBeNull();
     replay.rerender(<TableCheckFloatingDice session={session} world={world} views={views(dice(1),privateEvent,dice(3))}/>);
-    expect(screen.getByLabelText("1 条未读房间事件")).toBeTruthy();
+    expect(screen.getByLabelText("1 条未读动态")).toBeTruthy();
     replay.unmount();
     render(<TableCheckFloatingDice session={session} world={createRoomWorldStateV2("other-room")} views={views(dice(1))}/>);
-    expect(screen.getByLabelText("1 条未读房间事件")).toBeTruthy();
+    expect(screen.getByLabelText("1 条未读动态")).toBeTruthy();
   });
   it("selects and drags typed identity-only references from real events",()=>{
     const onReference=vi.fn();const setData=vi.fn();

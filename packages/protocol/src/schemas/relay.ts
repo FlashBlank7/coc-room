@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import { roomCommandSchema, roomEventSchema } from "./room.js";
 import {
-  assetDescriptorV1Schema,
+  roomMediaDescriptorV2Schema,
+  moduleSwitchedEventV2Schema,
   roomCommandV2Schema,
   roomEventViewV2Schema,
   seatV2Schema,
@@ -203,7 +204,18 @@ export const peerMessageSchema = z.union([
     expectedModuleRevision: z.number().int().positive().safe().optional(),
   }).strict().refine(({ command, expectedModuleRevision }) => expectedModuleRevision === undefined
     || (command.type === "event.submit" && command.proposal.type === "module.switched"
-      && command.proposal.audience.kind === "room"), "Only room module upgrades can carry a revision guard"),
+      && command.proposal.audience.kind === "room"), "Only room module upgrades can carry a revision guard")
+    .superRefine(({ command }, context) => {
+      if (command.type !== "event.submit") return;
+      const { type, payload } = command.proposal;
+      // 远端只能提议公开卷宗。完整蓝图只走上面的 KP 私信，秘密通知由房主本地生成。
+      if (type === "module.switched" && !moduleSwitchedEventV2Schema.shape.payload.safeParse(payload).success) {
+        context.addIssue({ code: "custom", path: ["command", "proposal", "payload"], message: "模组切换只接受公开资料" });
+      }
+      if (type === "system.notice" && payload && typeof payload === "object" && "pregenSecret" in payload) {
+        context.addIssue({ code: "custom", path: ["command", "proposal"], message: "预设卡秘密只由房主本地交付" });
+      }
+    }),
   z.object({
     kind: z.literal("v2.command.result"),
     protocolVersion: z.literal(2),
@@ -253,7 +265,7 @@ export const peerMessageSchema = z.union([
   z.object({
     kind: z.literal("asset.request"),
     transferId: transferIdSchema,
-    asset: assetDescriptorV1Schema,
+    asset: roomMediaDescriptorV2Schema,
     missingChunkIndexes: z.array(z.number().int().nonnegative()).max(16_384).optional(),
   }).strict(),
   z.object({
@@ -280,7 +292,7 @@ export const peerMessageSchema = z.union([
   z.object({ kind: z.literal("asset.cancel"), transferId: transferIdSchema }).strict(),
   z.object({
     kind: z.literal("asset.ready"),
-    asset: assetDescriptorV1Schema,
+    asset: roomMediaDescriptorV2Schema,
   }).strict(),
   z.object({
     kind: z.literal("asset.error"),

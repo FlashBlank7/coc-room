@@ -100,7 +100,7 @@ describe("character weapons", () => {
     fireEvent.drop(carried, { dataTransfer: drag });
     expect(onChange.mock.lastCall?.[0][1].ref).toEqual({ packId: entry.packId, entryId: entry.id, revision: entry.revision });
     fireEvent.change(catalog.getByLabelText(".cocrules 规则包文件"), { target: { files: [file] } });
-    expect((await catalog.findByRole("alert")).textContent).toContain("规则包导入失败");
+    expect((await catalog.findByRole("alert")).textContent).toContain("暂时无法导入这份规则文件");
     expect(within(carried).getByRole("article", { name: entry.name })).toBeTruthy();
   });
 
@@ -115,7 +115,7 @@ describe("character weapons", () => {
     expect(screen.queryByRole("button", { name: "移除徒手格斗" })).toBeNull();
     expect(screen.getByText("伤害 1D4+1D4")).toBeTruthy();
     expect(screen.getByText("伤害 1D4+1D2")).toBeTruthy();
-    expect(screen.getByText(/技能缺失/)).toBeTruthy();
+    expect(screen.getByText(/尚未选择对应技能/)).toBeTruthy();
     expect(screen.getAllByText(/当前为技能基础值/)).toHaveLength(2);
     view.rerender(<CarriedWeaponsList character={character([], 35, 40)} {...props} />);
     expect(screen.getAllByText("伤害 1D4-1")).toHaveLength(2);
@@ -202,7 +202,7 @@ describe("weapon checks in the room", () => {
   it("pins the requested investigator and uses the same binding on direct KP approval", async () => {
     const { session, submitConfirmed } = mockSession(true);
     render(<DirectCheckComposer world={world} session={session} preset={attack} />);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发给调查员掷骰" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "请调查员掷骰" })); });
     expect(submitConfirmed).toHaveBeenNthCalledWith(1, expect.objectContaining({ type: "check.requested", payload: expect.objectContaining({ ...binding, characterId: card.id }) }));
     expect(submitConfirmed).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: "check.authorized", payload: expect.objectContaining({ ...binding, target: pistol.value, requiredDifficulty: "hard" }) }));
   });
@@ -212,7 +212,7 @@ describe("weapon checks in the room", () => {
     render(<DirectCheckComposer world={world} session={session} presentation="embedded" />);
     fireEvent.change(screen.getByLabelText("武器攻击"), { target: { value: gun.instanceId } });
     expect(screen.getByLabelText("直接检定数值")).toHaveProperty("value", String(pistol.value));
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发给调查员掷骰" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "请调查员掷骰" })); });
     expect(submitConfirmed).toHaveBeenNthCalledWith(2, expect.objectContaining({ type: "check.authorized", payload: expect.objectContaining(binding) }));
   });
 

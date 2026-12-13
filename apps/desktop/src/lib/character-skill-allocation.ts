@@ -1,4 +1,4 @@
-import { readChargenExtension, writeChargenExtension, type CharacterBriefingV1, type Coc7Character, type Coc7CreationPlan, type Coc7Skill } from "@coc-room/protocol";
+import { coc7CharacterSchema, characterBriefingSchema, readChargenExtension, writeChargenExtension, type CharacterBriefingV1, type Coc7Character, type Coc7CreationPlan, type Coc7Skill } from "@coc-room/protocol";
 import { findOccupationProfile, occupationCatalog, occupationEntrySchema, occupationFormulaSchema, occupationSkills, OCCUPATION_PACK_ID, type OccupationEntry, type OccupationFormula, type OccupationSkillSpec as CatalogSkillSpec } from "./rules/occupation-catalog";
 
 export const occupationFormulas: Array<[Coc7CreationPlan["occupationFormula"], string]> = [
@@ -178,6 +178,8 @@ export function updateLinkedSkillBases(character: Coc7Character): Coc7Character 
   }) };
 }
 
+const skillLimitNotice = "加入职业技能会超过 200 项，请先整理技能。";
+
 export function applyOccupationProfile(character: Coc7Character, profileName: string | OccupationEntry, formula?: OccupationFormula): Coc7Character {
   const profile = typeof profileName === "string" ? findOccupationProfile(profileName) : occupationEntrySchema.parse(profileName);
   if (!profile) return character;
@@ -191,7 +193,7 @@ export function applyOccupationProfile(character: Coc7Character, profileName: st
     const skill = ensureCatalogSkill(skills, slot.skill, character);
     ids.push(skill.id);
   }
-  if (skills.length > 200) throw new Error("加入职业技能会超过 200 项，请先整理技能。");
+  if (skills.length > 200) throw new Error(skillLimitNotice);
   const legacy = profile.packId === OCCUPATION_PACK_ID ? legacyOccupationProfiles.find(item => item.name === profile.name && findOccupationProfile(item.name)?.id === profile.id) : undefined;
   const budget = calculateOccupationBudget(character, selectedFormula);
   const nextCharacter: Coc7Character = { ...enabled, occupation: profile.name, skills, creation: {
@@ -205,7 +207,7 @@ export function applyOccupationProfile(character: Coc7Character, profileName: st
 function ensureCatalogSkill(skills: Coc7Skill[], spec: CatalogSkillSpec, character: Coc7Character): Coc7Skill {
   const found = skills.find(item => catalogSkillMatches(item, spec));
   if (found) return found;
-  if (skills.length >= 200) throw new Error("加入职业技能会超过 200 项，请先整理技能。");
+  if (skills.length >= 200) throw new Error(skillLimitNotice);
   const stem = `skill-${spec.key}`.slice(0, 128);
   let id = stem;
   for (let suffix = 2; skills.some(skill => skill.id === id); suffix++) {
@@ -418,4 +420,139 @@ export function allocateRecommendedSkills(character: Coc7Character, options: Rec
   if (rules?.skillBudget !== undefined && alreadySpent > rules.skillBudget) issues.push(`技能购点超出 ${alreadySpent - rules.skillBudget} 点，已保留手动投入。`);
   for (const skill of skills) if (skill.value > maximum(skill)) issues.push(`${skill.name}超出技能或职业上限 ${maximum(skill)}，已保留手动数值。`);
   return { character: working, conflicts: [...new Set([...conflicts, ...issues])], issues: [...new Set(issues)], occupationRemaining, interestRemaining };
+}
+
+// 快速预设只定义调查侧重点；具体职业仍按职业目录的九个槽位和信用范围核算。
+export const fastSkillPresets = [
+  { id: "balanced", name: "均衡调查流", description: "兼顾观察、文献与交涉。", occupationId: "journalist", skills: ["spot", "listen", "library", "persuade", "firstAid", "psychology"] },
+  { id: "field", name: "现场侦查流", description: "侧重现场观察、潜行与追踪。", occupationId: "photographer", skills: ["spot", "listen", "stealth", "track", "dodge", "firstAid"] },
+  { id: "social", name: "交涉社交流", description: "侧重说服、识人与社群交往。", occupationId: "clergy", skills: ["persuade", "charm", "psychology", "fastTalk", "listen", "library"] },
+  { id: "academic", name: "学术神秘流", description: "侧重文献、历史与神秘学，不预授克苏鲁神话。", occupationId: "occultist", skills: ["library", "occult", "history", "anthropology", "archaeology", "psychology"] },
+] as const;
+export type FastSkillPresetId = typeof fastSkillPresets[number]["id"];
+export interface FastSkillAllocationOptions {
+  briefing?: CharacterBriefingV1;
+  occupationId?: string;
+  formula?: OccupationFormula;
+  ownLanguage?: string;
+  otherLanguage?: string;
+}
+export interface FastSkillAllocationResult extends RecommendedSkillAllocationResult { ok: boolean }
+
+const fastIsCredit = (skill: Coc7Skill) => /^(信用评级|信用|credit rating)$/iu.test(skill.name);
+const fastIsMythos = (skill: Coc7Skill) => /克苏鲁神话|cthulhu\s*mythos/iu.test(skill.name);
+const fastMaximum = (skill: Coc7Skill, character: Coc7Character, briefing?: CharacterBriefingV1) => Math.min(
+  briefing?.enforceLimits === false ? 100 : briefing?.skillMax ?? 100,
+  fastIsCredit(skill) ? character.creation?.creditMax ?? 99 : 100,
+);
+
+function fastFailure(character: Coc7Character, message: string, briefing?: CharacterBriefingV1): FastSkillAllocationResult {
+  const valid = coc7CharacterSchema.safeParse(character).success;
+  const budgets = valid ? skillPointBudgets(character, briefing) : { occupation: 0, interest: 0 };
+  const spent = Object.values(valid ? character.creation?.allocations ?? {} : {}).reduce((sum, item) => ({ occupation: sum.occupation + item.occupation, interest: sum.interest + item.interest }), { occupation: 0, interest: 0 });
+  return { ok: false, character, conflicts: [message], issues: [message], occupationRemaining: (budgets.occupation ?? 0) - spent.occupation, interestRemaining: budgets.interest - spent.interest };
+}
+
+// 成功必须同时满足结构、职业及房规，不能把未花完或超支的半成品当作完成。
+function finishFastAllocation(character: Coc7Character, briefing?: CharacterBriefingV1): FastSkillAllocationResult {
+  const audit = auditSkillAllocation(character, briefing);
+  const issues = [...audit.issues];
+  if (!coc7CharacterSchema.safeParse(character).success) issues.push("角色资料不完整或数值有误，请检查后重试。");
+  for (const skill of character.skills) if (skill.value > fastMaximum(skill, character, briefing)) issues.push(`${skill.name}超过本团技能上限。`);
+  if (briefing?.enforceLimits !== false && briefing?.skillBudget !== undefined && audit.occupationSpent + audit.interestSpent > briefing.skillBudget) issues.push("职业点和兴趣点加起来超过了本团技能点总额。");
+  const occupationRemaining = (audit.occupation ?? 0) - audit.occupationSpent;
+  const interestRemaining = audit.interest - audit.interestSpent;
+  if (occupationRemaining !== 0 || interestRemaining !== 0) issues.push(`还需分配职业点 ${occupationRemaining}、兴趣点 ${interestRemaining}。请换个职业，或与 KP 核对点数和技能上限。`);
+  const unique = [...new Set(issues)];
+  return { ok: unique.length === 0, character, conflicts: unique, issues: unique, occupationRemaining, interestRemaining };
+}
+
+/** 纯函数：替换返回副本中的购点，不修改原卡；失败保留原卡并给出可读原因。 */
+export function allocateFastSkillPreset(character: Coc7Character, presetId: FastSkillPresetId, options: FastSkillAllocationOptions = {}): FastSkillAllocationResult {
+  if (!coc7CharacterSchema.safeParse(character).success) return fastFailure(character, "角色资料不完整或数值有误，请检查后重试。");
+  if (options.briefing && !characterBriefingSchema.safeParse(options.briefing).success) return fastFailure(character, "本团车卡要求有误，请联系 KP 核对。");
+  const preset = fastSkillPresets.find(item => item.id === presetId);
+  if (!preset) return fastFailure(character, "未找到技能预设。", options.briefing);
+  const previousProfile = selectedOccupation(character) ?? findOccupationProfile(character.occupation);
+  const profile = options.occupationId ? findOccupationProfile(options.occupationId) : previousProfile ?? findOccupationProfile(preset.occupationId);
+  if (!profile) return fastFailure(character, "未找到该职业，请重新选择职业。", options.briefing);
+  const currentFormula = character.creation?.occupationFormula;
+  const legacyFormula = currentFormula === "edu4" ? "EDU*4" : currentFormula && currentFormula !== "custom" ? `EDU*2+${currentFormula.split("-")[1]!.slice(0, -1).toUpperCase()}*2` : undefined;
+  const previousFormula = previousProfile?.id === profile.id ? referencedFormula(character) ?? legacyFormula : undefined;
+  const formula = options.formula ?? (previousFormula && profile.allowedFormulas.includes(previousFormula as OccupationFormula) ? previousFormula as OccupationFormula : profile.allowedFormulas.includes("EDU*4") ? "EDU*4" : profile.allowedFormulas[0]!);
+  if (!occupationFormulaSchema.safeParse(formula).success || !profile.allowedFormulas.includes(formula)) return fastFailure(character, "这个职业不能用这套公式，请重新选择。", options.briefing);
+  try {
+    let working = structuredClone(character);
+    // 清掉旧投入，避免旧职业的职业点或导入值混入新预设；基础值仍保留。
+    working.creation = undefined;
+    working.skills = working.skills.map(skill => ({ ...skill, value: skill.baseValue, checked: false }));
+    working = applyOccupationProfile(working, profile, formula);
+    const preferred = preset.skills.map(key => occupationSkills[key]);
+    for (const spec of preferred) ensureCatalogSkill(working.skills, spec, working);
+    // 明确语言专攻，既不留下未填写字段，也允许调用方采用人物已经选定的语言。
+    const fillLanguages = (skills: Coc7Skill[]) => {
+      for (const skill of skills) if (!skill.specialization?.trim()) {
+        if (skill.name === "母语") skill.specialization = options.ownLanguage ?? "中文";
+        if (["外语", "其他语言"].includes(skill.name)) skill.specialization = options.otherLanguage ?? "英语";
+      }
+    };
+    fillLanguages(working.skills);
+    const rank = (spec: CatalogSkillSpec) => { const index = preferred.findIndex(item => item.key === spec.key); return index < 0 ? preferred.length : index; };
+    const choices = Object.fromEntries(profile.skillSlots.flatMap(slot => slot.kind === "choice" ? [[slot.id, (slot.allowAny ? preferred : [...slot.options].sort((a, b) => rank(a) - rank(b))).map(spec => spec.key)]] : []));
+    const recommended = [...preferred.map(spec => spec.name), ...(options.briefing?.recommendedSkills ?? [])];
+    const result = allocateRecommendedSkills(working, { briefing: { ...options.briefing, text: options.briefing?.text ?? "", recommendedSkills: recommended }, preserveManual: false, skillChoices: choices });
+    working = result.character;
+    fillLanguages(working.skills);
+    // 常规分配器优先把职业点投向八项技能；容量不足时可合法补进信用上限。
+    const audit = auditSkillAllocation(working, options.briefing);
+    const credit = working.skills.find(fastIsCredit);
+    const remaining = (audit.occupation ?? 0) - audit.occupationSpent;
+    if (credit && remaining > 0) {
+      const amount = Math.min(remaining, fastMaximum(credit, working, options.briefing) - credit.value);
+      if (amount > 0) {
+        working.creation!.allocations[credit.id]!.occupation += amount;
+        credit.value += amount;
+      }
+    }
+    const finished = finishFastAllocation(working, options.briefing);
+    return finished.ok ? finished : { ...finished, character };
+  } catch (error) {
+    return fastFailure(character, error instanceof Error && error.message === skillLimitNotice ? skillLimitNotice : "暂时无法配平技能，请核对职业和本团点数。", options.briefing);
+  }
+}
+
+/** 单项 ±5 自动找对手项；在同一个点池内转移，失败时整次撤回。 */
+export function adjustFastSkillPoints(character: Coc7Character, skillId: string, delta: 5 | -5, briefing?: CharacterBriefingV1): FastSkillAllocationResult {
+  if (!coc7CharacterSchema.safeParse(character).success || !character.creation) return fastFailure(character, "请先选一种技能流派。");
+  if (briefing && !characterBriefingSchema.safeParse(briefing).success) return fastFailure(character, "本团车卡要求有误，请联系 KP 核对。");
+  const initial = finishFastAllocation(character, briefing);
+  if (!initial.ok) return { ...initial, character };
+  if (delta !== 5 && delta !== -5) return fastFailure(character, "技能微调每次只能增加或减少 5 点。", briefing);
+  const working = structuredClone(character);
+  const target = working.skills.find(skill => skill.id === skillId);
+  if (!target) return fastFailure(character, "未找到需要微调的技能。", briefing);
+  const plan = working.creation!;
+  const eligible = (skill: Coc7Skill, pool: "occupation" | "interest") => (!fastIsMythos(skill) || briefing?.allowMythos === true) && (pool === "occupation" ? plan.occupationSkillIds.includes(skill.id) : !fastIsCredit(skill));
+  const removable = (skill: Coc7Skill, pool: "occupation" | "interest") => Math.min(plan.allocations[skill.id]?.[pool] ?? 0, fastIsCredit(skill) ? Math.max(0, skill.value - (plan.creditMin ?? 0)) : 100);
+  let remaining = 5;
+  // 优先移动兴趣点；必要时拆分成两个池的转移，但每个池的总量始终不变。
+  for (const pool of ["interest", "occupation"] as const) {
+    for (const counterpart of working.skills) {
+      if (counterpart.id === target.id || remaining === 0) continue;
+      const from = delta > 0 ? counterpart : target;
+      const to = delta > 0 ? target : counterpart;
+      if (!eligible(to, pool)) continue;
+      const amount = Math.min(remaining, removable(from, pool), Math.max(0, fastMaximum(to, working, briefing) - to.value));
+      if (amount <= 0) continue;
+      plan.allocations[to.id] ??= { occupation: 0, interest: 0 };
+      plan.allocations[from.id]![pool] -= amount;
+      plan.allocations[to.id]![pool] += amount;
+      from.value -= amount;
+      to.value += amount;
+      remaining -= amount;
+    }
+  }
+  if (remaining) return fastFailure(character, "无法调剂 5 点，请检查技能上限、可调点数和信用范围。", briefing);
+  const finished = finishFastAllocation(working, briefing);
+  return finished.ok ? finished : { ...finished, character };
 }

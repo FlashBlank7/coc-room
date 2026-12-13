@@ -44,7 +44,7 @@ it("shows the review result but invalidates it when the keeper edits the guide",
   const view = render(<KeeperPreparationReader modulePackage={modulePackage} sourceText={sourceText} />);
   expect(await screen.findByText("自动核对完成")).toBeTruthy();
   view.rerender(<KeeperPreparationReader modulePackage={{ ...modulePackage, keeperGuide: { ...modulePackage.keeperGuide!, truth: "KP 新改写" } }} sourceText={sourceText} />);
-  expect(await screen.findByText("资料已改变或当前缺少原文，旧核对结果不能代表当前内容。")).toBeTruthy();
+  expect(await screen.findByText("资料已有变化，请重新核对相关内容。")).toBeTruthy();
   expect(screen.queryByText("自动核对完成")).toBeNull();
 });
 
@@ -101,7 +101,7 @@ it("gives old imported modules an honest starting point and an explicit preparat
   render(<KeeperPreparationReader modulePackage={{ ...miniModule, keeperGuide: undefined }} onGenerate={generate} />);
   expect(screen.getByLabelText("第一次带这个模组")).toBeTruthy();
   expect(screen.getByText(/没有保留完整原文/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "补全初次主持引导" }));
+  fireEvent.click(screen.getByRole("button", { name: "生成主持导引" }));
   expect(generate).toHaveBeenCalledOnce();
 });
 
@@ -119,7 +119,7 @@ it("offers only missing introductions when the story, scene references and cast 
   } };
   const generate = vi.fn();
   render(<KeeperPreparationReader modulePackage={modulePackage} onGenerate={generate} />);
-  expect(screen.queryByRole("button", { name: "重新整理主持引导" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "重新整理主持参考" })).toBeNull();
   expect(screen.getByText(/只补缺项，保留已有主持笔记/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /补全 \d+ 幕登场资料/ }));
   expect(generate).toHaveBeenCalledOnce();

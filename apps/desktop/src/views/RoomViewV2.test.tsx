@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { asModulePackageV1View, createRoomWorldStateV2, modulePackageV2Schema, reduceRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
+import { webcrypto } from "node:crypto";
+import * as assetStore from "../lib/asset-store";
+import { codexImageExecutor } from "../lib/codex-image-executor";
+import * as pdfViewer from "../components/module/PdfSourceViewer";
+import { asModulePackageV1View, publicEntityProfileKeyV2, createRoomWorldStateV2, modulePackageV2Schema, reduceRoomWorldStateV2, type BoardV1, type CheckAuthorizationV2, type CheckOutcomeV2, type CheckRequestV2, type Coc7Character, type ModulePackageV1, type RoomArtifactV2, type RoomEntityV2, type RoomEventViewV2, type SeatV2, type TableSeatV2 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as repository from "../data/repository";
 import { getRepository, type RoomRecord } from "../data/repository";
 import { downloadTextInBrowser } from "../lib/browser-download";
 import type { RoomSessionV2 } from "../network/RoomSessionV2";
@@ -79,7 +84,7 @@ it("changes the live relay mode from connection details without leaving the room
 
   fireEvent.click(screen.getByText("连接详情"));
   const panel = screen.getByRole("region", { name: "房间连接详情" });
-  const toggle = within(panel).getByRole<HTMLInputElement>("checkbox", { name: "🛡️ 跨国稳健模式（强制 WSS 中继）" });
+  const toggle = within(panel).getByRole<HTMLInputElement>("checkbox", { name: "始终使用中继连接" });
   expect(toggle.checked).toBe(false);
   fireEvent.click(toggle);
   expect(setForceRelay).toHaveBeenLastCalledWith(true);
@@ -281,32 +286,181 @@ describe("SoloKeeperControls action choices", () => {
 describe("RoomViewV2 room recovery entry points", () => {
   function hostProps(sharedTable = false) {
     const room = { ...roomRecord("room-recovery", "host"), relayUrl: "local://table" };
-    const session = { isHost: true, canKeep: true, submitConfirmed: vi.fn(), switchModule: vi.fn().mockResolvedValue(undefined), localSeat: { seatId: "seat-host", role: "host", displayName: "KP" } } as unknown as RoomSessionV2;
+    const session = { isHost: true, canKeep: true, submitConfirmed: vi.fn(), switchModule: vi.fn().mockResolvedValue(undefined), localSeat: { seatId: "seat-host", role: "host", displayName: "KP", extensions: {} } } as unknown as RoomSessionV2;
     return { room, session, world: { ...createRoomWorldStateV2(room.id), sharedTable }, views: [], seats: [], paths: {}, authenticationState: "authenticated" as const, setConnectionError: vi.fn(), onLeave: vi.fn() };
   }
+
+  it("shows current presence and persistent public profiles on each stage, even after a departure", () => {
+    const props = hostProps();
+    Object.assign(props.session, { isHost: false, canKeep: false, localSeat: { seatId: "seat-player", role: "player" } });
+    const hall = roomEntity("hall", "scene", "前厅", "风很大。", {});
+    const yard = roomEntity("yard", "location", "后院", "正在落雨。", {});
+    const npc = roomEntity("actor", "npc", "旧称呼", "旧介绍", { presentedInSceneEntityIds: [hall.entityId] });
+    const profile = { moduleId: props.room.id, kind: "npc" as const, entityId: npc.entityId, roomEntityId: npc.entityId,
+      name: "老管家", description: "袖口沾着雨水。", artifactIds: [] };
+    const world = {
+      ...props.world, activeSceneEntityId: hall.entityId,
+      entities: new Map([hall, yard, npc].map(entity => [entity.entityId, entity])),
+      publicEntityProfiles: new Map([[publicEntityProfileKeyV2(profile.moduleId, profile.kind, profile.entityId), profile]]),
+      stageAppearanceHistory: new Map([[hall.entityId, new Set([npc.entityId])]]),
+      currentStagePresence: new Map([[hall.entityId, new Set<string>()], [yard.entityId, new Set([npc.entityId])]]),
+    };
+    const view = render(<RoomViewV2 {...props} world={world} />);
+    const stage = within(screen.getByLabelText("当前情境"));
+    fireEvent.click(stage.getByRole("button", { name: "展开详情" }));
+    expect(stage.queryByLabelText("当前情境中的人物")).toBeNull();
+    expect(screen.queryByText(/场景切换/)).toBeNull();
+    view.rerender(<RoomViewV2 {...props} world={{ ...world, activeSceneEntityId: yard.entityId }} />);
+    expect(screen.getByText("📍 场景切换 · 后院")).toBeTruthy();
+    expect(stage.getByText("老管家")).toBeTruthy();
+    expect(stage.getByText(profile.description)).toBeTruthy();
+    expect(stage.queryByText(npc.description)).toBeNull();
+    view.rerender(<RoomViewV2 {...props} world={world} />);
+    expect(screen.getByText("📍 场景切换 · 前厅")).toBeTruthy();
+    expect(stage.queryByLabelText("当前情境中的人物")).toBeNull();
+  });
+
+  it.each([true, false])("links public chat to one adjudication and hides handled actions (roll %s)", async roll => {
+    const props = hostProps();
+    const card = roomInvestigator();
+    const message = "我抬起唱片机，检查下面的木板。";
+    const view = fullView({ roomId: props.room.id, eventId: crypto.randomUUID(), sequence: 1, type: "chat.message",
+      sender: { seatId: card.ownerPeerId, displayName: card.name, role: "player", gameRole: "investigator", extensions: {} },
+      payload: { message, format: "plain" } });
+    if (view.view !== "full") throw new Error("missing public message");
+    const world = reduceRoomWorldStateV2({ ...props.world, latestCharacters: new Map([[card.id, card]]) }, view.event);
+    Object.assign(props.session, { world });
+    const room = render(<RoomViewV2 {...props} world={world} views={[view]} />);
+    fireEvent.click(screen.getByRole("button", { name: "🎲 要求检定" }));
+    expect((screen.getByLabelText("直接检定公开说明") as HTMLInputElement).value).toBe(message);
+    if (roll) {
+      fireEvent.change(screen.getByLabelText("直接检定技能"), { target: { value: "侦查" } });
+      fireEvent.click(screen.getByRole("button", { name: "请调查员掷骰" }));
+    } else {
+      fireEvent.click(screen.getByText("免骰直接给结果"));
+      fireEvent.change(screen.getByLabelText("免骰结果（全桌可见）"), { target: { value: "木板下面有个暗格。" } });
+      fireEvent.click(screen.getByRole("button", { name: "发送免骰结果" }));
+    }
+    const submit = vi.mocked(props.session.submitConfirmed);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    const request = submit.mock.calls[0]![0];
+    if (request.type !== "check.requested") throw new Error("missing check request");
+    expect(request.payload).toMatchObject({ characterId: card.id, reason: message, sourceMessageId: view.event.eventId });
+    const { requestId } = request.payload;
+    expect(submit.mock.calls[1]![0]).toMatchObject(roll
+      ? { type: "check.authorized", payload: { requestId, skillName: "侦查", target: 60 } }
+      : { type: "check.closed", payload: { requestId, outcome: "no-roll", note: "木板下面有个暗格。" } });
+    let adjudicated = world;
+    for (const [index, [proposal]] of submit.mock.calls.entries()) {
+      const next = fullView({ ...proposal, roomId: props.room.id, eventId: crypto.randomUUID(),
+        sequence: index + 2, sender: props.session.localSeat });
+      if (next.view !== "full") throw new Error("missing public adjudication");
+      adjudicated = reduceRoomWorldStateV2(adjudicated, next.event);
+    }
+    expect(adjudicated.checkRequestIdsByAction.get(view.event.eventId)).toBe(requestId);
+    if (roll) expect(adjudicated.checkAuthorizations.get(requestId)?.sourceMessageId).toBe(view.event.eventId);
+    else expect(adjudicated.checkClosures.get(requestId)?.outcome).toBe("no-roll");
+    const duplicate = fullView({ ...request, payload: { ...request.payload, requestId: crypto.randomUUID() },
+      roomId: props.room.id, eventId: crypto.randomUUID(), sequence: 4, sender: { ...props.session.localSeat, seatId: "another-kp", role: "player", gameRole: "keeper" } });
+    if (duplicate.view !== "full") throw new Error("missing second KP request");
+    expect(() => reduceRoomWorldStateV2(adjudicated, duplicate.event)).toThrow(/已有检定申请或裁定/);
+    room.rerender(<RoomViewV2 {...props} views={[view]} world={adjudicated} />);
+    expect(screen.queryByRole("button", { name: "🎲 要求检定" })).toBeNull();
+  });
+
+  it("publishes the reviewed caption without the KP image prompt or its revision", async () => {
+    const props = hostProps();
+    const location = roomEntity("location:yard", "location", "旧宅庭院", "蕨类。", {});
+    const world = { ...props.world, entities: new Map([[location.entityId, location]]) };
+    const submit = vi.fn();
+    Object.assign(props.session, { world, submit });
+    const spies = [
+      vi.spyOn(assetStore, "hasManagedAssetStore").mockReturnValue(true),
+      vi.spyOn(assetStore, "addManagedAssetReference").mockResolvedValue(undefined),
+      vi.spyOn(assetStore, "resolveManagedAssetUrl").mockResolvedValue("blob:preview"),
+      vi.spyOn(codexImageExecutor, "capabilities").mockResolvedValue({ installed: true, compatible: true, authenticated: true, imageGeneration: true }),
+      vi.spyOn(codexImageExecutor, "generateDraft").mockResolvedValue({ kind: "location", status: "awaitingReview",
+        revisedPrompt: "秘密改写", deduplicated: false, asset: { schemaVersion: 1, assetId: `sha256:${"a".repeat(64)}`, mediaType: "image/png", byteLength: 10 } }),
+    ];
+    try {
+      render(<RoomViewV2 {...props} world={world} />);
+      fireEvent.click(screen.getByText("图片草稿", { selector: "span" }));
+      fireEvent.click(screen.getByText("检测图片生成能力"));
+      await screen.findByText("图片能力可用");
+      fireEvent.change(screen.getByLabelText("图片使用位置"), { target: { value: "entity:location:yard" } });
+      fireEvent.change(screen.getByLabelText("图片生成要求"), { target: { value: "秘密提示词" } });
+      fireEvent.click(screen.getByText("生成图片草稿"));
+      const caption = await screen.findByLabelText<HTMLTextAreaElement>("图片说明（选填，随图发送）");
+      expect(caption.value).toBe("");
+      await screen.findByAltText("待审核的 Codex 图片草稿");
+      fireEvent.change(caption, { target: { value: "雨中的庭院" } });
+      fireEvent.click(screen.getByText("确认发布图片和说明"));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+      expect(submit.mock.calls[0]![0]).toMatchObject({ type: "artifact.upserted", audience: { kind: "room" },
+        payload: { artifact: { sourceEntityId: location.entityId, description: "雨中的庭院" } } });
+      expect(JSON.stringify(submit.mock.calls)).not.toContain("秘密");
+    } finally {
+      spies.forEach(spy => spy.mockRestore());
+    }
+  });
+
+  it("loads only the mounted local PDF on demand and closes the reader when KP rights end", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const repo = new repository.MemoryRepository();
+    const getLocal = vi.spyOn(repository, "getRepository").mockResolvedValue(repo);
+    const viewer = vi.spyOn(pdfViewer, "PdfSourceViewer").mockImplementation(() => <div />);
+    const load = vi.spyOn(repo, "loadModuleOriginalSource");
+    try {
+      const pkg = { ...openingModuleFixture(), moduleId: "mounted-pdf",
+        sourceDocuments: [{ id: "book", name: "原件.pdf", mediaType: "text/markdown" as const }] };
+      const bytes = new TextEncoder().encode("%PDF-1.7\nprivate\n%%EOF");
+      await repo.saveModule({ package: pkg, sourceText: "KP 原文", originalSource: { bytes, mimeType: "application/pdf", fileName: "原件.pdf" } });
+      const props = hostProps();
+      const world = { ...props.world, activeModule: { moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title } };
+      const room = render(<RoomViewV2 {...props} world={world} />);
+      fireEvent.click(screen.getByRole("button", { name: "打开 KP 导演台" }));
+      const open = await screen.findByText("查看原版 PDF");
+      expect(load).not.toHaveBeenCalled();
+      fireEvent.click(open);
+      expect(screen.queryByRole("dialog", { name: "导演台" })).toBeNull();
+      expect(screen.getByRole("button", { name: "原版 PDF" }).getAttribute("aria-pressed")).toBe("true");
+      const pdf = viewer.mock.calls[0]![0].originalPdf;
+      expect(Array.from(await pdf.loadBytes?.() ?? [])).toEqual(Array.from(bytes));
+      expect(load).toHaveBeenCalledWith(pkg.moduleId, pkg.revision);
+      Object.assign(props.session, { canKeep: false, gameRole: "investigator" });
+      room.rerender(<RoomViewV2 {...props} world={world} />);
+      expect(screen.queryByLabelText("原文视图")).toBeNull();
+      expect(screen.queryByText("查看原版 PDF")).toBeNull();
+    } finally {
+      load.mockRestore();
+      viewer.mockRestore();
+      getLocal.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("shows no module banner on an empty table and follows mounting, revision changes, and unmounting", async () => {
     const props = hostProps(true);
     const view = render(<RoomViewV2 {...props} />);
     const table = () => within(screen.getByRole("region", { name: "开团整备桌" }));
-    expect(table().queryByRole("region", { name: "目标时空" })).toBeNull();
-    expect(table().getByRole("button", { name: /挂载模组剧本/ })).toBeTruthy();
-    fireEvent.click(table().getByRole("button", { name: /挂载模组剧本/ }));
+    expect(table().queryByRole("region", { name: "本桌模组" })).toBeNull();
+    expect(table().getByRole("button", { name: /选择本桌模组/ })).toBeTruthy();
+    fireEvent.click(table().getByRole("button", { name: /选择本桌模组/ }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "本桌模组" })).getByRole("button", { name: "关闭弹窗" }));
 
     const mounted = { moduleId: "setup-module", revision: 1, title: "夜雨", era: "1920s · 普罗维登斯", publicIntro: "第一版公开导语" };
     view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: mounted }} />);
-    expect(within(table().getByRole("region", { name: "目标时空" })).getByText(mounted.publicIntro)).toBeTruthy();
+    expect(within(table().getByRole("region", { name: "本桌模组" })).getByText(mounted.publicIntro)).toBeTruthy();
     expect(table().getByText(mounted.era)).toBeTruthy();
     const revision = { ...mounted, revision: 2, publicIntro: "第二版公开导语" };
     view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeModule: revision }} />);
     expect(table().queryByText(mounted.publicIntro)).toBeNull();
     expect(table().getByText(revision.publicIntro)).toBeTruthy();
-    fireEvent.click(table().getByRole("button", { name: "卸下模组" }));
+    fireEvent.click(table().getByRole("button", { name: "取消使用模组" }));
     await waitFor(() => expect(props.session.switchModule).toHaveBeenCalledWith(null));
     view.rerender(<RoomViewV2 {...props} />);
-    expect(table().queryByRole("region", { name: "目标时空" })).toBeNull();
-    expect(table().getByRole("button", { name: /挂载模组剧本/ })).toBeTruthy();
+    expect(table().queryByRole("region", { name: "本桌模组" })).toBeNull();
+    expect(table().getByRole("button", { name: /选择本桌模组/ })).toBeTruthy();
   });
 
   it("projects only public names into portable V2 inventory drafts", async () => {
@@ -358,7 +512,7 @@ describe("RoomViewV2 room recovery entry points", () => {
   it("collapses setup on the first public scene and can reopen it without replacing the live stage", () => {
     const props = hostProps(true);
     const view = render(<RoomViewV2 {...props} />);
-    expect(screen.getByRole("button", { name: /开启第一幕/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /手写开场/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /席位与整备/ })).toBeNull();
     const scene = roomEntity("first-public-scene", "scene", "雨夜的门廊", "雨落在门前", {});
     view.rerender(<RoomViewV2 {...props} world={{ ...props.world, activeSceneEntityId: scene.entityId, entities: new Map([[scene.entityId, scene]]) }} />);
@@ -433,7 +587,7 @@ describe("RoomViewV2 room recovery entry points", () => {
     useAppStore.setState({ currentRoom: room, connectionPhase: "live",
       roomModuleUpgrade: { roomId: room.id, selection, baseRevision: 2 } });
     const view = render(<RoomViewV2 {...props} room={room} world={world} />);
-    const upgrade = () => screen.queryByRole("button", { name: /刚保存了第 3 版/ });
+    const upgrade = () => screen.queryByRole("button", { name: /本桌改用第 3 版/ });
     expect(Boolean(upgrade())).toBe(canKeep);
     expect(Boolean(screen.queryByRole("button", { name: "查看备团资料" }))).toBe(canKeep);
     if (canKeep) {
@@ -467,8 +621,8 @@ describe("RoomViewV2 room recovery entry points", () => {
 });
 
 describe("RoomViewV2 all-AI gentle banner", () => {
-  const pureAiMessage = "当前桌上还没有真人入座领队。AI 角色定位为缺人补位的“工具人队友”，无人拍板带节奏时容易在查档细节上反复横跳；建议至少由一位真人担任调查员或 KP 把控主线。";
-  const humanKeeperMessage = "当前还没有真人调查员入座。AI 调查员定位为缺人补位的“工具人队友”，缺少真人玩家拍板时容易在细节上发散拖沓；建议至少有一位真人调查员带队推进，或由 KP 主动收束节奏。";
+  const pureAiMessage = "目前还没有真人担任 KP 或调查员。可以继续观察 AI 试团，也可以选一个角色加入。";
+  const humanKeeperMessage = "目前调查员都由 AI 扮演。你可以按自己的节奏主持，也可以邀请朋友加入。";
   const aiInvestigator: TableSeatV2 = { tableSeatId: "table-ai-investigator", keeperSeatId: "seat-host", occupantSeatId: "seat-ai-investigator", occupantKind: "ai", gameRole: "investigator", name: "AI 调查员" };
   const aiKeeper: TableSeatV2 = { tableSeatId: "table-ai-keeper", keeperSeatId: "seat-host", occupantSeatId: "seat-ai-keeper", occupantKind: "ai", gameRole: "keeper", name: "AI KP" };
   const humanKeeper: TableSeatV2 = { tableSeatId: "table-human-keeper", keeperSeatId: "seat-host", occupantSeatId: "seat-host", occupantKind: "human", gameRole: "keeper", name: "真人 KP" };
@@ -575,10 +729,10 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.click(screen.getByLabelText("消息操作"));
     fireEvent.click(screen.getByRole("button", { name: "裁定后果" }));
     const drawer = screen.getByRole("dialog", { name: "导演台" });
-    const cause = within(drawer).getByLabelText("触发剧情的事件") as HTMLSelectElement;
+    const cause = within(drawer).getByLabelText("根据哪件事推进剧情？") as HTMLSelectElement;
     expect(cause.value).toBe(eventId);
     await waitFor(() => expect(document.activeElement).toBe(cause));
-    expect(screen.getAllByLabelText("触发剧情的事件")).toHaveLength(1);
+    expect(screen.getAllByLabelText("根据哪件事推进剧情？")).toHaveLength(1);
   });
   it("lets the keeper handle player AI requests without leaving the live room", () => {
     const room = roomRecord("room-live-ai-approval", "host");
@@ -854,11 +1008,11 @@ describe("RoomViewV2 board creation", () => {
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
     const situation = screen.getByLabelText("当前情境");
-    const openingAction = await within(situation).findByRole("button", { name: "选择并呈现开场" });
+    const openingAction = await within(situation).findByRole("button", { name: "选择开场场景" });
     expect(within(situation).queryByRole("button", { name: "临时开场" })).toBeNull();
-    expect(within(situation).queryByRole("button", { name: "返回模组库修复" })).toBeNull();
+    expect(within(situation).queryByRole("button", { name: "去备团页补充场景" })).toBeNull();
     expect(within(situation).queryByText("这是 KP 才能看的场景摘要")).toBeNull();
-    const workbench = screen.getByLabelText("推进当前场景");
+    const workbench = screen.getByLabelText("沙盒导演台");
     expect(screen.queryByLabelText("即兴呈现当前情境")).toBeNull();
     const drawer = locateDrawerTool(workbench);
 
@@ -891,8 +1045,11 @@ describe("RoomViewV2 board creation", () => {
 
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "准备开场：剧院后门" }));
+    fireEvent.click(await screen.findByRole("button", { name: "预览推荐开场 · 剧院后门" }));
     const preview = screen.getByRole("region", { name: "开场公开预览" });
+    const workbench = screen.getByLabelText("沙盒导演台");
+    expect(workbench.closest("[data-room-tools-scroll]")?.firstElementChild).toBe(workbench);
+    expect(screen.queryByText("下一步做什么")).toBeNull();
     expect((within(preview).getByLabelText("开场公开正文") as HTMLTextAreaElement).value).toBe(publicCopy ?? "");
     expect(preview.textContent).not.toContain("这是 KP 才能看的场景摘要");
     expect(submitConfirmed).not.toHaveBeenCalled();
@@ -929,20 +1086,20 @@ describe("RoomViewV2 board creation", () => {
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
     const situation = screen.getByLabelText("当前情境");
-    const situationRecovery = await within(situation).findByLabelText("零场景模组恢复");
+    const situationRecovery = await within(situation).findByLabelText("模组还没有场景");
     expect(within(situation).getByRole("heading", { name: "这个模组还没有可用场景" })).toBeTruthy();
     expect(within(situationRecovery).getByRole("button", { name: "临时开场" })).toBeTruthy();
-    const repairModule = within(situationRecovery).getByRole("button", { name: "返回模组库修复" });
+    const repairModule = within(situationRecovery).getByRole("button", { name: "去备团页补充场景" });
     expect(repairModule).toBeTruthy();
-    expect(within(situation).queryByRole("button", { name: "选择并呈现开场" })).toBeNull();
-    expect(screen.queryByLabelText("推进当前场景")).toBeNull();
+    expect(within(situation).queryByRole("button", { name: "选择开场场景" })).toBeNull();
+    expect(within(screen.getByLabelText("沙盒导演台")).getByLabelText("导演台抽屉")).toBeTruthy();
     expect(screen.queryByText("绝不能公开的模组概览")).toBeNull();
     expect(screen.queryByText("绝不能公开的主持人笔记")).toBeNull();
 
     const director = screen.getByLabelText("KP 导演台");
-    const toolsRecovery = within(director).getByLabelText("零场景模组恢复");
+    const toolsRecovery = within(director).getByLabelText("模组还没有场景");
     expect(within(toolsRecovery).getByRole("button", { name: "临时开场" })).toBeTruthy();
-    expect(within(toolsRecovery).getByRole("button", { name: "返回模组库修复" })).toBeTruthy();
+    expect(within(toolsRecovery).getByRole("button", { name: "去备团页补充场景" })).toBeTruthy();
 
     const presenter = screen.getByLabelText("即兴呈现当前情境");
     const drawer = locateDrawerTool(presenter);
@@ -1019,9 +1176,9 @@ describe("RoomViewV2 board creation", () => {
     expect(within(situation).getByRole("heading", { name: "等待 KP 呈现开场" })).toBeTruthy();
     expect(within(situation).getByRole("button", { name: "📖 本团背景" })).toBeTruthy();
     expect(within(situation).queryByRole("button", { name: "编辑 / 公开本团背景" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "选择并呈现开场" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "选择开场场景" })).toBeNull();
     expect(screen.queryByRole("button", { name: "临时开场（不使用模组）" })).toBeNull();
-    expect(screen.queryByLabelText("推进当前场景")).toBeNull();
+    expect(screen.queryByLabelText("沙盒导演台")).toBeNull();
     expect(screen.queryByText("这是 KP 才能看的场景摘要")).toBeNull();
   });
 
@@ -1081,7 +1238,7 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.change(screen.getByLabelText("第一位玩家称呼"), { target: { value: "Alice" } });
     expect(generate.disabled).toBe(false);
     fireEvent.click(generate);
-    const copy = await screen.findByRole("button", { name: "复制并发给这位玩家" });
+    const copy = await screen.findByRole("button", { name: "复制邀请" });
     expect(screen.getByLabelText("发送第一份玩家邀请")).toBeTruthy();
     expect(screen.getByLabelText("第一份玩家邀请内容").textContent).toMatch(/^coc-room:v2:/);
     fireEvent.click(copy);
@@ -1089,7 +1246,7 @@ describe("RoomViewV2 board creation", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^coc-room:v2:/)));
     await waitFor(() => expect(screen.queryByLabelText("发送第一份玩家邀请")).toBeNull());
     expect(screen.getByText("玩家与邀请")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "已复制，可以发给这位玩家" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已复制，请单独发给对方。" })).toBeTruthy();
   });
 
   it("separates invited seats from who is online and lets the keeper rotate an offline invitation", async () => {
@@ -1425,7 +1582,7 @@ describe("RoomViewV2 board creation", () => {
     expect(notice.textContent).toContain("林默 → 后台唱片室");
     expect(notice.textContent).not.toContain("不可出现在移动提醒中的 KP 摘要");
     expect(screen.getByRole("button", { name: "现场" }).textContent).toContain("1");
-    const workbench = screen.getByLabelText("推进当前场景");
+    const workbench = screen.getByLabelText("沙盒导演台");
     const drawer = locateDrawerTool(workbench);
 
     fireEvent.click(within(notice).getByRole("button", { name: "准备呈现场景" }));
@@ -1612,7 +1769,7 @@ describe("RoomViewV2 board creation", () => {
 
     const artifact = proposal.payload.artifact as RoomArtifactV2;
     view.rerender(<RoomViewV2 {...props} world={{ ...world, artifacts: new Map([[artifact.artifactId, artifact]]) }} />);
-    const caseFile = screen.getByText(/这里是所有人都能看到的事实与线索/).closest('[aria-label="调查案卷"]') as HTMLElement;
+    const caseFile = screen.getByText(/这里的线索全桌可见/).closest('[aria-label="调查案卷"]') as HTMLElement;
     expect(within(caseFile).getByText("沾血的戏票")).toBeTruthy();
     expect(within(caseFile).getByText("背面写着午夜十二点与后台入口。")).toBeTruthy();
   });
@@ -2014,7 +2171,7 @@ describe("RoomViewV2 board creation", () => {
 
     view.rerender(<RoomViewV2 {...props} world={ready.world} />);
     const tools = screen.getByRole("dialog", { name: "我的工具" });
-    const handoff = within(tools).getByRole("status", { name: "工具中的玩家裁定交接" });
+    const handoff = within(tools).getByRole("status", { name: "工具中的行动结果" });
     expect(within(handoff).getByText(/侦查 60/)).toBeTruthy();
     fireEvent.click(within(handoff).getByRole("button", { name: "回到现场掷骰" }));
 
@@ -2040,7 +2197,7 @@ describe("RoomViewV2 board creation", () => {
     render(<RoomViewV2 room={room} session={session} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "记录" }));
 
-    const handoff = screen.getByRole("status", { name: "玩家裁定交接" });
+    const handoff = screen.getByRole("status", { name: "行动结果" });
     expect(within(handoff).getByText("KP 已说明强推代价")).toBeTruthy();
     fireEvent.click(within(handoff).getByRole("button", { name: "查看代价并决定" }));
     expect(screen.getByRole("button", { name: "记录" }).getAttribute("aria-current")).toBe("page");
@@ -2080,18 +2237,18 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.click(screen.getByRole("button", { name: "记录" }));
 
     view.rerender(<RoomViewV2 {...props} views={[closureView]} world={closedWorld} />);
-    const handoff = screen.getByRole("status", { name: "玩家裁定交接" });
+    const handoff = screen.getByRole("status", { name: "行动结果" });
     expect(within(handoff).getByText(heading)).toBeTruthy();
     expect(within(handoff).getByText(note)).toBeTruthy();
     expect(screen.getByRole("button", { name: "现场" }).textContent).toContain("1");
 
     fireEvent.click(within(handoff).getByRole("button", { name: "知道了，继续" }));
-    expect(screen.queryByRole("status", { name: "玩家裁定交接" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "行动结果" })).toBeNull();
     expect(screen.getByRole("button", { name: "记录" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("button", { name: "现场" }).textContent).toBe("现场");
   });
 
-  it("keeps the keeper in the human loop after a check result", () => {
+  it.each([true, false])("keeps the keeper in the human loop after a check result (written %s)", written => {
     const room = roomRecord("room-v2-after-check", "host");
     const { world, request } = playerCheckWorldFixture(room.id, { authorization: "resolved-success" });
     const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
@@ -2131,16 +2288,17 @@ describe("RoomViewV2 board creation", () => {
 
     const view = render(<RoomViewV2 {...props} views={[rollView]} />);
     expect(screen.queryByLabelText(/^检定叙述结果：/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "处理当前行动" }));
+    fireEvent.click(screen.getByRole("button", { name: "记录" }));
+    expect(screen.getByText("有 1 次检定还没说明结果。若玩家想强推，请先交代失败的后果。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "说明检定结果" }));
     expect(screen.getByRole("heading", { name: /描述 .* 这次成功带来的变化/ })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/^检定叙述结果：/), {
-      target: { value: "你在夹层里摸到一张被折起的曲目单。" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "发布这次叙述结果" }));
+    const text = written ? "你在夹层里摸到一张被折起的曲目单。" : "（KP 已说明本次检定的结果。）";
+    if (written) fireEvent.change(screen.getByLabelText(/^检定叙述结果：/), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: written ? "发送检定结果" : "结果已说明" }));
     expect(submitConfirmed).toHaveBeenCalledWith({
       type: "check.outcome.described",
       audience: { kind: "room" },
-      payload: { requestId: request.requestId, text: "你在夹层里摸到一张被折起的曲目单。" },
+      payload: { requestId: request.requestId, text },
     });
 
     const outcomeView = fullView({
@@ -2149,11 +2307,11 @@ describe("RoomViewV2 board creation", () => {
       sequence: 2,
       sender: { seatId: "seat-host", role: "host", displayName: "KP", extensions: {} },
       type: "check.outcome.described",
-      payload: { requestId: request.requestId, text: "你在夹层里摸到一张被折起的曲目单。" },
+      payload: { requestId: request.requestId, text },
     });
     (world.checkOutcomes as Map<string, CheckOutcomeV2>).set(request.requestId, {
       requestId: request.requestId,
-      text: "你在夹层里摸到一张被折起的曲目单。",
+      text,
       describedBySeatId: "seat-host",
       describedAt: "2026-01-01T00:00:02.000Z",
       audience: { kind: "room" },
@@ -2225,7 +2383,7 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.click(screen.getByRole("button", { name: "处理当前行动" }));
 
     expect(screen.getByRole("heading", { name: /说明 .* 这次失败目前如何表现/ })).toBeTruthy();
-    expect(screen.getByText(/换一种有实际区别的做法申请一次强推/)).toBeTruthy();
+    expect(screen.getByText(/玩家想强推时，需要换一种做法/)).toBeTruthy();
 
     const pushedRequest: CheckRequestV2 = {
       ...originalRequest,
@@ -2309,7 +2467,7 @@ describe("RoomViewV2 board creation", () => {
     const rendered = render(<RoomViewV2 room={room} session={session} views={views} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
     const handoff = screen.getByRole("button", { name: "查看 1 条新线索" });
-    expect(handoff.textContent).toContain("查看后决定是否加入我的线索栏");
+    expect(handoff.textContent).toContain("查看新线索");
     expect(screen.getByText("远处传来列车驶离站台的声音。")).toBeTruthy();
     fireEvent.click(handoff);
     expect(screen.getByRole("heading", { name: "调查案卷" })).toBeTruthy();
@@ -2559,7 +2717,7 @@ describe("RoomViewV2 board creation", () => {
 
     const view = render(<RoomViewV2 room={room} session={hostSession} views={[]} world={world} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
     fireEvent.click(screen.getByText("地点与人物图片", { selector: "span" }));
-    const target = screen.getByLabelText("本地图片绑定目标") as HTMLSelectElement;
+    const target = screen.getByLabelText("这张图片用于哪里？") as HTMLSelectElement;
     expect(within(target).getByRole("option", { name: "地点“旧宅庭院”" })).toBeTruthy();
     expect(within(target).getByRole("option", { name: "人物“园丁”" })).toBeTruthy();
     expect(within(target).getByRole("option", { name: "调查员“林默”" })).toBeTruthy();

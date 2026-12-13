@@ -257,8 +257,8 @@ describe("App connection attempt ownership", () => {
     expect(mocks.switchModule).toHaveBeenCalledTimes(outcome === "missing" ? 0 : 1);
     if (outcome !== "success") {
       expect(mocks.selectGameRole).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "重试挂载模组" }));
-      await waitFor(() => expect(screen.queryByText("重试挂载模组")).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "重新载入模组" }));
+      await waitFor(() => expect(screen.queryByText("重新载入模组")).toBeNull());
     }
     expect(mocks.switchModule).toHaveBeenLastCalledWith(selection);
     expect(mocks.selectGameRole).toHaveBeenCalledWith("keeper");
@@ -542,7 +542,7 @@ describe("App V2 room presentation", () => {
       session.onRelayStateChange?.(true);
       session.onAuthenticationState?.("failed");
     });
-    expect(screen.getByText("席位验证失败：邀请可能已被换新，请向 KP 索取新邀请串")).toBeTruthy();
+    expect(screen.getByText("邀请可能已失效，请向房主索取新邀请。")).toBeTruthy();
     expect(screen.queryByText("房主离线 · 房间暂停")).toBeNull();
   });
 });

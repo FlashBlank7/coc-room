@@ -146,6 +146,11 @@ export function createSoloScopedRepository(base: LocalRepository, roomId: string
     listPersonalCharactersV2: () => base.listPersonalCharactersV2(),
     deletePersonalCharacterV2: (id) => base.deletePersonalCharacterV2(id),
     saveModule: side === "host" ? (value, mode) => base.saveModule(value, mode) : forbidden,
+    // 调查员侧不能列举修订、按摘要探测或读取 KP 原件。
+    listModuleRevisions: side === "host" ? id => base.listModuleRevisions(id) : async () => [],
+    saveModuleOriginalSource: side === "host" ? (id, key, source) => base.saveModuleOriginalSource(id, key, source) : forbidden,
+    loadModuleOriginalSource: side === "host" ? (id, key) => base.loadModuleOriginalSource(id, key) : async () => undefined,
+    deleteModuleOriginalSource: side === "host" ? (id, key) => base.deleteModuleOriginalSource(id, key) : forbidden,
     getModule: side === "host" ? (id, revision) => base.getModule(id, revision) : async () => undefined,
     listModules: side === "host" ? (options) => base.listModules(options) : async () => [],
     deleteModule: side === "host" ? (id) => base.deleteModule(id) : forbidden,

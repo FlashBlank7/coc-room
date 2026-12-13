@@ -18,23 +18,30 @@ export function usePublicationDrafts(key: string, enabled: boolean) {
         const values = Object.fromEntries(Object.entries(parsed).filter(([id, text]) => /^(npc|location|clue|scene|scene-name|phase):/u.test(id) && typeof text === "string" && text.length <= (id.startsWith("phase:") ? 300_000 : 100_000))) as Record<string, string>;
         if (!cancelled) setState({ key, values, ready: true, error: "" });
       } catch {
-        if (!cancelled) setState({ key, values: {}, ready: true, error: "未能恢复本机公开文案草稿；已有房间内容不受影响。" });
+        if (!cancelled) setState({ key, values: {}, ready: true, error: "暂时打不开本机草稿。请核对内容后再公开。" });
       }
     })();
     return () => { cancelled = true; };
   }, [key, enabled]);
 
-  const setText = (id: string, text: string) => {
+  const update = (changes: Record<string, string | undefined>) => {
     if (!enabled || current.current.key !== key || !current.current.ready) return;
-    const next = { ...current.current, values: { ...current.current.values, [id]: text } };
+    // 同一次编辑的名称和正文一起保存。发布后清掉对应草稿，下一次以本桌最新介绍为准。
+    const values = { ...current.current.values };
+    for (const [id, text] of Object.entries(changes)) {
+      if (text === undefined) delete values[id];
+      else values[id] = text;
+    }
+    const next = { ...current.current, values };
     current.current = next;
     setState(next);
     writes.current = writes.current.then(async () => {
       await (await getRepository()).setSetting(key, JSON.stringify(next.values));
       setState((state) => state.key === key && state.error ? { ...state, error: "" } : state);
     }).catch(() => {
-      setState((state) => state.key === key ? { ...state, error: "公开文案暂未保存到本机，请保留页面后重试；仍可确认发布。" } : state);
+      setState((state) => state.key === key ? { ...state, error: "草稿还没保存到本机，请先保留当前页面。" } : state);
     });
   };
-  return { values: state.key === key ? state.values : {}, ready: state.key === key && state.ready, error: state.key === key ? state.error : "", setText };
+  const setText = (id: string, text: string) => update({ [id]: text });
+  return { values: state.key === key ? state.values : {}, ready: state.key === key && state.ready, error: state.key === key ? state.error : "", setText, update };
 }

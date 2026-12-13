@@ -97,7 +97,7 @@ export class HostEventSequencerV2 {
     if (command.sender.seatId !== expectedSender.seatId || command.sender.role !== expectedSender.role) {
       throw new Error("V2 command sender does not match the authenticated seat");
     }
-    if (this.byCommandId.has(command.commandId)) return { duplicate: true };
+    if (this.duplicateForSeat(command.commandId, expectedSender)) return { duplicate: true };
     if (command.type === "dice.roll") {
       validateDiceAuthorization(command, expectedSender, this.state);
       return { duplicate: false };
@@ -133,7 +133,7 @@ export class HostEventSequencerV2 {
     if (command.sender.seatId !== expectedSender.seatId || command.sender.role !== expectedSender.role) {
       throw new Error("V2 command sender does not match the authenticated seat");
     }
-    const duplicate = this.byCommandId.get(command.commandId);
+    const duplicate = this.duplicateForSeat(command.commandId, expectedSender);
     if (duplicate !== undefined) return { event: duplicate, duplicate: true };
     // Relay display names and command bodies are untrusted. Event audit fields
     // always come from the host's authenticated seat roster.
@@ -165,6 +165,15 @@ export class HostEventSequencerV2 {
     }
     this.remember(event);
     return { event, duplicate: false };
+  }
+
+  // 认领事件编号公开可知，不能拿它冒充系统通知重试来取得房主保存的秘密正文。
+  private duplicateForSeat(commandId: string, sender: SeatV2): RoomEventV2 | undefined {
+    const existing = this.byCommandId.get(commandId);
+    if (existing && (existing.sender.seatId !== sender.seatId || existing.sender.role !== sender.role)) {
+      throw new Error("该操作编号已由其他席位使用");
+    }
+    return existing;
   }
 
   private resolveDiceCommand(command: Extract<RoomCommandV2, { type: "dice.roll" }>, sender: SeatV2): RoomEventProposalV2 {
@@ -434,6 +443,8 @@ function normalizeProposal(
 }
 
 function authorizeEvent(event: RoomEventV2, state: RoomWorldStateV2): void {
+  // 权威进程可以兼任调查员，秘密交付仍须在 reducer 中核对认领记录。
+  if (event.type === "system.notice" && event.payload.pregenSecret && event.sender.role === "host") return;
   if (event.type === "artifact.upserted") {
     const artifact = event.payload.artifact;
     const current = state.artifacts.get(artifact.artifactId);

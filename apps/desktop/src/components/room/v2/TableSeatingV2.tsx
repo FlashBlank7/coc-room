@@ -1,3 +1,4 @@
+import { PregenClaimDeck, PregenSecretCard } from "./PregenClaimDeck";
 import { sessionCanKeep } from "./table-authority-ui";
 import { useEffect, useRef, useState } from "react";
 import { LEGACY_TABLE_SEAT_LIMIT, SHARED_TABLE_SEAT_LIMIT, moduleSwitchedEventV2Schema } from "@coc-room/protocol";
@@ -78,7 +79,7 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     }
     assertTableSeatUnchanged(seat, latestWorld.current, conditions, character?.id);
     await assignment.submit({ type: "table.seat.character.assigned", audience: { kind: "room" }, payload: { tableSeatId: seat.tableSeatId, character, portrait: portrait ?? null, ...conditions } });
-    if (archivePrevious && alive.current) setNotice(`“${previous.name}”已存入你的角色库，可再次放回座位。`);
+    if (archivePrevious && alive.current) setNotice(`“${previous.name}”已存入我的角色库，可再次放回座位。`);
   };
   const placeLibraryCard = async (seat: TableSeatV2, record: PersonalCharacterV2) => {
     const conditions = characterAssignmentConditions(latestWorld.current, seat, record.characterId);
@@ -96,7 +97,7 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     const now = new Date().toISOString();
     const repository = await getRepository();
     await repository.savePersonalCharacterV2({ characterId: character.id, revision: 1, character, privateNotes: "", ...(record.avatarAssetId ? { avatarAssetId: record.avatarAssetId } : {}), createdAt: now, updatedAt: now });
-    if (alive.current) { setLibrary(await repository.listPersonalCharactersV2()); setNotice(`已以“${character.name}”为模板保存全新调查员，可在角色库中选择后入座。`); }
+    if (alive.current) { setLibrary(await repository.listPersonalCharactersV2()); setNotice(`已用“${character.name}”创建新调查员。可以从我的角色库选卡入座。`); }
   };
   const generate = async (seat: TableSeatV2) => {
     if (!requestCharacterDraft || !briefing) return;
@@ -110,13 +111,13 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     if (!alive.current) return;
     setLibrary(await repository.listPersonalCharactersV2());
     const currentSeat = latestWorld.current.tableSeats.get(seat.tableSeatId);
-    if (!currentSeat || currentSeat.occupantSeatId !== seat.occupantSeatId || currentSeat.characterId !== seat.characterId) throw new Error("生成期间座位发生了变化。新卡已保存到你的角色库，请重新选择放置位置。");
+    if (!currentSeat || currentSeat.occupantSeatId !== seat.occupantSeatId || currentSeat.characterId !== seat.characterId) throw new Error("生成期间座位发生了变化。新卡已保存到我的角色库，请重新选择放置位置。");
     assertTableSeatUnchanged(seat, latestWorld.current, conditions);
     await assign(currentSeat, character);
-    setNotice(`“${character.name}”已放在${seat.name}，也已存入你的角色库。可打开详细车卡调整点数与背景。`);
+    setNotice(`“${character.name}”已放在${seat.name}，也已存入我的角色库。可打开详细车卡调整点数与背景。`);
   };
   return <section id="room-table-seats" aria-label={shared ? "桌上座位与分工" : "调查员座位"} className="mx-auto mb-5 max-w-4xl scroll-mt-4 rounded-xl border border-zinc-700 bg-zinc-950/40 p-4">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-serif text-lg text-ink">{shared ? "桌上座位与分工" : "调查员座位"}</h2>{shared && !showDetails && <p className="mt-1 text-xs text-zinc-400">{positions.length} 个座位 · {positions.filter(seat => seat.gameRole === "keeper").length} 位 KP · 我的分工：{myRole === "keeper" ? "KP" : "调查员"}</p>}<p hidden={!showDetails} className="mt-1 text-xs leading-5 text-zinc-400">{shared ? "每个人进房后都有自己的座位，在这里选择 KP 或调查员。可以有多位 KP；创建者与 KP 可以添加空位或 AI。" : session.isHost ? "先添加座位，可以提前放好角色卡。玩家通过邀请进房后，自行选择空位。" : "选一个空位入座。你可以修改座位上的卡，也可以从自己的角色库带入。断线会保留你的座位。"}</p></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-serif text-lg text-ink">{shared ? "桌上座位与分工" : "调查员座位"}</h2>{shared && !showDetails && <p className="mt-1 text-xs text-zinc-400">{positions.length} 个座位 · {positions.filter(seat => seat.gameRole === "keeper").length} 位 KP · 我的分工：{myRole === "keeper" ? "KP" : "调查员"}</p>}<p hidden={!showDetails} className="mt-1 text-xs leading-5 text-zinc-400">{shared ? "每个人进房后都有自己的座位，在这里选择 KP 或调查员。可以有多位 KP。房主或 KP 可以添加空位或安排 AI。" : session.isHost ? "先添加座位，可以提前放好角色卡。玩家通过邀请进房后，自行选择空位。" : "选一个空位入座。你可以修改座位上的卡，也可以从我的角色库带入。断线会保留你的座位。"}</p></div>
       <div className="flex flex-wrap gap-2">{shared && myRole !== "unassigned" && <Button variant="secondary" aria-expanded={showDetails} onClick={() => setExpanded(value => !value)}>{showDetails ? "收起座位" : "管理座位"}</Button>}
       {showDetails && canManageTable && <Button variant="secondary" disabled={blocked || positions.length >= (shared ? SHARED_TABLE_SEAT_LIMIT : LEGACY_TABLE_SEAT_LIMIT)} onClick={() => void run("new", () => shared ? session.createEmptyTableSeat(`座位 ${positions.length + 1}`) : submit({ type: "table.seat.updated", audience: { kind: "room" }, payload: { tableSeatId: crypto.randomUUID(), name: `座位 ${positions.length + 1}` } }))}>添加座位</Button>}</div>
     </div>
@@ -124,6 +125,13 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     {shared && <div aria-label="选择我的桌上角色" className={`mt-4 rounded-lg border p-4 ${myRole === "unassigned" ? "border-brass bg-brass/10" : "border-zinc-700"}`}><h3 className="text-base font-semibold">{myRole === "unassigned" ? "你已经入座，选择本团分工" : `我的分工：${myRole === "keeper" ? "KP" : "调查员"}`}</h3><p className="mt-1 text-xs text-zinc-400">KP 查看主持资料并推进剧情；调查员使用自己的角色卡参与调查。</p><div className="mt-3 flex flex-wrap gap-2"><Button aria-pressed={myRole === "keeper"} variant={myRole === "keeper" ? "primary" : "secondary"} disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("keeper"))}>我来当 KP</Button><Button aria-pressed={myRole === "investigator"} variant={myRole === "investigator" ? "primary" : "secondary"} disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("investigator"))}>我来当调查员</Button>{myRole !== "unassigned" && <Button variant="ghost" disabled={blocked} onClick={() => void run("role", () => session.selectGameRole("unassigned"))}>暂不分工</Button>}</div></div>}
 
     {shared && session.isHost && <TableModulePicker session={session} world={world} disabled={blocked} run={run} />}
+    {!!world.activeModule?.pregenDirectory?.length && <div className="mt-3 grid gap-3">
+      <PregenSecretCard session={session} />
+      {world.sessionPhase === "pre_game" && <details>
+        <summary className="cursor-pointer text-brass">认领本团预设角色</summary>
+        <PregenClaimDeck session={session} disabled={blocked} />
+      </details>}
+    </div>}
     {positions.length === 0 && <p className="mt-3 text-sm text-zinc-400">{session.isHost ? "还没有座位。添加后即可放卡，不用等玩家上线。" : "KP 还没有设置座位。"}</p>}
     <div className="mt-3 grid gap-3 sm:grid-cols-2">{positions.map((seat) => {
       const character = seat.characterId ? world.latestCharacters.get(seat.characterId) : undefined;
@@ -152,7 +160,7 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
         </div>
         {canManage && investigator && <SharedLibraryPicker cards={availableCards} seat={seat} briefing={briefing} disabled={blocked} onPlace={record => void run(seat.tableSeatId, () => placeLibraryCard(seat, record))} onClone={record => void run("clone", () => cloneLibraryCard(record))} />}
         {canManage && investigator && !character && requestCharacterDraft && <p className="mt-2 text-xs text-zinc-500">
-          {briefing ? "快捷 AI 车卡会保存成品并请求入座。可从现场车卡预览和圈选补全。" : "快捷 AI 车卡使用 KP 发布的公开背景。"}
+          {briefing ? "AI 生成后会保存角色卡，并尝试放到这个座位。" : "KP 发布本团背景后，就能用 AI 车卡。"}
           {!briefing && sessionCanKeep(session) && <a href="#room-character-briefing" className="ml-1 text-brass underline" onClick={() => { const editor = document.getElementById("room-character-briefing"); if (editor instanceof HTMLDetailsElement) editor.open = true; }}>填写或采用模组车卡说明</a>}
         </p>}
         {canManage && investigator && character && <Button variant="ghost" className="mt-2 text-xs" disabled={blocked} onClick={() => void run(seat.tableSeatId, () => assign(seat, null))}>从座位取下角色卡</Button>}
@@ -161,7 +169,7 @@ function LegacyTableSeatingV2({ session, world, participants, disabled, requestC
     {busy && <p role="status" className="mt-3 text-xs text-brass">{aiDraftStage || "正在处理，请稍候…"}</p>}
     {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
     {notice && <p role="status" className="mt-3 text-sm text-brass">{notice}</p>}
-    {assignment.pending && <div role="status" className="mt-2 text-xs text-amber-300">入座结果尚未确认；重试会沿用同一次请求。<Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => void run("retry", assignment.retry)}>重试原入座请求</Button></div>}
+    {assignment.pending && <div role="status" className="mt-2 text-xs text-amber-300">还没确认是否入座成功。<Button variant="secondary" disabled={disabled || Boolean(busy)} onClick={() => void run("retry", assignment.retry)}>再次确认入座</Button></div>}
     {watchingId && <LiveChargenSpectatorModal preview={world.tableSeats.has(watchingId) ? livePreviewForSeat(previews, world.tableSeats.get(watchingId)!, world) : undefined} seatLabel={world.tableSeats.get(watchingId)?.name} onClose={() => setWatchingId(undefined)} />}
     </div>
   </section>;
@@ -208,7 +216,7 @@ export function TableModulePicker({ session, world, disabled, run: externalRun, 
       // 远程 KP 读取与交付私密包期间其他 KP 也能切换模组，按点击时的桌面核对。
       const { moduleId: baselineModuleId, revision: baselineRevision } = session.world.activeModule ?? {};
       const stored = await (await getRepository()).getModule(item.moduleId, item.revision);
-      if (!stored) throw new Error("本机找不到要提供给房主的模组版本。");
+      if (!stored) throw new Error("本机缺少这版模组，请重新导入后再选择。");
       await session.provideKeeperModule(stored);
       const current = session.world.activeModule;
       if (current?.moduleId !== baselineModuleId || current?.revision !== baselineRevision) {
@@ -220,5 +228,5 @@ export function TableModulePicker({ session, world, disabled, run: externalRun, 
     }
     onApplied?.();
   };
-  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", applySelection)}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">模组列表读取失败：{loadError}</p>}{error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}{busy && <p role="status" className="mt-2 text-xs text-brass">正在更换本桌模组…</p>}</div>;
+  return <div aria-label="选择本桌模组" className="mt-4 rounded-lg border border-zinc-700 p-3"><h3 className="text-sm font-semibold">本桌使用的模组</h3><p className="mt-1 text-xs text-zinc-400">{world.activeModule ? `当前：${world.activeModule.title} · 第 ${world.activeModule.revision} 版` : "为真人 KP 或 AI KP 选择已保存的模组。这里仅显示名称，调查员不会看到主持资料。"}</p><div className="mt-3 flex flex-wrap gap-2"><select aria-label="本桌模组" className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 p-2 text-sm" value={selected} disabled={disabled} onChange={event => setSelection(event.target.value)}><option value="">选择本机已有模组…</option>{modules.map(item => <option key={key(item)} value={key(item)}>{item.metadata.title} · 第 {item.revision} 版</option>)}</select><Button disabled={disabled || !selected} onClick={() => void run("module", applySelection)}>用于本桌</Button></div>{loadError && <p role="alert" className="mt-2 text-xs text-red-300">暂时无法读取模组列表，请稍后再试。</p>}{error && <p role="alert" className="mt-2 text-xs text-red-300">{error}</p>}{busy && <p role="status" className="mt-2 text-xs text-brass">正在更换本桌模组…</p>}</div>;
 }

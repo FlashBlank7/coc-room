@@ -22,6 +22,7 @@ import { buildPreparationReview } from "./module-entity-browser-helpers";
 import { SourceReferences, useSourceReader, type SourceReader, type SourceReaderOptions } from "./ModuleSourceReaderPane";
 import { ModuleAssociationExplorer } from "./ModuleAssociationExplorer";
 import { displayModuleTitle, moduleEntityDisplayNames } from "../../lib/module-source-slicer";
+import { findLocationMergeCandidates, mergeModuleLocations } from "./module-location-merge";
 
 // 详情卡和嵌套正文共用当前修订的名称表，原始实体仍用于定位和检索。
 const EntityNames = createContext<ReadonlyMap<string, string>>(new Map());
@@ -77,18 +78,27 @@ const categoryDefinitions: ReadonlyArray<{
   { id: "relations", label: "关系", icon: Waypoints, count: "relations" },
 ];
 
-export function ModuleEntityBrowser({ modulePackage, initialLookupId, reader: sharedReader, ...options }: SourceReaderOptions & { modulePackage: ModulePackageV1; initialLookupId?: string; reader?: SourceReader }) {
+export function ModuleEntityBrowser({ modulePackage, initialLookupId, reader: sharedReader, onChange, mergeDisabled, ...options }: SourceReaderOptions & {
+  modulePackage: ModulePackageV1;
+  initialLookupId?: string;
+  reader?: SourceReader;
+  onChange?: (next: ModulePackageV1) => void;
+  mergeDisabled?: boolean;
+}) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [category, setCategory] = useState<Category>(initialLookupId ? "lookup" : "overview");
   const [query, setQuery] = useState("");
   const [focusEntityId, setFocusEntityId] = useState<string>();
   const [lookupId, setLookupId] = useState<string | undefined>(initialLookupId);
+  const [mergeNotice, setMergeNotice] = useState<{ message: string; error?: boolean }>();
   useEffect(() => {
     if (initialLookupId) panelRef.current?.scrollIntoView?.({ block: "start" });
   }, [initialLookupId]);
   const localReader = useSourceReader(sharedReader ? undefined : modulePackage, options);
   const reader = sharedReader ?? localReader;
   const entityNames = useMemo(() => moduleEntityDisplayNames(modulePackage), [modulePackage]);
+  const editable = onChange !== undefined;
+  const mergeCandidates = useMemo(() => editable ? findLocationMergeCandidates(modulePackage) : [], [modulePackage, editable]);
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
 
@@ -170,6 +180,22 @@ export function ModuleEntityBrowser({ modulePackage, initialLookupId, reader: sh
       </div>
 
       <div id="module-entity-panel" ref={panelRef} role="tabpanel" className="grid min-w-0 grid-cols-1 gap-3">
+        {category === "locations" && onChange && <>
+          {mergeCandidates.map(pair => <div key={`${pair.keepId}:${pair.removeId}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 py-3 text-sm">
+            <p className="text-zinc-400">「{displayModuleTitle(pair.keepName, entityNames)}」与「{displayModuleTitle(pair.removeName, entityNames)}」有共同名称或别名。合并会保留两处说明并更新引用。</p>
+            <button type="button" disabled={mergeDisabled} className="shrink-0 rounded-md border border-zinc-700 px-3 py-2 text-xs text-zinc-300 hover:border-brass/60 hover:text-brass disabled:cursor-not-allowed disabled:opacity-40" onClick={() => {
+              try {
+                onChange(mergeModuleLocations(modulePackage, pair.keepId, pair.removeId));
+                setLookupId(current => current === pair.removeId ? pair.keepId : current);
+                setMergeNotice({ message: "地点已合并到当前草稿，两处说明和关联引用均已保留。保存修改后生效。" });
+              } catch {
+                setMergeNotice({ message: "合并未应用。请先在「检查并修正」中检查两处地点的内容与格式限制。", error: true });
+              }
+            }}>合并这两处同别名地点</button>
+          </div>)}
+          {mergeCandidates.length > 0 && mergeDisabled && <p className="text-xs text-zinc-500">请先应用当前小节的修改，或等待正在进行的操作完成，再合并地点。</p>}
+          {mergeNotice && <p role={mergeNotice.error ? "alert" : "status"} className={mergeNotice.error ? "text-sm text-amber-300" : "text-sm text-zinc-400"}>{mergeNotice.message}</p>}
+        </>}
         {category === "lookup" ? <ModuleAssociationExplorer key={lookupId} modulePackage={modulePackage} initialId={lookupId} reader={reader} /> : <EntityNames.Provider value={entityNames}><CategoryContent
           category={category}
           modulePackage={modulePackage}

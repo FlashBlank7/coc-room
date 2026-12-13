@@ -9,6 +9,17 @@ import { buildSoloKeeperTurnRequest } from "../../../../ai/solo-keeper-engine";
 import { buildTableInvestigatorContext } from "../../../../ai/table-investigator-provider";
 
 describe("human scene evidence helpers", () => {
+  it("keeps the optional hosting reminder brief and readable without changing the selected scene", () => {
+    const world = createRoomWorldStateV2("recap-reminder");
+    const selected = buildKeeperSceneReconstruction(miniModule, world, [], miniModule.scenes[0]!.id);
+    expect(selected.sourceId).toBe(miniModule.scenes[0]!.id);
+    expect(selected.pendingJudgments).toHaveLength(1);
+    expect(selected.pendingJudgments[0]).toContain("以已经发生的剧情为准");
+    expect(selected.pendingJudgments.join(" ")).not.toMatch(/原本条目|位置标记|现场事实|入口|重置状态/);
+    const unselected = buildKeeperSceneReconstruction(miniModule, world);
+    expect(unselected.pendingJudgments[0]).toBe("当前场景还没有对应的模组地点。");
+    expect(world.activeSceneEntityId).toBeUndefined();
+  });
   it("persists and reads archives with A judgments for a human keeper and redacted content for an AI keeper", async () => {
     const repository = new MemoryRepository();
     const room = miniRoomRecord("host");

@@ -20,6 +20,7 @@ import {
   parseModule,
   describeParserFailure,
   describeParserProgress,
+  validateParserProgress,
   renderPdfPages,
   PARSER_PROVENANCE_NAMESPACE,
   type ParserProgress,
@@ -32,6 +33,34 @@ describe("module parser progress events", () => {
     mocks.listen.mockReset();
     mocks.unlisten.mockReset();
     Object.defineProperty(window, "__TAURI_INTERNALS__", { configurable: true, value: {} });
+  });
+
+  it("validates structured progress without coercing invalid optional fields", () => {
+    const value = { type: "progress", stage: "stage3", message: "正在整理检定", fraction: 0.4, phase: "extract",
+      stageLabel: "整理检定", stageIndex: 3, stageTotal: 7, batchCompleted: 1, batchTotal: 2, elapsedMs: 1200, isHeartbeat: false };
+    expect(validateParserProgress(value)).toEqual(value);
+    expect(describeParserProgress(value as ParserProgress)).toBe("整理检定（1/2 批）");
+    expect(validateParserProgress({ type: "progress", stage: "waiting", message: "等待" }).isHeartbeat).toBe(true);
+    expect(validateParserProgress({ ...value, phase: "heartbeat", message: "" }).isHeartbeat).toBe(true);
+    for (const patch of [{ fraction: -0.1 }, { fraction: 1.1 }, { fraction: NaN }, { fraction: "0.5" },
+      { elapsedMs: -1 }, { elapsedMs: 1.5 }, { batchTotal: Number.MAX_SAFE_INTEGER + 1 }, { phase: " " },
+      { stageLabel: null }, { isHeartbeat: "true" }, { stageIndex: 8 }, { batchCompleted: 3 }]) {
+      expect(() => validateParserProgress({ ...value, ...patch })).toThrow();
+    }
+  });
+
+  it("keeps native progress monotonic and bounds retained history while preserving results", async () => {
+    const progress = { type: "progress", stage: "extract", message: "整理", fraction: 0.6, elapsedMs: 4000 };
+    mocks.invoke.mockResolvedValue([progress, { ...progress, fraction: 0.2, elapsedMs: 1000, isHeartbeat: true },
+      ...Array.from({ length: 230 }, (_, i) => ({ ...progress, message: `阶段 ${i}`, fraction: 0.7 })), { type: "result", module: createModulePackage() }]);
+    const messages = await parseModule({ sourceText: "正文", sourceName: "模组.md", provider: "codex", model: "" });
+    expect(messages).toHaveLength(201);
+    expect(messages.at(-1)?.type).toBe("result");
+    expect(messages.filter((message): message is ParserProgress => message.type === "progress")
+      .every(message => message.elapsedMs === 4000)).toBe(true);
+    mocks.invoke.mockResolvedValue([progress, { ...progress, fraction: 0.2, elapsedMs: 1000, isHeartbeat: true }]);
+    const coalesced = await parseModule({ sourceText: "正文", sourceName: "模组.md", provider: "codex", model: "" });
+    expect(coalesced).toEqual([{ ...progress, isHeartbeat: true }]);
   });
 
   it("turns Codex protocol phases into keeper-facing progress", () => {
@@ -364,6 +393,26 @@ describe("module parser web development bridge", () => {
     expect(requestBody).toMatchObject({ sourceText: "# 网页桥模组", provider: "codex", enableAiAdjudication: false });
     expect(requestBody).not.toHaveProperty("apiKey");
     expect(requestBody).not.toHaveProperty("sourcePath");
+  });
+
+  it("keeps browser heartbeats monotonic without duplicating retained progress", async () => {
+    const progress = { type: "progress", stage: "waiting", message: "正在整理", fraction: 0.5, elapsedMs: 3000,
+      phase: "extract", stageLabel: "整理检定", stageIndex: 3, stageTotal: 7, batchCompleted: 1, batchTotal: 2 };
+    const lines = [progress, { ...progress, fraction: 0.2, elapsedMs: 1000 }, { type: "result", module: createModulePackage() }];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(lines.map(value => JSON.stringify(value)).join("\n") + "\n")));
+    const onProgress = vi.fn();
+    const result = await parseModule({ sourceText: "正文", sourceName: "a.md", provider: "codex", model: "" }, onProgress);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress.mock.calls[1]![0]).toEqual({ ...progress, isHeartbeat: true });
+    expect(result).toHaveLength(2);
+    expect(result[0]).toEqual({ ...progress, isHeartbeat: true });
+  });
+
+  it("rejects malformed browser progress before it reaches the callback", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"type":"progress","stage":"extract","message":"整理","fraction":2}\n')));
+    const onProgress = vi.fn();
+    await expect(parseModule({ sourceText: "正文", sourceName: "a.md", provider: "codex", model: "" }, onProgress)).rejects.toThrow("进度比例无效");
+    expect(onProgress).not.toHaveBeenCalled();
   });
 
   it("defaults to enabled and rejects non-boolean flags at the dev bridge boundary", async () => {

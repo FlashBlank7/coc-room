@@ -242,7 +242,7 @@ def test_ontology_parent_and_child_never_collapse():
          "parentLocationId": "building", "sameAs": ["building"], "coReferenceEvidencePassageIds": ["p"]},
     ]}, {"p": {}})
     assert len(result["locations"]) == 2
-    assert any("subspace" in warning for warning in result["warnings"])
+    assert any("空间层级" in warning for warning in result["warnings"])
 
 
 def test_distinct_locations_with_normalized_shared_alias_report_ambiguity():
@@ -630,7 +630,7 @@ def test_adjudication_has_no_call_without_all_three_gates(mode):
         provider.transport = None
     source = load_source_text("废品站" if mode == "no-tickets" else "废品站\n\n回到废品站")
     package = compile_module_v2(source, provider, enable_ai_adjudication=mode != "disabled")
-    assert not provider.calls and not package["extensions"]
+    assert not provider.calls and ADJUDICATION_KEY not in package["extensions"]
     assert bool(package["diagnostics"]["ambiguousAliases"]) == (mode != "no-tickets")
     with pytest.raises(ValueError):
         compile_module_v2(source, provider, enable_ai_adjudication="false")
@@ -667,7 +667,7 @@ def test_invalid_adjudication_cannot_change_deterministic_result(invalid):
     package = compile_module_v2(source, provider)
     baseline = compile_module_v2(source, provider, enable_ai_adjudication=False)
     assert len(provider.calls) == 1
-    assert package["diagnostics"] == baseline["diagnostics"] and not package["extensions"]
+    assert package["diagnostics"] == baseline["diagnostics"] and ADJUDICATION_KEY not in package["extensions"]
     assert package["locations"] == baseline["locations"]
 
 
@@ -700,14 +700,16 @@ def test_whole_equivalence_class_is_verified_before_merging(mode):
 
     provider = Linked()
     package = compile_module_v2(load_source_text("Amy Bea Cara"), provider)
-    assert len(provider.calls) == 1
+    # 跨类型同名不再发起无意义的消歧，其他保护分支仍须实际走过裁决。
+    assert len(provider.calls) == (0 if mode == "mixed" else 1)
     assert not package["diagnostics"]["quarantinedItems"]
     if mode == "closure":
         [npc] = package["npcs"]
         assert npc["mergeEvidencePassageIds"] == ["P0001"]
         assert not package["diagnostics"]["ambiguousAliases"]
     else:
-        assert not package["extensions"] and package["diagnostics"]["ambiguousAliases"]
+        assert ADJUDICATION_KEY not in package["extensions"]
+        assert bool(package["diagnostics"]["ambiguousAliases"]) == (mode != "mixed")
         assert len(package["npcs"] + package["locations"]) == (2 if mode in ("mixed", "parent") else 3)
 
 
@@ -847,9 +849,9 @@ def test_bad_rows_are_local_and_required_dependents_cascade(source):
     assert len(package["locations"]) == 1
     quarantined = package["diagnostics"]["quarantinedItems"]
     assert {row.get("rawId") for row in quarantined} >= {"bad", "depends"}
-    assert any("required target" in row["reason"] for row in quarantined)
-    assert any("expected an object" in row["reason"] for row in quarantined)
-    assert any("expected an array" in row["reason"] for row in quarantined)
+    assert any("关联条目" in row["reason"] for row in quarantined)
+    assert any("缺少可读取的内容" in row["reason"] for row in quarantined)
+    assert any("列表格式" in row["reason"] for row in quarantined)
 
 
 def broken_condition():
@@ -1189,7 +1191,7 @@ def test_scan_only_pdf_has_diagnostics_without_implicit_ocr():
     package = compile_module_v2(loaded)
     assert package["sourceDocuments"][0]["mediaType"] == "application/pdf"
     assert not package["locations"] and not package["npcs"]
-    assert any("limited digital text" in warning for warning in package["diagnostics"]["warnings"])
+    assert any("可读取的文字较少" in warning for warning in package["diagnostics"]["warnings"])
     assert not any(p["extractionOrigin"] == "ocr_or_vision" for p in package["passages"])
 
 
@@ -1245,7 +1247,7 @@ def test_live_provider_adapters_mocked_end_to_end(source, transport_name):
             transport = DeepSeekResponsesExtractor(api_key="test", client=client)
             package = compile_module_v2(source, cli.StructuredV2StageProvider(transport))
     assert len(package["clues"]) == 1
-    assert any("expected an object" in q["reason"] for q in package["diagnostics"]["quarantinedItems"])
+    assert any("缺少可读取的内容" in q["reason"] for q in package["diagnostics"]["quarantinedItems"])
     assert [r["stage"] for r in requests] == ["ontology", "mechanics"]
     assert set(requests[1]["catalog"][0]) == {"id", "kind", "name", "aliases"}
 
@@ -1421,7 +1423,9 @@ def test_sidecar_three_workers_report_real_completion_and_exact_isolated_usage(m
     assert [s["name"] for s in result["module"]["scenes"]] == [f"Scene {i}" for i in range(count)]
     progress = [event for event in events if "stage_completed" in event.get("details", {})]
     assert [event["details"]["completed"] for event in progress] == list(range(1, 2 * count + 1))
-    assert [event["progress"] for event in progress] == [round(k / (2 * count), 4) for k in range(1, 2 * count + 1)]
+    # 切分和最终引用校验各占一成，最后一个抽取窗口完成时不得提前报满。
+    assert [event["progress"] for event in progress] == [round(0.1 + 0.8 * k / (2 * count), 4) for k in range(1, 2 * count + 1)]
+    assert events[-2]["stage"] == "validate" and events[-2]["progress"] == 1.0
     for stage in stages:
         current = [event for event in progress if event["details"]["stage"] == stage]
         assert [event["details"]["stage_completed"] for event in current] == list(range(1, count + 1))

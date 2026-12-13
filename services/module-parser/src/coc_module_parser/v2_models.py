@@ -647,6 +647,29 @@ def _stable(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
 
 
+def _deduplicate_note_parts(parts: list[str]) -> list[str]:
+    # 按完整句和分号分句去重；不按逗号拆条件，避免抹去“若……，则……”的适用范围。
+    seen: set[str] = set()
+    result = []
+    for part in parts:
+        lines = []
+        for line in part.splitlines():
+            kept = []
+            for clause in re.split(r"(?<=[。！？!?；;])(?=[^。！？!?；;])", line):
+                body = clause.strip().rstrip("。！？!?；;")
+                key = " ".join(unicodedata.normalize("NFKC", body).split())
+                if key and key in seen:
+                    continue
+                seen.add(key)
+                kept.append(clause)
+            if kept:
+                lines.append("".join(kept))
+        text = "\n".join(lines).strip()
+        if text:
+            result.append(text)
+    return result
+
+
 def _passage_map(passages: Any) -> dict[str, Any]:
     if isinstance(passages, dict):
         return passages
@@ -663,8 +686,9 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                          explicit_links: list[tuple[list[str], list[str]]] | None = None) -> dict[str, Any]:
     """Merge only supported identity claims, independently of batch/row order.
 
-    NPCs, items, locations and pregenerated characters require an exact explicit
-    raw handle within one scope, or a sameAs claim with valid passage evidence.
+    NPCs, items and pregenerated characters require an exact explicit raw handle
+    within one scope, or a sameAs claim with valid passage evidence. Specific
+    location names additionally support conservative deterministic identity.
     Ambiguous references are omitted from ``references`` and represented by None
     in ``scopedReferences``.
     """
@@ -696,7 +720,7 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                     if any(pid not in passage_map for pid in row["passageIds"]):
                         raise ValueError("unknown evidence passage")
                     if any(pid not in passage_map for pid in row["coReferenceEvidencePassageIds"]):
-                        warnings.append(f"unknown co-reference evidence for {row.get('trueName', row.get('name', 'entity'))}")
+                        warnings.append(f"找不到「{row.get('trueName', row.get('name', '该条目'))}」的合并依据，已略过这条依据。")
                         row["coReferenceEvidencePassageIds"] = []
                     row["_collection"] = collection
                     row["_provided"] = sorted(candidate.model_fields_set)
@@ -720,6 +744,9 @@ def merge_world_ontology(batches: Any, passages: Any, *,
     # Deduplicate exact repeated candidates before identity decisions.
     rows = [_row for _, _row in sorted({_stable(row): row for row in rows}.items())]
     parents = list(range(len(rows)))
+    # 根节点直接持有成员索引，合并与空间巡检均不再反复扫描全体候选。
+    group_members = {index: [index] for index in range(len(rows))}
+    row_indices = {id(row): index for index, row in enumerate(rows)}
     successful_evidence: dict[int, set[str]] = defaultdict(set)
 
     def find(index: int) -> int:
@@ -728,10 +755,40 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             index = parents[index]
         return index
 
-    def union(left: int, right: int) -> None:
+    def union(left: int, right: int) -> bool:
         a, b = find(left), find(right)
-        if a != b:
-            parents[max(a, b)] = min(a, b)
+        if a == b:
+            return True
+        # 每条链接都检查整个传递组；代表行不能遮住父子、楼层或容量冲突。
+        left_members = [rows[index] for index in group_members[a]]
+        right_members = [rows[index] for index in group_members[b]]
+        combined = left_members + right_members
+        kind = combined[0]["_collection"]
+        if kind in ("locations", "npcs"):
+            names = {name(row) for row in combined}
+            all_aliases = {alias for row in combined for alias in row.get("aliases", [])}
+            alias_count = max(len(all_aliases | (names - {representative})) for representative in names)
+            # 名称中有一个作为主名，其余均进入 aliases，按最坏代表行预检。
+            variants = {(_stable(value), scope(row)) for row in combined for value in row.get("conditionalVariants", [])}
+            topics = {(_stable(value), scope(row)) for row in combined for value in row.get("dialogueTopics", [])}
+            over_limit = (alias_count > 50 or len(variants) > 32 or len(topics) > 60
+                          or len({hook for row in combined for hook in row.get("roleplayHooks", [])}) > 50
+                          or len({pid for row in combined for pid in row["passageIds"]}) > 100
+                          or utf16_length("\n\n".join(sorted({row["keeperOverview"] for row in combined
+                                                              if row.get("keeperOverview")}))) > 100_000)
+            if over_limit:
+                warnings.append(f"合并后将超出可保存的上限，已分别保留：{' / '.join(sorted(names))}")
+                return False
+        if kind == "pregenCharacters":
+            if (len({pid for row in combined for pid in row["passageIds"]}) > 50 or
+                    len({(scope(row), key) for row in combined for key in row["initialItemIds"]}) > 32):
+                warnings.append(f"「{name(combined[0])}」合并后将超出角色卡容量，已分别保留。")
+                return False
+        if any(not compatible(x, y) for x in left_members for y in right_members):
+            return False
+        parents[max(a, b)] = min(a, b)
+        group_members[min(a, b)].extend(group_members.pop(max(a, b)))
+        return True
 
     def name(row: dict[str, Any]) -> str:
         return row.get("trueName", row.get("name", row.get("title", "")))
@@ -742,15 +799,90 @@ def merge_world_ontology(batches: Any, passages: Any, *,
     def aliases(row: dict[str, Any]) -> set[str]:
         return {name(row), *row.get("aliases", []), *([row["rawId"]] if row.get("rawId") else [])}
 
+    place_keys: dict[str, str] = {}
+    place_levels: dict[str, str] = {}
+    place_floors: dict[str, set[str]] = {}
+
+    def place_key(value: str) -> str:
+        # 只折叠标点、空白及中文连接字，不删去供膳等实际语义。
+        if value not in place_keys:
+            place_keys[value] = "".join(char for char in _normalized(value)
+                                       if char != "的" and not char.isspace() and not unicodedata.category(char).startswith("P"))
+        return place_keys[value]
+
+    def place_level(value: str) -> str:
+        # 最内层空间决定层级；「旅馆客厅」仍然是房间而非整栋旅馆。
+        value = place_key(value)
+        if value in place_levels:
+            return place_levels[value]
+        for level, pattern in (("room", r"(?:客厅|客廳|大厅|大廳|卧室|臥室|房间|房間|厨房|廚房|书房|書房|储藏室|儲藏室|room|hall|office|study|kitchen)$"),
+                               ("floor", r"(?:楼|樓|层|層|floor)$"),
+                               ("building", r"(?:公寓|旅馆|旅館|酒店|寄宿舍|住宅|大楼|大樓|house|hotel|building)$")):
+            if re.search(pattern, value):
+                place_levels[value] = level
+                return level
+        place_levels[value] = ""
+        return ""
+
+    def floor_tokens(value: str) -> set[str]:
+        value = place_key(value)
+        if value not in place_floors:
+            place_floors[value] = set(re.findall(r"(?:地下|地上)?[一二三四五六七八九十百零〇两兩0-9]+(?:楼|樓|层|層)|basement|(?:first|second|third|[0-9]+)(?:st|nd|rd|th)?floor", value))
+        return place_floors[value]
+
+    def specific_place(value: str) -> bool:
+        key = place_key(value)
+        # 泛称可能对应多处独立空间，继续走现有证据/AI 消歧路径。
+        generic = {"客厅", "客廳", "大厅", "大廳", "卧室", "臥室", "房间", "房間", "书房", "書房",
+                   "厨房", "廚房", "储藏室", "儲藏室", "仓库", "倉庫", "废品站", "廢品站", "公寓", "寄宿公寓",
+                   "旅馆", "旅館", "图书馆", "圖書館", "街道", "院子", "车站", "車站", "地下室",
+                   "room", "storeroom", "study", "library", "office", "hall", "yard", "house", "hotel", "kitchen"}
+        return bool(key and key not in generic and not re.fullmatch(
+            r"(?:站点|站點|地点|地點|房间|房間|room|station|place)[0-9]+|(?:地下|地上)?[一二三四五六七八九十0-9]+[楼樓层層]", key))
+
     def compatible(left: dict[str, Any], right: dict[str, Any]) -> bool:
         if left["_collection"] != right["_collection"]:
             return False
         if left["_collection"] == "locations":
+            lp, rp = left.get("parentLocationId"), right.get("parentLocationId")
             # A room and its enclosing building must remain distinct even if a
             # provider mistakenly labels the child as an alias of the building.
-            if left.get("parentLocationId") in aliases(right) or right.get("parentLocationId") in aliases(left):
+            if ((lp and place_key(lp) in {place_key(alias) for alias in aliases(right)})
+                    or (rp and place_key(rp) in {place_key(alias) for alias in aliases(left)})):
                 return False
-            lp, rp = left.get("parentLocationId"), right.get("parentLocationId")
+            # 同名祖孙合并也会形成父级回路，沿已有局部引用检查所有祖先。
+            def has_ancestor(child: dict[str, Any], ancestor: dict[str, Any]) -> bool:
+                ancestor_root = find(row_indices[id(ancestor)])
+                pending = [child]
+                visited: set[int] = set()
+                while pending:
+                    current = pending.pop()
+                    ref = current.get("parentLocationId")
+                    if not ref:
+                        continue
+                    handle = ("locations", scope(current), ref)
+                    if handle in handles and handle not in raw_refs:
+                        continue
+                    targets = (raw_refs.get(handle) or
+                               index_by_ref.get(("locations", scope(current), _normalized(ref))) or
+                               global_raw_refs.get(("locations", ref)) or
+                               global_ref.get(("locations", _normalized(ref)), []))
+                    for index in targets:
+                        if find(index) == ancestor_root:
+                            return True
+                        if index not in visited:
+                            visited.add(index)
+                            pending.append(rows[index])
+                return False
+
+            if (lp and has_ancestor(left, right)) or (rp and has_ancestor(right, left)):
+                return False
+            ll, rl = place_level(name(left)), place_level(name(right))
+            if ll and rl and ll != rl:
+                return False
+            lf, rf = floor_tokens(name(left)), floor_tokens(name(right))
+            if lf and rf and lf != rf:
+                return False
             if lp and rp and _normalized(lp) != _normalized(rp):
                 return False
             if lp and rp and scope(left) != scope(right):
@@ -778,6 +910,35 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             if compatible(rows[values[0]], rows[i]):
                 union(values[0], i)
 
+    # 专名或共享专名别名可确定地点身份；句柄和泛称不作为自动合并证据。
+    specific_locations: dict[str, list[int]] = defaultdict(list)
+    for i, row in enumerate(rows):
+        if row["_collection"] == "locations":
+            for value in {name(row), *row["aliases"]}:
+                if specific_place(value):
+                    specific_locations[place_key(value)].append(i)
+    for _, candidates in sorted(specific_locations.items()):
+        # 同行的多个标点变体只占一个候选，遍历顺序固定以免别名桥依赖哈希顺序。
+        values = sorted(set(candidates))
+        for pos, left in enumerate(values):
+            for right in values[pos + 1:]:
+                left_root, right_root = find(left), find(right)
+                if left_root == right_root:
+                    continue
+                # 大小写不同的显式句柄仍有独立身份，名称规则不能覆盖它们。
+                members = [rows[index] for root in (left_root, right_root) for index in group_members[root]]
+                raw_ids = {row["rawId"] for row in members if row.get("rawId")}
+                if len({_normalized(key) for key in raw_ids}) != len(raw_ids):
+                    continue
+                # 自动规则不能把同一条件编号的不同空间约束相互覆盖。
+                conditions: dict[str, set[str]] = defaultdict(set)
+                for row in members:
+                    for value in row["conditionalVariants"]:
+                        conditions[value["id"]].add(_stable(value["condition"]))
+                if any(len(values) > 1 for values in conditions.values()):
+                    continue
+                union(left, right)
+
     def mention_targets(kind: str, local_scope: str, ref: str, source_index: int) -> list[int]:
         # Explicit handles are case sensitive identities; a matching name or
         # case-folded handle must never steal their references.
@@ -801,7 +962,7 @@ def merge_world_ontology(batches: Any, passages: Any, *,
     for i, row in enumerate(rows):
         evidence = row["coReferenceEvidencePassageIds"]
         if row["sameAs"] and not evidence:
-            warning = f"unsupported co-reference: {name(row)} ({scope(row)})"
+            warning = f"原文没有说明「{name(row)}」和另一处称呼是否指同一对象，暂时分别保留。"
             for ref in row["sameAs"]:
                 targets = mention_targets(row["_collection"], scope(row), ref, i)
                 claim_warnings.append((warning, [i, *targets]))
@@ -817,15 +978,15 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                     continue
                 target = min(linked)
                 if compatible(row, rows[target]):
-                    union(i, target)
-                    successful_evidence[i].update(evidence)
-                    successful_evidence[target].update(evidence)
+                    if union(i, target):
+                        successful_evidence[i].update(evidence)
+                        successful_evidence[target].update(evidence)
                 else:
-                    claim_warnings.append((f"rejected subspace co-reference: {name(row)} -> {ref}", [i, target]))
+                    claim_warnings.append((f"「{name(row)}」与另一处地点的空间层级或所属区域不同，已分别保留。", [i, target]))
             elif targets:
-                claim_warnings.append((f"ambiguous co-reference: {name(row)} -> {ref}", [i, *targets]))
+                claim_warnings.append((f"「{name(row)}」可能对应多处记录，暂时分别保留。", [i, *targets]))
             else:
-                warnings.append(f"unknown co-reference: {name(row)} -> {ref}")
+                warnings.append(f"未找到能与「{name(row)}」合并的记录，已保留原条目。")
     # 票据引用第一次确定性合并的稳定 ID，不用可能重复的 rawId 或名称定位目标。
     def identify_groups():
         groups: dict[int, list[dict[str, Any]]] = defaultdict(list)
@@ -849,11 +1010,21 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         for colliding_roots in roots_by_id.values():
             if len(colliding_roots) < 2:
                 continue
+            # 沿用旧的独立句柄身份。仅当容量守卫拆出同一句柄的多组时，才用整行区分。
+            discriminators = {
+                root: [sorted({row.get("rawId", "") for row in groups[root]}),
+                       sorted({_stable(row) for row in groups[root] if "rawId" not in row})]
+                for root in colliding_roots
+            }
+            frequencies: dict[str, int] = defaultdict(int)
+            for value in discriminators.values():
+                frequencies[_stable(value)] += 1
             for root in colliding_roots:
                 members = groups[root]
                 kind = members[0]["_collection"]
-                discriminator = [sorted({row.get("rawId", "") for row in members}),
-                                 sorted({_stable(row) for row in members if "rawId" not in row})]
+                discriminator = discriminators[root]
+                if frequencies[_stable(discriminator)] > 1:
+                    discriminator.append(sorted(_stable(row) for row in members))
                 id_for_root[root] = "v2_" + hashlib.sha256(
                     _stable([kind, fingerprints[root], discriminator]).encode()).hexdigest()[:32]
         return groups, id_for_root
@@ -875,7 +1046,8 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                     if any(not compatible(a, b) for a in groups[left] for b in groups[right]):
                         raise ValueError("incompatible adjudication targets")
             for target in targets[1:]:
-                union(targets[0], target)
+                if not union(targets[0], target):
+                    raise ValueError("incompatible adjudication targets or merged field limits")
             successful_evidence[targets[0]].update(proof)
         groups, id_for_root = identify_groups()
     evidence_by_root: dict[int, set[str]] = defaultdict(set)
@@ -932,7 +1104,7 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         # A default on the representative mention cannot erase an explicit
         # public description, private hook or holder from another mention.
         for key in ("safePublicName", "publicName", "publicAppearance",
-                    "publicFirstImpression", "parentLocationId", "publicBackstory", "secretHook",
+                    "publicFirstImpression", "parentLocationId",
                     "occupation", "playerDescription", "portable", "initialHolder"):
             for member in ranked:
                 if key in member["_provided"]:
@@ -941,6 +1113,16 @@ def merge_world_ontology(batches: Any, passages: Any, *,
                     if key in ("parentLocationId", "initialHolder"):
                         scopes_by_field[key] = [scope(member)]
                     break
+        if kind == "pregenCharacters":
+            # 多窗卡片按来源顺序补齐叙述；公开与私密各自去重，空字段不能抹去已有内容。
+            ordered_members = sorted(members, key=lambda r: min(passage_order[p] for p in r["passageIds"]))
+            for key in ("publicBackstory", "secretHook"):
+                parts = dict.fromkeys(r[key].strip() for r in ordered_members if r.get(key))
+                if parts:
+                    text = "\n\n".join(parts)
+                    if utf16_length(text) > 16_000:
+                        warnings.append(f"「{name(emitted)}」的角色资料过长，完整内容请查阅原文。")
+                    emitted[key] = text.encode("utf-16-le")[:32_000].decode("utf-16-le", "ignore").rstrip()
         if kind == "npcs":
             # Public identity follows the first documented appearance, even
             # when a later mention contains a richer description or true name.
@@ -979,6 +1161,14 @@ def merge_world_ontology(batches: Any, passages: Any, *,
             if key in emitted:
                 emitted[key] = {attribute: value for row in reversed(ranked)
                                 for attribute, value in row.get(key, {}).items()}
+                if kind == "pregenCharacters":
+                    # 两份读数矛盾时，不靠候选长短替玩家决定正式属性或技能。
+                    conflicts = {attribute for row in ranked for attribute, value in row[key].items()
+                                 if emitted[key][attribute] != value}
+                    if conflicts:
+                        for attribute in conflicts:
+                            emitted[key].pop(attribute)
+                        warnings.append(f"「{name(emitted)}」的{'、'.join(sorted(conflicts))}有不同读数，已留空供核对。")
         if any("statBlock" in row for row in members):
             emitted["statBlock"] = {key: value for row in reversed(ranked)
                                     for key, value in row.get("statBlock", {}).items()}
@@ -988,10 +1178,21 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         if kind == "items" and len({_stable(row["initialHolder"]) for row in members
                                     if "initialHolder" in row["_provided"]}) > 1:
             emitted["initialHolder"] = {"kind": "unplaced"}
-            warnings.append(f"conflicting initial holders: {name(emitted)}")
+            # 冲突时保持真实的未安置状态，并把复核入口指向来源页。
+            pages = set()
+            for pid in passage_ids:
+                passage = passage_map[pid]
+                page = passage.get("pageNumber") if isinstance(passage, dict) else getattr(passage, "pageNumber", None)
+                if isinstance(page, int) and not isinstance(page, bool):
+                    pages.add(page)
+            source_hint = ("第 " + "、".join(map(str, sorted(pages))) + " 页" if pages else
+                           "来源第 " + "、".join(str(passage_order[pid] + 1) for pid in sorted(passage_ids, key=passage_order.__getitem__)) + " 段")
+            warnings.append(f"{source_hint}对《{name(emitted)}》的初始持有人或摆放位置说法不同，已暂时留空，带团时可自行指定。")
         for key in ("keeperOverview", "keeperTruth", "coreTruthConstraint", "role", "description", "synopsis", "keeperNotes", "notes"):
             if key in emitted:
                 parts = sorted({row[key] for row in members if row.get(key)})
+                if kind in ("locations", "npcs"):
+                    parts = _deduplicate_note_parts(parts)
                 if key == "coreTruthConstraint":
                     emitted[key] = _bounded_truth(parts)
                 elif key == "role":
@@ -1002,47 +1203,87 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         result[kind].append(emitted)
     scoped: dict[tuple[str, str], set[str]] = defaultdict(set)
     refs: dict[str, set[str]] = defaultdict(set)
-    named_passages: dict[tuple[str, str], set[str]] = defaultdict(set)
-    named_refs: dict[tuple[str, str], set[str]] = defaultdict(set)
-    global_named: dict[str, set[str]] = defaultdict(set)
-    global_passages: dict[str, set[str]] = defaultdict(set)
-    named_spellings: dict[str, set[str]] = defaultdict(set)
+    # 类型属于引用身份的一部分，预设卡和 NPC 即使同名也各自唯一。
+    typed_scoped: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    typed_refs: dict[tuple[str, str], set[str]] = defaultdict(set)
+    named_passages: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    named_refs: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    global_named: dict[tuple[str, str], set[str]] = defaultdict(set)
+    global_passages: dict[tuple[str, str], set[str]] = defaultdict(set)
+    named_spellings: dict[tuple[str, str], set[str]] = defaultdict(set)
     scoped_handles: dict[tuple[str, str], set[str]] = defaultdict(set)
     global_handles: dict[str, set[str]] = defaultdict(set)
+    typed_scoped_handles: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    typed_global_handles: dict[tuple[str, str], set[str]] = defaultdict(set)
     for i, row in enumerate(rows):
         target = id_for_root[find(i)]
+        kind = row["_collection"]
         if "rawId" in row:
             scoped_handles[scope(row), row["rawId"]].add(target)
             global_handles[row["rawId"]].add(target)
+            typed_scoped_handles[kind, scope(row), row["rawId"]].add(target)
+            typed_global_handles[kind, row["rawId"]].add(target)
         for alias in aliases(row):
             scoped[scope(row), alias].add(target)
             refs[alias].add(target)
+            typed_scoped[kind, scope(row), alias].add(target)
+            typed_refs[kind, alias].add(target)
             if alias == name(row) or alias in row.get("aliases", []):
                 normalized = _normalized(alias)
-                named_refs[scope(row), normalized].add(target)
-                global_named[normalized].add(target)
-                global_passages[normalized].update(row["passageIds"])
-                named_passages[scope(row), normalized].update(row["passageIds"])
-                named_spellings[normalized].add(alias)
+                named_refs[kind, scope(row), normalized].add(target)
+                global_named[kind, normalized].add(target)
+                global_passages[kind, normalized].update(row["passageIds"])
+                named_passages[kind, scope(row), normalized].update(row["passageIds"])
+                named_spellings[kind, normalized].add(alias)
         refs[target].add(target)
         scoped[scope(row), target].add(target)
+        typed_refs[kind, target].add(target)
+        typed_scoped[kind, scope(row), target].add(target)
     # Every spelling of a shared normalized name is ambiguous. Exact raw
     # handles are installed last so they continue to identify individual rows.
-    for (local_scope, normalized), targets in named_refs.items():
-        for spelling in named_spellings[normalized]:
+    for (kind, local_scope, normalized), targets in named_refs.items():
+        for spelling in named_spellings[kind, normalized]:
             if (local_scope, spelling) in scoped:
                 scoped[local_scope, spelling].update(targets)
-    for normalized, targets in global_named.items():
-        for spelling in named_spellings[normalized]:
+            if (kind, local_scope, spelling) in typed_scoped:
+                typed_scoped[kind, local_scope, spelling].update(targets)
+    for (kind, normalized), targets in global_named.items():
+        for spelling in named_spellings[kind, normalized]:
+            refs[spelling].update(targets)
+            typed_refs[kind, spelling].update(targets)
+    # 旧无类型接口继续维持跨类型名称折叠，避免旧调用者把重名误当唯一。
+    legacy_names: dict[str, set[str]] = defaultdict(set)
+    legacy_spellings: dict[str, set[str]] = defaultdict(set)
+    legacy_local: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for (kind, normalized), targets in global_named.items():
+        legacy_names[normalized].update(targets)
+        legacy_spellings[normalized].update(named_spellings[kind, normalized])
+    for (_, local_scope, normalized), targets in named_refs.items():
+        legacy_local[local_scope, normalized].update(targets)
+    for (local_scope, normalized), targets in legacy_local.items():
+        for spelling in legacy_spellings[normalized]:
+            if (local_scope, spelling) in scoped:
+                scoped[local_scope, spelling].update(targets)
+    for normalized, targets in legacy_names.items():
+        for spelling in legacy_spellings[normalized]:
             refs[spelling].update(targets)
     refs.update(global_handles)
     scoped.update(scoped_handles)
+    typed_refs.update(typed_global_handles)
+    typed_scoped.update(typed_scoped_handles)
     result["references"] = {key: next(iter(values)) for key, values in sorted(refs.items()) if len(values) == 1}
     result["scopedReferences"] = {key: next(iter(values)) if len(values) == 1 else None
                                   for key, values in sorted(scoped.items())}
+    result["typedReferences"] = {key: next(iter(values)) if len(values) == 1 else None
+                                 for key, values in sorted(typed_refs.items())}
+    result["typedScopedReferences"] = {key: next(iter(values)) if len(values) == 1 else None
+                                       for key, values in sorted(typed_scoped.items())}
     # A rejected local mention still claims its handle. Otherwise a later
     # check could silently bind to an unrelated namesake in another chapter.
-    for _, local_scope, key in unresolved_handles:
+    for kind, local_scope, key in unresolved_handles:
+        result["typedScopedReferences"][kind, local_scope, key] = None
+        if (kind, key) not in typed_global_handles:
+            result["typedReferences"][kind, key] = None
         if (local_scope, key) not in scoped_handles:
             result["scopedReferences"][local_scope, key] = None
         if key not in global_handles:
@@ -1053,15 +1294,15 @@ def merge_world_ontology(batches: Any, passages: Any, *,
         if len(ids) > 1:
             ambiguous.append({"alias": ref, "candidateEntityIds": ids, "passageIds":
                               sorted({pid for i in mentions for pid in rows[i]["passageIds"]})})
-    for (local_scope, alias), values in sorted(named_refs.items()):
+    for (kind, local_scope, alias), values in sorted(named_refs.items()):
         if len(values) > 1:
-            ambiguous.append({"alias": min(named_spellings[alias]), "candidateEntityIds": sorted(values), "scope": local_scope,
-                              "passageIds": sorted(named_passages[local_scope, alias])})
+            ambiguous.append({"alias": min(named_spellings[kind, alias]), "candidateEntityIds": sorted(values), "scope": local_scope,
+                              "passageIds": sorted(named_passages[kind, local_scope, alias])})
     local_ambiguities = {(_normalized(entry["alias"]), tuple(entry["candidateEntityIds"]))
                          for entry in ambiguous}
-    for alias, named_ids in sorted(global_named.items()):
+    for (kind, alias), named_ids in sorted(global_named.items()):
         if len(named_ids) > 1 and (alias, tuple(sorted(named_ids))) not in local_ambiguities:
-            ambiguous.append({"alias": min(named_spellings[alias]), "candidateEntityIds": sorted(named_ids), "passageIds": sorted(global_passages[alias])})
+            ambiguous.append({"alias": min(named_spellings[kind, alias]), "candidateEntityIds": sorted(named_ids), "passageIds": sorted(global_passages[kind, alias])})
     # A surname plus a designation is only a review hint, never identity proof.
     # Do not turn ordinary people with the same surname into a complete graph.
     designation = re.compile(r"^([\u3400-\u9fff]{1,2})(?:老板|店主|掌柜|医生|医师|警官|警察|先生|女士|太太|教授|老师|主任)$")

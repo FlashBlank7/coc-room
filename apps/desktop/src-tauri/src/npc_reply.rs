@@ -2635,6 +2635,9 @@ mod tests {
             assert!(serde_json::from_value::<KeeperGuideRequest>(candidate).is_err());
         }
         let mut oversized = request;
+        // 前端全书分批后，每次原生调用仍遵守同一个字符预算，不能整体放开守卫。
+        oversized.digest = "原".repeat(300_000);
+        assert!(validate_keeper_guide_request(&oversized).is_ok());
         oversized.digest = "x".repeat(300_001);
         assert!(validate_keeper_guide_request(&oversized).is_err());
         let mut invalid_id: KeeperGuideRequest = serde_json::from_value(valid).unwrap();

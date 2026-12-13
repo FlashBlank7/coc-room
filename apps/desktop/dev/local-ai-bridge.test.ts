@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   bindHttpDisconnectAbort,
   createBridgeSidecarEnvironment,
+  createSidecarProgressTracker,
   FIXED_AI_TIMEOUT_MS,
   hasExactlyOneTerminalMessage,
   keepFixedAiResponseAlive,
@@ -257,6 +258,8 @@ it("keeps long fixed AI responses alive without emitting a terminal or extending
     vi.advanceTimersByTime(310_000);
     expect(write).toHaveBeenCalledTimes(11);
     expect(write.mock.calls.every(([message]) => message.type === "progress" && message.request_id === "request-one")).toBe(true);
+    expect(write.mock.calls[0]![0]).toMatchObject({ stage: "waiting", phase: "waiting", isHeartbeat: true, elapsedMs: 0 });
+    expect(write.mock.calls[10]![0]).toMatchObject({ isHeartbeat: true, elapsedMs: 300_000 });
     stop();
     vi.advanceTimersByTime(60_000);
     expect(write).toHaveBeenCalledTimes(11);
@@ -431,6 +434,29 @@ describe("local AI bridge boundary", () => {
       request_id: "parse_01",
       type: "progress",
     }, "parse_01")).toThrow("进度心跳结构无效");
+  });
+
+  it("passes strict structured parser progress and rejects invalid counters before refreshing idle time", () => {
+    const message = { protocol_version: "1.0", request_id: "parse_01", type: "progress", stage: "stage3", message: "整理检定",
+      fraction: 0.5, phase: "extract", stageLabel: "检定", stageIndex: 3, stageTotal: 7,
+      batchCompleted: 1, batchTotal: 2, elapsedMs: 1200, isHeartbeat: false };
+    expect(validateSidecarActivityMessage(message, "parse_01")).toEqual(message);
+    for (const patch of [{ fraction: -1 }, { fraction: Infinity }, { progress: 2 }, { fraction: "0.5" },
+      { phase: "" }, { stageLabel: "x".repeat(257) }, { stageIndex: 8 }, { stageTotal: 1.5 },
+      { batchCompleted: 3 }, { batchTotal: Number.MAX_SAFE_INTEGER + 1 }, { elapsedMs: null }, { isHeartbeat: 1 }]) {
+      expect(() => validateSidecarActivityMessage({ ...message, ...patch }, "parse_01")).toThrow("结构化进度无效");
+    }
+    expect(validateSidecarActivityMessage({ ...message, stage: "waiting", isHeartbeat: false }, "parse_01").isHeartbeat).toBe(true);
+    expect(validateSidecarActivityMessage({ ...message, phase: "heartbeat", message: "" }, "parse_01").isHeartbeat).toBe(true);
+  });
+
+  it("keeps fraction and elapsed monotonic per request while preserving batch metadata", () => {
+    const track = createSidecarProgressTracker();
+    const value = { type: "progress", stage: "extract", message: "整理", fraction: 0.6, elapsedMs: 5000, batchCompleted: 2, batchTotal: 3 };
+    expect(track(value)).toEqual(value);
+    expect(track({ ...value, fraction: 0.2, elapsedMs: 1000, isHeartbeat: true })).toEqual({ ...value, isHeartbeat: true });
+    expect(track({ type: "progress", stage: "waiting", message: "等待" })).toMatchObject({ fraction: 0.6, elapsedMs: 5000 });
+    expect(createSidecarProgressTracker()({ ...value, fraction: 0.1, elapsedMs: 1 })).toMatchObject({ fraction: 0.1, elapsedMs: 1 });
   });
 
   it("accepts only exact, bounded character and NPC draft fields", () => {

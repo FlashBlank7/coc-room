@@ -1,5 +1,6 @@
 import {
   extractModuleV2Blueprint,
+  projectRoomEventFromWorldV2,
   validateUtf16SpanInText,
   type ModulePackageV1,
   type ModulePackageV2,
@@ -11,6 +12,7 @@ import {
 import { queryHybridModuleGraphRag, resolveLocationBlueprintIdSync, resolveNpcBlueprintIdSync, sha256HexUtf8,
   type HybridGraphRagEvidenceChunk, type HybridGraphRagQueryInput } from "./module-retrieval/hybrid-graph-rag";
 import type { SoloKeeperTrigger, SoloKeeperTurnRequest } from "./solo-keeper-contract";
+import { witnessedEvents } from "./table-handoff";
 
 type Entity = { id: string; sourceRefs: SourceReferenceV1[] };
 interface SourceChunk { sourceId: string | null; start: number; end: number; page?: number; text: string }
@@ -418,13 +420,23 @@ function hybridSelection(module: ModulePackageV1, query: HybridGraphRagQueryInpu
   };
 }
 
+// 主持端验证调查员见闻时也按本人身份投影，不能继承房主或 KP 的私密资料权限。
+// witnessedEvents 另外限制分组、到场时间和 AI 换席前的旧记录。
+export function investigatorSceneEvents(world: RoomWorldStateV2, history: readonly RoomEventV2[], seatId: string): RoomEventV2[] {
+  const member = { seatId, role: "player", gameRole: "investigator" } as const;
+  return witnessedEvents(world, history, seatId).flatMap(event => {
+    const view = projectRoomEventFromWorldV2(world, event, member);
+    return view.view === "full" ? [view.event] : [];
+  });
+}
+
 /** Run at the shared product request boundary, including corrections/resume.
  * Selection never changes the repository, archive/export, or investigator view. */
 export function buildKeeperSceneContext(module: ModulePackageV1, sourceText: string | undefined, world: RoomWorldStateV2,
   events: readonly RoomEventV2[], trigger: SoloKeeperTrigger) {
   const publicEvents = events.filter(event => event.audience.kind === "room");
   const triggerEvent = publicEvents.find(event => event.eventId === trigger.eventId);
-  const recentSpeech = publicEvents.filter(event => event.type === "chat.message").slice(-4);
+  const recentSpeech = publicEvents.filter(event => event.type === "chat.message" && !event.payload.pregenClaim).slice(-4);
   const queryText = [...recentSpeech.map(visibleText), triggerEvent ? visibleText(triggerEvent) : ""].join("\n");
   const activeEntity = world.activeSceneEntityId ? world.entities.get(world.activeSceneEntityId) : undefined;
   const activeId = typeof activeEntity?.data.soloModuleSceneId === "string" ? activeEntity.data.soloModuleSceneId : world.activeSceneEntityId;

@@ -9,6 +9,7 @@ import type { Plugin } from "vite";
 import { z } from "zod";
 import keeperTurnContract from "../src/ai/keeper-turn-contract.json";
 import { listWorkspaceModulePackages, readWorkspaceModulePackage, WorkspaceModulePackageError } from "./workspace-module-packages";
+import { bookshelfRequest, BookshelfError } from "./module-bookshelf";
 
 import {
   CodexImageBridgeError,
@@ -252,8 +253,25 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
         applyPrivateResponseHeaders(response);
         const disconnect = bindHttpDisconnectAbort(request, response);
         try {
-          validateBridgeHttpRequest(request, options.expectedOrigin, developmentSessionToken);
+          const bookshelf = LOCAL_AI_BRIDGE_PREFIX + "/bookshelf/";
+          const pdfUpload = pathname === bookshelf + "stage";
+          validateBridgeHttpRequest(request, options.expectedOrigin, developmentSessionToken, pdfUpload);
           if (request.url?.includes("?")) throw new BridgeHttpError(404, "ROUTE_NOT_FOUND", "本地 AI 桥不接受查询参数");
+
+          // 私有书架同样受回环地址、同源和会话令牌保护。只有暂存路由接受 PDF 二进制。
+          if (pathname.startsWith(bookshelf) && request.method === "POST") {
+            const route = pathname.slice(bookshelf.length);
+            const body = pdfUpload ? await readBody(request, MAX_PDF_SOURCE_BYTES)
+              : await readJsonBody(request, route === "write" ? MAX_REQUEST_BYTES : 1_024);
+            const result = bookshelfRequest(workspaceRoot, route, body);
+            if (Buffer.isBuffer(result)) {
+              response.statusCode = 200;
+              response.setHeader("Content-Type", "application/octet-stream");
+              response.setHeader("Content-Length", result.length);
+              response.end(result);
+            } else writeJson(response, 200, result);
+            return;
+          }
 
           if (pathname === `${LOCAL_AI_BRIDGE_PREFIX}/workspace-module-packages` && request.method === "POST") {
             const body = requireRecord(await readJsonBody(request, 1_024));
@@ -518,6 +536,12 @@ export function localAiBridgePlugin(options: BridgePluginOptions): Plugin {
             response.end();
             return;
           }
+          if (error instanceof BookshelfError) {
+            writeJson(response, error.status, {
+              error: { code: error.code, message: error.message, actualRevision: error.actualRevision },
+            });
+            return;
+          }
           const failure = sanitizeBridgeError(error);
           writeJson(response, failure.status, {
             error: { code: failure.code, message: failure.message },
@@ -534,6 +558,7 @@ export function validateBridgeHttpRequest(
   request: Pick<IncomingMessage, "headers" | "method">,
   expectedOrigin: string,
   expectedSessionToken: string,
+  pdfUpload = false,
 ): void {
   // The page may be opened as 127.0.0.1, localhost, or [::1] — all the same
   // loopback dev server. Only the port has to match; rejecting a localhost
@@ -558,7 +583,9 @@ export function validateBridgeHttpRequest(
   }
   if (request.method === "POST") {
     const contentType = headerValue(request.headers, "content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-    if (contentType !== "application/json") {
+    if (pdfUpload) {
+      if (contentType !== "application/pdf") throw new BridgeHttpError(415, "PDF_REQUIRED", "书架原件只接受 PDF");
+    } else if (contentType !== "application/json") {
       throw new BridgeHttpError(415, "JSON_REQUIRED", "本地 AI 桥只接受 JSON 请求");
     }
   }
@@ -1018,10 +1045,58 @@ export function validateSidecarActivityMessage(raw: unknown, requestId: string):
   if (message.type === "progress" && (typeof message.stage !== "string" || typeof message.message !== "string")) {
     throw new BridgeHttpError(502, "INVALID_PARSER_OUTPUT", "模组解析器进度心跳结构无效");
   }
+  if (message.type === "progress") {
+    // 可选字段保留旧协议兼容性，出现时必须满足跨语言共同的数值边界。
+    const invalid = () => new BridgeHttpError(502, "INVALID_PARSER_OUTPUT", "模组解析器结构化进度无效");
+    for (const key of ["fraction", "progress"]) {
+      const value = message[key];
+      if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1)) throw invalid();
+    }
+    for (const key of ["stageIndex", "stageTotal", "batchCompleted", "batchTotal", "elapsedMs"]) {
+      const value = message[key];
+      if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) throw invalid();
+    }
+    for (const [key, maximum] of [["phase", 128], ["stageLabel", 256]] as const) {
+      const value = message[key];
+      if (value !== undefined && (typeof value !== "string" || !value.trim() || value.length > maximum)) throw invalid();
+    }
+    for (const [completed, total] of [["stageIndex", "stageTotal"], ["batchCompleted", "batchTotal"]] as const) {
+      if (typeof message[completed] === "number" && typeof message[total] === "number" && message[completed] > message[total]) throw invalid();
+    }
+    if (message.isHeartbeat !== undefined && typeof message.isHeartbeat !== "boolean") throw invalid();
+    if (message.stage === "waiting" || message.phase === "heartbeat") return { ...message, isHeartbeat: true };
+  }
   if (message.type === "error" && typeof message.message !== "string") {
     throw new BridgeHttpError(502, "INVALID_PARSER_OUTPUT", "模组解析器错误消息结构无效");
   }
   return message;
+}
+
+export function createSidecarProgressTracker(): (message: Record<string, unknown>) => Record<string, unknown> {
+  let fraction: number | undefined;
+  let elapsedMs: number | undefined;
+  return message => {
+    if (message.type !== "progress") return message;
+    const incoming = message.fraction ?? message.progress;
+    if (typeof incoming === "number") fraction = Math.max(fraction ?? 0, incoming);
+    if (typeof message.elapsedMs === "number") elapsedMs = Math.max(elapsedMs ?? 0, message.elapsedMs);
+    return { ...message, ...(fraction === undefined ? {} : { fraction }),
+      ...(message.progress === undefined ? {} : { progress: fraction }), ...(elapsedMs === undefined ? {} : { elapsedMs }) };
+  };
+}
+
+function retainSidecarMessage(messages: Record<string, unknown>[], message: Record<string, unknown>): void {
+  const last = messages.at(-1);
+  // 心跳继续流向客户端，但返回数组只保留最近状态和有限历史。
+  if (message.type === "progress" && last?.type === "progress" && last.stage === message.stage &&
+      (last.message === message.message || (last.isHeartbeat && message.isHeartbeat))) {
+    messages[messages.length - 1] = message;
+    return;
+  }
+  messages.push(message);
+  if (message.type === "progress" && messages.filter(item => item.type === "progress").length > 200) {
+    messages.splice(messages.findIndex(item => item.type === "progress"), 1);
+  }
 }
 
 function validateWireSourceFile(raw: unknown): WireSourceFile {
@@ -1213,7 +1288,13 @@ export function createBridgeSidecarEnvironment(
 
 /** Transport activity only: never extends the sidecar's fixed execution deadline. */
 export function keepFixedAiResponseAlive(requestId: string, writeMessage: (message: Record<string, unknown>) => void): () => void {
-  const send = () => writeMessage({ protocol_version: "1.0", request_id: requestId, type: "progress", stage: "waiting", message: "本地 AI 正在处理" });
+  const startedAt = Date.now();
+  let elapsedMs = 0;
+  const send = () => {
+    elapsedMs = Math.max(elapsedMs, Date.now() - startedAt);
+    writeMessage({ protocol_version: "1.0", request_id: requestId, type: "progress", stage: "waiting",
+      message: "本地 AI 正在处理", phase: "waiting", isHeartbeat: true, elapsedMs });
+  };
   send();
   const timer = setInterval(send, 30_000);
   return () => clearInterval(timer);
@@ -1304,6 +1385,7 @@ async function runSidecar(
   });
   const requestId = String(options.payload.id ?? "");
   const messages: Record<string, unknown>[] = [];
+  const trackProgress = createSidecarProgressTracker();
   let stdout = "";
   let stdoutBytes = 0;
   const stdoutLimit = options.payload.action === "render_pdf_pages"
@@ -1391,13 +1473,13 @@ async function runSidecar(
           }
           let message: Record<string, unknown>;
           try {
-            message = validateSidecarActivityMessage(decoded, requestId);
+            message = trackProgress(validateSidecarActivityMessage(decoded, requestId));
           } catch (error) {
             void fail(error);
             return;
           }
           lifecycle.noteValidMessage();
-          messages.push(message);
+          retainSidecarMessage(messages, message);
           onMessage?.(message);
         }
         newline = stdout.indexOf("\n");
@@ -1456,7 +1538,7 @@ async function terminateChildTree(child: ChildProcessWithoutNullStreams): Promis
   }
 }
 
-async function readJsonBody(request: IncomingMessage, maxBytes: number): Promise<unknown> {
+async function readBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const rawChunk of request) {
@@ -1465,8 +1547,13 @@ async function readJsonBody(request: IncomingMessage, maxBytes: number): Promise
     if (total > maxBytes) throw new BridgeHttpError(413, "REQUEST_TOO_LARGE", "本地 AI 桥请求体超过安全上限");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJsonBody(request: IncomingMessage, maxBytes: number): Promise<unknown> {
+  const bytes = await readBody(request, maxBytes);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(bytes.toString("utf8"));
   } catch {
     throw new BridgeHttpError(400, "INVALID_JSON", "本地 AI 桥请求不是有效 JSON");
   }

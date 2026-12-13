@@ -39,7 +39,7 @@ export function buildKeeperSceneReconstruction(
   representedEventIds: ReadonlySet<string> = new Set(),
 ): KeeperSceneReconstruction {
   if (world.activeModule && (world.activeModule.moduleId !== module.moduleId || world.activeModule.revision !== module.revision)) {
-    throw new Error("现场重建必须使用本房间的准确模组版本");
+    throw new Error("请使用本桌选定版本的模组查看现场回顾");
   }
   const index = buildAssociationIndex(module);
   const active = world.activeSceneEntityId ? world.entities.get(world.activeSceneEntityId) : undefined;
@@ -79,7 +79,7 @@ export function buildKeeperSceneReconstruction(
     const here = locationSourceId !== null && originalLocationIds.has(locationSourceId ?? "");
     return [{ subject: npc?.name ?? index.entries.get(npcSourceId)?.name ?? npcSourceId, status: record.locationId === null ? "removed" as const : here ? "present" as const : "changed" as const,
       basisEventIds: record.eventId ? [record.eventId] : [], origin: "structured-placement" as const,
-      note: record.locationId === null ? "明确的位置记录已移出人物；新去处未记录。" : here ? "明确的位置记录指向本地点。" : `位置记录指向 ${location?.name ?? world.tableActivities.locations[record.locationId]?.name ?? record.locationId}；是否属同一现场仍需核对地点对应。` }];
+      note: record.locationId === null ? "已离开，去向未知。" : here ? "人物位置记录在这里。" : `人物位置记录在${location?.name ?? world.tableActivities.locations[record.locationId]?.name ?? "其他地点"}，请结合剧情确认去向。` }];
   });
   judgments.push(...sceneJudgments(module, world, source?.id).map(mark => ({ subject: mark.subject, status: mark.status, basisEventIds: mark.basisEventIds, note: mark.note, origin: "keeper-mark" as const, artifactId: mark.artifactId })));
   return {
@@ -93,11 +93,8 @@ export function buildKeeperSceneReconstruction(
     publishedClueArtifactIds: [...world.artifacts.values()].filter(artifact => artifact.kind === "clue" && !artifact.archived && artifact.audience.kind === "room").map(artifact => artifact.artifactId),
     earlierKeeperNarration,
     pendingJudgments: [
-      ...(!source ? ["当前现场尚未关联到原模组地点或场景；先核对入口，不能自行选一个地点当作已进入。"] : []),
-      "原本条目表示模组关联，不表示人物仍在场、物品仍可取、线索已发现或事件已触发。",
-      "现场事实及 KP 已建立的叙述优先于原本安排；玩家的请求、猜测与计划不等于已发生。",
-      "人物位置只按明确的位置记录判断；普通叙述中的带走、幻境及其他变化须结合原话与后续事实裁定，未记录解除不能自动复原。",
-      "条件、检定及事件是否满足仍需 KP 判断；无证据时保留未知，不重置状态，也不补造成功结果。",
+      ...(!source ? ["当前场景还没有对应的模组地点。"] : []),
+      "模组里的安排可能已经随本团剧情改变。请以已经发生的剧情为准，核对人物去向、玩家计划是否实行，以及尚未解除的异常；还不确定的情况可以先记为「待确认」。",
     ],
   };
 }

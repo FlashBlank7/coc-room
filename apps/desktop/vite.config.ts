@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { localAiBridgePlugin } from "./dev/local-ai-bridge";
 
@@ -18,6 +22,7 @@ export default defineConfig(({ mode }) => ({
   cacheDir: fileURLToPath(new URL(`../../.tmp/vite-${developmentPort}`, import.meta.url)),
   plugins: [
     react(),
+    offlinePdfResources(),
     ...(localAiBridgeEnabled && mode !== "trial"
       ? [localAiBridgePlugin({
           workspaceRoot: fileURLToPath(new URL("../..", import.meta.url)),
@@ -51,6 +56,13 @@ export default defineConfig(({ mode }) => ({
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {
+    // 使用明确的 JavaScript 后缀，让桌面端的静态资源处理器按脚本 MIME 返回模块 worker。
+    rollupOptions: {
+      output: {
+        assetFileNames: asset => asset.name === "pdf.worker.min.mjs"
+          ? "assets/pdf.worker-[hash].js" : "assets/[name]-[hash][extname]",
+      },
+    },
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     minify: process.env.TAURI_ENV_DEBUG ? false : "esbuild",
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
@@ -59,6 +71,33 @@ export default defineConfig(({ mode }) => ({
     setupFiles: "./src/test/setup.ts",
   },
 }));
+
+// PDF.js 按原文件名请求 CMap 和标准字体。开发服务器与离线包共用同一份白名单。
+function offlinePdfResources(): Plugin {
+  const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+  const files = new Map<string, string>();
+  for (const dir of ["cmaps", "standard_fonts"]) {
+    for (const name of readdirSync(join(root, dir))) {
+      files.set(`pdfjs/${dir}/${name}`, join(root, dir, name));
+    }
+  }
+  return {
+    name: "offline-pdf-resources",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const file = files.get(request.url?.slice(1) ?? "");
+        if (!file) return next();
+        response.setHeader("Content-Type", "application/octet-stream");
+        response.end(readFileSync(file));
+      });
+    },
+    generateBundle() {
+      for (const [fileName, file] of files) {
+        this.emitFile({ type: "asset", fileName, source: readFileSync(file) });
+      }
+    },
+  };
+}
 
 function parseDevelopmentPort(candidate: string | undefined): number {
   if (candidate === undefined) return 1420;

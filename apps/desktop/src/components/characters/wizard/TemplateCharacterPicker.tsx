@@ -67,7 +67,7 @@ export function TemplateCharacterPicker({ character, onChange, publicTemplates =
       })}</section>}
     <section aria-label="经典调查员原型" className="grid gap-2"><h3 className="font-semibold text-brass">经典调查员原型</h3>
       <div className="grid gap-3 sm:grid-cols-2">{classicInvestigatorTemplates.map(template => <article key={template.id} className="grid gap-3 rounded-lg border border-zinc-700 p-3">
-        <TitleBadge title={template.title} /><p className="text-xs text-zinc-400">项目原创通用调查员，可修改后用于其他模组。</p>
+        <TitleBadge title={template.title} /><p className="text-xs text-zinc-400">通用调查员模板，可按本团背景修改。</p>
         <Button type="button" variant="secondary" disabled={disabled || !!pending} onClick={() => void run(template.id, () => template.createCharacter({ ownerPeerId: character.ownerPeerId, playerName: character.playerName }))}>套用{template.label}</Button>
       </article>)}</div></section>
   </section>;

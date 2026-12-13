@@ -18,11 +18,11 @@ function Harness() {
 it("takes existing values into separate pools, supports a career's selectable skills, and recalculates totals without adding bases twice", () => {
   render(<Harness />);
   fireEvent.click(screen.getByRole("button", { name: "按职业点＋兴趣点分配" }));
-  fireEvent.change(screen.getByLabelText("职业起步配置"), { target: { value: "记者" } });
+  fireEvent.change(screen.getByLabelText("选择职业参考"), { target: { value: "记者" } });
   expect(screen.getByLabelText("侦查最终值").textContent).toBe("60");
   expect(screen.getByText(/另选一项交涉技能/)).toBeTruthy();
   fireEvent.click(screen.getByLabelText("侦查是职业技能"));
-  fireEvent.click(screen.getByRole("button", { name: "按职业优先整理现有投入" }));
+  fireEvent.click(screen.getByRole("button", { name: "优先使用职业点" }));
   expect((screen.getByLabelText("侦查职业投入") as HTMLInputElement).value).toBe("35");
   expect((screen.getByLabelText("侦查兴趣投入") as HTMLInputElement).value).toBe("0");
   expect(screen.getByLabelText("侦查最终值").textContent).toBe("60");
@@ -37,6 +37,6 @@ it("takes existing values into separate pools, supports a career's selectable sk
   expect(screen.getByLabelText("车卡待修改项").textContent).not.toContain("记者还需选一项交涉技能");
   expect(screen.getByLabelText("车卡待修改项").textContent).toContain("填写具体语言");
   fireEvent.change(screen.getByLabelText("职业点公式"), { target: { value: "custom" } });
-  fireEvent.change(screen.getByLabelText("自定义职业预算"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("自定职业点数"), { target: { value: "0" } });
   expect(screen.getByLabelText("车卡待修改项").textContent).toContain("职业点超出 74 点");
 });

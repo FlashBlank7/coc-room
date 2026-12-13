@@ -27,7 +27,7 @@ export function LegacyKeeperGuideContent({
         <p className="mt-1 whitespace-pre-wrap text-zinc-400">{guide.hook}</p>
       </section>}
       {guide.clueTrail.length > 0 && <section className="rounded bg-zinc-950 p-2">
-        <h4 className="font-semibold text-zinc-200">线索链 · 怎么一步步跑</h4>
+        <h4 className="font-semibold text-zinc-200">可能的调查路线</h4>
         <ol className="mt-1 grid gap-2">
           {guide.clueTrail.map((step, index) => <li key={`${step.title}-${index}`} className="rounded border border-zinc-800 p-2">
             <p className="font-medium text-brass">{index + 1}. {step.title}{sceneName(step.sceneId) ? <span className="ml-1 text-[10px] text-zinc-500">（场景：{sceneName(step.sceneId)}）</span> : null}</p>
@@ -44,7 +44,7 @@ export function LegacyKeeperGuideContent({
         </ol>
       </section>}
       {guide.timeline.length > 0 && <section className="rounded bg-zinc-950 p-2">
-        <h4 className="font-semibold text-zinc-200">时间线 · 调查员不动，世界在动</h4>
+        <h4 className="font-semibold text-zinc-200">事件时间线</h4>
         <ul className="mt-1 grid gap-1">
           {guide.timeline.map((entry, index) => <li key={index} className="text-zinc-400"><span className="text-zinc-200">{entry.when}</span> — {entry.event}</li>)}
         </ul>

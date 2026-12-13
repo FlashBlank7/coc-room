@@ -10,6 +10,7 @@ import { getRepository } from "../../../data/repository";
 import { useAppStore } from "../../../store/app-store";
 import * as seatMedia from "../../../lib/seat-media";
 import { CharacterAiRequestsContext } from "../../characters/HostCharacterRequests";
+import { PregenClaimDeck, PregenSecretCard } from "./PregenClaimDeck";
 
 vi.mock("./AiInvestigatorSeatPanel", () => ({
   AiInvestigatorSeatPanel: ({ tableSeat, onPickFromLibrary }: { tableSeat: TableSeatV2; onPickFromLibrary(): void }) => <div>
@@ -296,7 +297,7 @@ it("shows the live roll set and contrast to the host without rendering any draft
   render(<SharedTableSeatsV2 session={session} world={world} participants={[miniHostSeat, miniPlayerSeat]} setup />);
   const theater = openSeat(/正在锚定身份/);
   const dialog = within(theater);
-  expect(dialog.getByRole("heading", { name: /天命投点围观小剧场/ })).toBeTruthy();
+  expect(dialog.getByRole("heading", { name: "查看调查员投点" })).toBeTruthy();
   expect(dialog.getByText("第 2 组投点")).toBeTruthy();
   expect(dialog.getByText(/力量 90 \/ 体型 40/)).toBeTruthy();
   expect(dialog.getAllByText("—")).toHaveLength(7);
@@ -306,8 +307,8 @@ it("shows the live roll set and contrast to the host without rendering any draft
   expect(theater.textContent).not.toMatch(/SECRET_|117|属性设定/);
   act(() => session.onChargenPreviews?.(new Map([[draft.seatId, { ...message, preview: { ...draft, seq: 2, rollSetNumber: 3, characteristics: { luck: 85 }, recentRoll: undefined } }]])));
   expect(dialog.getByText("第 3 组投点")).toBeTruthy();
-  expect(dialog.getByText(/欧皇附体/)).toBeTruthy();
-  expect(dialog.queryByText(/袖珍猛男/)).toBeNull();
+  expect(dialog.getByText("幸运出众")).toBeTruthy();
+  expect(dialog.queryByText(/力量 90 \/ 体型 40/)).toBeNull();
 });
 
 it("zooms a ready human's public dossier without private notes, hidden background, or stowed gear", () => {
@@ -485,4 +486,213 @@ it("lets the host remove a legacy human chair only after its invitation has been
   expect(session.removeTableSeat).toHaveBeenCalledOnce();
   expect(session.disableSeat).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+function pregenDeckSetup(keeper = false) {
+  const fixture = setup(keeper, keeper ? "keeper" : "investigator");
+  const { session, world } = fixture;
+  Object.assign(world, { activeModule: {
+    moduleId: "deck-module", revision: 1, title: "雨中来信",
+    pregenDirectory: Array.from({ length: 6 }, (_, index) => ({
+      id: `pregen-${index + 1}`, name: `调查员 ${index + 1}`, occupation: "新闻记者",
+      characteristics: { STR: 45, CON: 60, SIZ: 65, DEX: 50, APP: 65, INT: 70, POW: 60, EDU: 75 },
+      skills: { 侦查: 70, 聆听: 60, 图书馆使用: 55, 话术: 50, 摄影: 40, 游泳: 20 },
+      initialItemIds: [], publicBackstory: `第 ${index + 1} 封来信邀请你调查旧宅。`,
+      secretHook: "DECK_MUST_NEVER_RENDER_SECRET", anchors: [{ exactQuote: "KEEPER_SOURCE_NEVER_RENDER" }],
+    })),
+  } });
+  Object.assign(session, { claimPregenCharacter: vi.fn().mockResolvedValue("claim-command"), releasePregenClaim: vi.fn().mockResolvedValue("release-command") });
+  return fixture;
+}
+
+const deckClaimId = "11111111-2222-4333-8444-555555555555";
+function pregenSecretSetup() {
+  const fixture = pregenDeckSetup();
+  const { session, world } = fixture;
+  const owner = session.localSeat.seatId;
+  Object.assign(world, { claimedPregenIdsBySeat: new Map([[owner, "pregen-1"]]), pregenClaimEventIdsBySeat: new Map([[owner, deckClaimId]]) });
+  const character = { ...miniInvestigator, id: `pregen:${deckClaimId}`, ownerPeerId: owner };
+  world.latestCharacters.set(character.id, character);
+  world.tableSeats.set("mine", { ...world.tableSeats.get("mine"), characterId: character.id });
+  const claim = roomEventV2Schema.parse({
+    protocolVersion: 2, roomId: world.roomId, eventId: deckClaimId, sequence: 1,
+    occurredAt: "2026-12-13T00:00:00.000Z", sender: session.localSeat, audience: { kind: "room" }, type: "chat.message",
+    payload: { message: "领取预设角色", format: "plain", pregenClaim: { moduleId: "deck-module", moduleRevision: 1, pregenId: "pregen-1" } },
+  });
+  const secret = roomEventV2Schema.parse({
+    protocolVersion: 2, roomId: world.roomId, eventId: "66666666-7777-4888-8999-000000000000", sequence: 3,
+    occurredAt: "2026-12-13T00:00:01.000Z", sender: { ...miniHostSeat, seatId: "system:table" },
+    audience: { kind: "seats", seatIds: [owner] }, type: "system.notice", causedByCommandId: deckClaimId,
+    payload: { level: "info", message: "AMBER_ONLY_LOCAL_CLAIMER", pregenSecret: { kind: "claimer_only", claimEventId: deckClaimId, claimantSeatId: owner } },
+  });
+  const projection = { world, views: [{ view: "full" as const, event: claim }, { view: "full" as const, event: secret }] };
+  Object.assign(session, { projectForSeat: vi.fn(() => projection) });
+  return { ...fixture, projection, secret };
+}
+
+it("presents six public pregen cards and flips to the public background without rendering secrets or source anchors", () => {
+  const { session } = pregenDeckSetup();
+  render(<PregenClaimDeck session={session} />);
+  expect(screen.getAllByRole("article")).toHaveLength(6);
+  const card = within(screen.getByRole("article", { name: "调查员 1" }));
+  expect(card.getByRole("heading", { name: "调查员 1" })).toBeTruthy();
+  expect(card.getByText("新闻记者")).toBeTruthy();
+  expect(card.getByText("70%")).toBeTruthy();
+  expect(card.getByText("40%")).toBeTruthy();
+  expect(card.queryByText("游泳")).toBeNull();
+  expect(card.getByText("智力")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "翻开调查员 1的人物背景" }));
+  expect(card.getByText("第 1 封来信邀请你调查旧宅。")).toBeTruthy();
+  expect(card.getByRole("button", { name: "合上调查员 1的人物背景" })).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/DECK_MUST_NEVER_RENDER_SECRET|KEEPER_SOURCE_NEVER_RENDER|pregen-1/);
+});
+
+it("blocks incomplete cards on either face and names the missing characteristics", () => {
+  const { session, world } = pregenDeckSetup();
+  Object.assign(world.activeModule!.pregenDirectory![0]!, { characteristics: { STR: 45, INT: 70, POW: 60 } });
+  render(<PregenClaimDeck session={session} />);
+  const first = within(screen.getByRole("article", { name: "调查员 1" }));
+  for (const flip of [false, true]) {
+    if (flip) fireEvent.click(first.getByRole("button", { name: "翻开调查员 1的人物背景" }));
+    expect(first.getByText("待 KP 补齐属性")).toBeTruthy();
+    const button = first.getByRole<HTMLButtonElement>("button", { name: "认领并入座" });
+    expect(button.disabled).toBe(true);
+    expect(button.title).toContain("体质");
+    fireEvent.click(button);
+  }
+  expect(session.claimPregenCharacter).not.toHaveBeenCalled();
+});
+
+it("keeps the newest personal receipt across a revision of the same module", () => {
+  const { session, world, projection, secret } = pregenSecretSetup();
+  if (secret.type !== "system.notice") throw new Error("Expected system notice");
+  Object.assign(world, { activeModule: { ...world.activeModule, revision: 2 } });
+  projection.views.push({ view: "full", event: { ...secret, sequence: 4, eventId: crypto.randomUUID(),
+    payload: { ...secret.payload, message: "新回执" } } });
+  render(<PregenSecretCard session={session} />);
+  expect(screen.getByText("新回执")).toBeTruthy();
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+});
+
+it("claims directly in one click and sends only optional trimmed name and gender customization", async () => {
+  const { session } = pregenDeckSetup();
+  render(<PregenClaimDeck session={session} />);
+  const first = within(screen.getByRole("article", { name: "调查员 1" }));
+  fireEvent.click(first.getByRole("button", { name: "认领并入座" }));
+  await waitFor(() => expect(session.claimPregenCharacter).toHaveBeenCalledWith("pregen-1", {}));
+  await waitFor(() => expect((first.getByRole("button", { name: "认领并入座" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(first.getByRole("button", { name: "翻开调查员 1的人物背景" }));
+  fireEvent.click(first.getByText("微调姓名与性别（可选）"));
+  fireEvent.change(first.getByLabelText("调查员 1的姓名"), { target: { value: "  林默  " } });
+  fireEvent.change(first.getByLabelText("调查员 1的性别"), { target: { value: "  女  " } });
+  fireEvent.click(first.getByRole("button", { name: "认领并入座" }));
+  await waitFor(() => expect(session.claimPregenCharacter).toHaveBeenLastCalledWith("pregen-1", { name: "林默", gender: "女" }));
+});
+
+it("disables a live exclusive claim immediately and exposes release only to another KP before play", async () => {
+  const { session, world } = pregenDeckSetup(true);
+  Object.assign(world, { claimedPregenIdsBySeat: new Map([[miniPlayerSeat.seatId, "pregen-1"]]), pregenClaimEventIdsBySeat: new Map([[miniPlayerSeat.seatId, deckClaimId]]) });
+  world.members.set(miniPlayerSeat.seatId, { seatId: miniPlayerSeat.seatId, displayName: "雨子", gameRole: "investigator" });
+  const view = render(<PregenClaimDeck session={session} />);
+  const first = within(screen.getByRole("article", { name: "调查员 1" }));
+  expect((first.getByRole("button", { name: "已被 雨子 认领" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(first.getByRole("button", { name: "解除认领" }));
+  await waitFor(() => expect(session.releasePregenClaim).toHaveBeenCalledWith(miniPlayerSeat.seatId));
+  Object.assign(world, { sessionPhase: "playing" });
+  view.rerender(<PregenClaimDeck session={session} />);
+  expect(screen.queryByRole("button", { name: "解除认领" })).toBeNull();
+});
+
+it("prevents self-release and prevents another claim while already owning a pregen", () => {
+  const { session, world } = pregenDeckSetup(true);
+  const owner = session.localSeat.seatId;
+  Object.assign(world, { claimedPregenIdsBySeat: new Map([[owner, "pregen-1"]]), pregenClaimEventIdsBySeat: new Map([[owner, deckClaimId]]) });
+  render(<PregenClaimDeck session={session} />);
+  expect(screen.queryByRole("button", { name: "解除认领" })).toBeNull();
+  for (const button of screen.getAllByRole("button", { name: "认领并入座" })) expect((button as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("reports claim failures without inventing a successful claim", async () => {
+  const { session } = pregenDeckSetup();
+  vi.mocked(session.claimPregenCharacter).mockRejectedValue(new Error("这张预设卡已被其他调查员领取，请选择另一张"));
+  render(<PregenClaimDeck session={session} />);
+  fireEvent.click(within(screen.getByRole("article", { name: "调查员 1" })).getByRole("button", { name: "认领并入座" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("已被其他调查员领取");
+  expect(screen.queryByText("已被 玩家 认领")).toBeNull();
+});
+
+it("asks before replacing an existing character and stops when the user cancels", async () => {
+  const { session, world } = pregenDeckSetup();
+  world.tableSeats.set("mine", { ...world.tableSeats.get("mine"), characterId: miniInvestigator.id });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<PregenClaimDeck session={session} />);
+  fireEvent.click(within(screen.getByRole("article", { name: "调查员 1" })).getByRole("button", { name: "认领并入座" }));
+  await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  expect(session.claimPregenCharacter).not.toHaveBeenCalled();
+});
+
+it("rejects a module switch that occurs while confirming character replacement", async () => {
+  const { session, world } = pregenDeckSetup();
+  world.tableSeats.set("mine", { ...world.tableSeats.get("mine"), characterId: miniInvestigator.id });
+  vi.spyOn(window, "confirm").mockImplementation(() => {
+    Object.assign(session, { world: { ...world, activeModule: { ...world.activeModule, moduleId: "other-module" } } });
+    return true;
+  });
+  render(<PregenClaimDeck session={session} />);
+  fireEvent.click(within(screen.getByRole("article", { name: "调查员 1" })).getByRole("button", { name: "认领并入座" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("已变更");
+  expect(session.claimPregenCharacter).not.toHaveBeenCalled();
+});
+
+it("renders only the local claimer's projected receipt and removes it immediately after release or card replacement", () => {
+  const { session, world } = pregenSecretSetup();
+  const view = render(<PregenSecretCard session={session} />);
+  expect(screen.getByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeTruthy();
+  expect(session.projectForSeat).toHaveBeenCalledWith(session.localSeat.seatId);
+  world.tableSeats.set("mine", { ...world.tableSeats.get("mine"), characterId: miniInvestigator.id });
+  view.rerender(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+  world.tableSeats.set("mine", { ...world.tableSeats.get("mine"), characterId: `pregen:${deckClaimId}` });
+  Object.assign(world, { claimedPregenIdsBySeat: new Map(), pregenClaimEventIdsBySeat: new Map() });
+  view.rerender(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+});
+
+it.each(["room-audience", "other-seat", "stale-claim", "other-room", "not-host", "before-claim"])("rejects an unsafe projected secret: %s", (kind) => {
+  const { session, projection, secret } = pregenSecretSetup();
+  if (secret.type !== "system.notice") throw new Error("Expected system notice");
+  projection.views[1] = { view: "full", event: {
+    ...secret,
+    ...(kind === "room-audience" && { audience: { kind: "room" } }),
+    ...(kind === "other-seat" && { audience: { kind: "seats", seatIds: [miniHostSeat.seatId] } }),
+    ...(kind === "other-room" && { roomId: "other-room" }),
+    ...(kind === "not-host" && { sender: miniPlayerSeat }),
+    ...(kind === "before-claim" && { sequence: 0 }),
+    ...(kind === "stale-claim" && { payload: { ...secret.payload, pregenSecret: { kind: "claimer_only", claimantSeatId: session.localSeat.seatId, claimEventId: "99999999-9999-4999-8999-999999999999" } } }),
+  } };
+  render(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+});
+
+it("hides stale secrets after module switches, claim replacement and stale projection snapshots", () => {
+  const { session, world, projection } = pregenSecretSetup();
+  const snapshot = { ...world };
+  const view = render(<PregenSecretCard session={session} />);
+  expect(screen.getByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeTruthy();
+  Object.assign(world, { activeModule: { ...world.activeModule, moduleId: "new-module" } });
+  view.rerender(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+  Object.assign(world, { activeModule: snapshot.activeModule, pregenClaimEventIdsBySeat: new Map([[session.localSeat.seatId, "99999999-9999-4999-8999-999999999999"]]) });
+  projection.world = snapshot;
+  view.rerender(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
+});
+
+it("keeps the private pregen card absent for the host and other investigators even if the secret is in projected views", () => {
+  const { session, world, projection } = pregenSecretSetup();
+  Object.assign(session, { localSeat: miniHostSeat, isHost: true, canKeep: true, gameRole: "keeper" });
+  Object.assign(world, { claimedPregenIdsBySeat: new Map([[miniHostSeat.seatId, "pregen-2"]]), pregenClaimEventIdsBySeat: new Map([[miniHostSeat.seatId, deckClaimId]]) });
+  projection.world = world;
+  render(<PregenSecretCard session={session} />);
+  expect(screen.queryByText("AMBER_ONLY_LOCAL_CLAIMER")).toBeNull();
 });

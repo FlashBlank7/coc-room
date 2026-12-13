@@ -6,8 +6,41 @@ import { applyActivityAction, createRoomWorldStateV2, roomEventV2Schema, type Ac
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { miniHostSeat, miniPlayerSeat, miniInvestigator, miniModule } from "../../../test/scenarios/mini-investigation";
 import { TableActivityCanvas, TableActivityCard, TableActivityLauncher } from "./TableActivities";
+import { moduleLocationReferenceId } from "./TableActivities.helpers";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each([false, true])("keeps soft-pin drafts and reconnects upgraded published locations with changed parser ID=%s", async changedId => {
+  const t = setup();
+  const original = t.module.locations[0]!;
+  const ui = render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
+  await screen.findByLabelText("公开地点名称");
+  fireEvent.change(screen.getByLabelText("公开地点名称"), { target: { value: "手写公开别名" } });
+  fireEvent.change(screen.getByLabelText("公开地点描述"), { target: { value: "保留这份手写草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "仅存为 KP 暗置点" }));
+  expect(t.host.submitConfirmed).not.toHaveBeenCalled();
+  const nextId = changedId ? "reparsed-library" : original.id;
+  const next = { ...t.module, revision: 2, locations: [{ ...original, id: nextId }, { ...original, id: "entry", name: "门厅" }],
+    relations: [{ id: "route", fromEntityId: nextId, toEntityId: "entry", kind: "connected", description: "", sourceRefs: [] }] };
+  t.setWorld({ ...t.world, tableActivities: { ...t.world.tableActivities, locations: {
+    published: { locationId: "published", name: "先前公开的门厅", text: "旧修订公开文字", position: { x: 30, y: 30 },
+      sourceModuleId: next.moduleId, sourceRevision: 1, sourceLocationId: await moduleLocationReferenceId(t.module, "entry") },
+  } } });
+  ui.rerender(<TableActivityCanvas session={t.host} world={t.world} modulePackage={next} />);
+  fireEvent.click(screen.getByRole("button", { name: "🔒 暗置：手写公开别名" }));
+  await screen.findByLabelText("公开地点名称");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("手写公开别名");
+  expect(screen.getByLabelText("公开地点描述")).toHaveValue("保留这份手写草稿");
+  expect(screen.getByRole("checkbox", { name: "先前公开的门厅" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledOnce());
+  expect(t.host.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ payload: { action: expect.objectContaining({
+    name: "手写公开别名", text: "保留这份手写草稿", sourceRevision: 2,
+    sourceLocationId: await moduleLocationReferenceId(next, nextId), connectedLocationIds: ["published"],
+  }) } }));
+});
+
 function setup() {
   let world: RoomWorldStateV2 = { ...createRoomWorldStateV2(), latestCharacters: new Map([[miniInvestigator.id, miniInvestigator]]), tableSeats: new Map([["chair", { tableSeatId: "chair", name: "第一席", keeperSeatId: miniHostSeat.seatId, occupantSeatId: miniPlayerSeat.seatId, characterId: miniInvestigator.id }]]) };
   const session = (host: boolean) => {
@@ -31,6 +64,64 @@ function sharedSetup() {
   Object.assign(t.host, { canKeep: true }); Object.assign(t.player, { canKeep: false });
   return t;
 }
+
+it.each([
+  { split: false, override: undefined, expected: "all" },
+  { split: true, override: undefined, expected: "present_only" },
+  { split: true, override: "全桌", expected: "all" },
+  { split: false, override: "仅在场者", expected: "present_only" },
+])("matches reveal confirmation and actual recipients with split=$split override=$override", async ({ split, override, expected }) => {
+  const t = setup();
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "loc", name: "图书馆", text: "", position: { x: 300, y: 300 } } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.open", activityId: "investigation", locationId: "loc", tableSeatIds: ["chair"] } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.start", activityId: "investigation", force: true } } });
+  // 开始调查不会移动调查员；限定接收者必须依据已经入场的真实位置。
+  t.setWorld({ ...t.world, tableActivities: { ...t.world.tableActivities,
+    characterLocations: { ...t.world.tableActivities.characterLocations, [miniInvestigator.id]: "loc" },
+  } });
+  if (split) {
+    const other = { ...miniInvestigator, id: "other-character", name: "夏", ownerPeerId: "other-player" };
+    t.setWorld({ ...t.world,
+      latestCharacters: new Map(t.world.latestCharacters).set(other.id, other),
+      tableSeats: new Map(t.world.tableSeats).set("other-chair", { tableSeatId: "other-chair", keeperSeatId: miniHostSeat.seatId, occupantSeatId: "other-player", characterId: other.id, name: "另一席" }),
+      tableActivities: { ...t.world.tableActivities, characterLocations: { ...t.world.tableActivities.characterLocations, [other.id]: "elsewhere" } },
+    });
+  }
+  render(<TableActivityCard session={t.host} world={t.world} event={opening("activity.investigation.open", "investigation")} />);
+  expect(screen.getByRole("radio", { name: split ? "仅在场者" : "全桌" })).toBeChecked();
+  if (override) fireEvent.click(screen.getByRole("radio", { name: override }));
+  fireEvent.change(screen.getByLabelText("调查员发现了什么？"), { target: { value: "书页中藏着一张纸条。" } });
+  fireEvent.click(screen.getByRole("button", { name: expected === "all" ? "向全桌公开" : "仅告诉在场者" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledTimes(4));
+  expect(t.host.submitConfirmed).toHaveBeenLastCalledWith({ type: "table.action",
+    audience: expected === "all" ? { kind: "room" } : { kind: "seats", seatIds: [miniPlayerSeat.seatId] },
+    payload: { action: { kind: "activity.investigation.reveal", activityId: "investigation", text: "书页中藏着一张纸条。", clueIds: [], audience: expected } },
+  });
+});
+
+it("labels unready investigation starts and KP date visibility accurately", async () => {
+  const t = setup();
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "loc", name: "图书馆", text: "", position: { x: 300, y: 300 } } } });
+  await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.open", activityId: "investigation", locationId: "loc", tableSeatIds: ["chair"] } } });
+  render(<><TableActivityLauncher session={t.host} world={t.world} /><TableActivityCard session={t.host} world={t.world} event={opening("activity.investigation.open", "investigation")} /></>);
+  expect(screen.getByText("剧情日期（仅 KP）")).toBeInTheDocument();
+  expect(screen.queryByText(/仅自己可见/u)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "不等所有人准备，开始调查" }));
+  await waitFor(() => expect(t.world.tableActivities.investigations.investigation?.status).toBe("active"));
+});
+
+it("uses readable ordinals for separate canvas copies without exposing instance IDs", () => {
+  const t = setup();
+  t.setWorld({ ...t.world, tableActivities: { ...t.world.tableActivities, locations: {
+    first: { locationId: "first", name: "图书馆", text: "", position: { x: 100, y: 100 } },
+    second: { locationId: "second", name: "图书馆", text: "", position: { x: 300, y: 100 } },
+  } } });
+  render(<TableActivityCanvas session={t.host} world={t.world} />);
+  expect(screen.getByRole("button", { name: "地点：图书馆①" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "地点：图书馆②" }));
+  expect(screen.getByRole("region", { name: "当前选中的地点" })).toHaveTextContent("图书馆②");
+  expect(screen.queryByText(/实例/u)).toBeNull();
+});
 
 it("sanitizes location public seeds and edited publication without using private labels", async () => {
   const t = setup();
@@ -56,19 +147,26 @@ it("copies sanitized clue prose into reveal drafts and cleans the final manual e
   const raw = "find v2_location_007, ask v2_npc_001 <!-- coc-room-pdf-page -->";
   t.module.scenes[0]!.locationIds = ["loc"];
   t.module.clues[0]!.revealText = raw;
+  t.module.clues.unshift({ ...t.module.clues[0]!, id: "far", name: "远处的信", revealText: "另一条发现" });
   await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.location.publish", locationId: "loc", name: "图书馆", text: "", sourceLocationId: "loc", position: { x: 300, y: 300 } } } });
   await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.open", activityId: "investigation", locationId: "loc", tableSeatIds: ["chair"] } } });
   await t.host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: { kind: "activity.investigation.start", activityId: "investigation", force: true } } });
   render(<TableActivityCard session={t.host} world={t.world} event={opening("activity.investigation.open", "investigation")} modulePackage={t.module} />);
-  fireEvent.click(screen.getByText("此地点关联的模组线索草稿"));
-  fireEvent.click(screen.getByRole("button", { name: "加入揭示草稿" }));
-  expect(screen.getByLabelText("调查公开揭示")).toHaveValue("find 相关对象, ask 相关对象");
-  fireEvent.change(screen.getByLabelText("调查公开揭示"), { target: { value: raw } });
-  expect(screen.getByLabelText("调查公开揭示")).toHaveValue(raw);
-  await waitFor(() => expect(screen.getByRole("button", { name: "确认并公开揭示" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "确认并公开揭示" }));
+  fireEvent.click(screen.getByText("模组线索草稿"));
+  const add = screen.getAllByRole("button", { name: "加入调查结果" });
+  expect(add).toHaveLength(2);
+  expect(add[0]!.parentElement).toHaveTextContent("当前相关");
+  fireEvent.click(add[1]!);
+  expect(screen.getByLabelText("调查员发现了什么？")).toHaveValue("另一条发现");
+  fireEvent.change(screen.getByLabelText("调查员发现了什么？"), { target: { value: "" } });
+  fireEvent.click(add[0]!);
+  expect(screen.getByLabelText("调查员发现了什么？")).toHaveValue("find 相关对象, ask 相关对象");
+  fireEvent.change(screen.getByLabelText("调查员发现了什么？"), { target: { value: raw } });
+  expect(screen.getByLabelText("调查员发现了什么？")).toHaveValue(raw);
+  await waitFor(() => expect(screen.getByRole("button", { name: "向全桌公开" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "向全桌公开" }));
   await waitFor(() => expect(t.world.tableActivities.investigations.investigation?.revelation?.text).toBe("find 相关对象, ask 相关对象"));
-  expect(t.module.clues[0]!.revealText).toBe(raw);
+  expect(t.module.clues[1]!.revealText).toBe(raw);
 });
 
 it("sanitizes reveal and start location labels without resolving private module names for players", async () => {
@@ -200,15 +298,31 @@ it("lets KP enter one selected shared location after confirmation and keeps curr
   expect(screen.queryByRole("button", { name: "进入调查：地点A" })).toBeNull();
 });
 
-it("requires writing a public name when a template has no public text and never falls back to keeper description", async () => {
+it("prefills an editable location name without player prose and never falls back to keeper description", async () => {
   const t = setup(); t.module.locations[0]!.playerDescription = undefined;
   render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
   fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
   await screen.findByLabelText("公开地点描述");
-  expect(screen.getByLabelText("公开地点名称")).toHaveValue("");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("图书馆");
   expect(screen.getByLabelText("公开地点描述")).toHaveValue("");
-  expect(screen.getByRole("button", { name: "确认公开地点" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "确认公开地点" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("公开地点名称"), { target: { value: "窗边阅览室" } });
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("窗边阅览室");
   expect(t.host.submitConfirmed).not.toHaveBeenCalled();
+});
+
+it("reuses the confirmed public location profile instead of its keeper name and description", async () => {
+  const t = setup();
+  Object.assign(t.host, { getPublicEntityProfile: vi.fn(() => ({ name: "门口的旧楼", description: "公开确认过的门廊。" })) });
+  render(<TableActivityCanvas session={t.host} world={t.world} modulePackage={t.module} />);
+  fireEvent.click(screen.getByRole("button", { name: "图书馆" }));
+  await screen.findByLabelText("公开地点名称");
+  expect(t.host.getPublicEntityProfile).toHaveBeenCalledWith("location", "loc");
+  expect(screen.getByLabelText("公开地点名称")).toHaveValue("门口的旧楼");
+  expect(screen.getByLabelText("公开地点描述")).toHaveValue("公开确认过的门廊。");
+  fireEvent.click(screen.getByRole("button", { name: "确认公开地点" }));
+  await waitFor(() => expect(t.host.submitConfirmed).toHaveBeenCalledOnce());
+  expect(t.host.submitConfirmed).toHaveBeenCalledWith(expect.objectContaining({ payload: { action: expect.objectContaining({ name: "门口的旧楼", text: "公开确认过的门廊。" }) } }));
 });
 
 it("read-only disables publishing and drawing, while players never receive the KP launcher or module sources", () => {
@@ -232,11 +346,11 @@ it("shows source excerpts only in the KP reveal draft and publishes only edited 
   const event = opening("activity.investigation.open", "investigation");
   const ui = render(<TableActivityCard session={t.host} world={t.world} event={event} modulePackage={t.module} />);
   expect(screen.getByText("KEEPER_SOURCE_EXCERPT")).toBeTruthy();
-  fireEvent.click(screen.getByText("此地点关联的模组线索草稿"));
-  fireEvent.click(screen.getByRole("button", { name: "加入揭示草稿" }));
-  fireEvent.change(screen.getByLabelText("调查公开揭示"), { target: { value: "经过编辑的公开调查结论。" } });
-  await waitFor(() => expect(screen.getByRole("button", { name: "确认并公开揭示" })).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", { name: "确认并公开揭示" }));
+  fireEvent.click(screen.getByText("模组线索草稿"));
+  fireEvent.click(screen.getByRole("button", { name: "加入调查结果" }));
+  fireEvent.change(screen.getByLabelText("调查员发现了什么？"), { target: { value: "经过编辑的公开调查结论。" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "向全桌公开" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "向全桌公开" }));
   await waitFor(() => expect(t.world.tableActivities.investigations.investigation?.status).toBe("revealed"));
   const last = vi.mocked(t.host.submitConfirmed).mock.calls.at(-1)?.[0];
   expect(JSON.stringify(last)).not.toContain("KEEPER_SOURCE_EXCERPT");

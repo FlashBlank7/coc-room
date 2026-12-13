@@ -35,7 +35,7 @@ describe("table check chat flow", () => {
     let resolve!: (url: string) => void;
     const resolver = vi.fn().mockImplementation(() => new Promise<string>((done) => { resolve = done; }));
     const ui = render(<TableCheckPanel session={f.session} world={world} resolveAsset={resolver} />);
-    fireEvent.click(screen.getByRole("button", { name: "打开多人检定台 · 抢选掷骰顺位" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开多人检定台 · 选择掷骰顺序" }));
     expect(screen.getByLabelText("森川的头像").textContent).toBe("森");
     await waitFor(() => expect(resolver).toHaveBeenCalledWith(avatar));
     await act(async () => { resolve("blob:seat-avatar"); });
@@ -154,7 +154,7 @@ describe("table check chat flow", () => {
       await expect(submitReplacingCheck(f.session, proposal, previous)).resolves.toBeUndefined();
     }
     f.submitConfirmed.mockResolvedValueOnce("new").mockRejectedValueOnce(new Error("连接中断"));
-    await expect(submitReplacingCheck(f.session, proposal, previous)).resolves.toContain("新申请已提交，上一条申请未能撤回：连接中断");
+    await expect(submitReplacingCheck(f.session, proposal, previous)).resolves.toBe("新申请已发出。上一项可能仍在等待裁定，请在「当前行动」中确认。");
   });
   it("uses an external settings dialog without unmounting ongoing result notices", () => {
     vi.useFakeTimers(); localStorage.setItem("coc-room.check-animation", "off");

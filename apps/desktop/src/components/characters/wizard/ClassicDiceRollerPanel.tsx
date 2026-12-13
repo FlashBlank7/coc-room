@@ -17,7 +17,7 @@ export interface ClassicDiceRollerPanelProps {
   onPendingRollSetChange?(pending: PendingClassicRollSet | undefined): void;
 }
 const keys = Object.keys(characteristicLabels) as CharacteristicKey[];
-const sources = { local: "场外本机投骰", table_witnessed: "本桌现场见证", manual: "手动修改" };
+const sources = { local: "本机投骰", table_witnessed: "桌上公开投骰", manual: "手动修改" };
 
 /** Record only the explicitly edited raw scores, retaining unrelated age checks. */
 export function recordManualCharacteristicChanges(character: Coc7Character, changes: Partial<Coc7Character["characteristics"]>, options: { effectiveValues?: boolean } = {}): Coc7Character {
@@ -70,7 +70,7 @@ export function ClassicDiceRollerPanel({ character, onChange, briefing, inRoom, 
     const setNumber = freshSet ? rollSetNumber + 1 : rollSetNumber;
     const additions: CharacteristicRollRecordV1[] = [];
     try {
-      if (inRoom && !roomRollCharacteristic) throw new Error("当前房间无法记录见证骰，请恢复连接后再投骰，或手动填写。");
+      if (inRoom && !roomRollCharacteristic) throw new Error("暂时无法在桌上投骰。恢复连接后再试，或按本团约定手动填写。");
       // Keep the public preview on the confirmed set until a new die arrives.
       if (freshSet) setPending(setNumber);
       for (const key of selected) {
@@ -110,8 +110,8 @@ export function ClassicDiceRollerPanel({ character, onChange, briefing, inRoom, 
   };
   return <section aria-label="经典属性投骰" className="grid gap-3">
     <p className="text-sm text-zinc-400">力量、体质、敏捷、外貌、意志、幸运投 3D6×5；体型、智力、教育投 (2D6+6)×5。幸运独立于八项属性总点。</p>
-    <p className="text-xs text-zinc-400">填写与投骰设置年龄调整前的原始属性；已确认且不受本次修改影响的年龄检定会保留。</p>
-    <p className="text-xs text-zinc-400">允许重投：{rules.allowAttributeRerolls === -1 ? "不限" : `每项 ${rules.allowAttributeRerolls} 次`} · {inRoom ? "使用房间记录的见证骰" : "使用本机安全随机数"}</p>
+    <p className="text-xs text-zinc-400">这里填写年龄调整前的属性。已有的年龄检定会按需保留。</p>
+    <p className="text-xs text-zinc-400">允许重投：{rules.allowAttributeRerolls === -1 ? "不限" : `每项 ${rules.allowAttributeRerolls} 次`} · {inRoom ? "桌上公开投骰" : "在本机投骰"}</p>
     {!manualOnly && <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full border border-brass/40 px-3 py-1 text-xs text-brass">当前：第 {pending ?? rollSetNumber} 组投点</span>

@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 from typing import TYPE_CHECKING, Any, TextIO
 
 import httpx
@@ -76,7 +77,9 @@ V2_STAGE_INSTRUCTIONS = (
     "quote when possible. Never invent offsets or anchors. Do not invent missing "
     "facts or mechanics. Public descriptions are conservative review drafts and "
     "must omit hidden identities, motives, solutions, and future events. Omit "
-    "unsupported rows instead of filling them with invented facts."
+    "unsupported rows instead of filling them with invented facts. Write summaries and "
+    "notes in concise Simplified Chinese. Keep quote / exactQuote verbatim in the "
+    "original script, with unchanged passage IDs."
 )
 
 
@@ -120,12 +123,12 @@ class StructuredV2StageProvider:
         self._usage_lock = Lock()
 
     def extract_ontology(self, window: V2Window) -> dict[str, Any]:
-        from .v2_models import OntologyCandidateBatchV2
+        from .v23_routing import RoutedOntologyBatch
 
         return self._extract(
             window,
             stage="ontology",
-            target_schema=OntologyCandidateBatchV2.model_json_schema(),
+            target_schema=RoutedOntologyBatch.model_json_schema(),
             catalog=[],
         )
 
@@ -183,7 +186,19 @@ class StructuredV2StageProvider:
                 "with distinct access or visibility into separate locations. Use "
                 "parentLocationId for the enclosing location. Assign each mention "
                 "a local rawId. Use sameAs with coReferenceEvidencePassageIds only "
-                "when the source explicitly identifies both mentions as one entity."
+                "when the source explicitly identifies both mentions as one entity. "
+                "Classify each passage or column independently. Scenes require an in-world "
+                "situation investigators can perceive or act on. Route setup, rules teaching, "
+                "card distribution and pacing to setupCandidates, never to scenes. Keep "
+                "playable portions of mixed sections. Use keeper for private instructions; "
+                "only explicitly player-safe text may supply pitch, creation, hook or warning. "
+                "Treat selectable player roles, investigator sheets and matching back-page "
+                "biographies as pregenCharacters. Pair by role and evidence, including "
+                "alternative identities on one sheet. Never make an NPC for a PC mention. "
+                "Preserve independently evidenced namesake NPCs. Use only visible full skill "
+                "and characteristic values (str, con, siz, dex, app, int, pow, edu, luck); "
+                "omit unreadable cells. Put private goals and personal revelations in "
+                "secretHook, never publicBackstory. Use initialItemIds for starting gear."
             )
         else:
             instructions += (
@@ -193,7 +208,9 @@ class StructuredV2StageProvider:
                 "mechanics stable unique IDs; reference sibling mechanics by their "
                 "IDs, not display names. Keep unknown references explicit for "
                 "local quarantine. Preserve stated success/failure consequences, "
-                "timing, leaving, revival, endings and SAN rewards."
+                "timing, leaving, revival, endings and SAN rewards. Use standard Simplified "
+                "Chinese CoC skills. Put SAN costs in the outcomes, not the skill name. "
+                "Skip tutorial examples and character sheet statistics."
             )
         return self._request(prompt, instructions, stage)
 
@@ -446,21 +463,71 @@ def _module_schema_version(raw: dict[str, Any]) -> int:
     return versions[0] if versions else (2 if raw.get("action") == "parse_module" else 1)
 
 
+def _progress_fields(details: dict[str, Any]) -> dict[str, Any]:
+    # Web 和 Tauri 读取顶层字段；原 details 保留批次证据，不展开模型输入或内部句柄。
+    return {key: details[key] for key in ("phase", "fraction", "stageIndex", "stageTotal", "stageLabel",
+                                         "batchCompleted", "batchTotal", "elapsedMs") if key in details}
+
+
+class _V2Progress:
+    """四阶段合用一个单调时钟，多个并发窗口的心跳不增加完成量。"""
+
+    def __init__(self, report: Callable):
+        self.report = report
+        self.started = monotonic()
+        self.lock = Lock()
+        self.last_tick = -1
+        self.state: dict[str, Any] = {}
+
+    def update(self, stage: str, number: int, fraction: float, completed: int, total: int,
+               message: str, details: dict[str, Any] | None = None) -> None:
+        with self.lock:
+            self.state = {
+                "stageIndex": number, "stageTotal": 4,
+                "stageLabel": ("切分原文", "场景与人物", "线索与检定", "整理与核对")[number - 1],
+                "fraction": round(fraction, 4), "batchCompleted": completed, "batchTotal": total,
+            }
+            self.stage = stage
+            self.report(stage, fraction, message, {**(details or {}), **self.state,
+                        "phase": "stage_start" if not completed else "batch_complete",
+                        "elapsedMs": int((monotonic() - self.started) * 1000)})
+
+    def heartbeat(self, phase: str, details: dict[str, Any]) -> None:
+        # 子进程启动、重试不属于有效批次。心跳只有计时信息，不附加日志文字。
+        if phase != "waiting":
+            return
+        with self.lock:
+            elapsed = int((monotonic() - self.started) * 1000)
+            if elapsed // 1000 != self.last_tick and self.state:
+                self.last_tick = elapsed // 1000
+                self.report(self.stage, self.state["fraction"], "",
+                            {**self.state, "phase": "heartbeat", "elapsedMs": elapsed})
+
+    def extraction(self, details: dict[str, Any]) -> None:
+        stage, total = details["stage"], details["stage_total"]
+        if stage == "validate":
+            self.update("validate", 4, 0.9, 0, 1, "正在核对引用与原文")
+            return
+        number = 2 if stage == "ontology" else 3
+        done = details.get("stage_completed", 0)
+        if number == 2 and not done:
+            count = self.state.get("batchTotal", 1)
+            self.update("prepare", 1, 0.1, count, count, "原文切分完成")
+        label = "正在抽取场景与要素" if number == 2 else "正在抽取线索、物品与检定"
+        fraction = (0.1 if number == 2 else 0.5) + 0.4 * done / max(1, total)
+        self.update("extract", number, fraction, done, total,
+                    f"{label}（已完成 {done}/{total} 批）..." if done else label, details)
+
+
 def _compile_sidecar_v2(
     config: ParseConfig,
     loaded: LoadedSource,
     payload: dict[str, Any],
-    report: Callable[[str, float, str, dict[str, Any] | None], None],
+    progress: _V2Progress,
 ) -> dict[str, Any]:
     from .v2_pipeline import compile_module_v2
 
     provider: StructuredV2StageProvider | None = None
-    progress_lock = Lock()
-    completed_fraction = 0.0
-
-    def provider_progress(phase: str, details: dict[str, Any]) -> None:
-        with progress_lock:
-            report("extract", completed_fraction, f"V2 正在抽取：{phase}", details)
 
     if not config.mock:
         transport: CodexCliExtractor | DeepSeekResponsesExtractor
@@ -481,27 +548,16 @@ def _compile_sidecar_v2(
                 max_output_tokens=config.max_output_tokens,
             )
         provider = StructuredV2StageProvider(
-            transport, progress=provider_progress, observe_usage=True
+            transport, progress=progress.heartbeat, observe_usage=True
         )
 
-    def extraction_progress(details: dict[str, Any]) -> None:
-        nonlocal completed_fraction
-        completed, total = details["completed"], details["total"]
-        label = "正在抽取场景与要素" if details["stage"] == "ontology" else "正在抽取线索、物品与检定"
-        with progress_lock:
-            completed_fraction = completed / total if total else 0.0
-            report("extract", completed_fraction,
-                   f"{label}（已完成 {details['stage_completed']}/{details['stage_total']} 批）...",
-                   details)
-
-    report("extract", 0.0, "正在整理带原文引用的 V2 模组", None)
     module = compile_module_v2(
         loaded,
         provider,
         source_path=payload.get("source_path"),
         enable_ai_adjudication=payload.get("enable_ai_adjudication", True),
         workers=3,
-        progress=extraction_progress,
+        progress=progress.extraction,
     )
     timestamp = config.generated_at.astimezone(timezone.utc).isoformat(
         timespec="milliseconds"
@@ -513,7 +569,7 @@ def _compile_sidecar_v2(
         and loaded.text.strip()
         and not any(
             module[collection]
-            for collection in ("scenes", "locations", "npcs", "items", "clues", "checks")
+            for collection in ("scenes", "locations", "npcs", "items", "clues", "checks", "pregenCharacters", "keeperNotes")
         )
     ):
         # Reserve one of the protocol's 1,000 diagnostic slots for the empty result.
@@ -522,7 +578,7 @@ def _compile_sidecar_v2(
             "未能从原文抽取到任何场景、地点、人物、物品、线索或检定，请检查模型配置或原文内容。",
         ]
     warnings = list(diagnostics["warnings"])
-    report("validate", 1.0, "V2 module validation complete", None)
+    progress.update("validate", 4, 1.0, 1, 1, "模组解析与引用核对完成")
     return {
         "module": module,
         "warnings": warnings,
@@ -567,6 +623,40 @@ def _pdf_visual_page_numbers(
             code="PDF_PAGE_SELECTION",
         )
     return tuple(raw)
+
+
+def _read_visual_batches(loaded: LoadedSource, path: str | Path, numbers: tuple[int, ...],
+                         extractor: CodexCliExtractor, progress: _V2Progress | None = None):
+    # 一次最多渲染四页。随批释放图片，只在所有批次通过后一次性回填，以免后页偏移漂移。
+    pages: list[dict[str, object]] = []
+    usage: dict[str, int] = {}
+    count = (len(numbers) + 3) // 4
+    known_hashes = {p.page_number: p.render_sha256 for p in loaded.pdf_pages if p.render_sha256}
+    if progress:
+        progress.update("pdf_vision", 1, 0, 0, count + 1, "正在读取扫描页")
+    for batch, offset in enumerate(range(0, len(numbers), 4), 1):
+        selected = numbers[offset:offset + 4]
+        rendered = render_pdf_path_selection(path, list(selected))
+        # 分批重读文件时，页序和已有渲染摘要必须与首次读取一致。
+        if (tuple(image.get("pageNumber") for image in rendered) != selected or any(
+                n in known_hashes and known_hashes[n] != image.get("sha256")
+                for n, image in zip(selected, rendered, strict=True))):
+            raise InvalidStructureError("原件的扫描页在解析期间发生变化，未发送这一批图片。")
+        transcripts = (extractor.extract_pdf_visual_pages(rendered, progress=progress.heartbeat)
+                       if progress else extractor.extract_pdf_visual_pages(rendered))
+        if tuple(t.get("pageNumber") for t in transcripts) != selected:
+            raise InvalidStructureError("扫描页与转录页不一致，未写入原文。")
+        for transcript, image in zip(transcripts, rendered, strict=True):
+            pages.append({**transcript, **{key: image[key] for key in ("sha256", "byteLength", "width", "height")}})
+        take_usage = getattr(extractor, "take_last_usage", None)
+        if callable(take_usage):
+            for key, value in take_usage().items():
+                if type(value) is int and value >= 0:
+                    usage[key] = usage.get(key, 0) + value
+        if progress:
+            progress.update("pdf_vision", 1, 0.1 * batch / (count + 1), batch, count + 1,
+                            f"已读取扫描页（{batch}/{count} 批）", {"page_numbers": list(selected)})
+    return inject_pdf_visual_transcripts(loaded, tuple(pages)), tuple(pages), usage, count
 
 
 def process_request(raw: Any, emit: Emit) -> None:
@@ -626,14 +716,21 @@ def process_request(raw: Any, emit: Emit) -> None:
                 }
                 if details:
                     event["details"] = details
+                    if schema_version == 2:
+                        event.update(_progress_fields(details))
                 emit(event)
 
-            report("prepare", 0.0, "正在读取与提取文档正文...", None)
+            progress = _V2Progress(report) if schema_version == 2 else None
+            if progress:
+                progress.update("prepare", 1, 0, 0, 1, "正在读取与提取文档正文...")
+            else:
+                report("prepare", 0.0, "正在读取与提取文档正文...", None)
             config, loaded = _parse_config(payload)
 
             visual_page_numbers = _pdf_visual_page_numbers(payload, config, loaded)
             visual_pages: tuple[dict[str, object], ...] = ()
             visual_provider_usage: dict[str, int] = {}
+            visual_calls = 0
             extractor: CodexCliExtractor | None = None
             if visual_page_numbers:
                 source_path = payload.get("source_path")
@@ -642,15 +739,6 @@ def process_request(raw: Any, emit: Emit) -> None:
                         "PDF visual pages require an authorized PDF path",
                         code="PDF_PAGE_SELECTION",
                     )
-                report(
-                    "pdf_vision",
-                    0.02,
-                    f"Rendering {len(visual_page_numbers)} PDF page(s) for bounded Codex vision",
-                    {"page_numbers": list(visual_page_numbers)},
-                )
-                rendered_pages = render_pdf_path_selection(
-                    source_path, list(visual_page_numbers)
-                )
                 extractor = CodexCliExtractor(
                     model=config.model or "codex-default",
                     executable=str(config.codex_executable or "codex"),
@@ -659,37 +747,13 @@ def process_request(raw: Any, emit: Emit) -> None:
                     max_output_tokens=config.max_output_tokens,
                 )
 
-                transcripts = extractor.extract_pdf_visual_pages(rendered_pages)
-                take_visual_usage = getattr(extractor, "take_last_usage", None)
-                if callable(take_visual_usage):
-                    visual_provider_usage = take_visual_usage()
-                loaded = inject_pdf_visual_transcripts(loaded, transcripts)
+                loaded, visual_pages, visual_provider_usage, visual_calls = _read_visual_batches(
+                    loaded, source_path, visual_page_numbers, extractor, progress)
                 config = config.model_copy(update={"source_text": loaded.text})
-                rendered_by_page = {
-                    page["pageNumber"]: page for page in rendered_pages
-                }
-                visual_pages = tuple(
-                    {
-                        **transcript,
-                        "sha256": rendered_by_page[transcript["pageNumber"]]["sha256"],
-                        "byteLength": rendered_by_page[transcript["pageNumber"]][
-                            "byteLength"
-                        ],
-                        "width": rendered_by_page[transcript["pageNumber"]]["width"],
-                        "height": rendered_by_page[transcript["pageNumber"]]["height"],
-                    }
-                    for transcript in transcripts
-                )
-                report(
-                    "pdf_vision",
-                    0.04,
-                    "PDF visual transcript is ready for structured extraction",
-                    {"page_numbers": list(visual_page_numbers)},
-                )
 
             normalized = normalize_text(config.source_text)
-            if schema_version == 2:
-                compiled = _compile_sidecar_v2(config, loaded, payload, report)
+            if progress:
+                compiled = _compile_sidecar_v2(config, loaded, payload, progress)
             else:
                 parser = ModuleParser(extractor=extractor) if extractor is not None else ModuleParser()
                 result = parser.parse(config, reporter=report)
@@ -732,7 +796,7 @@ def process_request(raw: Any, emit: Emit) -> None:
             for key, value in visual_provider_usage.items():
                 if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                     provider_usage[key] = provider_usage.get(key, 0) + value
-            usage = {"calls": compiled.pop("calls") + (1 if visual_pages else 0)}
+            usage = {"calls": compiled.pop("calls") + visual_calls}
             usage_names = {
                 "completed_turns": "completedTurns",
                 "input_tokens": "inputTokens",
@@ -986,8 +1050,33 @@ def process_request(raw: Any, emit: Emit) -> None:
             task_payload = {
                 key: value for key, value in payload.items() if key not in transport_fields
             }
+            # 旧版桌面备团传输只允许一条结果消息。新调用方可声明支持进度流，
+            # 超出旧传输上限的全书请求默认启用，普通解析任务不受此兼容开关影响。
+            streaming = task_payload.pop("stream_progress", None)
+            if "stream_progress" in payload and type(streaming) is not bool:
+                emit(_error(request_id, "INVALID_KEEPER_GUIDE_TASK", "备团进度开关必须是布尔值。"))
+                return
             task = GenerateKeeperGuideTaskV1.model_validate(task_payload)
-            generated = generate_keeper_guide(task)
+            if streaming is None:
+                from .keeper_guide_batches import INPUT_LIMIT
+                streaming = len(task.digest) > INPUT_LIMIT
+            started = monotonic()
+
+            def guide_progress(event: dict[str, Any]) -> None:
+                # 备团进度独立于解析；批次完成后仍须核对全书覆盖才可报告完成。
+                phase = "stage_start" if event["status"] == "started" else "batch_complete"
+                label = {"extract": "提取原文依据", "plan": "整理主持计划", "draft": "编写主持导引",
+                         "review": "核对主持导引", "repair": "修订主持导引", "patch": "修订主持导引"
+                         }.get(event["stage"], "核对全书覆盖")
+                idx = {"extract": 1, "plan": 2}.get(event["stage"], 3)
+                details = {**event, "stageIndex": idx, "stageTotal": 3, "stageLabel": label,
+                           "batchCompleted": event["completedBatches"], "batchTotal": event["batchCount"],
+                           "elapsedMs": int((monotonic() - started) * 1000), "phase": phase}
+                emit({"protocol_version": PROTOCOL_VERSION, "request_id": request_id, "type": "progress",
+                      "stage": "keeper_guide", "progress": event["fraction"], "message": label,
+                      **_progress_fields(details), "details": details})
+
+            generated = generate_keeper_guide(task, on_progress=guide_progress) if streaming else generate_keeper_guide(task)
             emit(
                 {
                     "protocol_version": PROTOCOL_VERSION,
@@ -1236,6 +1325,10 @@ def _run_parse_v2(args: argparse.Namespace) -> int:
                 timeout_seconds=args.codex_timeout_seconds,
                 max_output_tokens=args.max_output_tokens,
             ))
+            # 独立命令和桌面共用自动选页规则；离线模式不会隐式启动视觉调用。
+            pages = tuple(p.page_number for p in loaded.pdf_pages if p.needs_vision)
+            if pages:
+                loaded, _, _, _ = _read_visual_batches(loaded, args.source, pages, provider.transport)
         elif args.provider == "deepseek":
             api_key = os.environ.get(args.api_key_env, "").strip()
             if not api_key:

@@ -1099,6 +1099,7 @@ async fn run_permitted_module_parser(
     let mut stdout = Vec::new();
     let mut stdout_cursor = 0;
     let mut messages = Vec::new();
+    let mut progress_state = ParserProgressState::default();
     let mut stderr_bytes = 0;
     loop {
         // Check the cancel flag between short recv windows so an explicit stop
@@ -1122,13 +1123,14 @@ async fn run_permitted_module_parser(
                 if !append_bytes_bounded(&mut stdout, &bytes, MAX_SIDECAR_STDOUT_BYTES) {
                     return Err("模组解析器输出超过安全上限，已终止解析器".to_string());
                 }
-                for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
+                for mut message in parse_jsonl_messages(&stdout, &mut stdout_cursor, false)? {
                     validate_sidecar_request_id(&message, &request.id)?;
+                    progress_state.validate_and_track(&mut message)?;
                     if message.get("type").and_then(Value::as_str) == Some("progress") {
                         app.emit("module-parser-progress", message.clone())
                             .map_err(|_| "无法向模组编辑器发送解析进度".to_string())?;
                     }
-                    messages.push(message);
+                    retain_parser_message(&mut messages, message);
                 }
             }
             CommandEvent::Stderr(bytes) => {
@@ -1150,13 +1152,14 @@ async fn run_permitted_module_parser(
         }
     }
 
-    for message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
+    for mut message in parse_jsonl_messages(&stdout, &mut stdout_cursor, true)? {
         validate_sidecar_request_id(&message, &request.id)?;
+        progress_state.validate_and_track(&mut message)?;
         if message.get("type").and_then(Value::as_str) == Some("progress") {
             app.emit("module-parser-progress", message.clone())
                 .map_err(|_| "无法向模组编辑器发送解析进度".to_string())?;
         }
-        messages.push(message);
+        retain_parser_message(&mut messages, message);
     }
     if messages.is_empty() {
         Err("模组解析器没有返回结果".to_string())
@@ -1216,6 +1219,93 @@ fn validate_sidecar_request_id(message: &Value, request_id: &str) -> Result<(), 
         return Err("模组解析器返回了不匹配的任务 ID".to_string());
     }
     Ok(())
+}
+
+// 原生桥与网页桥遵守相同的可选字段边界；每个请求独立维护单调进度。
+#[derive(Default)]
+struct ParserProgressState {
+    fraction: Option<f64>,
+    elapsed_ms: Option<u64>,
+}
+
+impl ParserProgressState {
+    fn validate_and_track(&mut self, message: &mut Value) -> Result<(), String> {
+        if message.get("type").and_then(Value::as_str) != Some("progress") {
+            return Ok(());
+        }
+        let invalid = || "模组解析器结构化进度无效".to_string();
+        let object = message.as_object_mut().ok_or_else(invalid)?;
+        if !object.get("stage").is_some_and(Value::is_string)
+            || !object.get("message").is_some_and(Value::is_string) {
+            return Err(invalid());
+        }
+        for key in ["fraction", "progress"] {
+            if let Some(value) = object.get(key) {
+                let number = value.as_f64().ok_or_else(invalid)?;
+                if !number.is_finite() || !(0.0..=1.0).contains(&number) {
+                    return Err(invalid());
+                }
+            }
+        }
+        for key in ["stageIndex", "stageTotal", "batchCompleted", "batchTotal", "elapsedMs"] {
+            if let Some(value) = object.get(key) {
+                if value.as_u64().filter(|number| *number <= 9_007_199_254_740_991).is_none() {
+                    return Err(invalid());
+                }
+            }
+        }
+        for (key, maximum) in [("phase", 128), ("stageLabel", 256)] {
+            if let Some(value) = object.get(key) {
+                let text = value.as_str().ok_or_else(invalid)?;
+                if text.trim().is_empty() || text.encode_utf16().count() > maximum {
+                    return Err(invalid());
+                }
+            }
+        }
+        for (completed, total) in [("stageIndex", "stageTotal"), ("batchCompleted", "batchTotal")] {
+            if let (Some(completed), Some(total)) = (object.get(completed).and_then(Value::as_u64), object.get(total).and_then(Value::as_u64)) {
+                if completed > total { return Err(invalid()); }
+            }
+        }
+        if object.get("isHeartbeat").is_some_and(|value| !value.is_boolean()) {
+            return Err(invalid());
+        }
+        if object.get("stage").and_then(Value::as_str) == Some("waiting")
+            || object.get("phase").and_then(Value::as_str) == Some("heartbeat") {
+            object.insert("isHeartbeat".to_string(), Value::Bool(true));
+        }
+        if let Some(incoming) = object.get("fraction").or_else(|| object.get("progress")).and_then(Value::as_f64) {
+            self.fraction = Some(self.fraction.unwrap_or(0.0).max(incoming));
+        }
+        if let Some(fraction) = self.fraction {
+            object.insert("fraction".to_string(), serde_json::json!(fraction));
+            if object.contains_key("progress") { object.insert("progress".to_string(), serde_json::json!(fraction)); }
+        }
+        if let Some(incoming) = object.get("elapsedMs").and_then(Value::as_u64) {
+            self.elapsed_ms = Some(self.elapsed_ms.unwrap_or(0).max(incoming));
+        }
+        if let Some(elapsed_ms) = self.elapsed_ms {
+            object.insert("elapsedMs".to_string(), serde_json::json!(elapsed_ms));
+        }
+        Ok(())
+    }
+}
+
+fn retain_parser_message(messages: &mut Vec<Value>, message: Value) {
+    // 连续同文案仅更新状态，长任务最多保存 200 条进度；终态不删除。
+    let progress = message.get("type").and_then(Value::as_str) == Some("progress");
+    if progress && messages.last().is_some_and(|last| last.get("type").and_then(Value::as_str) == Some("progress")
+        && last.get("stage") == message.get("stage")
+        && (last.get("message") == message.get("message") || (last["isHeartbeat"] == true && message["isHeartbeat"] == true))) {
+        *messages.last_mut().expect("last message exists") = message;
+        return;
+    }
+    messages.push(message);
+    if progress && messages.iter().filter(|item| item.get("type").and_then(Value::as_str) == Some("progress")).count() > 200 {
+        if let Some(index) = messages.iter().position(|item| item.get("type").and_then(Value::as_str) == Some("progress")) {
+            messages.remove(index);
+        }
+    }
 }
 
 fn append_bytes_bounded(buffer: &mut Vec<u8>, bytes: &[u8], limit: usize) -> bool {
@@ -1714,6 +1804,48 @@ mod tests {
 
         assert!(validate_sidecar_request_id(&message, "active").is_err());
         assert!(validate_sidecar_request_id(&message, "other").is_ok());
+    }
+
+    #[test]
+    fn structured_progress_is_validated_and_monotonic() {
+        let mut state = ParserProgressState::default();
+        let initial = serde_json::json!({ "type": "progress", "stage": "stage3", "message": "整理检定", "fraction": 0.6,
+            "phase": "extract", "stageLabel": "检定", "stageIndex": 3, "stageTotal": 7,
+            "batchCompleted": 1, "batchTotal": 2, "elapsedMs": 5000, "isHeartbeat": false });
+        state.validate_and_track(&mut initial.clone()).unwrap();
+        let mut heartbeat = initial.clone();
+        heartbeat["stage"] = serde_json::json!("waiting");
+        heartbeat["fraction"] = serde_json::json!(0.2);
+        heartbeat["elapsedMs"] = serde_json::json!(1000);
+        state.validate_and_track(&mut heartbeat).unwrap();
+        assert_eq!(heartbeat["fraction"], 0.6);
+        assert_eq!(heartbeat["elapsedMs"], 5000);
+        assert_eq!(heartbeat["isHeartbeat"], true);
+        let mut v2_tick = initial.clone();
+        v2_tick["phase"] = serde_json::json!("heartbeat");
+        state.validate_and_track(&mut v2_tick).unwrap();
+        assert_eq!(v2_tick["isHeartbeat"], true);
+        for (key, value) in [("fraction", serde_json::json!(2)), ("elapsedMs", serde_json::json!(-1)),
+            ("batchCompleted", serde_json::json!(3)), ("stageTotal", serde_json::json!(1.5)),
+            ("phase", Value::Null), ("isHeartbeat", serde_json::json!("true"))] {
+            let mut invalid = initial.clone();
+            invalid[key] = value;
+            assert!(state.validate_and_track(&mut invalid).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn progress_history_is_coalesced_and_bounded_without_dropping_terminal() {
+        let mut messages = Vec::new();
+        for index in 0..230 {
+            let progress = serde_json::json!({ "type": "progress", "stage": "extract", "message": index.to_string(), "elapsedMs": index });
+            retain_parser_message(&mut messages, progress.clone());
+            retain_parser_message(&mut messages, progress);
+        }
+        assert_eq!(messages.len(), 200);
+        retain_parser_message(&mut messages, serde_json::json!({ "type": "result", "module": {} }));
+        assert_eq!(messages.len(), 201);
+        assert_eq!(messages.last().unwrap()["type"], "result");
     }
 
     #[test]

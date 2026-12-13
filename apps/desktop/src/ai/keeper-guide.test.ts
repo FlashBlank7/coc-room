@@ -1,15 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { modulePackageSchema, type KeeperPreparationV1, type KeeperGuideV1, type ModulePackageV1 } from "@coc-room/protocol";
-import { buildModuleDigest, generateKeeperGuide, runKeeperGuideStep } from "./keeper-guide";
+import { asModulePackageV1View, extractModuleV2Blueprint, modulePackageSchema, modulePackageV2Schema, type KeeperPreparationV1, type KeeperGuideV1, type ModulePackageV1 } from "@coc-room/protocol";
+import { buildModuleDigest, generateKeeperGuide, runKeeperGuideStep, startKeeperGuideRun } from "./keeper-guide";
 import { validateGuideEvidence } from "./keeper-guide-context";
+import { keeperInputHash } from "./keeper-workflow";
 
-const { runWebDevelopmentAiTask, getSetting, invokeNative } = vi.hoisted(() => ({
+const { runWebDevelopmentAiTask, getSetting, invokeNative, repository } = vi.hoisted(() => ({
   runWebDevelopmentAiTask: vi.fn(),
   getSetting: vi.fn(async () => undefined as string | undefined),
   invokeNative: vi.fn(),
+  repository: { getModule: vi.fn(async () => undefined as { package: ModulePackageV1; sourceText: string } | undefined),
+    getModuleDraft: vi.fn(async () => undefined), saveModuleDraft: vi.fn(async (_value: { package: ModulePackageV1 }) => undefined),
+    saveModule: vi.fn(async (_value: unknown, _options: unknown) => undefined), deleteModuleDraft: vi.fn(async () => undefined) },
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeNative }));
 afterEach(() => { Reflect.deleteProperty(globalThis, "__TAURI_INTERNALS__"); vi.clearAllMocks(); });
+
+it.each([false, true])("retains the request capacity guard before any transport (native=%s)", async (native) => {
+  if (native) Object.defineProperty(globalThis, "__TAURI_INTERNALS__", { value: {}, configurable: true });
+  await expect(runKeeperGuideStep({ modulePackage: modulePackage(), provider: "deepseek", model: "", signal: new AbortController().signal,
+    inputDigest: { sources: [{ sourceId: "source-original", text: "原".repeat(300_001) }] },
+  }, { workflowStage: "extract" })).rejects.toThrow("没有截断原文");
+  expect(invokeNative).not.toHaveBeenCalled();
+  expect(runWebDevelopmentAiTask).not.toHaveBeenCalled();
+  expect(getSetting).not.toHaveBeenCalled();
+});
 
 function preparation(): KeeperPreparationV1 {
   const note = { title: "仪式与失踪", text: "乐团的失踪源于地下室仪式。", kind: "source" as const, sources: [{ sourceId: "source-original", excerpt: "乐团被地下室仪式困住。" }] };
@@ -28,7 +42,80 @@ vi.mock("./web-development-ai-bridge", async (importOriginal) => {
 
 vi.mock("../data/repository", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../data/repository")>();
-  return { ...actual, getRepository: async () => ({ getSetting }) };
+  return { ...actual, getRepository: async () => ({ getSetting, ...repository }) };
+});
+
+it("preserves the canonical V2 blueprint in partial drafts and saves with the expected base revision", async () => {
+  const { suggestedChecks: _checks, relations: _relations, ...base } = modulePackage();
+  const blueprint = modulePackageV2Schema.parse({ ...base, schemaVersion: 2, sourceDocuments: [], scenes: [], npcs: [], clues: [],
+    passages: [], locationEdges: [], items: [], pregenCharacters: [], checks: [], sentinelRules: [], endings: [],
+    diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: ["原有诊断保留"] } });
+  const view = asModulePackageV1View(blueprint);
+  expect(await keeperInputHash(view, "", "codex", "")).not.toBe(await keeperInputHash(asModulePackageV1View({ ...blueprint,
+    diagnostics: { ...blueprint.diagnostics, warnings: ["蓝图尾部改变"] } }), "", "codex", ""));
+  const workflow = await import("./keeper-workflow");
+  const prepared: KeeperGuideV1 = { schemaVersion: 1, truth: "故事", hook: "委托", clueTrail: [], timeline: [], endings: [], pacing: "", preparation: { ...preparation(), scenes: [] } };
+  const spy = vi.spyOn(workflow, "prepareKeeperGuide").mockImplementation(async (request) => {
+    await request.onPartial?.(prepared);
+    return prepared;
+  });
+  repository.getModule.mockResolvedValue({ package: view, sourceText: "原始文本" });
+  try {
+    await startKeeperGuideRun({ modulePackage: view, provider: "codex", model: "" });
+    const draft = repository.saveModuleDraft.mock.calls[0]![0].package;
+    expect(extractModuleV2Blueprint(draft)).toMatchObject({ schemaVersion: 2, diagnostics: blueprint.diagnostics, keeperGuide: prepared });
+    expect(repository.saveModule).toHaveBeenCalledWith({ package: { ...blueprint, revision: blueprint.revision + 1, metadata: { ...blueprint.metadata, updatedAt: expect.any(String) }, keeperGuide: prepared }, sourceText: "原始文本" }, { expectedBaseRevision: blueprint.revision });
+    expect(blueprint.keeperGuide).toBeUndefined();
+  } finally {
+    spy.mockRestore();
+    repository.getModule.mockResolvedValue(undefined);
+  }
+});
+
+it("prepares oversized source and world data with 121 scenes and NPCs through bounded transports, retaining the tail", async () => {
+  const module = modulePackage();
+  const tail = "全书最后的条件：午夜后禁止返回地下室。";
+  const sourceText = "原文资料。".repeat(65_000) + tail;
+  module.scenes = Array.from({ length: 121 }, (_, index) => ({ ...module.scenes[0]!, id: `scene-${index}`, name: `第${index}幕`,
+    description: "世界资料。".repeat(500), clueIds: [], npcIds: [`npc-${index}`] }));
+  module.npcs = module.scenes.map((scene, index) => ({ id: `npc-${index}`, name: `人物${index}`, description: "当前角色", role: "", motivation: "", traits: [], sourceRefs: [] }));
+  // 同一幕与关联人物各有一百条合规引文，单独取此幕仍超过传输上限。
+  const refs = Array.from({ length: 100 }, (_, i) => ({
+    sourceId: "source-original", start: i * 2_000, end: (i + 1) * 2_000, excerpt: sourceText.slice(i * 2_000, (i + 1) * 2_000),
+  }));
+  module.scenes[0]!.sourceRefs = refs;
+  module.npcs[0]!.sourceRefs = refs;
+  modulePackageSchema.parse(module);
+  type TestInput = { workflowStage?: string; sources?: { sourceId: string; text: string }[];
+    scenes: { id: string; npcIds: string[] }[]; preparationCastIds: string[] };
+  const requests: TestInput[] = [];
+  runWebDevelopmentAiTask.mockImplementation(async (_task, request) => {
+    const input = JSON.parse(request.digest) as TestInput;
+    requests.push(input);
+    expect([...request.digest].length).toBeLessThanOrEqual(300_000);
+    const source = input.sources?.find((entry: { text: string }) => entry.text?.includes(tail));
+    const note = source ? { title: "结尾限制", text: tail, kind: "source", sources: [{ sourceId: "source-original", excerpt: tail }] }
+      : { title: "参考", text: "保持本批条件", kind: "advice", sources: [] };
+    let guide: unknown;
+    if (input.workflowStage === "extract") guide = { facts: [{ id: "local-fact", category: "timing", sceneIds: [], note }] };
+    else if (input.workflowStage === "plan") guide = { scenes: input.scenes.map((scene: { id: string }) => ({ sceneId: scene.id, factIds: [], purpose: "调查", alternativeRoutes: note })) };
+    else guide = { preparation: { truth: note, hook: note, playerBriefing: note, essentials: [note], timeline: [], endings: [], publicClues: [],
+      cast: input.preparationCastIds.map((npcId: string) => ({ npcId, notes: [note] })),
+      scenes: input.scenes.map((scene: { id: string; npcIds: string[] }) => ({ sceneId: scene.id, purpose: note, openingDraft: "开始调查", actions: [], exits: [], pitfalls: [],
+        publicEntities: scene.npcIds.map((entityId) => ({ kind: "npc", entityId, name: "来客", text: "可见人物", when: note })) })) } };
+    return [{ type: "result", result: { guide } }];
+  });
+  const progress: { fraction: number; stageLabel: string; elapsedMs: number }[] = [];
+  const result = await generateKeeperGuide({ modulePackage: module, sourceText, provider: "codex", model: "", signal: new AbortController().signal, onProgress: (value) => { progress.push(value); } });
+  expect(result.preparation?.scenes).toHaveLength(121);
+  expect(result.preparation?.cast).toHaveLength(121);
+  expect(result.workflow?.evidence?.facts.some((fact) => fact.note.sources.some((quote) => quote.excerpt === tail))).toBe(true);
+  expect(requests.filter((input) => input.workflowStage === "extract").map((input) => JSON.stringify(input)).join("")).toContain(tail);
+  expect(requests.filter((input) => input.workflowStage === "draft").every((input) => input.sources?.every((source) => source.text.length < sourceText.length))).toBe(true);
+  expect(requests.filter((input) => input.workflowStage === "draft").every((input) => input.preparationCastIds.length <= 8)).toBe(true);
+  expect(progress.at(-1)?.fraction).toBe(1);
+  expect(progress.every((value, index) => value.fraction >= (progress[index - 1]?.fraction ?? 0) && value.elapsedMs >= 0 && value.stageLabel.length)).toBe(true);
+  expect(await keeperInputHash(module, sourceText, "codex", "")).not.toBe(await keeperInputHash(module, sourceText + "尾部改动", "codex", ""));
 });
 
 it("retries an invalid patch path once without changing the candidate or rewriting unrelated prose", async () => {

@@ -151,6 +151,17 @@ describe("module workspace checkpoints", () => {
     expect(store.getActive()?.lastValidPackage?.schemaVersion).toBe(2);
   });
 
+  it("keeps only unfinished section text beside the valid blueprint and rejects non-text edits", () => {
+    const storage = new StorageStub();
+    const pkg = v2();
+    const sectionDrafts = { '["overview"]': '"还没写完', '["locations",0]': '{' };
+    const value = checkpoint({ moduleId: pkg.moduleId, lastValidPackage: pkg, sectionDrafts,
+      rawJsonBuffer: null, isJsonValid: true, reviewSection: "json" });
+    new ModuleDraftStorage(storage).save(value);
+    expect(new ModuleDraftStorage(storage).getActive()).toMatchObject({ sectionDrafts, lastValidPackage: pkg, rawJsonBuffer: null });
+    expect(moduleWorkspaceCheckpointSchema.safeParse({ ...value, sectionDrafts: { bad: 1 } }).success).toBe(false);
+  });
+
   it("hydrates real package defaults in both package fields before returning typed checkpoints", () => {
     const storage = new StorageStub();
     const rawPackage = { ...v2(), sourceDocuments: [{ id: "source-one", name: "source.txt", mediaType: "text/plain",

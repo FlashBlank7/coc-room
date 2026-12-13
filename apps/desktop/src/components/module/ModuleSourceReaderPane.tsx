@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { resolveModuleSourceLabel, validateUtf16SpanInText, type ModulePackageV1 } from "@coc-room/protocol";
 import {
-  cleanSourceExcerpt, coalesceSourceReferences, resolveVerifiedSourceTextMap, tokenizeSourceForReader,
+  cleanSourceExcerpt, coalesceSourceReferences, resolvePdfPage, resolveVerifiedSourceTextMap, tokenizeSourceForReader,
   type ModuleSourceJumpTarget, type ReaderReference,
 } from "../../lib/module-source-slicer";
+import { PdfSourceViewer, type OriginalPdfSource } from "./PdfSourceViewer";
 
 export interface ModuleSourceReaderPaneProps {
   readonly open: boolean;
   readonly mode?: "split" | "drawer";
   readonly sourceName?: string;
+  readonly originalPdf?: OriginalPdfSource;
+  readonly targetPage?: number;
   readonly sourceText?: string;
   readonly target?: ModuleSourceJumpTarget | null;
   readonly onClose: () => void;
@@ -20,15 +23,51 @@ function sourceLabel(name: string | undefined, sourceId?: string) {
   return label === sourceId ? "模组原文" : label;
 }
 
+function isMissingOriginal(error: unknown): boolean {
+  const reason = error && typeof error === "object" && "code" in error ? error.code
+    : error instanceof Error ? error.message : error;
+  return typeof reason === "string" && /^(not_found|unavailable)$/i.test(reason);
+}
+
 export function ModuleSourceReaderPane({
-  open, mode = "split", sourceName, sourceText, target, onClose,
+  open, mode = "split", sourceName, sourceText, target, targetPage, originalPdf, onClose,
 }: ModuleSourceReaderPaneProps): JSX.Element | null {
+  const [plainText, setPlainText] = useState(false);
+  const [missingPdf, setMissingPdf] = useState<OriginalPdfSource>();
+  // 联合 KP 只收到原件元数据。沿用查看器的懒读取，按原件对象区分同名修订。
+  const viewerPdf = useMemo(() => {
+    const load = originalPdf?.loadBytes;
+    if (!load || originalPdf.data || originalPdf.url) return originalPdf;
+    return {
+      ...originalPdf,
+      async loadBytes() {
+        try {
+          const bytes = await load();
+          if (bytes) return bytes;
+        } catch (error) {
+          // 摘要校验等异常仍由 PDF 查看器报告，不能误报为本机缺件。
+          if (!isMissingOriginal(error)) throw error;
+        }
+        setMissingPdf(originalPdf);
+        return undefined;
+      },
+    };
+  }, [originalPdf]);
+  const fallback = !!originalPdf && (missingPdf === originalPdf || !(originalPdf.data || originalPdf.url || originalPdf.loadBytes));
+  // 新的核对请求直接打开原件，切换文字时才切分和挂载完整正文。
+  useEffect(() => setPlainText(false), [open, target?.sourceId, target?.start, target?.end, target?.pageNumber, targetPage, originalPdf?.fileName]);
+  const showPdf = open && !!originalPdf && !plainText && !fallback;
+  const pageNumber = useMemo(() => showPdf ? targetPage ?? resolvePdfPage(sourceText, target) : undefined,
+    [showPdf, targetPage, sourceText, target]);
   const body = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
   const [currentPage, setCurrentPage] = useState<number>();
-  const tokens = useMemo(() => open && sourceText ? tokenizeSourceForReader(sourceText) : [], [open, sourceText]);
+  const tokens = useMemo(() => open && !showPdf && sourceText ? tokenizeSourceForReader(sourceText) : [], [open, showPdf, sourceText]);
   const pages = useMemo(() => tokens.filter(token => token.kind === "page"), [tokens]);
   const valid = target && sourceText && validateUtf16SpanInText(sourceText, target.start, target.end).ok;
+  const quote = showPdf && target
+    ? cleanSourceExcerpt(target.excerpt || (valid && sourceText ? sourceText.slice(target.start, target.end) : ""))
+    : undefined;
   const scrollTo = (selector: string) => {
     const root = body.current;
     const item = root?.querySelector<HTMLElement>(selector);
@@ -55,11 +94,20 @@ export function ModuleSourceReaderPane({
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }} className={"flex min-h-0 min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-brass/50 bg-[#171610] text-[#e7d8b6] shadow-2xl " +
     (mode === "drawer" ? "fixed inset-y-2 right-2 z-[100] w-[min(36rem,calc(100vw-1rem))]" : "h-full w-full lg:sticky lg:top-3 lg:h-[calc(100dvh-3rem)] lg:self-start")}>
-    <header className="flex items-center justify-between gap-2 border-b border-brass/30 bg-[#242017] px-4 py-3">
-      <div className="min-w-0"><h2 className="font-serif text-lg text-amber-200">原文对照阅读栏</h2>
-        <p className="truncate text-xs text-brass">{sourceLabel(sourceName, target?.sourceId)}</p></div>
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-brass/30 bg-[#242017] px-4 py-3">
+      <div className="min-w-0 flex-1 basis-32"><h2 className="font-serif text-lg text-amber-200">原文对照阅读栏</h2>
+        <p className="truncate text-xs text-brass">{sourceLabel(sourceName ?? originalPdf?.fileName, target?.sourceId)}</p></div>
+      {originalPdf && <div role="group" aria-label="原文视图" className="flex rounded-lg border border-brass/50 bg-stone-950 p-0.5 text-xs">
+        {["原版 PDF", fallback ? "纯文本原文" : "纯文本"].map((label, index) => <button type="button" key={label}
+          aria-pressed={showPdf === (index === 0)} onClick={() => { setPlainText(index === 1); if (index === 0) setMissingPdf(undefined); }}
+          className="rounded-md px-3 py-1.5 font-medium text-amber-100 hover:bg-brass/20 aria-pressed:bg-[#d6b16b] aria-pressed:text-stone-950">{label}</button>)}
+      </div>}
       <button type="button" className="shrink-0 rounded border border-brass/40 px-3 py-1 text-sm hover:bg-brass/20" onClick={onClose}>关闭原文</button>
     </header>
+    {fallback && <p role="status" className="shrink-0 px-4 py-2 text-xs text-stone-400">
+      {sourceText ? "原版 PDF 仅保存在导入该模组的设备本机，已为你自动切换至同步原文伴读。" : "原版 PDF 仅保存在导入该模组的设备本机。"}
+    </p>}
+    {showPdf && viewerPdf ? <PdfSourceViewer originalPdf={viewerPdf} targetPage={pageNumber} quote={quote} /> : <>
     {pages.length > 0 && <nav ref={nav} aria-label="按页跳转" className="flex shrink-0 gap-2 overflow-x-auto border-b border-brass/20 p-3">
       {pages.map(page => <button type="button" key={page.start} aria-current={currentPage === page.start ? "page" : undefined}
         className="shrink-0 rounded-full aria-[current=page]:bg-brass aria-[current=page]:text-stone-950 border border-brass/40 px-3 py-1 text-xs hover:bg-brass/20"
@@ -77,11 +125,13 @@ export function ModuleSourceReaderPane({
         return <span key={token.start}>{sourceText.slice(token.start, start)}<mark data-highlighted="true" className="rounded-sm bg-amber-300/90 text-stone-950">{sourceText.slice(start, end)}</mark>{sourceText.slice(end, token.end)}</span>;
       })}
     </div>
+    </>}
   </aside>;
   return mode === "drawer" ? createPortal(pane, document.body) : pane;
 }
 
 export interface SourceReaderOptions {
+  readonly originalPdf?: OriginalPdfSource;
   readonly sourceText?: string;
   /** 已按当前模组修订核对身份的原始 UTF-16 缓冲区；此处不清洗或重新生成原文。 */
   readonly sourceTextBySourceId?: ReadonlyMap<string, string>;
@@ -96,7 +146,7 @@ export interface SourceReader {
   readonly drawer?: JSX.Element;
 }
 
-export function useSourceReader(modulePackage: ModulePackageV1 | undefined, { sourceText, sourceTextBySourceId, onJumpToSource }: SourceReaderOptions): SourceReader {
+export function useSourceReader(modulePackage: ModulePackageV1 | undefined, { sourceText, sourceTextBySourceId, onJumpToSource, originalPdf }: SourceReaderOptions): SourceReader {
   const texts = useMemo(() => sourceTextBySourceId ?? resolveVerifiedSourceTextMap(modulePackage, sourceText), [modulePackage, sourceText, sourceTextBySourceId]);
   const names = useMemo(() => new Map(modulePackage?.sourceDocuments.map(doc => [doc.id, doc.name])), [modulePackage?.sourceDocuments]);
   const [selection, setSelection] = useState<{ texts: typeof texts; target: ModuleSourceJumpTarget }>();
@@ -105,7 +155,7 @@ export function useSourceReader(modulePackage: ModulePackageV1 | undefined, { so
     texts, names,
     jump: onJumpToSource ?? ((next: ModuleSourceJumpTarget) => setSelection({ texts, target: next })),
     drawer: target && <ModuleSourceReaderPane open mode="drawer" target={target} sourceName={names.get(target.sourceId)}
-      sourceText={texts.get(target.sourceId)} onClose={() => setSelection(undefined)} />,
+      sourceText={texts.get(target.sourceId)} originalPdf={originalPdf} onClose={() => setSelection(undefined)} />,
   };
 }
 
@@ -135,7 +185,7 @@ export function SourceReferences({ reader, references, variant = "entity" }: {
         <p className="mb-1 break-words text-brass">{label}</p>
         <blockquote className="whitespace-pre-wrap break-words leading-6 text-zinc-300">{item.excerpt || "原文摘录未提供"}</blockquote>
         {text && <button type="button" className="mt-1 rounded border border-brass/40 px-2 py-1 text-amber-200 hover:bg-brass/10"
-          onClick={() => reader.jump({ sourceId: item.sourceId, start: item.start, end: item.end, label, excerpt: item.excerpt })}>📖 在原文中定位</button>}
+          onClick={() => reader.jump({ sourceId: item.sourceId, start: item.start, end: item.end, pageNumber: item.pageNumber, label, excerpt: item.excerpt })}>📖 在原文中定位</button>}
         {text && variant === "guide" && <details className="mt-2"><summary className="cursor-pointer">查看前后文</summary>
           <p className="mt-2 whitespace-pre-wrap leading-6">{contextExcerpt(text, item)}</p></details>}
       </div>;

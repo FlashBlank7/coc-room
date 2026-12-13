@@ -118,18 +118,18 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
   const confirmLeavingCurrentRoom = (nextAction: string) => {
     if (!currentRoom || connectionPhase !== "live") return true;
     return window.confirm(
-      `你仍连接在“${currentRoom.name}”的调查现场。\n\n${nextAction}会离开当前连接；已经同步到本机的记录不会丢失。确定继续吗？`,
+      `你仍连接在“${currentRoom.name}”的调查现场。\n\n${nextAction}会离开当前房间。已保存在本机的记录仍可查看。确定继续吗？`,
     );
   };
 
   const createRoom = async (requestedMode = mode) => {
     if (!nickname.trim()) {
-      setError({ message: "还差一步：请填写大家在团里怎么称呼你。" });
+      setError({ message: "请填写你的称呼。" });
       nicknameInputRef.current?.focus();
       return;
     }
     if (!roomName.trim()) {
-      setError({ message: "还差一步：请给这次调查起个名字。" });
+      setError({ message: "请填写房间名。" });
       roomNameInputRef.current?.focus();
       return;
     }
@@ -170,8 +170,8 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       if (requestedMode === "online") {
         const classified = classifyActionError(cause, { url: address, operationName: "联机开桌" });
         setError({
-          message: (creatingOnline ? "未能确认联机房间创建成功。" : "联机房间已创建，但未能进入。") + classified.userMessage + " 目标地址：" + address,
-          detail: classified.rawDetail || technicalMessage(cause),
+          message: creatingOnline ? "暂时没能确认房间是否建好。请先查看最近房间，或改在本机开桌。" : "联机房间已创建，但未能进入。请从最近房间重新连接。",
+          detail: [classified.userMessage, address, classified.rawDetail || technicalMessage(cause)].join("\n"),
           allowLocalFallback: true,
         });
       } else {
@@ -185,7 +185,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
   const joinRoom = async () => {
     setJoinRecoveryRoom(undefined);
     if (!nickname.trim()) {
-      setError({ message: "还差一步：请填写大家在团里怎么称呼你。" });
+      setError({ message: "请填写你的称呼。" });
       nicknameInputRef.current?.focus();
       return;
     }
@@ -207,7 +207,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       return;
     }
     if ("version" in parsed) {
-      setError({ message: "这份邀请来自旧版本，已经不能加入。请让房间创建者在新房间里重新发一份邀请。" });
+      setError({ message: "这份邀请来自旧版房间，请房主用新版房间重新邀请你。" });
       inviteInputRef.current?.focus();
       return;
     }
@@ -219,7 +219,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       // this machine's host record (host token, seat and identity), leaving
       // the room permanently unhostable. Refuse before anything is written.
       setError({
-        message: `你已在本机创建“${existingRecord.name}”。从最近房间可以回到自己的席位，这份邀请可以交给朋友。`,
+        message: `你已在本机创建“${existingRecord.name}”。请从最近房间回到自己的座位。`,
       });
       inviteInputRef.current?.focus();
       return;
@@ -251,7 +251,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       const savedRoom = useAppStore.getState().rooms.find((candidate) => candidate.id === parsed.roomId);
       setJoinRecoveryRoom(savedRoom);
       setError({
-        message: "还没能进入房间。请确认房间创建者仍在线，或请对方重新发一份邀请。",
+        message: "还没能进入房间。请确认房主仍在线，或请对方重新发一份邀请。",
         detail: technicalMessage(cause),
       });
     } finally {
@@ -271,7 +271,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
     } catch (cause) {
       if (isSupersededConnection(cause)) return;
       setError({
-        message: `还没能回到“${room.name}”。请确认房间创建者在线后再试；你也可以先查看本机记录。`,
+        message: `还没能回到“${room.name}”。请确认房主在线后再试；你也可以先查看本机记录。`,
         detail: technicalMessage(cause),
       });
     } finally {
@@ -305,9 +305,9 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             setForceRelay(enabled);
             writeForceRelayPreference(enabled);
           }} />
-        🛡️ 跨国稳健模式（跳过 P2P，全程走 443 中继防丢包）
+        始终使用中继连接
       </label>
-      <p id={forceRelayHintId} className="mt-1 pl-5 text-xs leading-5 text-zinc-400">适合跨国/开 VPN 联机，彻底避开 UDP 丢包与 30 秒卡顿</p>
+      <p id={forceRelayHintId} className="mt-1 pl-5 text-xs leading-5 text-zinc-400">跨地区联机或直连不稳定时可以尝试。</p>
     </div>
   );
 
@@ -316,7 +316,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
       <div className="mx-auto grid w-full max-w-5xl gap-8 px-5 py-8 sm:px-8 lg:py-12">
         <header className="max-w-3xl">
           <p className="text-xs font-semibold uppercase tracking-[.26em] text-brass">CoC Room</p>
-          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "今晚，继续调查。" : showLibrary ? "继续上次的备团" : "今晚，开始一次调查。"}</h1>
+          <h1 className="mt-3 font-serif text-4xl text-ink sm:text-5xl">{hasPreviousInvestigation ? "继续上次的调查" : showLibrary ? "继续上次的备团" : "开始一次调查"}</h1>
           <p className="mt-3 text-base leading-7 text-zinc-400">{hasPreviousInvestigation
             ? "回到上次的现场，或另开一桌。"
             : showLibrary ? "打开模组库继续准备，或在下方创建房间。" : "创建一张桌，或接受朋友的邀请入座。"}</p>
@@ -326,7 +326,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
           <section aria-label="我的模组库" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brass/40 bg-brass/5 p-5">
             <div>
               <h2 className="font-serif text-xl">我的模组库</h2>
-              <p className="mt-1 text-sm text-zinc-400">已保存 {moduleCount} 个模组包，可以直接继续备团。</p>
+              <p className="mt-1 text-sm text-zinc-400">已保存 {moduleCount} 份模组，可以继续备团。</p>
             </div>
             <Button onClick={() => setActiveView("modules")}><BookOpen className="mr-2 h-4 w-4" />继续备团</Button>
           </section>
@@ -338,14 +338,14 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
               <p className="mt-1 text-sm leading-6 text-zinc-400">用一幕原创调查和两张预设角色卡开团。无需账号或 API Key。</p>
             </div>
             <Button className="mt-3 shrink-0 sm:mt-0" onClick={() => setActiveView("modules")}>
-              <BookOpen className="mr-2 h-4 w-4" />打开试玩模组
+              <BookOpen className="mr-2 h-4 w-4" />去备团页载入试玩模组
             </Button>
           </section>
         )}
 
         {connectionPhase === "connecting" && (
           <section role="status" aria-live="polite" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
-            正在建立房间连接。完成前不会把旧房间显示成仍然在线，其他入房操作也已暂时锁定。
+            正在进入房间，请稍候……
           </section>
         )}
 
@@ -354,12 +354,12 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">{connectionPhase === "live" ? "正在进行" : "本机记录"}</p>
               <div className="mt-2 flex items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoom.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{currentRoom.localRole === "host" ? "创建者" : "成员"}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${currentRoom.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{currentRoom.localRole === "host" ? "房主" : "成员"}</span>
                 <h2 id="active-investigation" className="truncate font-serif text-2xl text-ink">{currentRoom.name}</h2>
               </div>
               <p className="mt-2 text-sm leading-6 text-zinc-400">{connectionPhase === "live"
                 ? "你仍在这个房间里。回到现场即可继续查看当前情境、发言和行动。"
-                : "你正在查看这份本机记录；它不会显示成在线房间，也不会发送任何行动。"}</p>
+                : "当前正在查看本机记录，只能阅读和导出。"}</p>
             </div>
             <Button className="mt-5 h-11 shrink-0 sm:mt-0" disabled={operationBusy} onClick={() => setActiveView("room")}>
               <Play className="mr-2 h-4 w-4" />{connectionPhase === "live" ? "回到现场" : "回到本机记录"}
@@ -383,11 +383,11 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
                 <article key={`${room.id}-${room.localPeerId}`} className="flex flex-col gap-4 rounded-xl border border-zinc-800 bg-zinc-950/65 p-4 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${room.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{room.localRole === "host" ? "创建者" : "成员"}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${room.localRole === "host" ? "bg-brass/15 text-brass" : "bg-sky-950 text-sky-300"}`}>{room.localRole === "host" ? "房主" : "成员"}</span>
                       <h3 className="truncate font-medium text-ink">{room.name}</h3>
                     </div>
                     <p className="mt-1 text-xs leading-5 text-zinc-500">{(room.protocolVersion ?? 1) === 1
-                      ? "旧版调查；仍可查看并导出已经保存在本机的记录"
+                      ? "旧版房间，仅支持查看和导出记录。"
                       : "上次的记录已经保存在本机，离线时也能查看"}</p>
                   </div>
                   <div className="flex gap-2">
@@ -411,13 +411,13 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("host"); setError(undefined); if (quickCreate) void createRoom(); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-brass/60 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-brass/10 text-brass"><Users className="h-5 w-5" /></span>
               <span className="mt-5 block font-serif text-2xl text-ink">创建房间</span>
-              <span className="mt-2 block text-sm leading-6 text-zinc-400">在本机独自试团，或联机邀请朋友。进房后可以选择分工和安排 AI。</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">可以独自试团，也可以邀请朋友。进房后再决定谁当 KP。</span>
               <span className="mt-5 block text-sm font-semibold text-brass">{quickCreate ? `${mode === "local" ? "本机桌" : "联机桌"} · ${roomName} · 直接进入 →` : "开始建房 →"}</span>
             </button>
             <button type="button" disabled={operationBusy} onClick={() => { setPendingRoomModule(undefined); setIntent("join"); setError(undefined); }} className="group rounded-2xl border border-zinc-800 bg-panel p-6 text-left transition hover:-translate-y-0.5 hover:border-sky-700 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 disabled:opacity-50">
               <span className="grid h-11 w-11 place-items-center rounded-xl bg-sky-950 text-sky-300"><DoorOpen className="h-5 w-5" /></span>
               <span className="mt-5 block font-serif text-2xl text-ink">加入房间</span>
-              <span className="mt-2 block text-sm leading-6 text-zinc-400">用朋友发来的邀请入座，再选择当 KP 或调查员。</span>
+              <span className="mt-2 block text-sm leading-6 text-zinc-400">用朋友发来的邀请入座，进房后选择担任守秘人（KP）或调查员。</span>
               <span className="mt-5 block text-sm font-semibold text-sky-300">粘贴邀请 →</span>
             </button>
           </div>
@@ -431,14 +431,14 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
         {intent === "host" && <Panel className="mx-auto w-full max-w-2xl p-0">
           <form aria-label="创建调查房间" className="grid gap-5 p-6 sm:p-8" onSubmit={(event) => { event.preventDefault(); void createRoom(); }}>
             <button type="button" disabled={operationBusy} onClick={() => { setPendingRoomModule(undefined); setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }} className="flex items-center gap-2 justify-self-start text-sm text-zinc-500 hover:text-ink disabled:opacity-40"><ArrowLeft className="h-4 w-4" />返回选择</button>
-            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">新房间</p><h2 className="mt-2 font-serif text-3xl">创建今晚的调查房间</h2><p className="mt-2 text-sm leading-6 text-zinc-400">填好称呼和房间名就能进入。进房后可以邀请朋友或安排 AI 入座。</p></div>
+            <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-brass">新房间</p><h2 className="mt-2 font-serif text-3xl">创建调查房间</h2><p className="mt-2 text-sm leading-6 text-zinc-400">填好称呼和房间名就能进入。进房后可以邀请朋友或安排 AI 入座。</p></div>
             {pendingRoomModule && (
               <section aria-label="新房间待用模组" className="rounded-xl border border-brass/40 bg-brass/5 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold uppercase tracking-[.18em] text-brass">已经选好备团资料</p>
                     <p className="mt-1 truncate font-medium text-ink">{pendingRoomModule.title} · 第 {pendingRoomModule.revision} 版</p>
-                    <p className="mt-2 text-xs leading-5 text-zinc-400">建房后自动挂载此版本，主持资料仅供 KP 查阅。{pendingRoomModule.initialGameRole === "keeper" && "你将以 KP 入座，之后可在座位卡上改选调查员。"}</p>
+                    <p className="mt-2 text-xs leading-5 text-zinc-400">新房间将使用这份模组。主持资料仅对 KP 开放。{pendingRoomModule.initialGameRole === "keeper" && "你将以 KP 入座，之后可在座位卡上改选调查员。"}</p>
                   </div>
                   <Button type="button" variant="ghost" disabled={operationBusy} onClick={() => setPendingRoomModule(undefined)}>暂不使用</Button>
                 </div>
@@ -475,17 +475,17 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             </fieldset>
             {mode === "online" && forceRelayControl}
             {mode === "online" && loopbackRelay && (
-              <section role="note" aria-label="本机回环地址提示" className="rounded-md border border-amber-800/60 bg-amber-950/20 p-3 text-sm text-amber-100">
-                <p>当前中继地址 {relayUrl} 只指向这台电脑（127.0.0.1 / localhost 等回环地址）。异地朋友无法用它加入；如果是在本机联调，仍可继续。</p>
+              <section role="note" aria-label="本机联机地址提示" className="rounded-md border border-amber-800/60 bg-amber-950/20 p-3 text-sm text-amber-100">
+                <p>当前联机地址只能在这台电脑上使用。邀请其他设备前，请先更换联机地址。</p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {!isBrowserTrial && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => setActiveView("settings")}>去设置填写公网中继地址</Button>}
+                  {!isBrowserTrial && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => setActiveView("settings")}>去设置更换联机地址</Button>}
                   <Button type="button" variant="ghost" disabled={operationBusy} onClick={() => { setMode("local"); clearError(); }}>改在本机开桌</Button>
                 </div>
               </section>
             )}
             <ErrorNotice error={error} />
             {error?.allowLocalFallback && <Button type="button" variant="secondary" disabled={operationBusy} onClick={() => { setMode("local"); void createRoom("local"); }}>先在本机开桌</Button>}
-            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : mode === "online" && loopbackRelay ? "继续本机联调并进入" : "创建房间并进入"}</Button>
+            <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在创建房间…" : mode === "online" && loopbackRelay ? "仅在这台电脑上联机" : "创建房间并进入"}</Button>
           </form>
         </Panel>}
 
@@ -494,14 +494,14 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
             <button type="button" disabled={operationBusy} onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }} className="flex items-center gap-2 justify-self-start text-sm text-zinc-500 hover:text-ink disabled:opacity-40"><ArrowLeft className="h-4 w-4" />返回选择</button>
             <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-sky-300">房间邀请</p><h2 className="mt-2 font-serif text-3xl">带上邀请，进入现场</h2><p className="mt-2 text-sm leading-6 text-zinc-400">把朋友单独发给你的整段邀请粘贴到下方。邀请只供你使用，请不要转发给其他玩家。</p></div>
             <Field label="大家怎么称呼你"><Input ref={nicknameInputRef} aria-label="你的称呼" aria-required="true" autoFocus disabled={operationBusy} value={nickname} onChange={(event) => { setNickname(event.target.value); clearError(); }} maxLength={40} placeholder="例如：小林" /></Field>
-            <Field label="房间邀请" hint="完整粘贴即可。如果复制时缺了开头或结尾，这里会提醒你重新复制。">
+            <Field label="房间邀请" hint="请粘贴朋友发来的完整邀请。">
               <Textarea ref={inviteInputRef} aria-label="房间邀请" aria-required="true" disabled={operationBusy} spellCheck={false} value={invite} onChange={(event) => { setInvite(event.target.value); setJoinRecoveryRoom(undefined); clearError(); }} className="min-h-32 font-mono text-xs" placeholder="在这里粘贴整段邀请…" />
             </Field>
             {forceRelayControl}
             <ErrorNotice error={error} />
             {joinRecoveryRoom && <section role="status" className="rounded-xl border border-sky-900/70 bg-sky-950/25 p-4 text-sm text-sky-100">
-              <p className="font-medium">“{joinRecoveryRoom.name}”和你的加入位置已经保存在本机</p>
-              <p className="mt-1 text-xs leading-5 text-sky-200/70">不用重新寻找这份邀请。房间创建者在线后，可以从开始页直接继续调查；已有的本机记录也仍可查看。</p>
+              <p className="font-medium">“{joinRecoveryRoom.name}”和你的座位已保存在本机。</p>
+              <p className="mt-1 text-xs leading-5 text-sky-200/70">房主在线后，可以从开始页继续调查。也可以先查看本机记录。</p>
               <Button type="button" variant="secondary" className="mt-3 h-9" onClick={() => { setIntent("choose"); setJoinRecoveryRoom(undefined); clearError(); }}>回到开始页</Button>
             </section>}
             <Button type="submit" className="h-11 sm:justify-self-start" disabled={operationBusy}>{operationBusy ? "正在进入房间…" : "加入调查"}</Button>
@@ -510,7 +510,7 @@ export function LobbyView({ onConnect, onOpenLocalRecord }: LobbyViewProps) {
 
         <details className="justify-self-center text-center text-xs text-zinc-600">
           <summary className="cursor-pointer hover:text-zinc-400">遇到连接问题？</summary>
-          <p className="mt-2">可以先重试；若仍失败，请在设置中检查网络服务地址。</p>
+          <p className="mt-2">可以先重试。如果仍然无法连接，请检查设置中的联机地址。</p>
           <p className="mt-1 break-all font-mono">{relayUrl}</p>
         </details>
       </div>

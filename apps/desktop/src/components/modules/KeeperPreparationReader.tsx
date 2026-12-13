@@ -8,13 +8,14 @@ import { publicClueVariantKey } from "../../lib/clue-discovery";
 import { hasCompleteScenePublications, publicEntityVariantKey } from "../../lib/scene-publications";
 import { moduleGuideNoteDraftKey, type ModuleGuideNoteDraft } from "../../data/module-draft-storage";
 import { moduleEntityDisplayNames } from "../../lib/module-source-slicer";
+import { useModuleOriginalPdf } from "./useModuleOriginalPdf";
 
 // 旧参考也只清理展示副本，不覆盖 KP 保存的正文、关联编号或引文。
 export function legacyGuideForDisplay(guide: KeeperGuideV1, modulePackage?: ModulePackageV1): KeeperGuideV1 {
   return keeperGuideForDisplay(guide, moduleEntityDisplayNames(modulePackage));
 }
 
-export function GuideNote({ note, sourceText, sourceTextBySourceId, onJumpToSource, reader, modulePackage, onChange, draft, onDraftChange, disabled = false }: SourceReaderOptions & { note: KeeperGuideNoteV1; reader?: SourceReader; modulePackage?: ModulePackageV1; onChange?: (note: KeeperGuideNoteV1) => void; draft?: ModuleGuideNoteDraft; onDraftChange?: (draft?: ModuleGuideNoteDraft) => void; disabled?: boolean }) {
+export function GuideNote({ note, sourceText, sourceTextBySourceId, onJumpToSource, originalPdf: suppliedPdf, reader, modulePackage, onChange, draft, onDraftChange, disabled = false }: SourceReaderOptions & { note: KeeperGuideNoteV1; reader?: SourceReader; modulePackage?: ModulePackageV1; onChange?: (note: KeeperGuideNoteV1) => void; draft?: ModuleGuideNoteDraft; onDraftChange?: (draft?: ModuleGuideNoteDraft) => void; disabled?: boolean }) {
   const [editing, setEditing] = useState(Boolean(draft));
   const [text, setText] = useState(note.text);
   const [kind, setKind] = useState(note.kind);
@@ -28,7 +29,8 @@ export function GuideNote({ note, sourceText, sourceTextBySourceId, onJumpToSour
   const title = resolveKeeperGuideText(note.title, titleNames, "主持参考");
   // 只解释阅读正文；编辑器、草稿与采用回调继续持有原始文字和引文。
   const displayText = resolveKeeperGuideText(note.text, titleNames, "待核对条件");
-  const localReader = useSourceReader(reader ? undefined : modulePackage, { sourceText, sourceTextBySourceId, onJumpToSource });
+  const storedPdf = useModuleOriginalPdf(reader || suppliedPdf ? undefined : modulePackage);
+  const localReader = useSourceReader(reader ? undefined : modulePackage, { sourceText, sourceTextBySourceId, onJumpToSource, originalPdf: suppliedPdf ?? storedPdf });
   const activeReader = reader ?? localReader;
   const quoteMismatch = note.kind === "source" && (!note.sources.length || (activeReader.texts.size > 0
     && note.sources.some(quote => !activeReader.texts.get(quote.sourceId)?.includes(quote.excerpt))));
@@ -57,19 +59,19 @@ function WorkflowStatus({ modulePackage, sourceText, busy, reader }: { reader: S
     ]).then(([contentHash, inputHash]) => { if (!cancelled) setCurrent(contentHash === workflow.contentHash && inputHash === workflow.inputHash); }).catch(() => {});
     return () => { cancelled = true; };
   }, [guide, modulePackage, sourceText, workflow]);
-  const labels = { extract: "梳理故事与条件", plan: "整理每幕及调查路线", draft: "编写主持参考与公开稿", review: "核对本批参考", repair: "修订本批问题", audit: "核对整份参考", complete: workflow.audit ? "自动核对完成" : "主持参考已生成", "needs-review": "主持参考已生成 · 原文有待核对处" };
+  const labels = { extract: "梳理故事与条件", plan: "整理每幕及调查路线", draft: "编写主持参考与公开稿", review: "核对原文", repair: "修正遗漏", audit: "整理最后的内容", complete: workflow.audit ? "自动核对完成" : "主持参考已生成", "needs-review": "主持参考已生成 · 原文有待核对处" };
   const findings = unresolvedKeeperFindings(workflow);
   const uncertain = workflow.evidence?.facts.filter((fact) => fact.note.kind === "uncertain") ?? [];
   return <section aria-label="主持参考核对进度" className="grid gap-2 rounded border border-brass/30 p-3 text-sm">
-    <p role="status">{busy ? `正在${labels[workflow.stage]}` : !current ? workflow.audit ? "资料已改变或当前缺少原文，旧核对结果不能代表当前内容。" : "参考已保留；资料有变动或未附原文时，请结合当前资料调整。" : labels[workflow.stage]}</p>
+    <p role="status">{busy ? `正在${labels[workflow.stage]}` : !current ? "资料已有变化，请重新核对相关内容。" : labels[workflow.stage]}</p>
     <p className="text-xs text-zinc-400">供 KP 查阅和调整；原文依据、主持建议和不确定处分别标注。已完成的参考会保留，可以接着整理。</p>
     {(!reader.texts.size) && <p className="text-xs text-amber-200">当前未附可定位的完整原文，只能依据已有摘录核对。</p>}
     {(findings.length > 0 || uncertain.length > 0) && <details open={workflow.stage === "needs-review"}><summary className="cursor-pointer text-amber-200">查看待核对事项（{findings.length + uncertain.length}）</summary><div className="mt-3 grid gap-2">{uncertain.map((fact) => <GuideNote reader={reader} key={fact.id} note={fact.note} modulePackage={modulePackage} sourceText={sourceText} />)}{findings.map((finding, index) => <GuideNote reader={reader} key={index} note={finding.note} modulePackage={modulePackage} sourceText={sourceText} />)}</div></details>}
-    {workflow.evidence && <details onToggle={(event) => setShowEvidence(event.currentTarget.open)}><summary className="cursor-pointer text-zinc-400">查看已提取的条件与依据</summary>{showEvidence && <div className="mt-3 grid gap-2">{workflow.evidence.facts.map((fact) => <GuideNote reader={reader} key={fact.id} note={fact.note} modulePackage={modulePackage} sourceText={sourceText} />)}</div>}</details>}
+    {workflow.evidence && <details onToggle={(event) => setShowEvidence(event.currentTarget.open)}><summary className="cursor-pointer text-zinc-400">查看剧情条件和原文</summary>{showEvidence && <div className="mt-3 grid gap-2">{workflow.evidence.facts.map((fact) => <GuideNote reader={reader} key={fact.id} note={fact.note} modulePackage={modulePackage} sourceText={sourceText} />)}</div>}</details>}
   </section>;
 }
 
-export function KeeperPreparationReader({ modulePackage, sourceText = "", sourceTextBySourceId, onJumpToSource, reader: sharedReader, busy = false, disabled = false, error, onGenerate, onStop, onApplyOpening, onApplyClue, onChangeNote, noteDrafts, onNoteDraftChange }: SourceReaderOptions & {
+export function KeeperPreparationReader({ modulePackage, sourceText = "", sourceTextBySourceId, onJumpToSource, originalPdf: suppliedPdf, reader: sharedReader, busy = false, disabled = false, error, onGenerate, onStop, onApplyOpening, onApplyClue, onChangeNote, noteDrafts, onNoteDraftChange }: SourceReaderOptions & {
   modulePackage: ModulePackageV1;
   reader?: SourceReader;
   busy?: boolean;
@@ -84,7 +86,8 @@ export function KeeperPreparationReader({ modulePackage, sourceText = "", source
   onNoteDraftChange?: (key: string, draft?: ModuleGuideNoteDraft) => void;
 }) {
   // 阅读状态属于当前修订；来源抽屉可由父级共享，草稿和采用动作仍交回原来的保存流程。
-  const localReader = useSourceReader(sharedReader ? undefined : modulePackage, { sourceText, sourceTextBySourceId, onJumpToSource });
+  const storedPdf = useModuleOriginalPdf(sharedReader || suppliedPdf ? undefined : modulePackage);
+  const localReader = useSourceReader(sharedReader ? undefined : modulePackage, { sourceText, sourceTextBySourceId, onJumpToSource, originalPdf: suppliedPdf ?? storedPdf });
   const reader = sharedReader ?? localReader;
   // 旧工作流只记录一份原文的哈希；多来源时不拼接缓冲区冒充同一输入。
   const workflowSourceText = sourceText || (reader.texts.size === 1 ? reader.texts.values().next().value ?? "" : "");
@@ -108,21 +111,21 @@ export function KeeperPreparationReader({ modulePackage, sourceText = "", source
       onChange={onChangeNote ? (next) => { if (!busy && !disabled) onChangeNote(note, next); } : undefined} />;
   };
   return <section aria-label="第一次带这个模组" className="mb-6 grid gap-4 rounded-xl border border-brass/40 bg-brass/5 p-5">
-    <header><p className="text-xs text-brass">KP 备团引导 · 仅你可见</p><h2 className="mt-2 font-serif text-2xl">第一次带《{display(modulePackage.metadata.title, "模组")}》，从这里开始</h2><p className="mt-2 text-sm leading-6 text-zinc-400">先理解真相和调查途径，再准备人物与第一幕。每条建议都标明依据；需要时就地展开原文。</p></header>
+    <header><p className="text-xs text-brass">主持参考 · 仅 KP</p><h2 className="mt-2 font-serif text-2xl">第一次带《{display(modulePackage.metadata.title, "模组")}》，从这里开始</h2><p className="mt-2 text-sm leading-6 text-zinc-400">先理解真相和调查途径，再准备人物与第一幕。每条建议都标明依据；需要时就地展开原文。</p></header>
     {guide?.workflow && <WorkflowStatus reader={reader} modulePackage={modulePackage} sourceText={workflowSourceText} busy={busy} />}
     {busy && <p role="status" className="text-sm text-amber-200">先整理故事概况与开场，再补后续场景和人物。已经完成的参考可以先读。</p>}
     {preparation && (remainingScenes > 0 || remainingCast > 0) && <p role="status" className="text-sm text-amber-200">已保留 {preparation.scenes.length} / {modulePackage.scenes.length} 幕、{preparation.cast.length} / {modulePackage.npcs.length} 位人物参考，可以先读。{busy ? "正在继续补全。" : "可以从已完成处继续整理。"}</p>}
     {remainingPublications > 0 && <p role="status" className="text-sm text-amber-200">还有 {remainingPublications} 幕缺少完整的人物与地点登场介绍。{busy ? "将继续补全；已有主持参考可以先读。" : "可以只补缺项，保留已有主持笔记和完整介绍；也可在现场手写。"}</p>}
-    {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
+    {error && <p role="alert" className="text-sm text-amber-200">{/容量|超大证据|按章节|GUIDE_INPUT_LIMIT/u.test(error) ? "主持参考尚未完成。可以先查阅场景、人物和线索，照常开团。" : error}</p>}
     {!preparation && !busy && <div className="grid gap-3 text-sm leading-6 text-zinc-300">
-      <p>{guide ? "这份资料有旧版运行指引，但还没有带出处的初次主持引导。可以先读下方内容，再补全人物扮演与逐场建议。" : "场景、人物和线索已经整理好，尚缺少解释它们如何组成故事的主持引导。"}</p>
+      <p>{guide ? "已有简版主持参考，可以继续补充人物、场景和原文出处。" : "AI 会帮你串起案件真相、开场带入话术与人物扮演要点。"}</p>
       {!reader.texts.size && <p className="text-xs text-amber-200">这份成品没有保留完整原文。补全时只使用已有资料与引文，无法确认的内容会标成“待核对”。</p>}
     </div>}
-    {onGenerate && <Button variant="secondary" disabled={busy || disabled} onClick={onGenerate}>{busy ? "正在整理主持引导…" : preparation ? remainingScenes > 0 ? `继续整理余下 ${remainingScenes} 幕` : remainingCast > 0 ? `继续整理余下 ${remainingCast} 位人物` : remainingPublications > 0 ? `补全 ${remainingPublications} 幕登场资料` : "重新整理主持引导" : "补全初次主持引导"}</Button>}
+    {onGenerate && <Button variant="secondary" disabled={busy || disabled} onClick={onGenerate}>{busy ? "正在整理主持参考…" : preparation ? remainingScenes > 0 ? `继续整理余下 ${remainingScenes} 幕` : remainingCast > 0 ? `继续整理余下 ${remainingCast} 位人物` : remainingPublications > 0 ? `补全 ${remainingPublications} 幕登场资料` : "重新整理主持参考" : "生成主持导引"}</Button>}
     {busy && onStop && <Button variant="ghost" onClick={onStop}>停止整理，保留已有资料</Button>}
     {preparation ? <>
       <nav aria-label="主持引导章节" className="flex flex-wrap gap-2">{([ ["start", "先读这页"], ["cast", "人物怎么演"], ["scenes", "每一幕怎么带"], ["trail", "调查途径与结局"] ] as const).map(([id, label]) => <Button key={id} variant={section === id ? "primary" : "ghost"} aria-pressed={section === id} onClick={() => setSection(id)}>{label}</Button>)}</nav>
-      {section === "start" && <div className="grid gap-3">{renderNote(preparation.truth, "truth")}{renderNote(preparation.hook, "hook")}<h3 className="mt-2 font-semibold">开场前必须掌握</h3>{preparation.essentials.map((note, index) => renderNote(note, `essential:${index}`))}<h3 className="mt-2 font-semibold">玩家车卡前需要知道什么</h3>{renderNote(preparation.playerBriefing, "brief")}<p className="text-xs text-zinc-400">这是给你的备团参考，尚未发给玩家。</p></div>}
+      {section === "start" && <div className="grid gap-3">{renderNote(preparation.truth, "truth")}{renderNote(preparation.hook, "hook")}<h3 className="mt-2 font-semibold">开场前的关键要点</h3>{preparation.essentials.map((note, index) => renderNote(note, `essential:${index}`))}<h3 className="mt-2 font-semibold">玩家车卡前需要知道什么</h3>{renderNote(preparation.playerBriefing, "brief")}<p className="text-xs text-zinc-400">这是给你的备团参考，尚未发给玩家。</p></div>}
       {section === "cast" && <div className="grid gap-5">{preparation.cast.length ? preparation.cast.map((npc) => <section key={npc.npcId} className="grid gap-2"><h3 className="font-serif text-xl text-brass">{display(modulePackage.npcs.find((item) => item.id === npc.npcId)?.name ?? "人物", "人物")}</h3>{npc.notes.map((note, index) => renderNote(note, `note:${index}`, `cast:${npc.npcId}`))}</section>) : <p className="text-sm text-zinc-400">这份引导没有单列关键人物。可在下方人物资料中查看，或补充原文后重新整理。</p>}</div>}
       {section === "scenes" && <div className="grid gap-3">
         <label className="grid gap-2 text-sm">准备哪一幕<select aria-label="主持引导场景" className="rounded border border-zinc-700 bg-zinc-950 p-2" value={selected?.sceneId ?? ""} onChange={(event) => setSceneId(event.target.value)}>{preparation.scenes.map((scene) => <option key={scene.sceneId} value={scene.sceneId}>{display(modulePackage.scenes.find((item) => item.id === scene.sceneId)?.name ?? "场景资料待核对", "场景资料待核对")}</option>)}</select></label>
@@ -131,7 +134,7 @@ export function KeeperPreparationReader({ modulePackage, sourceText = "", source
           {selected.publicEntities?.length ? <section aria-label="本幕人物与地点介绍" className="grid gap-3"><h3 className="font-semibold">人物与地点此时怎么介绍</h3>{selected.publicEntities.map((entry) => <article key={publicEntityVariantKey(entry)} className="grid gap-2 rounded border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{display((entry.kind === "npc" ? modulePackage.npcs : modulePackage.locations).find((entity) => entity.id === entry.entityId)?.name ?? "", "人物或地点")}</h4>{renderNote(entry.when, `entity:${publicEntityVariantKey(entry)}`, selected.sceneId)}{entry.name && <p className="text-sm">玩家此时知道的称呼：{display(entry.name)}</p>}<p className="whitespace-pre-wrap text-sm leading-7">{display(entry.text) || "此时暂不向玩家介绍。"}</p><p className="text-xs text-zinc-400">仅供本幕使用；现场可修改后公开，登场条件不会发给玩家。</p></article>)}</section> : null}
           <h3 className="mt-2 font-semibold">玩家可能怎么查</h3>{selected.actions.map((action, index) => <section key={index} className="grid gap-2"><p className="text-sm text-brass">玩家：{display(action.intent)}</p>{renderNote(action.response, `action:${index}`, selected.sceneId)}</section>)}
           <h3 className="mt-2 font-semibold">信息会把调查带向哪里</h3>{selected.exits.map((note, index) => renderNote(note, `exit:${index}`, selected.sceneId))}
-          {publicClues.length > 0 && <section className="grid gap-3" aria-label="本场发现的公开草稿"><h3 className="font-semibold">发现后怎么告诉玩家</h3>{publicClues.map((clue) => <section key={publicClueVariantKey(clue)} className="grid gap-2 rounded-lg border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{display(modulePackage.clues.find((item) => item.id === clue.clueId)?.name ?? "", "线索")}</h4>{renderNote(clue.when, `clue:${publicClueVariantKey(clue)}`, selected.sceneId)}<p className="whitespace-pre-wrap text-sm leading-7">{display(clue.text)}</p><p className="text-xs text-zinc-400">以上为公开文案草稿。只在满足发现条件后交给玩家；采用不会立即公开。</p>{publicClues.filter((item) => item.clueId === clue.clueId).length > 1 && <p className="text-xs text-amber-200">同一线索有不同发现版本，请按本次调查经过采用；采用会替换这条线索当前的公开文案。</p>}{onApplyClue && <Button variant="secondary" disabled={busy || disabled} onClick={() => onApplyClue(clue.clueId, clue.text)}>采用这条线索的公开文案</Button>}</section>)}</section>}
+          {publicClues.length > 0 && <section className="grid gap-3" aria-label="本场发现的公开草稿"><h3 className="font-semibold">发现后怎么告诉玩家</h3>{publicClues.map((clue) => <section key={publicClueVariantKey(clue)} className="grid gap-2 rounded-lg border border-emerald-900/50 p-3"><h4 className="text-emerald-200">{display(modulePackage.clues.find((item) => item.id === clue.clueId)?.name ?? "", "线索")}</h4>{renderNote(clue.when, `clue:${publicClueVariantKey(clue)}`, selected.sceneId)}<p className="whitespace-pre-wrap text-sm leading-7">{display(clue.text)}</p><p className="text-xs text-zinc-400">以上为公开文案草稿。只在满足发现条件后交给玩家；采用不会立即公开。</p>{publicClues.filter((item) => item.clueId === clue.clueId).length > 1 && <p className="text-xs text-amber-200">根据调查员实际的发现方式，选择合适的公开描述。</p>}{onApplyClue && <Button variant="secondary" disabled={busy || disabled} onClick={() => onApplyClue(clue.clueId, clue.text)}>采用这条线索的公开文案</Button>}</section>)}</section>}
           <h3 className="mt-2 font-semibold">容易卡住或误读的地方</h3>{selected.pitfalls.map((note, index) => renderNote(note, `pitfall:${index}`, selected.sceneId))}
         </> : <p className="text-sm text-zinc-400">这份引导没有逐场建议，可从下方场景资料开始。</p>}
       </div>}

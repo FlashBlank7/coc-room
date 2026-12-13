@@ -1,3 +1,9 @@
+import { nativeModuleWriter, withLocalModuleLibrary } from "./module-library-bridge";
+import {
+  assertModuleHead, assertOriginalMatches, assertSameOriginal, checkedOriginalRead, checkSourceKey, prepareModuleSave, stampBoundOriginal, verifyOriginalSource,
+  type ModuleOriginalSource, type ModuleSaveInput, type ModuleSaveMode, type ModuleSourceStore, type OriginalSourceKey,
+} from "./module-source-store";
+export { ModuleRevisionConflictError, type ModuleSaveOptions } from "./module-source-store";
 import Database from "@tauri-apps/plugin-sql";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -12,6 +18,7 @@ import {
   roomEventViewV2Schema,
   roomEventSchema,
   seatV2Schema,
+  type OriginalSourceV1,
   type AnyModulePackage,
   type Coc7Character,
   type AssetDescriptorV1,
@@ -114,7 +121,7 @@ export interface ModuleListOptions {
   moduleId?: string;
 }
 
-export interface LocalRepository {
+export interface LocalRepository extends ModuleSourceStore {
   saveRoom(room: RoomRecord): Promise<void>;
   listRooms(): Promise<RoomRecord[]>;
   deleteRoom(roomId: string): Promise<void>;
@@ -133,7 +140,8 @@ export interface LocalRepository {
   settlePersonalCharacterV2?(settlement: PersonalCharacterSettlementV2): Promise<PersonalCharacterV2>;
   listPersonalCharactersV2(): Promise<PersonalCharacterV2[]>;
   deletePersonalCharacterV2(characterId: string): Promise<void>;
-  saveModule(value: StoredModule, mode?: "restore"): Promise<void>;
+  saveModule(value: ModuleSaveInput, mode?: ModuleSaveMode): Promise<void>;
+  listModuleRevisions(moduleId: string): Promise<StoredModule[]>;
   getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined>;
   listModules(options?: ModuleListOptions): Promise<StoredModule[]>;
   deleteModule(moduleId: string): Promise<void>;
@@ -184,12 +192,6 @@ export function assertSameModuleBackup(existing: RawStoredModule, candidate: Raw
   if (existing.sourceText !== candidate.sourceText ||
       JSON.stringify(existingPackage, ordered) !== JSON.stringify(candidatePackage, ordered)) {
     throw new Error(`本机已有内容不同的 v${candidate.package.revision}，这份备份没有写入。`);
-  }
-}
-
-function assertNewerModuleRevision(existing: AnyModulePackage | undefined, candidate: AnyModulePackage): void {
-  if (existing && candidate.revision <= existing.revision) {
-    throw new Error(`模组修订号必须高于已保存的 v${existing.revision}`);
   }
 }
 
@@ -460,7 +462,10 @@ export class SqliteRepository implements LocalRepository {
   private archiveColumnReady = false;
   private archiveColumnCheck?: Promise<void>;
 
-  constructor(private readonly db: Database) {}
+  private readonly writer;
+  constructor(private readonly db: Database) {
+    this.writer = nativeModuleWriter(db.path);
+  }
 
   static async open(): Promise<SqliteRepository> {
     let databaseName = "coc-room.db";
@@ -812,24 +817,13 @@ export class SqliteRepository implements LocalRepository {
     await this.db.execute("DELETE FROM personal_characters_v2 WHERE character_id=?", [characterId]);
   }
 
-  async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const rawPackage = serializeModulePackageForStorage(value.package);
-    const modulePackage = asModulePackageV1View(rawPackage);
-    if (mode !== "restore") {
-      const existing = await this.getModule(modulePackage.moduleId);
-      assertNewerModuleRevision(existing?.package, modulePackage);
-    }
-    const result = await this.db.execute(
-      `INSERT INTO modules (id, revision, title, schema_version, source_text, module_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)${mode === "restore" ? " ON CONFLICT(id, revision) DO NOTHING" : ""}`,
-      [modulePackage.moduleId, modulePackage.revision, modulePackage.metadata.title, rawPackage.schemaVersion, value.sourceText, JSON.stringify(rawPackage), modulePackage.metadata.createdAt, modulePackage.metadata.updatedAt],
-    );
-    if (mode === "restore" && !result.rowsAffected) {
-      const existing = await this.getModule(modulePackage.moduleId, modulePackage.revision);
-      if (!existing) throw new Error("未能读取刚恢复的模组版本");
-      assertSameModuleBackup(existing, { package: modulePackage, sourceText: value.sourceText });
-    }
+  saveModule(value: ModuleSaveInput, mode?: ModuleSaveMode) { return this.writer.saveModule(value, mode); }
+  saveModuleOriginalSource(id: string, key: OriginalSourceKey, source: ModuleOriginalSource) {
+    return this.writer.saveModuleOriginalSource(id, key, source);
   }
+  loadModuleOriginalSource(id: string, key: OriginalSourceKey) { return this.writer.loadModuleOriginalSource(id, key); }
+  deleteModuleOriginalSource(id: string, key: OriginalSourceKey) { return this.writer.deleteModuleOriginalSource(id, key); }
+  listModuleRevisions(moduleId: string) { return this.listModules({ moduleId, latestOnly: false }); }
 
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
     const rows = revision === undefined
@@ -869,13 +863,8 @@ export class SqliteRepository implements LocalRepository {
     return rows.map((row) => ({ package: hydrateStoredModulePackage(JSON.parse(row.module_json)), sourceText: row.source_text }));
   }
 
-  async deleteModule(moduleId: string): Promise<void> {
-    await this.db.execute("DELETE FROM modules WHERE id=?", [moduleId]);
-  }
-
-  async deleteModuleRevision(moduleId: string, revision: number): Promise<void> {
-    await this.db.execute("DELETE FROM modules WHERE id=? AND revision=?", [moduleId, revision]);
-  }
+  deleteModule(moduleId: string) { return this.writer.deleteModule(moduleId); }
+  deleteModuleRevision(moduleId: string, revision: number) { return this.writer.deleteModuleRevision(moduleId, revision); }
 
   async saveModuleDraft(candidate: StoredModuleDraft): Promise<void> {
     const draft = serializeModuleDraftForStorage(candidate);
@@ -1157,17 +1146,61 @@ export class MemoryRepository implements LocalRepository {
   async deletePersonalCharacterV2(characterId: string): Promise<void> {
     this.personalCharactersV2.delete(characterId);
   }
-  async saveModule(value: StoredModule, mode?: "restore"): Promise<void> {
-    const rawPackage = serializeModulePackageForStorage(value.package);
-    const stored = { package: rawPackage, sourceText: value.sourceText };
-    const revisions = this.modules.get(rawPackage.moduleId) ?? new Map<number, RawStoredModule>();
-    const latest = [...revisions.values()].sort((a, b) => b.package.revision - a.package.revision)[0];
-    if (mode === "restore") {
-      const existing = revisions.get(rawPackage.revision);
-      if (existing) return assertSameModuleBackup(existing, stored);
-    } else assertNewerModuleRevision(latest?.package, rawPackage);
-    revisions.set(rawPackage.revision, stored);
-    this.modules.set(rawPackage.moduleId, revisions);
+  // 内存仓库也按摘要去重，单人试团和测试遵循同一修订、私有引用规则。
+  private readonly pdfs = new Map<string, Uint8Array>();
+  private readonly originals = new Map<string, Map<OriginalSourceKey, OriginalSourceV1>>();
+  private bindOriginal(moduleId: string, key: OriginalSourceKey, original: OriginalSourceV1, bytes?: Uint8Array) {
+    const refs = this.originals.get(moduleId) ?? new Map<OriginalSourceKey, OriginalSourceV1>();
+    const digest = original.sha256.toLowerCase();
+    const existing = refs.get(key);
+    if (existing) assertSameOriginal(existing, original);
+    if (this.pdfs.has(digest) && this.pdfs.get(digest)!.length !== original.byteLength) throw new Error("原件长度不符");
+    if (bytes && !this.pdfs.has(digest)) this.pdfs.set(digest, bytes);
+    if (!this.pdfs.has(digest)) return;
+    refs.set(key, { ...original });
+    this.originals.set(moduleId, refs);
+  }
+  async saveModuleOriginalSource(moduleId: string, key: OriginalSourceKey, source: ModuleOriginalSource) {
+    key = checkSourceKey(moduleId, key);
+    const { original, bytes } = await verifyOriginalSource(source, key);
+    const pkg = typeof key === "number" && this.modules.get(moduleId)?.get(key)?.package;
+    if (pkg) assertOriginalMatches(pkg, original);
+    this.bindOriginal(moduleId, key, original, bytes);
+    return original;
+  }
+  async loadModuleOriginalSource(moduleId: string, key: OriginalSourceKey) {
+    key = checkSourceKey(moduleId, key);
+    const refs = this.originals.get(moduleId);
+    const original = refs?.get(key) ?? [...(refs?.values() ?? [])].find(ref => ref.sha256.toLowerCase() === key);
+    if (!original) return undefined;
+    return checkedOriginalRead(original, this.pdfs.get(original.sha256.toLowerCase())!);
+  }
+  private releaseOriginals(moduleId: string, key?: OriginalSourceKey) {
+    const refs = this.originals.get(moduleId);
+    if (!refs) return;
+    if (key === undefined) this.originals.delete(moduleId);
+    else refs.delete(key);
+    const live = new Set([...this.originals.values()].flatMap(map => [...map.values()].map(ref => ref.sha256.toLowerCase())));
+    for (const hash of this.pdfs.keys()) if (!live.has(hash)) this.pdfs.delete(hash);
+  }
+  async deleteModuleOriginalSource(moduleId: string, key: OriginalSourceKey) {
+    this.releaseOriginals(moduleId, checkSourceKey(moduleId, key));
+  }
+  listModuleRevisions(moduleId: string) { return this.listModules({ moduleId, latestOnly: false }); }
+  async saveModule(value: ModuleSaveInput, mode?: ModuleSaveMode): Promise<void> {
+    const { stored, expectedBaseRevision, restore, original, upload } = await prepareModuleSave(value, mode);
+    const { moduleId, revision } = stored.package;
+    const revisions = this.modules.get(moduleId) ?? new Map<number, RawStoredModule>();
+    // 异步哈希完成后再读基线，比较与写入之间不让出执行权。
+    const existing = revisions.get(revision);
+    if (restore) {
+      if (existing) assertSameModuleBackup(existing, stored);
+    } else assertModuleHead(Math.max(0, ...revisions.keys()), revision, expectedBaseRevision);
+    const bound = this.originals.get(moduleId)?.get(revision);
+    if (bound) stampBoundOriginal(stored.package, bound, restore);
+    if (original) this.bindOriginal(moduleId, revision, original, upload?.bytes);
+    if (!existing) revisions.set(revision, stored);
+    this.modules.set(moduleId, revisions);
   }
   async getModule(moduleId: string, revision?: number): Promise<StoredModule | undefined> {
     const revisions = this.modules.get(moduleId);
@@ -1196,8 +1229,10 @@ export class MemoryRepository implements LocalRepository {
   }
   async deleteModule(moduleId: string): Promise<void> {
     this.modules.delete(moduleId);
+    this.releaseOriginals(moduleId);
   }
   async deleteModuleRevision(moduleId: string, revision: number): Promise<void> {
+    this.releaseOriginals(moduleId, revision);
     const revisions = this.modules.get(moduleId);
     if (!revisions) return;
     revisions.delete(revision);
@@ -1234,16 +1269,21 @@ export function getRepository(): Promise<LocalRepository> {
     const attempt = isTauriRuntime()
       ? SqliteRepository.open()
       : typeof indexedDB !== "undefined"
-        ? import("./indexeddb-repository").then(({ IndexedDbRepository }) => IndexedDbRepository.open())
+        ? import("./indexeddb-repository").then(async ({ IndexedDbRepository }) => {
+            const base = await IndexedDbRepository.open();
+            try { return await withLocalModuleLibrary(base); }
+            catch (error) { base.close(); throw error; }
+          })
         : import.meta.env.MODE === "test"
           ? Promise.resolve(new MemoryRepository())
           : Promise.reject(new Error("浏览器的 IndexedDB 不可用，无法持久保存本地资料。请允许此网站存储数据后重试。"));
-    repositoryPromise = attempt;
-    void attempt.catch(() => {
-      // A blocked or temporarily unavailable database must be opened again on
-      // retry, rather than retaining the first rejected initialization forever.
-      if (repositoryPromise === attempt) repositoryPromise = undefined;
+    const initialized = attempt.catch((error: unknown) => {
+      // 数据库或显式桥探测失败都要释放缓存，让下一次操作重新探测权威库。
+      // 比较当前实例，避免旧请求失败时清掉后来启动的初始化。
+      if (repositoryPromise === initialized) repositoryPromise = undefined;
+      throw error;
     });
+    repositoryPromise = initialized;
   }
   return repositoryPromise;
 }

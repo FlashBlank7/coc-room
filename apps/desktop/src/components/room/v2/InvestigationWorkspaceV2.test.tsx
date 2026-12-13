@@ -2,7 +2,8 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
-  createRoomWorldStateV2,
+  asModulePackageV1View, modulePackageV2Schema,
+  createRoomWorldStateV2, HostEventSequencerV2, createRoomCommandV2, type RoomEventProposalV2, type SeatV2, type TableSeatV2,
   type AssetDescriptorV1,
   type BoardV1,
   type Coc7Character,
@@ -12,7 +13,7 @@ import {
 } from "@coc-room/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
+import { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { BOARD_EXTERNAL_DROP_MIME } from "./board-constants";
 import {
   CheckNegotiationV2,
@@ -24,39 +25,6 @@ import { detectSceneEntriesV2 } from "./investigation-workspace-helpers";
 afterEach(cleanup);
 
 describe("immersive V2 investigation workspace", () => {
-  it("humanizes hand-edited keeper references and publishes the same safe text shown in previews", async () => {
-    const world = createRoomWorldStateV2("room-clean-references");
-    const pkg = moduleFixture();
-    const ask = "ask v2_npc_001<!-- coc-room-pdf-page -->";
-    const find = "find v2_location_007";
-    Object.assign(pkg.locations[0]!, { id: "v2_location_007", description: ask });
-    Object.assign(pkg.npcs[0]!, { id: "v2_npc_001", name: "Ada", motivation: find });
-    Object.assign(pkg.scenes[0]!, { npcIds: ["v2_npc_001"], locationIds: ["v2_location_007"], playerDescription: ask });
-    Object.assign(pkg.clues[0]!, { description: ask, revealText: find + " / v2_note_999" });
-    pkg.keeperNotes.push({ id: "v2_note_999", title: "私密身份", content: "", relatedEntityIds: [], sourceRefs: [] });
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, world, localSeat: { seatId: "host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
-    render(<KeeperModuleWorkbenchV2 modulePackage={pkg} world={world} session={session} />);
-    expect(screen.getByLabelText("仅 KP 参考：剧院后门").textContent).toContain("ask Ada");
-    expect(screen.getByLabelText("仅 KP 参考：Ada").textContent).toContain("find 剧院后门");
-    expect(screen.getByLabelText("仅 KP 参考：核心 · 倒放的曲序").textContent).toContain("ask Ada");
-    expect(screen.getByLabelText("公开预览：核心 · 倒放的曲序").textContent).toContain("find 剧院后门 / 相关对象");
-    await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：剧院后门") as HTMLTextAreaElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("玩家可见介绍：剧院后门"), { target: { value: ask } });
-    fireEvent.click(screen.getByText("准备一起登场的内容"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "剧院后门" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "倒放的曲序" }));
-    fireEvent.click(screen.getByRole("button", { name: "预览一起登场" }));
-    const preview = screen.getByLabelText("成组呈现公开预览");
-    expect(preview.textContent).toContain("ask Ada");
-    expect(preview.textContent).not.toMatch(/v2_|coc-room-pdf|私密身份/u);
-    fireEvent.click(within(preview).getByRole("button", { name: "确认呈现场景与 2 项内容" }));
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(4));
-    expect(submitConfirmed.mock.calls[2]![0].payload.entity.description).toBe("ask Ada");
-    expect(submitConfirmed.mock.calls[3]![0].payload.artifact.body).toBe("find 剧院后门 / 相关对象");
-    expect(pkg.locations[0]!.description).toBe(ask);
-  });
-
   it.each(["other-module", "other-revision", "same-source"])("matches board scene placement by complete module identity: %s", (identity) => {
     const world = createRoomWorldStateV2(`room-source-identity-${identity}`);
     const modulePackage = moduleFixture();
@@ -71,8 +39,8 @@ describe("immersive V2 investigation workspace", () => {
     const session = { isHost: true, world, localSeat: { seatId: "host", role: "host" }, submitConfirmed: vi.fn() } as unknown as RoomSessionV2;
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} board={board} session={session} />);
     const button = screen.getByRole("button", { name: `模组场景：${modulePackage.scenes[0]!.name}` });
-    expect(button.textContent).toContain(identity === "same-source" ? "已放到画面" : "可拖到画面");
-    expect(Boolean(screen.queryByRole("button", { name: "放到当前地图中央" }))).toBe(identity !== "same-source");
+    expect(button.textContent).toContain(identity === "same-source" ? "已放到地图" : "拖到地图");
+    expect(screen.getByLabelText("舞台公开名称").getAttribute("value")).toBe(identity === "same-source" ? scene.name : modulePackage.scenes[0]!.name);
   });
 
   it("lets KP write a missing NPC introduction on the spot, recover it after navigation, and publish only that text", async () => {
@@ -86,14 +54,15 @@ describe("immersive V2 investigation workspace", () => {
     const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
     const session = { isHost: true, world, localSeat: { seatId: "seat-host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
     const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
+    fireEvent.click(screen.getByRole("button", { name: /人物牌堆/ }));
     const label = `玩家可见介绍：${npc.name}`;
     const input = screen.getByLabelText(label) as HTMLTextAreaElement;
     await waitFor(() => expect(input.disabled).toBe(false));
     expect(input.value).toBe("");
-    expect(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }).hasAttribute("disabled")).toBe(true);
+    expect(input.value).not.toContain(npc.motivation);
     fireEvent.change(input, { target: { value: "她抱着一把三味线，抬头望向你们。" } });
     expect(submitConfirmed).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "让 TA 登场" }).hasAttribute("disabled")).toBe(false);
     // Wait for the actual local repository write, then navigate away and back.
     const { getRepository } = await import("../../../data/repository");
     const repository = await getRepository();
@@ -101,65 +70,18 @@ describe("immersive V2 investigation workspace", () => {
     await waitFor(async () => expect(await repository.getSetting(key)).toContain("三味线"));
     view.unmount();
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
+    fireEvent.click(screen.getByRole("button", { name: /人物牌堆/ }));
     await waitFor(() => expect((screen.getByLabelText(label) as HTMLTextAreaElement).value).toBe("她抱着一把三味线，抬头望向你们。"));
-    fireEvent.click(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }));
+    session.publishPublicEntityProfile = submitConfirmed;
+    session.setNpcStagePresence = vi.fn().mockResolvedValue("sent");
+    fireEvent.click(screen.getByRole("button", { name: "让 TA 登场" }));
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
-    expect(submitConfirmed.mock.calls[0]![0].payload.entity.description).toBe("她抱着一把三味线，抬头望向你们。");
+    expect(submitConfirmed.mock.calls[0]![0].description).toBe("她抱着一把三味线，抬头望向你们。");
     expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain(npc.motivation);
     expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain(npc.description);
     expect(modulePackage.npcs[0]!.playerDescription).toBeUndefined();
   });
 
-  it("previews and presents only selected public scene companions, without copying keeper references", async () => {
-    const world = createRoomWorldStateV2("room-batch-preview");
-    const modulePackage = moduleFixture();
-    const submitConfirmed = vi.fn(async () => "published");
-    const session = { isHost: true, world, localSeat: { seatId: "seat-host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：剧院后门") as HTMLTextAreaElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), { target: { value: "雨中的剧院门口。" } });
-    fireEvent.change(screen.getByLabelText("玩家可见介绍：剧院后门"), { target: { value: "锈蚀的铁门上挂着一道崭新的锁。" } });
-    fireEvent.click(screen.getByText("准备一起登场的内容"));
-    fireEvent.click(screen.getByRole("checkbox", { name: "剧院后门" }));
-    fireEvent.click(screen.getByRole("button", { name: "预览一起登场" }));
-    const preview = screen.getByLabelText("成组呈现公开预览");
-    expect(preview.textContent).toContain("锈蚀的铁门上挂着一道崭新的锁");
-    expect(preview.textContent).not.toContain("KP 知道门锁已被调包");
-    expect(preview.textContent).not.toContain("沉默的演员");
-    expect(submitConfirmed).not.toHaveBeenCalled();
-    fireEvent.click(within(preview).getByRole("button", { name: "确认呈现场景与 1 项内容" }));
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(3));
-    const payloads = JSON.stringify(submitConfirmed.mock.calls);
-    expect(payloads).toContain("雨中的剧院门口");
-    expect(payloads).not.toContain("KP 知道门锁已被调包");
-    expect(payloads).not.toContain("KP 秘密动机");
-    expect(payloads).not.toContain("沉默的演员");
-  });
-
-  it("lets KP revise an already published introduction without resetting its scene associations", async () => {
-    const world = createRoomWorldStateV2("room-edit-published-npc");
-    const modulePackage = moduleFixture();
-    const npc = modulePackage.npcs[0]!;
-    const active = entity("scene-edit-published", "scene", "后台唱片室", { sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" } });
-    const published = { ...entity("npc-edit-published", "npc", npc.name, { sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "npc", id: npc.id }, presentedInSceneEntityIds: [active.entityId] }), description: "你们已经见过的演员。" };
-    for (const item of [active, published]) (world.entities as Map<string, RoomEntityV2>).set(item.entityId, item);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = active.entityId;
-    const submitConfirmed = vi.fn(async (proposal) => {
-      if (proposal.type === "entity.upserted") (world.entities as Map<string, RoomEntityV2>).set(proposal.payload.entity.entityId, proposal.payload.entity);
-      return "confirmed";
-    });
-    const session = { isHost: true, world, localSeat: { seatId: "seat-host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    const input = screen.getByLabelText(`玩家可见介绍：${npc.name}`) as HTMLTextAreaElement;
-    await waitFor(() => expect(input.disabled).toBe(false));
-    expect(input.value).toBe(published.description);
-    fireEvent.change(input, { target: { value: "演员将一封信递给你们。" } });
-    expect(submitConfirmed).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "更新玩家可见介绍" }));
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
-    expect(world.entities.get(published.entityId)).toMatchObject({ revision: published.revision + 1, description: "演员将一封信递给你们。", data: { presentedInSceneEntityIds: [active.entityId] } });
-    expect(screen.getByRole("button", { name: "已在当前情境公开" }).hasAttribute("disabled")).toBe(true);
-  });
   it("detects a character token entering a scene zone without publishing hidden module text", () => {
     const world = createRoomWorldStateV2("room-immersive");
     const scene = entity("scene-room", "scene", "唱片室", { sourceRef: { id: "scene-source", kind: "scene" } });
@@ -285,7 +207,7 @@ describe("immersive V2 investigation workspace", () => {
       payload: {
         requestId: "check-spot",
         outcome: "cancelled",
-        note: "调查员在掷骰前放弃了这次检定，换一种做法继续调查。",
+        note: "调查员放弃了这次检定。",
       },
     }));
   });
@@ -382,7 +304,7 @@ describe("immersive V2 investigation workspace", () => {
     const view = render(<CheckNegotiationV2 world={world} session={session} waitingForKeeperOutcome />);
 
     expect(screen.getByRole("heading", { name: "检定已完成，可以继续行动" })).toBeTruthy();
-    expect(screen.getByText(/无需等待补写记录/)).toBeTruthy();
+    expect(screen.getByText(/结果明确后可以继续行动/)).toBeTruthy();
     expect(screen.getByLabelText("你想怎么做")).toBeTruthy();
 
     view.rerender(<CheckNegotiationV2 world={world} session={session} waitingForKeeperOutcome={false} />);
@@ -403,7 +325,7 @@ describe("immersive V2 investigation workspace", () => {
     fireEvent.change(screen.getByLabelText("你想怎么做"), { target: { value: "贴近唱片机检查拆卸痕迹" } });
     fireEvent.change(screen.getByLabelText("使用技能或属性"), { target: { value: "skill:skill-spot" } });
     expect(screen.getByRole("heading", { name: "你想怎么做？" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "提交行动，请 KP 裁定" }));
+    fireEvent.click(screen.getByRole("button", { name: "请 KP 裁定" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
     expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
@@ -589,7 +511,7 @@ describe("immersive V2 investigation workspace", () => {
     render(<CheckNegotiationV2 world={world} session={session} />);
 
     expect(screen.getByLabelText("强推申请：林默")).toBeTruthy();
-    const allowPush = screen.getByRole("button", { name: "允许强推（普通）" });
+    const allowPush = screen.getByRole("button", { name: "允许强推（常规）" });
     expect(allowPush.hasAttribute("disabled")).toBe(true);
     fireEvent.change(screen.getByLabelText("强推失败代价：林默"), { target: { value: "撬棍会折断，巨响惊醒地下沉睡的东西。" } });
     expect(allowPush.hasAttribute("disabled")).toBe(false);
@@ -684,7 +606,7 @@ describe("immersive V2 investigation workspace", () => {
     const session = { isHost: false, localSeat: { seatId: "seat-player", role: "player", displayName: "玩家" }, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
 
     render(<PublicClueBoardV2 world={world} session={session} />);
-    fireEvent.click(screen.getByRole("button", { name: "加入我的线索栏" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入我的重点" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledWith({
       type: "clue.claimed",
@@ -766,7 +688,7 @@ describe("immersive V2 investigation workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "我的重点" }));
     expect(screen.getByText("还不能整理我的重点。")).toBeTruthy();
-    expect(screen.getByText(/先在“我的调查员”中保存角色并带入房间/)).toBeTruthy();
+    expect(screen.getByText(/先点自己的座位，选择或创建调查员/)).toBeTruthy();
     expect(screen.queryByText("倒放的曲序")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "查看全部线索" }));
@@ -807,7 +729,7 @@ describe("immersive V2 investigation workspace", () => {
     expect(screen.getByText("倒放的曲序")).toBeTruthy();
     expect(screen.queryByText("烧焦的信纸")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("整理哪位调查员的线索栏"), { target: { value: secondCharacter.id } });
+    fireEvent.change(screen.getByLabelText("整理哪位调查员的重点"), { target: { value: secondCharacter.id } });
     expect(screen.queryByText("倒放的曲序")).toBeNull();
     expect(screen.getByText("烧焦的信纸")).toBeTruthy();
   });
@@ -843,7 +765,7 @@ describe("immersive V2 investigation workspace", () => {
     const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
 
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} board={board} session={session} />);
-    fireEvent.click(screen.getByRole("button", { name: "放到当前地图中央" }));
+    fireEvent.click(screen.getByRole("button", { name: "放到地图中央" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(2));
     const serialized = JSON.stringify(submitConfirmed.mock.calls);
@@ -861,7 +783,7 @@ describe("immersive V2 investigation workspace", () => {
     expect(serialized).not.toContain("keeperNotes");
   });
 
-  it("aligns the keeper guide step with the selected scene and walks the trail", () => {
+  it("keeps alternative story beats and endings available without a prescribed order", () => {
     const base = twoSceneModuleFixture();
     const modulePackage: ModulePackageV1 = {
       ...base,
@@ -897,16 +819,13 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
 
-    // The first scene is selected by default; its guide step shows the goal,
-    // an unpublished key clue, and the backup path.
-    expect(screen.getByText(/运行指引 · 第 1\/2 步：唱片室的异样/)).toBeTruthy();
-    expect(screen.getByText(/这一步要达成：/)).toBeTruthy();
-    expect(screen.getByText("○ 待公开")).toBeTruthy();
-    expect(screen.getByText(/卡关补救：/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "准备下一场：地下档案室" }));
-    expect(screen.getByText(/运行指引 · 第 2\/2 步：档案室的暗门/)).toBeTruthy();
-    expect(screen.getByText(/已是线索链最后一步 · 可选结局：落幕/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /剧情与检定备忘/ }));
+    expect(screen.getByText("唱片室的异样")).toBeTruthy();
+    expect(screen.getByText("让玩家拿到倒放曲序")).toBeTruthy();
+    expect(screen.getByText("让演员失手掉落节目单。")).toBeTruthy();
+    expect(screen.getByText("档案室的暗门")).toBeTruthy();
+    expect(screen.getByText(/可能的结局 · 落幕/)).toBeTruthy();
+    expect(session.submitConfirmed).not.toHaveBeenCalled();
   });
 
   it("humanizes every legacy guide step field and scene name while keeping the saved package intact", () => {
@@ -922,7 +841,8 @@ describe("immersive V2 investigation workspace", () => {
     const world = createRoomWorldStateV2("room-guide-humanizer");
     const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    const guide = screen.getByLabelText("运行指引：本步怎么跑");
+    fireEvent.click(screen.getByRole("button", { name: /剧情与检定备忘/ }));
+    const guide = screen.getByLabelText("沙盒导演台");
     expect(guide.textContent).toContain("唱片室 的调查");
     expect(guide.textContent).toContain("位于");
     expect(guide.textContent).toContain("进入 唱片室");
@@ -937,7 +857,7 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} session={session} />);
 
-    expect(screen.getByRole("button", { name: "向所有人呈现这个场景" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
     expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("");
   });
 
@@ -957,10 +877,10 @@ describe("immersive V2 investigation workspace", () => {
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
 
     expect(screen.getByRole("button", { name: "模组场景：地下档案室" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "模组场景：地下档案室" }).textContent).toContain("当前情境");
+    expect(screen.getByRole("button", { name: "模组场景：地下档案室" }).textContent).toContain("当前");
     expect(screen.getByRole("button", { name: "模组场景：后台唱片室" }).getAttribute("aria-pressed")).toBe("false");
     expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("铁架之间积着厚厚的灰尘。");
-    expect(screen.getByRole("button", { name: "已呈现，修改后可更新" }).hasAttribute("disabled")).toBe(true);
+    expect(session.submitConfirmed).not.toHaveBeenCalled();
   });
 
   it("never renders the complete KP module package for a player caller", () => {
@@ -969,135 +889,9 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} session={session} />);
 
-    expect(screen.queryByLabelText("推进当前场景")).toBeNull();
+    expect(screen.queryByLabelText("沙盒导演台")).toBeNull();
     expect(screen.queryByText("KP 知道门锁已被调包")).toBeNull();
     expect(screen.queryByText("KP 秘密动机")).toBeNull();
-  });
-
-  it("keeps the facts KP needs beside the exact public text and check consequences", async () => {
-    const world = createRoomWorldStateV2("room-keeper-quick-reference");
-    const base = moduleFixture();
-    const modulePackage: ModulePackageV1 = {
-      ...base,
-      scenes: [{ ...base.scenes[0]!, suggestedCheckIds: ["check-listen"] }],
-      suggestedChecks: [{
-        id: "check-listen",
-        skill: "聆听",
-        difficulty: "hard",
-        purpose: "[VISIBLE_TEXT]在 location-source 从雨声里分辨唱针跳针的规律。[/VISIBLE_TEXT]核对 v2_missing_1234",
-        onSuccess: "听出每隔七拍会倒放一句人声。",
-        onFailure: "误把脚步声当成唱片声，让躲藏的人先发现调查员。",
-        sourceRefs: [],
-      }],
-    };
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-
-    expect(screen.getByLabelText("仅 KP 参考：剧院后门").textContent).toContain("KP 知道门锁已被调包");
-    expect((screen.getByLabelText("玩家可见介绍：剧院后门") as HTMLTextAreaElement).value).toBe("");
-    const reference = screen.getByLabelText("本幕登场参考：剧院后门");
-    fireEvent.click(within(reference).getByText("查看以前的介绍（未按本幕核对）"));
-    await waitFor(() => expect((within(reference).getByRole("button", { name: "复制旧介绍后修改" }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(within(reference).getByRole("button", { name: "复制旧介绍后修改" }));
-    expect(screen.getByLabelText("公开预览：剧院后门").textContent).toContain("锈蚀的铁门上挂着一道崭新的锁");
-    expect(screen.getByLabelText("仅 KP 参考：沉默的演员").textContent).toContain("动机：KP 秘密动机");
-    expect(screen.getByLabelText("仅 KP 参考：核心 · 倒放的曲序").textContent).toContain("KP 才能知道的线索含义");
-    const checkReference = screen.getByLabelText("检定参考：聆听");
-    expect(checkReference.textContent).toContain("在 剧院后门 从雨声里分辨唱针跳针的规律。");
-    expect(checkReference.textContent).not.toMatch(/v2_missing|VISIBLE_TEXT|location-source/);
-    expect(checkReference.textContent).toContain("成功：听出每隔七拍会倒放一句人声");
-    expect(checkReference.textContent).toContain("失败：误把脚步声当成唱片声");
-  });
-
-  it("marks information already visible to players instead of inviting KP to publish it twice", () => {
-    const world = createRoomWorldStateV2("room-publication-memory");
-    const modulePackage = moduleFixture();
-    const presentedScene = {
-      ...entity("scene-presented", "scene", "后台唱片室", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" },
-      }),
-      description: "门后传来唱针摩擦声。",
-    };
-    const roomLocation = {
-      ...entity("location-presented", "location", "剧院后门", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "location", id: "location-source" },
-        presentedInSceneEntityIds: [presentedScene.entityId],
-      }),
-      description: "锈蚀的铁门上挂着一道崭新的锁。",
-    };
-    const roomNpc = {
-      ...entity("npc-presented", "npc", "沉默的演员", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "npc", id: "npc-source" },
-        presentedInSceneEntityIds: [presentedScene.entityId],
-      }),
-      description: "一个浑身湿透、神情紧张的年轻演员。",
-    };
-    const publishedClue: RoomArtifactV2 = {
-      ...clueArtifact(),
-      extensions: { sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "clue", id: "clue-source" } },
-    };
-    (world.entities as Map<string, RoomEntityV2>).set(presentedScene.entityId, presentedScene);
-    (world.entities as Map<string, RoomEntityV2>).set(roomLocation.entityId, roomLocation);
-    (world.entities as Map<string, RoomEntityV2>).set(roomNpc.entityId, roomNpc);
-    (world.artifacts as Map<string, RoomArtifactV2>).set(publishedClue.artifactId, publishedClue);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = presentedScene.entityId;
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-
-    const presentedButtons = screen.getAllByRole("button", { name: "已在当前情境公开" });
-    expect(presentedButtons).toHaveLength(2);
-    expect(presentedButtons.every((button) => button.hasAttribute("disabled"))).toBe(true);
-    expect(screen.getAllByText("玩家已看见")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "已在调查案卷" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("已进入共同案卷")).toBeTruthy();
-  });
-
-  it("restores an archived module clue to the shared case file without creating a duplicate", async () => {
-    const world = createRoomWorldStateV2("room-restore-module-clue");
-    const modulePackage = moduleFixture();
-    const activeScene = entity("scene-active-for-clue-restore", "scene", "后台唱片室", {
-      sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" },
-    });
-    const archivedClue: RoomArtifactV2 = {
-      ...clueArtifact(),
-      revision: 4,
-      archived: true,
-      extensions: {
-        sourceRef: {
-          moduleId: modulePackage.moduleId,
-          revision: modulePackage.revision,
-          kind: "clue",
-          id: "clue-source",
-        },
-      },
-    };
-    (world.entities as Map<string, RoomEntityV2>).set(activeScene.entityId, activeScene);
-    (world.artifacts as Map<string, RoomArtifactV2>).set(archivedClue.artifactId, archivedClue);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = activeScene.entityId;
-    const submitConfirmed = vi.fn().mockResolvedValue("restored");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-
-    expect(screen.getByText("已收起")).toBeTruthy();
-    const restoreButton = screen.getByRole("button", { name: "重新放回调查案卷" });
-    expect(restoreButton.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(restoreButton);
-
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
-    expect(submitConfirmed).toHaveBeenCalledWith({
-      type: "artifact.upserted",
-      audience: { kind: "room" },
-      payload: {
-        artifact: {
-          ...archivedClue,
-          revision: 5,
-          archived: false,
-        },
-      },
-    });
   });
 
   it("turns a map entry into one explicit KP action without revealing the next scene", () => {
@@ -1130,13 +924,13 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} board={board} session={session} />);
 
-    expect(screen.getByRole("status", { name: "调查员进入了另一个场景" }).textContent).toContain("林默进入了“地下档案室”");
+    expect(screen.getByLabelText("沙盒导演台").textContent).toContain("林默 的棋子移到了「地下档案室」");
     expect(screen.getByRole("button", { name: "模组场景：后台唱片室" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "查看并准备呈现：地下档案室" }));
+    fireEvent.click(screen.getByRole("button", { name: /棋子移到了「地下档案室」/ }));
 
     expect(screen.getByRole("button", { name: "模组场景：地下档案室" }).getAttribute("aria-pressed")).toBe("true");
     expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("");
-    expect(screen.getByRole("button", { name: "向所有人呈现这个场景" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
     expect(submitConfirmed).not.toHaveBeenCalled();
   });
 
@@ -1183,73 +977,12 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} board={board} session={session} />);
 
-    const prompt = screen.getByRole("status", { name: "调查员进入了另一个场景" });
-    expect(prompt.textContent).toContain("林默进入了“地下档案室”");
-    expect(prompt.textContent).toContain("周医生进入了“废弃放映室”");
-    expect(within(prompt).getByRole("button", { name: "查看并准备呈现：地下档案室" })).toBeTruthy();
-    fireEvent.click(within(prompt).getByRole("button", { name: "查看并准备呈现：废弃放映室" }));
+    const prompt = screen.getByLabelText("沙盒导演台");
+    expect(prompt.textContent).toContain("林默 的棋子移到了「地下档案室」");
+    expect(prompt.textContent).toContain("周医生 的棋子移到了「废弃放映室」");
+    expect(within(prompt).getByRole("button", { name: /棋子移到了「地下档案室」/ })).toBeTruthy();
+    fireEvent.click(within(prompt).getByRole("button", { name: /棋子移到了「废弃放映室」/ }));
     expect(screen.getByRole("button", { name: "模组场景：废弃放映室" }).getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("keeps related locations and NPCs locked while KP previews a non-current scene", async () => {
-    const world = createRoomWorldStateV2("room-preview-non-current-scene");
-    const modulePackage = twoSceneModuleFixture();
-    const currentScene = {
-      ...entity("scene-record-room", "scene", "后台唱片室", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" },
-      }),
-      description: "门后传来唱针摩擦声。",
-    };
-    const previewedScene = {
-      ...entity("scene-archive-room", "scene", "地下档案室", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-archive" },
-      }),
-      description: "铁架之间积着厚厚的灰尘。",
-    };
-    (world.entities as Map<string, RoomEntityV2>).set(currentScene.entityId, currentScene);
-    (world.entities as Map<string, RoomEntityV2>).set(previewedScene.entityId, previewedScene);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = currentScene.entityId;
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    fireEvent.click(screen.getByRole("button", { name: "模组场景：地下档案室" }));
-
-    await waitFor(() => expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("铁架之间积着厚厚的灰尘。"));
-    const guardedActions = screen.getAllByRole("button", { name: "先切换到此场景" });
-    expect(guardedActions).toHaveLength(2);
-    expect(guardedActions.every((button) => button.hasAttribute("disabled"))).toBe(true);
-    expect(screen.getByRole("button", { name: "向所有人呈现这个场景" }).hasAttribute("disabled")).toBe(false);
-    expect(submitConfirmed).not.toHaveBeenCalled();
-  });
-
-  it("blocks a related clue until the selected module scene becomes the active published scene", async () => {
-    const world = createRoomWorldStateV2("room-preview-non-current-scene-clue");
-    const modulePackage = floatingClueModuleFixture();
-    const currentScene = entity("scene-current-for-clue-guard", "scene", "后台唱片室", {
-      sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" },
-    });
-    const previewedScene = {
-      ...entity("scene-preview-for-clue-guard", "scene", "地下档案室", {
-        sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-archive" },
-      }),
-      description: "铁架之间积着厚厚的灰尘。",
-    };
-    (world.entities as Map<string, RoomEntityV2>).set(currentScene.entityId, currentScene);
-    (world.entities as Map<string, RoomEntityV2>).set(previewedScene.entityId, previewedScene);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = currentScene.entityId;
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    fireEvent.click(screen.getByRole("button", { name: "模组场景：地下档案室" }));
-
-    await waitFor(() => expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("铁架之间积着厚厚的灰尘。"));
-    const clueRow = screen.getByLabelText("模组线索：失踪者登记簿");
-    const guardedButton = within(clueRow).getByRole("button", { name: "先切换到此场景" });
-    expect(guardedButton.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(guardedButton);
-    expect(submitConfirmed).not.toHaveBeenCalled();
   });
 
   it("presents only KP's explicit public opening and focuses it without requiring a board", async () => {
@@ -1261,7 +994,7 @@ describe("immersive V2 investigation workspace", () => {
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} session={session} />);
     await waitFor(() => expect(screen.getByLabelText("玩家可见的开场描述").hasAttribute("disabled")).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), { target: { value: publicOpening } });
-    fireEvent.click(screen.getByRole("button", { name: "向所有人呈现这个场景" }));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(2));
     const publishedEntity = submitConfirmed.mock.calls[0]?.[0];
@@ -1281,32 +1014,7 @@ describe("immersive V2 investigation workspace", () => {
     expect(serialized).not.toContain("KP 才能知道的线索含义");
   });
 
-  it("publishes only a clue's player-facing reveal text", async () => {
-    const world = createRoomWorldStateV2("room-public-clue");
-    const modulePackage = moduleFixture();
-    const activeScene = entity("scene-active-for-public-clue", "scene", "后台唱片室", {
-      sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "scene", id: "scene-source" },
-    });
-    (world.entities as Map<string, RoomEntityV2>).set(activeScene.entityId, activeScene);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = activeScene.entityId;
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    const publishButton = screen.getByRole("button", { name: "公开到调查案卷" });
-    expect(publishButton.parentElement?.textContent).toContain("尚未公开");
-    fireEvent.click(publishButton);
-
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
-    expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
-      type: "artifact.upserted",
-      audience: { kind: "room" },
-      payload: { artifact: { description: "", body: "曲目必须从终幕向序曲倒放。" } },
-    });
-    expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain("KP 才能知道的线索含义");
-  });
-
-  it("uses the adopted disclosure's conditions in both publication paths and flags later manual edits", async () => {
+  it("uses the adopted disclosure's conditions and flags later manual edits", async () => {
     const world = createRoomWorldStateV2("room-discovery-variants");
     const modulePackage = moduleFixture();
     const clue = modulePackage.clues[0]!;
@@ -1322,16 +1030,18 @@ describe("immersive V2 investigation workspace", () => {
     (world as { activeSceneEntityId?: string }).activeSceneEntityId = active.entityId;
     const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
     const session = { isHost: true, world, localSeat: { seatId: "seat-host", role: "host" }, submitConfirmed } as unknown as RoomSessionV2;
+    session.deliverClueV2 = submitConfirmed;
     const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
+    fireEvent.click(screen.getByRole("button", { name: /线索与纸条/ }));
     const conditions = screen.getAllByLabelText(`发现条件：${clue.name}`);
-    expect(conditions).toHaveLength(2);
+    expect(conditions).toHaveLength(1);
     for (const element of conditions) {
       expect(element.textContent).toContain(free.when.text);
       expect(element.textContent).not.toContain(gated.when.text);
     }
-    fireEvent.click(screen.getByRole("button", { name: "公开到调查案卷" }));
+    fireEvent.click(screen.getByRole("button", { name: "公开给全桌" }));
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
-    expect(submitConfirmed.mock.calls[0]![0].payload.artifact.body).toBe(free.text);
+    expect(submitConfirmed.mock.calls[0]![0].content).toBe(free.text);
     expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain(free.when.text);
     expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain(gated.text);
 
@@ -1344,141 +1054,6 @@ describe("immersive V2 investigation workspace", () => {
       expect(element.textContent).toContain(gated.text);
       expect(element.textContent).toContain(free.text);
     }
-  });
-
-  it("returns current-scene matches beside the search box and preserves their publication guard", () => {
-    const world = createRoomWorldStateV2("room-current-clue-search");
-    const modulePackage = floatingClueModuleFixture();
-    const submitConfirmed = vi.fn();
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host" }, world, submitConfirmed } as unknown as RoomSessionV2;
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    fireEvent.change(screen.getByLabelText("搜索全部模组线索"), { target: { value: "倒放" } });
-    const results = screen.getByLabelText("模组线索搜索结果");
-    expect(within(results).getByText("核心 · 倒放的曲序")).toBeTruthy();
-    expect(within(results).queryByText("跨场景")).toBeNull();
-    expect(within(results).getByRole("button", { name: "先呈现这个场景" }).hasAttribute("disabled")).toBe(true);
-    expect(submitConfirmed).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("模组线索速查").compareDocumentPosition(screen.getByLabelText("向玩家呈现场景")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("marks a clue from another scene and requires explicit confirmation before publishing it", async () => {
-    const world = createRoomWorldStateV2("room-floating-clue");
-    const modulePackage = floatingClueModuleFixture();
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-
-    expect(screen.getByRole("button", { name: "模组场景：后台唱片室" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.change(screen.getByLabelText("搜索全部模组线索"), { target: { value: "十七年前" } });
-    const results = screen.getByLabelText("模组线索搜索结果");
-    expect(within(results).getByText("失踪者登记簿")).toBeTruthy();
-    expect(within(results).queryByText("核心 · 倒放的曲序")).toBeNull();
-    expect(within(results).getByText("跨场景")).toBeTruthy();
-    fireEvent.click(within(results).getByRole("button", { name: "跨场景发布…" }));
-
-    expect(submitConfirmed).not.toHaveBeenCalled();
-    const confirmation = within(results).getByRole("alert", { name: "跨场景发布确认：失踪者登记簿" });
-    expect(confirmation.textContent).toContain("地下档案室");
-    expect(confirmation.textContent).toContain("后台唱片室");
-    fireEvent.click(within(confirmation).getByRole("button", { name: "确认跨场景公开" }));
-
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
-    expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
-      type: "artifact.upserted",
-      audience: { kind: "room" },
-      payload: {
-        artifact: {
-          title: "失踪者登记簿",
-          description: "",
-          body: "登记簿显示十七年前有三人在同一个雨夜失踪。",
-        },
-      },
-    });
-    const serialized = JSON.stringify(submitConfirmed.mock.calls);
-    expect(serialized).not.toContain("KP 知道失踪者其实使用了假名");
-    expect(serialized).not.toContain("scene-archive");
-  });
-
-  it("keeps published cross-scene clues visible as status instead of offering a duplicate", () => {
-    const world = createRoomWorldStateV2("room-floating-clue-published");
-    const modulePackage = floatingClueModuleFixture();
-    const publishedClue: RoomArtifactV2 = {
-      ...clueArtifact(),
-      artifactId: "artifact-register",
-      title: "失踪者登记簿",
-      body: "登记簿显示十七年前有三人在同一个雨夜失踪。",
-      extensions: { sourceRef: { moduleId: modulePackage.moduleId, revision: modulePackage.revision, kind: "clue", id: "clue-register" } },
-    };
-    (world.artifacts as Map<string, RoomArtifactV2>).set(publishedClue.artifactId, publishedClue);
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    fireEvent.change(screen.getByLabelText("搜索全部模组线索"), { target: { value: "登记簿" } });
-
-    const results = screen.getByLabelText("模组线索搜索结果");
-    expect(within(results).getByText("已进入共同案卷")).toBeTruthy();
-    expect(within(results).getByRole("button", { name: "已在调查案卷" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  it("can publish from the shared clue catalog even when the module has no scene", async () => {
-    const world = createRoomWorldStateV2("room-clue-without-scene");
-    const base = floatingClueModuleFixture();
-    const modulePackage: ModulePackageV1 = { ...base, scenes: [], clues: [base.clues[1]!] };
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-
-    expect(screen.getByText("全部模组线索")).toBeTruthy();
-    expect(screen.queryByLabelText("向玩家呈现场景")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "公开到调查案卷" }));
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
-    expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
-      type: "artifact.upserted",
-      payload: { artifact: { title: "失踪者登记簿", body: "登记簿显示十七年前有三人在同一个雨夜失踪。" } },
-    });
-  });
-
-  it("explains an empty full-module clue search without hiding the current scene clues", () => {
-    const world = createRoomWorldStateV2("room-floating-clue-empty-search");
-    const modulePackage = floatingClueModuleFixture();
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed: vi.fn(), isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
-    fireEvent.change(screen.getByLabelText("搜索全部模组线索"), { target: { value: "绝不存在的钟楼" } });
-
-    expect(screen.getByRole("status").textContent).toContain("没有找到与“绝不存在的钟楼”相符的线索");
-    expect(screen.getAllByText("核心 · 倒放的曲序")).toHaveLength(1);
-    expect(within(screen.getByLabelText("模组线索搜索结果")).queryByRole("button")).toBeNull();
-  });
-
-  it("records a public NPC appearance against the presented scene without making it a child entity", async () => {
-    const world = createRoomWorldStateV2("room-public-npc-appearance");
-    const board = mapBoard();
-    const presentedScene = { ...entity("scene-presented", "scene", "后台唱片室", { sourceRef: { moduleId: "module-terminal-opus", revision: 1, kind: "scene", id: "scene-source" } }), description: "门后传来唱针摩擦声。" };
-    (world.entities as Map<string, RoomEntityV2>).set(presentedScene.entityId, presentedScene);
-    (world.boards as Map<string, BoardV1>).set(board.boardId, board);
-    (world as { activeSceneEntityId?: string }).activeSceneEntityId = presentedScene.entityId;
-    const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
-    const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
-
-    render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} board={board} session={session} />);
-    await waitFor(() => expect((screen.getByLabelText("玩家可见介绍：沉默的演员") as HTMLTextAreaElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("玩家可见介绍：沉默的演员"), { target: { value: "一个浑身湿透、神情紧张的年轻演员。" } });
-    fireEvent.click(screen.getByRole("button", { name: "让 NPC 在当前情境登场" }));
-
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
-    expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
-      type: "entity.upserted",
-      payload: { entity: { kind: "npc", name: "沉默的演员", description: "一个浑身湿透、神情紧张的年轻演员。" } },
-    });
-    expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
-      type: "entity.upserted",
-      payload: { entity: { kind: "npc", data: { presentedInSceneEntityIds: [presentedScene.entityId] } } },
-    });
-    expect(submitConfirmed.mock.calls.some(([proposal]) => proposal.type === "board.item.upserted")).toBe(false);
-    expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain("演员试图掩盖自己的身份");
   });
 
   it("places NPC representations only after publication and can create more than one visual token", async () => {
@@ -1502,8 +1077,9 @@ describe("immersive V2 investigation workspace", () => {
     const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
 
     render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} board={board} session={session} />);
-    expect(screen.getByText("当前画面已有 1 个表现棋子")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "再放一个 NPC 棋子" }));
+    fireEvent.click(screen.getByRole("button", { name: /人物牌堆/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "再放一枚棋子" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "再放一枚棋子" }));
 
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(1));
     expect(submitConfirmed.mock.calls[0]?.[0]).toMatchObject({
@@ -1755,3 +1331,403 @@ function floatingClueModuleFixture(): ModulePackageV1 {
     clues: [...base.clues, floatingClue],
   };
 }
+
+// 只替换传输层。名片、登退场、纸条和每位玩家的视图都经过实际协议与房间会话。
+function directorTable(pkg = floatingClueModuleFixture()) {
+  const log = new HostEventSequencerV2(crypto.randomUUID());
+  const keeper: SeatV2 = { seatId: "keeper", role: "host", displayName: "主持", extensions: {} };
+  const alice: SeatV2 = { seatId: "member-a", role: "player", displayName: "小林", extensions: {} };
+  const bob: SeatV2 = { seatId: "member-b", role: "player", displayName: "小周", extensions: {} };
+  const commit = (proposal: RoomEventProposalV2, sender = keeper) =>
+    log.commitCommand(createRoomCommandV2(log.roomId, sender, proposal), sender).event;
+  const audience = { kind: "room" } as const;
+  commit({ type: "table.opened", audience, payload: {} });
+  for (const seat of [keeper, alice, bob]) {
+    commit({ type: "table.member.joined", audience, payload: {
+      seatId: seat.seatId, displayName: seat.displayName, gameRole: "unassigned",
+    } });
+    commit({ type: "table.member.updated", audience, payload: {
+      seatId: seat.seatId, gameRole: seat === keeper ? "keeper" : "investigator",
+    } }, seat);
+  }
+  commit({ type: "module.switched", audience, payload: { moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title } });
+  const submitConfirmed = vi.fn(async (proposal: RoomEventProposalV2) => commit(proposal).eventId);
+  const session: RoomSessionV2 = Object.create(RoomSessionV2.prototype, {
+    world: { get: () => log.world }, localSeat: { value: { ...keeper, gameRole: "keeper" } },
+    canKeep: { value: true }, isHost: { value: true }, submitConfirmed: { value: submitConfirmed },
+  });
+  const presence = vi.spyOn(session, "setNpcStagePresence");
+  const publish = vi.spyOn(session, "publishPublicEntityProfile");
+  const deliver = vi.spyOn(session, "deliverClueV2");
+  const ui = () => <KeeperModuleWorkbenchV2 session={session} modulePackage={pkg} world={log.world} />;
+  return { log, keeper, alice, bob, commit, session, presence, publish, deliver, pkg, ui, submitConfirmed };
+}
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+const ready = async (label: string) => waitFor(() => expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(false));
+
+describe("沙盒导演台", () => {
+  it("SandboxDirectorDrawers uses only safe V2 aliases, introductions and unrestricted dialogue", async () => {
+    const base = moduleFixture();
+    const anchors = [{ sourceId: "book", passageId: "page", utf16Start: 0, utf16End: 20 }];
+    const pkg = asModulePackageV1View(modulePackageV2Schema.parse({
+      schemaVersion: 2, moduleId: base.moduleId, revision: 1, metadata: base.metadata, overview: "",
+      sourceDocuments: [{ id: "book", name: "模组.pdf", mediaType: "application/pdf",
+        fileSha256: "a".repeat(64), normalizedTextSha256: "b".repeat(64), utf16Length: 20 }],
+      passages: [{ ...anchors[0], headingPath: [], kind: "prose", extractionOrigin: "digital_text", layoutWarnings: [], sentinelTags: [] }],
+      chapters: [], handouts: [], checks: [], clues: [], items: [], locationEdges: [],
+      pregenCharacters: [], sentinelRules: [], endings: [], keeperNotes: [], extensions: {},
+      diagnostics: { quarantinedItems: [], ambiguousAliases: [], warnings: [] },
+      scenes: ["one", "two"].map(id => ({ ...base.scenes[0], id, clueIds: [], name: "遭遇 · 不可公开的姓名" })),
+      locations: [{ id: "location-source", trueName: "隐秘祭坛", safePublicName: "门厅", aliases: [], keeperOverview: "主持人笔记",
+        publicFirstImpression: "门边有一盏灯。", conditionalVariants: [], anchors }],
+      npcs: [{ id: "npc-source", trueName: "不可公开的姓名", safePublicAlias: "陌生人", aliases: [],
+        role: "目击者", coreTruthConstraint: "主持人秘密", roleplayHooks: [], anchors, mergeEvidencePassageIds: [],
+        dialogueTopics: (["free", "never"] as const).map(disclosure => ({
+          topic: "问路", disclosure, responseSummary: disclosure === "free" ? "往前走。" : "禁用台词",
+          triggerKeywords: [], revealedClueIds: [],
+        })) }],
+    }));
+    const f = directorTable(pkg);
+    const view = render(f.ui());
+    await ready("舞台公开名称");
+    expect(valueOf("舞台公开名称")).toBe("遭遇");
+    click("地点舞台：门厅");
+    expect(valueOf("公开名称：门厅")).toBe("门厅");
+    expect(valueOf("玩家可见介绍：门厅")).toBe("门边有一盏灯。");
+    click("切换并呈现舞台");
+    await waitFor(() => expect(f.log.world.activeSceneEntityId).toBeTruthy());
+    view.rerender(f.ui());
+    click(/人物牌堆/);
+    expect(valueOf("公开名称：陌生人")).toBe("陌生人");
+    expect(valueOf("玩家可见介绍：陌生人")).toBe("");
+    click("让 TA 登场");
+    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
+    view.rerender(f.ui());
+    click("以 TA 身份发言");
+    expect(valueOf("台词：陌生人")).toBe("往前走。");
+    expect(screen.queryByText("禁用台词")).toBeNull();
+    expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toMatch(/不可公开的姓名|隐秘祭坛|主持人|禁用台词/);
+  });
+
+  it("SandboxDirectorDrawers uses public names across scenes, collapses notes and offers editable dialogue", async () => {
+    const pkg = twoSceneModuleFixture();
+    const npc = pkg.npcs[0]!;
+    pkg.scenes[1]!.npcIds.push(npc.id);
+    npc.role = "公寓管理人11岁的儿子\n公寓管理人11岁的儿子，与管理人同住。";
+    npc.traits = ["公寓管理人11岁的儿子。", "台词：你在找谁？", "台词：就在楼上。"];
+    const f = directorTable(pkg);
+    await f.session.focusStage(await f.session.publishPublicEntityProfile({
+      kind: "location", sourceId: "location-source", name: "后门", description: "",
+    }));
+    const view = render(f.ui());
+    click(/人物牌堆/);
+    const card = within(screen.getByLabelText("人物：" + npc.name));
+    await ready("公开名称：" + npc.name);
+    expect(valueOf("公开名称：" + npc.name)).toBe(npc.name);
+    expect(valueOf("玩家可见介绍：" + npc.name)).toBe(npc.playerDescription);
+    expect(card.getByText(/仅 KP 参考/).parentElement?.textContent?.match(/公寓管理人11岁的儿子/g)).toHaveLength(1);
+    fireEvent.click(card.getByRole("button", { name: "让 TA 登场" }));
+    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
+    expect(f.publish).toHaveBeenLastCalledWith({ kind: "npc", sourceId: npc.id, name: npc.name, description: npc.playerDescription });
+    view.rerender(f.ui());
+    fireEvent.click(card.getByRole("button", { name: "以 TA 身份发言" }));
+    expect(valueOf("台词：" + npc.name)).toBe("你在找谁？");
+    fireEvent.click(card.getByRole("button", { name: "就在楼上。" }));
+    expect(valueOf("台词：" + npc.name)).toBe("就在楼上。");
+    expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toMatch(/秘密动机|就在楼上/);
+  });
+
+  it("strips a legacy spoiler subtitle and uses the edited title for both stage and announcement", async () => {
+    const f = directorTable();
+    f.pkg.scenes[0]!.name = "戰鬥 · 私密真名";
+    render(f.ui());
+    await ready("舞台公开名称");
+    expect(valueOf("舞台公开名称")).toBe("戰鬥");
+    fill("舞台公开名称", "雨夜");
+    fill("玩家可见的开场描述", "忽然传来脚步声。");
+    click("切换并呈现舞台");
+    await waitFor(() => expect(f.log.world.activeSceneEntityId).toBeTruthy());
+    expect(f.log.world.entities.get(f.log.world.activeSceneEntityId!)?.name).toBe("雨夜");
+    expect(f.submitConfirmed).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "scene.focused", payload: expect.objectContaining({ announcement: "🎬 雨夜" }),
+    }));
+    expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toContain("私密真名");
+  });
+
+  it("publishes only the player copy in one click, bypassing unpublished drafts and empty cards", async () => {
+    const world = regularReadyCheckWorld({ resolvedByEventId: "roll", resolvedSuccess: true });
+    const pkg = floatingClueModuleFixture();
+    for (const clue of pkg.clues) clue.description = "侦查 · 隐藏真相";
+    pkg.clues[1]!.revealText = "";
+    const deliverClueV2 = vi.fn().mockResolvedValue("delivered");
+    const session = { world, isHost: true, localSeat: { seatId: "host", role: "host" }, deliverClueV2 } as unknown as RoomSessionV2;
+    render(<KeeperModuleWorkbenchV2 session={session} world={world} modulePackage={pkg} />);
+    const section = within(screen.getByLabelText("检定相关线索：林默"));
+    expect(section.getAllByRole("button", { name: "改字公开" })).toHaveLength(2);
+    click(/线索与纸条/);
+    fill("玩家可见草稿：倒放的曲序", "私发草稿");
+    click(/舞台与换场/);
+    click("直接公开");
+    await screen.findByText("已公开给全桌");
+    expect(deliverClueV2).toHaveBeenCalledOnce();
+    expect(deliverClueV2).toHaveBeenCalledWith({
+      kind: "clue", clueId: "clue-source", title: "倒放的曲序", content: pkg.clues[0]!.revealText,
+    });
+    expect(screen.queryByLabelText("玩家可见草稿：倒放的曲序")).toBeNull();
+  });
+
+  it("restores hand-written openings but never revives an old auto-filled keeper synopsis", async () => {
+    const f = directorTable();
+    const { getRepository } = await import("../../../data/repository");
+    const { sceneOpeningDraftKey } = await import("../../../lib/scene-publications");
+    const key = "room-publication:" + JSON.stringify([f.log.roomId, f.pkg.moduleId, f.pkg.revision]);
+    await (await getRepository()).setSetting(key, JSON.stringify({
+      [sceneOpeningDraftKey("scene-source")]: f.pkg.scenes[0]!.synopsis,
+      [sceneOpeningDraftKey("scene-archive")]: "走廊里没有脚步声。",
+    }));
+    render(f.ui());
+    await ready("玩家可见的开场描述");
+    expect(valueOf("玩家可见的开场描述")).toBe("");
+    click("模组场景：地下档案室");
+    expect(valueOf("玩家可见的开场描述")).toBe("走廊里没有脚步声。");
+    expect(f.submitConfirmed).not.toHaveBeenCalled();
+  });
+
+  it("restores a public map location by source and ignores a same-name marker from a different revision", async () => {
+    const f = directorTable();
+    const { moduleLocationReferenceId } = await import("./TableActivities.helpers");
+    const sourceLocationId = await moduleLocationReferenceId(f.pkg, "location-source");
+    for (const revision of [1, 2]) {
+      f.commit({ type: "table.action", audience: { kind: "room" }, payload: { action: {
+        kind: "activity.location.publish", locationId: "door-" + revision, position: { x: 30, y: 50 },
+        name: "后门", text: revision === 1 ? "锁已经断了。" : "另一版的门。",
+        sourceLocationId, sourceModuleId: f.pkg.moduleId, sourceRevision: revision,
+      } } });
+    }
+    render(f.ui());
+    click("地点舞台：剧院后门");
+    await waitFor(() => expect(valueOf("玩家可见介绍：剧院后门")).toBe("锁已经断了。"));
+    expect(valueOf("公开名称：剧院后门")).toBe("后门");
+    expect(f.publish).not.toHaveBeenCalled();
+  });
+
+  it("keeps one public location and NPC profile through A → B → A and separate stage presence, even for a later NPC", async () => {
+    const f = directorTable();
+    f.pkg.npcs.reverse();
+    const view = render(f.ui());
+    expect(within(screen.getByLabelText("导演台抽屉")).getAllByRole("button")).toHaveLength(4);
+    expect(document.body.textContent).not.toMatch(/当前现场重建|房间记录 #|事实定位|跨场景/);
+    const changeStage = async (label: string, expected: string, edited?: string) => {
+      click(/舞台与换场/);
+      click("地点舞台：" + label);
+      const input = "玩家可见介绍：" + label;
+      await ready(input);
+      expect(valueOf(input)).toBe(expected);
+      if (edited) fill(input, edited);
+      click("切换并呈现舞台");
+      await waitFor(() => expect(f.log.world.entities.get(f.log.world.activeSceneEntityId!)?.name).toBe(label));
+      view.rerender(f.ui());
+    };
+    await changeStage("剧院后门", f.pkg.locations[0]!.playerDescription!, "锁已经被打开，风从门缝灌进来。");
+    const first = f.log.world.activeSceneEntityId!;
+    click(/人物牌堆/);
+    const cards = within(screen.getByLabelText("人物牌堆")).getAllByRole("article");
+    expect(cards.map(card => card.getAttribute("aria-label"))).toEqual(["人物：沉默的演员", "人物：守夜档案员"]);
+    expect(cards[0]!.textContent).toContain("📍 当前地点关联");
+    expect(cards[1]!.textContent).not.toContain("当前地点关联");
+    fill("搜索全部人物", "档案员");
+    expect(screen.queryByLabelText("人物：沉默的演员")).toBeNull();
+    fill("玩家可见介绍：守夜档案员", "袖口沾了墨的老人。");
+    click("让 TA 登场");
+    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
+    const id = f.session.getPublicEntityProfile("npc", "npc-archivist")!.roomEntityId;
+    expect(f.presence).toHaveBeenCalledWith(id, true);
+    expect(f.log.world.currentStagePresence.get(first)?.has(id)).toBe(true);
+    view.rerender(f.ui());
+    click("暂时退场");
+    await waitFor(() => expect(f.log.world.currentStagePresence.get(first)?.has(id)).toBe(false));
+    expect(f.presence).toHaveBeenCalledWith(id, false);
+    await changeStage("积灰铁架", f.pkg.locations[1]!.playerDescription!);
+    click(/人物牌堆/);
+    expect(valueOf("玩家可见介绍：守夜档案员")).toBe("袖口沾了墨的老人。");
+    fireEvent.click(within(screen.getByLabelText("人物：守夜档案员")).getByRole("button", { name: "让 TA 登场" }));
+    await waitFor(() => expect(f.session.isNpcOnStage(id)).toBe(true));
+    await changeStage("剧院后门", "锁已经被打开，风从门缝灌进来。");
+    expect(f.log.world.activeSceneEntityId).toBe(first);
+    expect(f.session.isNpcOnStage(id)).toBe(false);
+    click(/人物牌堆/);
+    expect(valueOf("玩家可见介绍：守夜档案员")).toBe("袖口沾了墨的老人。");
+    expect(f.publish.mock.calls.map(([row]) => row.sourceId)).toEqual(["location-source", "npc-archivist", "location-archive"]);
+    expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toMatch(/暗门藏在第三排|保住工作|已被调包/);
+    expect(f.log.eventsAfter(0).filter(event => event.type === "scene.focused").map(event => event.payload.announcement))
+      .toEqual(["🎬 剧院后门", "🎬 积灰铁架", "🎬 剧院后门"]);
+    fireEvent.click(within(screen.getByLabelText("人物：守夜档案员")).getByRole("button", { name: "以 TA 身份发言" }));
+    fill("台词：守夜档案员", "还有人在吗？");
+    click("以「守夜档案员」向全桌发言");
+    await waitFor(() => expect(f.submitConfirmed).toHaveBeenLastCalledWith({ type: "chat.message", audience: { kind: "room" },
+      payload: { persona: { name: "守夜档案员", entityId: id }, message: "还有人在吗？", format: "plain" } }));
+  });
+
+  it("lets KP split a later clue with no player text, send it privately, then release a different public copy", async () => {
+    const f = directorTable();
+    f.pkg.clues[1]!.revealText = "";
+    f.pkg.clues.reverse();
+    const stage = await f.session.publishPublicEntityProfile({ kind: "location", sourceId: "location-source", name: "后门", description: "铁门" });
+    await f.session.focusStage(stage);
+    render(f.ui());
+    click(/线索与纸条/);
+    const rows = within(screen.getByLabelText("线索与纸条牌堆")).getAllByRole("article");
+    expect(rows.map(card => card.getAttribute("aria-label"))).toEqual(["倒放的曲序", "失踪者登记簿"]);
+    expect(rows[0]!.textContent).toContain("当前相关");
+    expect(rows[1]!.textContent).toContain("仅守秘人");
+    expect(rows[1]!.textContent).toContain("假名");
+    const label = "玩家可见草稿：失踪者登记簿";
+    expect(valueOf(label)).toBe("");
+    expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(false);
+    fill(label, "只有第一行留着指纹。");
+    fill("发送标题：失踪者登记簿", "第一页");
+    const card = within(rows[1]!);
+    fireEvent.click(card.getByRole("button", { name: /私塞纸条/ }));
+    expect(card.getByRole("button", { name: "仅发给所选调查员" }).hasAttribute("disabled")).toBe(true);
+    expect(card.queryByRole("checkbox", { name: /主持/ })).toBeNull();
+    fireEvent.click(card.getByRole("checkbox", { name: /小林/ }));
+    fireEvent.click(card.getByRole("button", { name: "仅发给所选调查员" }));
+    await waitFor(() => expect(f.deliver).toHaveBeenCalledWith({ clueId: "clue-register", kind: "clue",
+      title: "第一页", content: "只有第一行留着指纹。", targetSeatIds: ["member-a"] }));
+    await screen.findByText(/已私发给/);
+    expect(valueOf(label)).toBe("");
+    expect(valueOf("发送标题：失踪者登记簿")).toBe("失踪者登记簿");
+    expect(card.getByRole("button", { name: "公开给全桌" }).hasAttribute("disabled")).toBe(true);
+    fill(label, "纸上有两个签名。");
+    fireEvent.click(card.getByRole("button", { name: "公开给全桌" }));
+    await waitFor(() => expect(f.deliver).toHaveBeenLastCalledWith({ clueId: "clue-register", kind: "clue",
+      title: "失踪者登记簿", content: "纸上有两个签名。", targetSeatIds: undefined }));
+    await screen.findByText("已公开给全桌");
+    const artifacts = [...f.log.world.artifacts.values()];
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts[0]!.artifactId).not.toBe(artifacts[1]!.artifactId);
+    expect(artifacts[0]!.targetSeatIds).toEqual(["member-a"]);
+    expect(artifacts[1]!.targetSeatIds).toBeUndefined();
+    for (const player of [f.keeper, f.alice, f.bob]) {
+      const visible = JSON.stringify(f.log.viewsAfter(player, 0));
+      expect(visible.includes("指纹")).toBe(player !== f.bob);
+      expect(visible).toContain("纸上有两个签名。");
+      expect(visible).not.toContain("假名");
+    }
+  });
+
+  it("requires a fresh choice if a selected investigator changes cards or leaves before delivery", async () => {
+    const f = directorTable();
+    const view = render(f.ui());
+    click(/线索与纸条/);
+    click("+ 临时手写新纸条");
+    fill("玩家可见草稿：临时纸条", "信件夹层有字。");
+    const card = within(screen.getByLabelText("临时纸条"));
+    fireEvent.click(card.getByRole("button", { name: /私塞纸条/ }));
+    fireEvent.click(card.getByRole("checkbox", { name: /小林/ }));
+    f.commit({ type: "table.member.updated", audience: { kind: "room" }, payload: {
+      seatId: f.alice.seatId, gameRole: "keeper",
+    } }, f.alice);
+    view.rerender(f.ui());
+    expect(card.getByRole("alert").textContent).toContain("重新选择");
+    click("仅发给所选调查员");
+    expect(f.deliver).not.toHaveBeenCalled();
+    fireEvent.click(card.getByRole("checkbox", { name: /小周/ }));
+    click("仅发给所选调查员");
+    await screen.findByText(/已私发给/);
+    expect(f.deliver).toHaveBeenCalledWith(expect.objectContaining({ targetSeatIds: [f.bob.seatId] }));
+  });
+
+  it("offers searchable handouts and a fresh multi-recipient note at the top, with no scene or active stage", async () => {
+    const f = directorTable();
+    f.pkg.scenes = [];
+    f.pkg.handouts.push({ id: "page", title: "泛黄的纸", name: "手记", content: "周三放假", description: "真正日期", sourceRefs: [] });
+    render(f.ui());
+    click(/线索与纸条/);
+    fill("搜索全部模组线索", "周三");
+    expect(screen.queryByLabelText("失踪者登记簿")).toBeNull();
+    expect(valueOf("玩家可见草稿：泛黄的纸")).toBe("周三放假");
+    click("公开给全桌");
+    await screen.findByText("已公开给全桌");
+    expect(f.deliver).toHaveBeenCalledWith(expect.objectContaining({ kind: "handout", clueId: "page", content: "周三放假" }));
+    click("+ 临时手写新纸条");
+    fill("玩家可见草稿：临时纸条", "信已经寄出。");
+    fireEvent.click(within(screen.getByLabelText("临时纸条")).getByRole("button", { name: /私塞纸条/ }));
+    for (const name of [/小林/, /小周/]) fireEvent.click(screen.getByRole("checkbox", { name }));
+    click("仅发给所选调查员");
+    await waitFor(() => expect(f.deliver).toHaveBeenLastCalledWith(expect.objectContaining({
+      targetSeatIds: ["member-a", "member-b"], content: "信已经寄出。", kind: "handout",
+    })));
+  });
+
+  it.each([false, true])("pins the actual check's clues and preselects its investigator, completed=%s", async completed => {
+    const world = regularReadyCheckWorld(completed ? { resolvedByEventId: "roll", resolvedSuccess: true } : undefined);
+    if (!completed) (world.checkAuthorizations as Map<string, unknown>).clear();
+    const pkg = floatingClueModuleFixture();
+    pkg.suggestedChecks = [{ id: "check-a", skill: "侦查", difficulty: "hard", purpose: "检查纸面", onSuccess: "发现指纹", onFailure: "纸张破损", sourceRefs: [] }];
+    pkg.relations = [{ id: "match", fromEntityId: "check-a", toEntityId: "clue-register", kind: "reveals", description: "", sourceRefs: [] }];
+    (world.tableSeats as Map<string, TableSeatV2>).set("chair", { tableSeatId: "chair", name: "玩家", keeperSeatId: "host",
+      characterId: "character-reporter", occupantSeatId: "seat-player", gameRole: "investigator" });
+    const deliverClueV2 = vi.fn().mockResolvedValue("new");
+    const session = { world, isHost: true, localSeat: { seatId: "host", role: "host" }, deliverClueV2 } as unknown as RoomSessionV2;
+    const preset = vi.fn();
+    const view = render(<KeeperModuleWorkbenchV2 session={session} world={world} modulePackage={pkg} onPrepareCheck={preset} />);
+    const section = screen.getByLabelText("检定相关线索：林默");
+    expect(section.textContent).toContain(completed ? "成功" : "待裁定");
+    expect(section.textContent).toContain("失踪者登记簿");
+    fireEvent.click(within(section).getByRole("button", { name: "编辑并塞给 TA" }));
+    expect((screen.getByRole("checkbox", { name: /林默/ }) as HTMLInputElement).checked).toBe(true);
+    fill("玩家可见草稿：失踪者登记簿", "你发现了一个指纹。");
+    click("仅发给所选调查员");
+    await screen.findByText(/已私发给/);
+    expect(deliverClueV2).toHaveBeenCalledWith(expect.objectContaining({ targetSeatIds: ["seat-player"], content: "你发现了一个指纹。" }));
+    click(/剧情与检定备忘/);
+    click("发起此检定");
+    expect(preset).toHaveBeenCalledWith({ skill: "侦查", difficulty: "hard" });
+    view.unmount();
+    render(<CheckNegotiationV2 session={session} world={world} modulePackage={pkg} />);
+    expect(screen.getByLabelText("检定相关线索：林默").textContent).toContain("失踪者登记簿");
+  });
+
+  it("loads the selected revision for the in-room action dialog only for the human KP", async () => {
+    const pkg = moduleFixture();
+    pkg.clues[0]!.description = "侦查可见";
+    const world = { ...regularReadyCheckWorld(), activeModule: { moduleId: pkg.moduleId, revision: pkg.revision, title: pkg.metadata.title } };
+    const getKeeperModule = vi.fn().mockResolvedValue({ package: pkg });
+    const host = { world, isHost: true, canKeep: false, localSeat: { seatId: "host", role: "host", gameRole: "investigator" }, getKeeperModule } as unknown as RoomSessionV2;
+    const keeper = { world, isHost: false, canKeep: true, localSeat: { seatId: "human", role: "player", gameRole: "keeper" }, getKeeperModule } as unknown as RoomSessionV2;
+    const view = render(<CheckNegotiationV2 session={host} world={world} />);
+    expect(getKeeperModule).not.toHaveBeenCalled();
+    view.rerender(<CheckNegotiationV2 session={keeper} world={world} />);
+    const waiting = screen.getByLabelText("等待掷骰：林默");
+    expect((await within(waiting).findByLabelText("检定相关线索：林默")).textContent).toContain("倒放的曲序");
+    expect(getKeeperModule).toHaveBeenCalledOnce();
+    view.rerender(<CheckNegotiationV2 session={host} world={world} />);
+    expect(screen.queryByLabelText("检定相关线索：林默")).toBeNull();
+  });
+
+  it("uses the verified source callback on all four drawers and sanitizes the actual delivery", async () => {
+    const pkg = moduleFixture();
+    const ref = { sourceId: "book", start: 2, end: 5 };
+    pkg.locations[0]!.sourceRefs = pkg.npcs[0]!.sourceRefs = pkg.clues[0]!.sourceRefs = [ref];
+    pkg.clues[0]!.revealText = "寻找 location-source 和 v2_note_999<!-- coc-room-pdf-page -->";
+    pkg.keeperNotes.push({ id: "v2_note_999", title: "私密身份", content: "", relatedEntityIds: [], sourceRefs: [] });
+    pkg.suggestedChecks.push({ id: "check-a", skill: "急救", difficulty: "regular", purpose: "清理伤处", onSuccess: "", onFailure: "", sourceRefs: [ref] });
+    const f = directorTable(pkg);
+    const jump = vi.fn();
+    render(<KeeperModuleWorkbenchV2 session={f.session} world={f.log.world} modulePackage={pkg} sourceTextBySourceId={new Map([["book", "😀雨敲门"]])} onJumpToSource={jump} />);
+    click("地点舞台：剧院后门");
+    for (const tab of [/舞台与换场/, /人物牌堆/, /剧情与检定备忘/, /线索与纸条/]) {
+      click(tab);
+      click(/在原文中定位/);
+      expect(jump).toHaveBeenLastCalledWith(expect.objectContaining({ ...ref, excerpt: "雨敲门" }));
+    }
+    expect(valueOf("玩家可见草稿：倒放的曲序")).toBe("寻找 剧院后门 和 相关对象");
+    click("公开给全桌");
+    await screen.findByText("已公开给全桌");
+    expect(JSON.stringify(f.deliver.mock.calls)).not.toMatch(/v2_|coc-room-pdf|私密身份|线索含义/);
+  });
+});

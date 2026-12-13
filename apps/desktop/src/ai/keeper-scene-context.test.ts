@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { deriveRoomWorldStateV2, modulePackageSchema, roomEventV2Schema, type RoomEventV2 } from "@coc-room/protocol";
-import { createMiniInvestigationWorld, miniHostSeat, miniModule, miniPlayerSeat } from "../test/scenarios/mini-investigation";
+import { createClueDeliveryV2, createPregenSecretNoticeV2, deriveRoomWorldStateV2, projectRoomEventFromWorldV2, modulePackageSchema, roomEventV2Schema, type RoomEventV2 } from "@coc-room/protocol";
+import { createMiniInvestigationWorld, miniHostSeat, miniInvestigator, miniModule, miniPlayerSeat } from "../test/scenarios/mini-investigation";
 import { buildSoloKeeperTurnRequest } from "./solo-keeper-engine";
-import { expandLocalKeeperEvidence } from "./keeper-scene-context";
+import { buildTableInvestigatorContext } from "./table-investigator-provider";
+import { expandLocalKeeperEvidence, investigatorSceneEvents } from "./keeper-scene-context";
 
 it("keeps short original sources available locally and preserves real offsets when a long document has to be searched", () => {
   const question = chat(1, "我想检查火车票上的日期。");
@@ -28,6 +29,46 @@ function chat(sequence: number, message: string, player = true): RoomEventV2 {
   return { protocolVersion: 2, roomId: "retrieval-test", sequence, eventId: crypto.randomUUID(), occurredAt: new Date().toISOString(),
     audience: { kind: "room" }, sender: player ? miniPlayerSeat : miniHostSeat, type: "chat.message", payload: { message, format: "plain" } };
 }
+
+it("C05 isolates pregen motives and whispered clues between AI seats, even for the same source clue", () => {
+  const world = createMiniInvestigationWorld();
+  const alice = { ...miniPlayerSeat, seatId: "ai:alice", gameRole: "investigator" as const };
+  const bob = { ...alice, seatId: "ai:bob" };
+  const actors = [alice, bob];
+  const events: RoomEventV2[] = [];
+  const artifacts = new Map(world.artifacts);
+  for (const actor of actors) {
+    const claim = roomEventV2Schema.parse({ ...chat(events.length + 1, "认领预设卡"), sender: actor,
+      payload: { message: "认领预设卡", format: "plain", pregenClaim: { moduleId: miniModule.moduleId, moduleRevision: 1, pregenId: actor.seatId } } });
+    const notice = roomEventV2Schema.parse({ ...chat(events.length + 2, "", false),
+      ...createPregenSecretNoticeV2(claim, "动机-" + actor.seatId), causedByCommandId: claim.eventId });
+    const clue = roomEventV2Schema.parse({ ...chat(events.length + 3, "", false),
+      ...createClueDeliveryV2({ kind: "clue", artifactId: "clue-" + actor.seatId, sourceEntityId: "letter",
+        title: "纸条", body: "私信-" + actor.seatId, targetSeatIds: [actor.seatId] }) });
+    if (clue.type === "artifact.upserted") artifacts.set(clue.payload.artifact.artifactId, clue.payload.artifact);
+    events.push(claim, notice, clue);
+  }
+  events.push(chat(events.length + 1, "全桌都知道的事"));
+  for (const actor of actors) {
+    const other = actor === alice ? bob : alice;
+    const projected = events.flatMap(event => {
+      const view = projectRoomEventFromWorldV2(world, event, actor);
+      return view.view === "full" ? [view.event] : [];
+    });
+    expect(investigatorSceneEvents(world, events, actor.seatId)).toEqual(projected);
+    expect(JSON.stringify(projected)).toContain("动机-" + actor.seatId);
+    expect(JSON.stringify(projected)).not.toContain("动机-" + other.seatId);
+    const card = { ...miniInvestigator, ownerPeerId: actor.seatId };
+    const seatWorld = { ...world, latestCharacters: new Map([[card.id, card]]) };
+    const context = buildTableInvestigatorContext(seatWorld, projected, actor, card, undefined, true, undefined, true);
+    expect(JSON.stringify(context)).toContain("私信-" + actor.seatId);
+    expect(JSON.stringify(context)).toContain("全桌都知道的事");
+    expect(JSON.stringify(context)).not.toContain("私信-" + other.seatId);
+    expect(JSON.stringify(context)).not.toContain("动机-" + other.seatId);
+  }
+  const request = buildSoloKeeperTurnRequest(options(), "privacy", { id: "go", kind: "continue" }, { ...world, artifacts }, events);
+  expect(JSON.stringify(request.context)).not.toMatch(/私信-|动机-/u);
+});
 
 describe("keeper scene evidence selection at the actual product boundary", () => {
   it("selects the current scene and related entities without serializing other scenes or attachments", () => {

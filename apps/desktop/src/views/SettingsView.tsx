@@ -212,8 +212,8 @@ export function SettingsView() {
     if (!localAiAvailable) {
       setCodexFeedback({
         kind: "error",
-        summary: "这个网页会话没有本地 AI 执行能力。",
-        detail: "它仍可用于联机与界面调试。需要在本机整理模组时，请打开带安全桥的 KP 开发页。",
+        summary: "当前网页不能调用本机 Codex。",
+        detail: "仍可正常联机，或改用桌面应用整理模组。",
       });
       return;
     }
@@ -230,14 +230,14 @@ export function SettingsView() {
       if (!status.installed) {
         setCodexFeedback({
           kind: "error",
-          summary: "这台电脑还不能使用 Codex。",
+          summary: "Codex 尚未就绪。请完成安装和登录后重新检测。",
           detail: "请先安装 Codex，或安装并登录 OpenAI 的 VS Code 扩展，然后重新检测。",
         });
       } else if (!status.compatible) {
         setCodexFeedback({
           kind: "error",
           summary: "Codex 需要更新后才能使用。",
-          detail: "当前程序没有通过兼容性检查；更新 Codex 后重新检测。",
+          detail: "更新 Codex 后，请重新检测。",
         });
       } else if (!status.authenticated) {
         setCodexFeedback({
@@ -248,7 +248,7 @@ export function SettingsView() {
       } else {
         setCodexFeedback({
           kind: "success",
-          summary: `文字整理与草稿功能已就绪${status.version ? ` · ${status.version}` : ""}`,
+          summary: `Codex 已可使用${status.version ? ` · ${status.version}` : ""}`,
         });
       }
     } catch (cause) {
@@ -297,8 +297,8 @@ export function SettingsView() {
         testedUrl,
         inputUrl: relayUrl,
         summary: mode === "direct"
-          ? "直连可用。跑团时会优先使用这条连接。"
-          : "备用连接可用。直连失败时仍可继续联机。",
+          ? "本次直连测试通过。"
+          : "本次中继连接测试通过。",
         detail: `本次完整传输了 ${formatDataSize(result.payloadBytes)}，用时 ${formatDuration(result.durationMs)}。`,
       });
     } catch (cause) {
@@ -320,7 +320,7 @@ export function SettingsView() {
 
   const clearBrowserDevelopmentData = async () => {
     if (window.__TAURI_INTERNALS__) return;
-    if (!window.confirm("确认清空这个浏览器源中的 CoC Room 开发数据？房间、记录、模组、角色、资源和开发席位凭据都会删除，桌面端 SQLite 不受影响。")) return;
+    if (!window.confirm("确定清空此网站保存在浏览器中的所有房间、记录、模组、角色、附件和入房信息吗？删除后无法在这里恢复。桌面应用的数据不受影响。")) return;
     setNotice(undefined);
     setError(undefined);
     try {
@@ -339,7 +339,7 @@ export function SettingsView() {
         <header className="mb-6">
           <p className="text-xs uppercase tracking-[.3em] text-brass">偏好与故障排查</p>
           <h1 className="mt-2 font-serif text-3xl">设置</h1>
-          <p className="mt-2 text-sm leading-6 text-zinc-400">{isBrowserTrial ? "试玩使用当前站点的联机服务，可以在这里检查连接。" : "通常不需要来这里。更换 AI 文字服务或联机遇到问题时再调整。"}</p>
+          <p className="mt-2 text-sm leading-6 text-zinc-400">{isBrowserTrial ? "试玩使用当前站点的联机服务，可以在这里检查连接。" : "在这里设置 AI 服务和联机方式。"}</p>
         </header>
         <Panel className="grid gap-5">
           {isBrowserTrial ? (
@@ -349,8 +349,8 @@ export function SettingsView() {
           <legend className="mb-2 text-base font-semibold">AI 服务设置</legend>
           {!localAiAvailable && (
             <div role="status" aria-label="本地 AI 在当前网页不可用" className="rounded-lg border border-sky-900/70 bg-sky-950/20 p-4 text-sm leading-6 text-sky-100">
-              <p className="font-medium">当前页面可以联机和调试界面，但不能直接运行本机 AI。</p>
-              <p className="mt-1 text-xs text-sky-100/70">双端联调时这是玩家页的预期安全边界；KP 页或 <code className="select-all text-sky-200">pnpm dev</code> 启动的页面才会连接本地安全桥。玩家在房间里申请角色草稿时，仍可由 KP 代为执行。</p>
+              <p className="font-medium">当前网页不能直接使用本机 Codex。</p>
+              <p className="mt-1 text-xs text-sky-100/70">仍可正常联机。加入房间后，可以申请由房主生成角色草稿。</p>
             </div>
           )}
           <Field label="AI 文字服务" hint="同一选择用于模组整理、角色草稿和 NPC 文字辅助；只有你主动改成 DeepSeek 时才会调用 DeepSeek。">
@@ -364,26 +364,26 @@ export function SettingsView() {
               <option value="deepseek">使用 DeepSeek</option>
             </select>
           </Field>
-          <Field label="AI KP 输入" hint="省量模式按当前行动选取主持资料，也会精简 AI 队友每轮阅读的记录。">
+          <Field label="AI 每轮阅读的资料" hint="精简模式按当前行动选取主持资料，也可同时精简 AI 队友的阅读内容。">
             <select
-              aria-label="AI KP 输入"
+              aria-label="AI 每轮阅读的资料"
               value={keeperInputMode}
               onChange={(event) => setKeeperInputMode(event.target.value as KeeperInputMode)}
               className="h-10 w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 text-sm text-ink outline-none focus:border-brass"
             >
               <option value="standard">标准</option>
-              <option value="compact">精简（实验）</option>
-              <option value="economy">整桌省量（实验）</option>
+              <option value="compact">精简主持资料（实验）</option>
+              <option value="economy">同时精简 AI 队友记录（实验）</option>
             </select>
           </Field>
           {parserProvider === "codex" ? (
             <div className="grid gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
               <div className="flex items-center gap-2 text-sm font-medium text-zinc-300"><Bot className="h-4 w-4 text-brass" />Codex 是否可以使用</div>
-              <p className="text-xs leading-5 text-zinc-500">这项准备状态也会影响角色草稿和 NPC 文字辅助；各入口仍在对应页面，跑团时不用回到设置。检测不会要求你把登录凭据粘贴进应用。</p>
+              <p className="text-xs leading-5 text-zinc-500">检测通过后，可用 Codex 整理模组、生成角色草稿和辅助 NPC 发言。</p>
               <div className="flex items-center gap-3">
                 <Button variant="secondary" disabled={checkingCodex || !localAiAvailable} onClick={() => void checkCodex()}><RefreshCw className="mr-2 h-4 w-4" />{checkingCodex ? "检测中…" : "检测 Codex"}</Button>
               </div>
-              {!localAiAvailable && <p className="text-xs leading-5 text-zinc-500">当前页面未连接本地安全桥，因此不会伪装成“Codex 未安装”或尝试读取登录状态。</p>}
+              {!localAiAvailable && <p className="text-xs leading-5 text-zinc-500">当前网页无法检测本机 Codex 的安装和登录状态。</p>}
               {codexFeedback && (
                 <div
                   role={codexFeedback.kind === "success" ? "status" : "alert"}
@@ -392,21 +392,24 @@ export function SettingsView() {
                     : "border-amber-900/70 bg-amber-950/20 text-amber-200"}`}
                 >
                   <p>{codexFeedback.summary}</p>
-                  {codexFeedback.detail && <p className="mt-1 text-xs leading-5 text-zinc-400">{codexFeedback.detail}</p>}
+                  {codexFeedback.detail && <details className="mt-1 text-xs leading-5 text-zinc-400">
+                    <summary className="cursor-pointer">查看详情与操作说明</summary>
+                    <p>{codexFeedback.detail}</p>
+                  </details>}
                 </div>
               )}
               <details className="rounded-md border border-zinc-800 bg-zinc-950/50 px-3 py-2 text-xs text-zinc-500">
-                <summary className="cursor-pointer text-zinc-400">高级：指定模型与查看数据流向</summary>
+                <summary className="cursor-pointer text-zinc-400">高级设置与隐私说明</summary>
                 <div className="mt-3 grid gap-3">
                   <Field label="Codex 模型（可选）" hint="留空使用 Codex 当前默认模型；通常不需要填写。">
                     <Input value={codexModel} onChange={(event) => setCodexModel(event.target.value)} placeholder="使用 Codex 默认模型" />
                   </Field>
                   <p className="leading-5">
                     {localAiRuntime === "web-bridge"
-                      ? "网页把固定的解析任务交给当前本地开发进程，再复用 Codex CLI 登录。模组正文会发送到 OpenAI，但网页拿不到登录令牌。"
+                      ? "使用 Codex 时，整理所需的内容会发送给 OpenAI。网页不会读取你的登录令牌。"
                       : localAiRuntime === "native"
-                        ? "应用只启动本机发现的 Codex CLI，不读取或转发登录令牌。模组正文会发送到 OpenAI。"
-                        : "当前页面没有本地 AI 执行通道；这里保存的只是下次在 KP/桌面环境使用的偏好。"}
+                        ? "应用使用本机 Codex，整理所需的内容会发送给 OpenAI。应用不会读取或转发登录令牌。"
+                        : "当前网页无法使用本机 Codex，可先保存模型偏好。"}
                   </p>
                 </div>
               </details>
@@ -433,11 +436,11 @@ export function SettingsView() {
                     <Input type="password" autoComplete="off" value={browserKey} onChange={(event) => setBrowserKey(event.target.value)} placeholder={hasBrowserKey ? "••••••••••••" : "sk-…"} />
                   </Field>
                   {hasBrowserKey && <Button variant="danger" className="w-fit" onClick={() => void removeKey()}><Trash2 className="mr-2 h-4 w-4" />删除 Key</Button>}
-                  <p className="text-xs leading-5 text-zinc-500">网页端车卡会用这把 Key 从浏览器直连 DeepSeek；图片生成与模组解析仍需本机 Codex（KP 开发页）。</p>
+                  <p className="text-xs leading-5 text-zinc-500">此密钥可用于网页端 AI 车卡。模组整理和图片生成的可用方式，请以对应页面为准。</p>
                 </>
               ) : (
                 <>
-                  <Field label="DeepSeek API Key" hint={hasKey ? "已安全保存到 Windows Credential Manager；留空不会覆盖。" : "不会写入 SQLite、日志或命令行。"}>
+                  <Field label="DeepSeek API Key" hint={hasKey ? "密钥已保存在 Windows 凭据管理器中，留空不会覆盖。" : "密钥保存在 Windows 凭据管理器中，不会写入角色或模组文件。"}>
                     <Input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} placeholder={hasKey ? "••••••••••••" : "sk-…"} />
                   </Field>
                   {hasKey && <Button variant="danger" className="w-fit" onClick={() => void removeKey()}><Trash2 className="mr-2 h-4 w-4" />删除 Key</Button>}
@@ -469,10 +472,10 @@ export function SettingsView() {
           <details className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">房间连接设置（通常不用改）</summary>
             <fieldset aria-label="联机中继设置" className="mt-4 grid gap-3" disabled={savingRelay}>
-              <Field label="公网信令/中继节点" hint="只有自建服务器或开发调试时才需要修改。">
-                <Input aria-label="公网信令/中继节点" value={relayUrl} onChange={(event) => { setRelayUrlDraft(event.target.value); setRelayFeedback(undefined); }} />
+              <Field label="联机服务器地址" hint="使用自建服务器时，请填写它的地址。">
+                <Input aria-label="联机服务器地址" value={relayUrl} onChange={(event) => { setRelayUrlDraft(event.target.value); setRelayFeedback(undefined); }} />
               </Field>
-              {isLoopbackRelayUrl(relayUrl) && <p className="text-xs text-amber-200">这是本机回环地址，只能在这台电脑上使用。邀请异地朋友需要公网 HTTPS 中继。</p>}
+              {isLoopbackRelayUrl(relayUrl) && <p className="text-xs text-amber-200">当前地址只能在这台电脑上使用。邀请其他设备前，请换用公网联机地址。</p>}
               <Button className="w-fit" variant="secondary" onClick={() => void saveRelaySettings()}><Save className="mr-2 h-4 w-4" />保存中继地址</Button>
               {relayFeedback && <p role={relayFeedback.kind === "error" ? "alert" : "status"} className="text-sm">{relayFeedback.summary}</p>}
             </fieldset>
@@ -482,7 +485,7 @@ export function SettingsView() {
             <summary className="cursor-pointer text-sm font-medium text-zinc-300">联机遇到问题？运行连接检查</summary>
             <div className="mt-4">
               <div className="mb-3 flex items-center gap-2 text-sm font-medium text-zinc-300">
-                <RadioTower className="h-4 w-4 text-brass" />检查这台电脑的联机路径
+                <RadioTower className="h-4 w-4 text-brass" />测试联机连接
               </div>
               <p className="mb-3 text-xs leading-5 text-zinc-500">会创建一个临时测试房间并发送测试内容，不会写入跑团记录。</p>
               <div className="flex flex-wrap gap-2">
@@ -502,7 +505,7 @@ export function SettingsView() {
                 >
                   <p>{diagnosticFeedback.summary}</p>
                   {diagnosticFeedback.testedUrl && <p className="mt-1 break-all text-xs">
-                    {isLoopbackRelayUrl(diagnosticFeedback.testedUrl) ? "本机回环联调检查（不含跨机公网验证）" : "公网中继检查"} · {diagnosticFeedback.testedUrl}
+                    {isLoopbackRelayUrl(diagnosticFeedback.testedUrl) ? "本机连接测试，尚未验证其他设备能否加入。" : "公网中继检查"} · {diagnosticFeedback.testedUrl}
                   </p>}
                   {diagnosticStale && <p className="mt-1 text-xs text-amber-200">中继地址已编辑，以上是旧结果。请对当前地址重新检查。</p>}
                   <details className="mt-2 text-xs text-zinc-400">
@@ -516,7 +519,7 @@ export function SettingsView() {
           {!isWebDevelopment && (
             <section aria-label="桌面数据目录" className="grid gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-sm">
               <h2 className="font-medium text-zinc-300">桌面数据目录</h2>
-              <p className="text-xs text-zinc-400">模组、资源与 SQLite 数据使用本机 AppData，不在程序安装目录内，正常升级会保留。</p>
+              <p className="text-xs text-zinc-400">模组、角色和跑团记录保存在本机数据目录中，正常升级会保留。</p>
               {storageInfo && <>
                 <p className="break-all text-xs">数据目录：{storageInfo.dataDir}</p>
                 <p className="break-all text-xs">SQLite 数据库：{storageInfo.databaseFile}</p>
@@ -527,12 +530,12 @@ export function SettingsView() {
           )}
           {isWebDevelopment && (
             <details className="rounded-lg border border-amber-900/70 bg-amber-950/20 p-4">
-              <summary className="cursor-pointer text-sm font-medium text-amber-200">开发调试：重置网页数据</summary>
+              <summary className="cursor-pointer text-sm font-medium text-amber-200">删除此网站保存的本机跑团资料</summary>
               <p className="mb-3 text-xs leading-5 text-amber-100/60">
-                当前网页里的房间、记录、模组、角色和资源都会删除；桌面端数据不受影响。
+                将清空此网站保存在浏览器中的所有房间、记录、模组、角色、附件和入房信息。删除后无法在这里恢复。桌面应用的数据不受影响。
               </p>
               <Button variant="danger" onClick={() => void clearBrowserDevelopmentData()}>
-                <Trash2 className="mr-2 h-4 w-4" />清空网页开发数据
+                <Trash2 className="mr-2 h-4 w-4" />删除全部本机跑团资料
               </Button>
             </details>
           )}
@@ -540,7 +543,7 @@ export function SettingsView() {
           {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
           <details className="rounded-lg bg-zinc-950 p-4 text-xs leading-5 text-zinc-500">
             <summary className="cursor-pointer text-zinc-400"><KeyRound className="mr-2 inline h-4 w-4 text-brass" />联机隐私说明</summary>
-            <p className="mt-3">直连内容会加密传输；直连失败改用公共备用节点时，节点运营者理论上可以读取经过它转发的正文。当前版本尚未提供应用层端到端加密。</p>
+            <p className="mt-3">直连通信经过加密。使用公共中继时，中继运营者可能读取转发的内容。当前版本尚未提供应用层端到端加密。</p>
           </details>
         </Panel>
       </div>
@@ -560,10 +563,10 @@ function formatDuration(milliseconds: number): string {
 
 function humanizeDiagnosticFailure(detail: string, mode: NetworkDiagnosticMode): string {
   if (mode === "direct" && /WebRTC|DataChannel|直连|ICE/iu.test(detail)) {
-    return "这台电脑目前无法直连。房间仍可使用备用连接，请继续检测备用连接。";
+    return "本次直连测试未通过。可以继续测试备用连接。";
   }
   if (/HTTP|fetch|network|中继节点|会合|Failed to fetch|连接被拒绝/iu.test(detail)) {
-    return "没有连上备用节点。请检查网络和上面的节点地址，然后重试。";
+    return "没有连上中继服务。请检查网络和联机服务器地址，然后重试。";
   }
   return `${mode === "direct" ? "直连" : "备用连接"}检查没有完成，请稍后重试。`;
 }

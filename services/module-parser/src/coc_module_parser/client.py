@@ -117,6 +117,10 @@ CODEX_PDF_VISUAL_INSTRUCTIONS = (
     "Do not infer facts that are not visibly supported. Keep visibleText faithful to text "
     "that can actually be read, and use visualDescription for layouts, diagrams, figures, "
     "maps, handwriting, or other visible details that matter to understanding the page. "
+    # 先逐格转录再抽取，半值和五分之一值不能误作另一项技能的完整数值。
+    "For investigator sheets preserve the occupation, row labels and visible values "
+    "together, one row per line. Distinguish full, half and fifth scores and printed "
+    "defaults. Keep unreadable cells blank. Read each column separately in order. "
     "Do not use shell commands, files other than the attached images, web search, MCP, "
     "plugins, or any other tool. Return only the JSON object required by the output schema."
 )

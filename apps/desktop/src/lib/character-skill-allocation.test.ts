@@ -1,8 +1,9 @@
 import { expect, it } from "vitest";
 import { coc7CharacterSchema, type Coc7Character } from "@coc-room/protocol";
 import { miniInvestigator } from "../test/scenarios/mini-investigation";
-import { allocateExistingSkillValues, allocateRecommendedSkills, applyOccupationProfile, auditSkillAllocation, enableSkillAllocation, recalculateAllocatedSkills, skillPointBudgets, updateLinkedSkillBases } from "./character-skill-allocation";
+import { adjustFastSkillPoints, allocateFastSkillPreset, fastSkillPresets, allocateExistingSkillValues, allocateRecommendedSkills, applyOccupationProfile, auditSkillAllocation, enableSkillAllocation, recalculateAllocatedSkills, skillPointBudgets, updateLinkedSkillBases } from "./character-skill-allocation";
 import { applyAgeRulesFromBase } from "./rules/chargen-rules-engine";
+import { occupationCatalog } from "./rules/occupation-catalog";
 
 function character(): Coc7Character {
   const enabled = enableSkillAllocation(structuredClone(miniInvestigator));
@@ -185,4 +186,153 @@ it("keeps a doctor's required specializations distinct and rejects an invented s
   const pharmacy = doctor.skills.find((skill) => skill.specialization === "药学")!;
   doctor.creation!.occupationSkillIds = doctor.creation!.occupationSkillIds.filter((id) => id !== pharmacy.id);
   expect(auditSkillAllocation(doctor).issues.join()).toContain("科学（药学）");
+});
+
+it.each(fastSkillPresets)("fully funds $name with a legal occupation and deterministic, immutable output", ({ id }) => {
+  const initial = character();
+  const before = structuredClone(initial);
+  const result = allocateFastSkillPreset(initial, id);
+  expect(result.issues).toEqual([]);
+  expect(result).toMatchObject({ ok: true, occupationRemaining: 0, interestRemaining: 0 });
+  expect(auditSkillAllocation(result.character)).toMatchObject({ occupation: 260, interest: 140, occupationSpent: 260, interestSpent: 140, issues: [] });
+  expect(result.character.creation?.occupationSkillIds).toHaveLength(9);
+  expect(coc7CharacterSchema.safeParse(result.character).success).toBe(true);
+  expect(result.character.skills.some(skill => /克苏鲁神话/u.test(skill.name) && skill.value > skill.baseValue)).toBe(false);
+  expect(allocateFastSkillPreset(initial, id)).toEqual(result);
+  expect(initial).toEqual(before);
+});
+
+it("retains an explicitly selected occupation and its allowed specific formula", () => {
+  const initial = applyOccupationProfile(character(), "private_investigator", "EDU*2+STR*2");
+  const result = allocateFastSkillPreset(initial, "academic");
+  expect(result.issues).toEqual([]);
+  expect(result.ok).toBe(true);
+  expect(result.character.occupation).toBe("私家侦探");
+  expect(auditSkillAllocation(result.character)).toMatchObject({ occupation: 220, occupationSpent: 220, interestSpent: 140 });
+  expect(allocateFastSkillPreset(initial, "balanced", { occupationId: "missing" }).ok).toBe(false);
+  expect(allocateFastSkillPreset(initial, "balanced", { occupationId: "journalist", formula: "EDU*2+STR*2" }).ok).toBe(false);
+});
+
+it("honors configured pool budgets and caps, and ignores disabled room limits", () => {
+  const briefing = { text: "", recommendedSkills: ["侦查"], occupationBudget: 180, interestBudget: 80, skillMax: 70, skillBudget: 260 };
+  const result = allocateFastSkillPreset(character(), "field", { briefing });
+  expect(result.issues).toEqual([]);
+  expect(result.ok).toBe(true);
+  expect(auditSkillAllocation(result.character, briefing)).toMatchObject({ occupationSpent: 180, interestSpent: 80 });
+  expect(result.character.skills.every(skill => skill.value <= 70)).toBe(true);
+  const unrestricted = allocateFastSkillPreset(character(), "field", { briefing: { ...briefing, enforceLimits: false, skillBudget: 0, skillMax: 1 } });
+  expect(unrestricted.ok).toBe(true);
+  expect(auditSkillAllocation(unrestricted.character)).toMatchObject({ occupationSpent: 260, interestSpent: 140 });
+});
+
+it.each([
+  { occupationBudget: 5 },
+  { occupationBudget: 10_000 },
+  { skillBudget: 100 },
+  { skillMax: 10 },
+])("returns the untouched card and a useful error for impossible room constraints %j", limits => {
+  const initial = character();
+  const result = allocateFastSkillPreset(initial, "balanced", { briefing: { text: "", recommendedSkills: [], ...limits } });
+  expect(result.ok).toBe(false);
+  expect(result.character).toBe(initial);
+  expect(result.issues.length).toBeGreaterThan(0);
+});
+
+it("rejects malformed input and skill overflow without throwing or changing the input", () => {
+  const invalid = { ...character(), creation: { occupationFormula: "bogus" } } as unknown as Coc7Character;
+  expect(allocateFastSkillPreset(invalid, "balanced")).toMatchObject({ ok: false, character: invalid });
+  const full = character();
+  full.skills = Array.from({ length: 200 }, (_, index) => ({ id: `full-${index}`, name: `自定义${index}`, baseValue: 0, value: 0, checked: false }));
+  full.creation = undefined;
+  const result = allocateFastSkillPreset(full, "balanced");
+  expect(result.ok).toBe(false);
+  expect(result.issues.join()).toContain("200");
+  expect(full.skills).toHaveLength(200);
+});
+
+it("automatically offsets both directions of a five-point adjustment while conserving both pools", () => {
+  const initial = allocateFastSkillPreset(character(), "balanced").character;
+  const before = structuredClone(initial);
+  const spot = initial.skills.find(skill => skill.name === "侦查")!;
+  const increased = adjustFastSkillPoints(initial, spot.id, 5);
+  expect(increased.issues).toEqual([]);
+  expect(increased.ok).toBe(true);
+  expect(increased.character.skills.find(skill => skill.id === spot.id)?.value).toBe(spot.value + 5);
+  expect(auditSkillAllocation(increased.character)).toMatchObject({ occupationSpent: 260, interestSpent: 140, issues: [] });
+  const decreased = adjustFastSkillPoints(increased.character, spot.id, -5);
+  expect(decreased.ok).toBe(true);
+  expect(decreased.character.skills.find(skill => skill.id === spot.id)?.value).toBe(spot.value);
+  expect(auditSkillAllocation(decreased.character)).toMatchObject({ occupationSpent: 260, interestSpent: 140, issues: [] });
+  expect(initial).toEqual(before);
+});
+
+it("does not cross credit minimums, mythos policy or skill caps during automatic offsets", () => {
+  const initial = allocateFastSkillPreset(character(), "balanced").character;
+  const credit = initial.skills.find(skill => skill.name === "信用评级")!;
+  const decreased = adjustFastSkillPoints(initial, credit.id, -5);
+  expect(decreased.ok).toBe(false);
+  expect(decreased.character).toBe(initial);
+  const increased = adjustFastSkillPoints(initial, credit.id, 5);
+  expect(increased.ok).toBe(true);
+  expect(increased.character.creation?.allocations[credit.id]?.interest).toBe(0);
+  expect(increased.character.skills.find(skill => skill.id === credit.id)?.value).toBe(14);
+  const mythos = { ...initial, skills: [...initial.skills, { id: "mythos", name: "克苏鲁神话", baseValue: 0, value: 0, checked: false }] };
+  expect(adjustFastSkillPoints(mythos, "mythos", 5).ok).toBe(false);
+  expect(adjustFastSkillPoints(mythos, "mythos", 5, { text: "", recommendedSkills: [], allowMythos: true }).ok).toBe(true);
+  expect(adjustFastSkillPoints(initial, "missing", 5).ok).toBe(false);
+  expect(adjustFastSkillPoints(initial, credit.id, 1 as 5).ok).toBe(false);
+});
+
+it.each(occupationCatalog.flatMap(profile => fastSkillPresets.map(preset => ({ occupation: profile.name, occupationId: profile.id, style: preset.name, presetId: preset.id, credit: profile.creditRatingRange }))))("finishes $occupation × $style within its exact budgets and credit range", ({ occupationId, presetId, credit }) => {
+  const initial = character();
+  initial.characteristics.edu = 60;
+  initial.characteristics.int = 60;
+  const result = allocateFastSkillPreset(initial, presetId, { occupationId });
+  expect(result.issues).toEqual([]);
+  expect(result.ok).toBe(true);
+  const audit = auditSkillAllocation(result.character);
+  expect(audit.issues).toEqual([]);
+  expect(audit.occupationSpent).toBe(audit.occupation);
+  expect(audit.interestSpent).toBe(120);
+  const rating = result.character.skills.find(skill => skill.name === "信用评级")!;
+  expect(rating.value).toBeGreaterThanOrEqual(credit[0]);
+  expect(rating.value).toBeLessThanOrEqual(credit[1]);
+  expect(result.character.creation?.allocations[rating.id]?.interest).toBe(0);
+});
+
+it("gives the same EDU60 INT60 journalist four distinct sets of leading investigation skills", () => {
+  const initial = character();
+  initial.characteristics.edu = 60;
+  initial.characteristics.int = 60;
+  const journalist = applyOccupationProfile(initial, "journalist");
+  const leaders = fastSkillPresets.map(preset => {
+    const result = allocateFastSkillPreset(journalist, preset.id);
+    expect(result.issues).toEqual([]);
+    expect(auditSkillAllocation(result.character)).toMatchObject({ occupationSpent: 240, interestSpent: 120, issues: [] });
+    return result.character.skills.filter(skill => !["母语", "信用评级"].includes(skill.name)).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 5).map(skill => `${skill.name}:${skill.value}`);
+  });
+  expect(new Set(leaders.map(items => items.join("|"))).size).toBe(4);
+});
+
+it("splits a five-point offset across pools when neither pool alone has five purchased points", () => {
+  const initial = character();
+  initial.skills = initial.skills.map(skill => ({ ...skill, value: skill.baseValue }));
+  initial.skills[1]!.value += 6;
+  initial.creation = { occupationFormula: "custom", occupationBudget: 3, interestBudget: 3, occupationSkillIds: initial.skills.map(skill => skill.id), allocations: { [initial.skills[1]!.id]: { occupation: 3, interest: 3 } } };
+  const result = adjustFastSkillPoints(initial, initial.skills[0]!.id, 5);
+  expect(result.ok).toBe(true);
+  expect(result.character.creation?.allocations[initial.skills[0]!.id]).toEqual({ occupation: 2, interest: 3 });
+  expect(auditSkillAllocation(result.character)).toMatchObject({ occupationSpent: 3, interestSpent: 3, issues: [] });
+});
+
+it("uses remaining legal credit capacity when the other eight occupation skills reach the room cap", () => {
+  const initial = character();
+  const preview = allocateFastSkillPreset(initial, "balanced", { occupationId: "private_investigator" }).character;
+  const capacity = preview.skills.filter(skill => preview.creation!.occupationSkillIds.includes(skill.id) && skill.name !== "信用评级").reduce((sum, skill) => sum + 60 - skill.baseValue, 0);
+  const briefing = { text: "", recommendedSkills: [], skillMax: 60, occupationBudget: capacity + 20, interestBudget: 0 };
+  const result = allocateFastSkillPreset(initial, "balanced", { occupationId: "private_investigator", briefing });
+  expect(result.issues).toEqual([]);
+  expect(result.ok).toBe(true);
+  expect(result.character.skills.find(skill => skill.name === "信用评级")?.value).toBe(20);
+  expect(auditSkillAllocation(result.character, briefing)).toMatchObject({ occupationSpent: capacity + 20, interestSpent: 0, issues: [] });
 });

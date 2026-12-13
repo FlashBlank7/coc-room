@@ -20,6 +20,14 @@ from coc_module_parser.npc_stats_provider import CodexNpcStatsDraftProvider
 PROVIDERS = (CodexCliExtractor, CodexCharacterDraftProvider, CodexNpcReplyProvider,
              CodexNpcStatsDraftProvider, CodexKeeperGuideProvider, CodexKeeperTurnProvider)
 CODEX_BINARY = "codex.exe" if sys.platform == "win32" else "codex"
+_RUNTIME_ROOTS = codex_discovery._runtime_roots
+
+
+@pytest.fixture(autouse=True)
+def isolated_runtime_discovery(monkeypatch):
+    # 本机安装不能改变宿主发现测试的回退分支。
+    monkeypatch.delenv("CODEX_CLI_PATH", raising=False)
+    monkeypatch.setattr(codex_discovery, "_runtime_roots", lambda: [])
 
 
 @pytest.mark.parametrize("provider_class", PROVIDERS)
@@ -182,6 +190,7 @@ def test_windows_runtime_fallback_is_shared_by_status_dispatch_and_every_provide
     monkeypatch.setattr(codex_discovery, "_path_executable", lambda: None)
     # Map only the fixed F-drive root into this fixture. LOCALAPPDATA still
     # exercises the real runtime-root construction rather than a supplied list.
+    monkeypatch.setattr(codex_discovery, "_runtime_roots", _RUNTIME_ROOTS)
     real_path = Path
     monkeypatch.setattr(codex_discovery, "Path", lambda value: (
         f_drive_runtime if value == "F:/CodexData/desktop-runtime/Codex/bin" else real_path(value)
@@ -217,14 +226,15 @@ def test_windows_runtime_fallback_is_shared_by_status_dispatch_and_every_provide
 
 def test_windows_runtime_roots_match_desktop_installations(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    assert codex_discovery._runtime_roots() == [
-        tmp_path / "Programs" / "Codex",
+    assert _RUNTIME_ROOTS() == [
         Path("F:/CodexData/desktop-runtime/Codex/bin"),
+        tmp_path / "OpenAI" / "Codex" / "bin",
+        tmp_path / "Programs" / "Codex",
     ]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows installation discovery")
-def test_windows_discovery_keeps_path_then_extension_then_runtime_precedence(
+def test_windows_discovery_keeps_runtime_then_path_then_extension_precedence(
     bridge, tmp_path, monkeypatch,
 ):
     on_path = tmp_path / "path" / "codex.exe"
@@ -239,7 +249,7 @@ def test_windows_discovery_keeps_path_then_extension_then_runtime_precedence(
     monkeypatch.setattr(codex_discovery, "_runtime_roots", lambda: [tmp_path / "runtime"])
     monkeypatch.setattr(codex_discovery, "_path_executable", lambda: on_path if on_path.is_file() else None)
     monkeypatch.setattr(bridge, "_codex_discovery", codex_discovery)
-    for expected in (on_path, extension, runtime):
+    for expected in (runtime, on_path, extension):
         assert bridge.find_codex_executable() == expected.resolve()
         for provider in PROVIDERS:
             assert Path(provider()._resolve_executable()) == expected.resolve()
@@ -383,7 +393,7 @@ def test_invalid_environment_only_searches_platform_codex_on_path(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows installation discovery")
 @pytest.mark.parametrize("editor", [".vscode", ".vscode-insiders", ".cursor", ".antigravity"])
-def test_ide_discovery_scans_nested_bins_and_prefers_newest_before_runtime(
+def test_desktop_runtime_precedes_nested_ide_discovery(
     tmp_path, monkeypatch, editor,
 ):
     root = tmp_path / "profile" / editor / "extensions"
@@ -398,7 +408,71 @@ def test_ide_discovery_scans_nested_bins_and_prefers_newest_before_runtime(
     monkeypatch.delenv("COC_ROOM_CODEX_EXECUTABLE", raising=False)
     monkeypatch.setattr(codex_discovery, "_path_executable", lambda: None)
     monkeypatch.setattr(codex_discovery, "_runtime_roots", lambda: [runtime.parent])
+    assert codex_discovery.find_codex_executable() == runtime.resolve()
+
+
+def test_codex_cli_path_precedes_legacy_environment_and_installed_runtime(bridge, tmp_path, monkeypatch):
+    explicit, preferred, legacy, runtime = [tmp_path / f"{name}.exe" for name in (
+        "explicit", "preferred", "legacy", "runtime",
+    )]
+    for executable in (explicit, preferred, legacy, runtime):
+        executable.touch()
+        executable.chmod(0o755)
+    monkeypatch.setenv("CODEX_CLI_PATH", str(preferred))
+    monkeypatch.setenv("COC_ROOM_CODEX_EXECUTABLE", str(legacy))
+    monkeypatch.setattr(codex_discovery, "_runtime_roots", lambda: [runtime.parent])
+    assert codex_discovery.find_codex_executable() == preferred.resolve()
+    assert codex_discovery.find_codex_executable(explicit) == explicit.resolve()
+    assert bridge.find_codex_executable() == preferred.resolve()
+    for provider in PROVIDERS:
+        assert Path(provider()._resolve_executable()) == preferred.resolve()
+
+
+@pytest.mark.parametrize("invalid", ["relative.exe", "missing.exe", "directory.exe", "script.cmd"])
+def test_invalid_codex_cli_path_falls_back_to_legacy_override(tmp_path, monkeypatch, invalid):
+    legacy = tmp_path / "legacy.exe"
+    legacy.touch()
+    legacy.chmod(0o755)
+    (tmp_path / "directory.exe").mkdir()
+    (tmp_path / "script.cmd").touch()
+    monkeypatch.setenv("CODEX_CLI_PATH", invalid if invalid == "relative.exe" else str(tmp_path / invalid))
+    monkeypatch.setenv("COC_ROOM_CODEX_EXECUTABLE", str(legacy))
+    assert codex_discovery.find_codex_executable() == legacy.resolve()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows installation discovery")
+def test_desktop_runtime_roots_include_local_app_data_openai_bin(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    roots = _RUNTIME_ROOTS()
+    assert roots[0] == Path("F:/CodexData/desktop-runtime/Codex/bin")
+    assert tmp_path / "OpenAI" / "Codex" / "bin" in roots
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows installation discovery")
+def test_newest_desktop_runtime_precedes_path_and_extension_alpha(tmp_path, monkeypatch):
+    roots = [tmp_path / "desktop-runtime", tmp_path / "localappdata"]
+    older = roots[0] / "0.120.0" / "nested" / "codex.exe"
+    newest = roots[1] / "0.121.0" / "nested" / "codex.exe"
+    extension = tmp_path / "openai.chatgpt-0.90-alpha" / "bin" / "codex.exe"
+    for index, executable in enumerate((older, newest, extension), 1):
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        os.utime(executable, ns=(index * 1_000_000_000,) * 2)
+    monkeypatch.delenv("COC_ROOM_CODEX_EXECUTABLE", raising=False)
+    monkeypatch.setattr(codex_discovery, "_runtime_roots", lambda: roots)
+    monkeypatch.setattr(codex_discovery, "_extension_roots", lambda: [extension.parent])
+    monkeypatch.setattr(codex_discovery, "_path_executable", lambda: extension)
     assert codex_discovery.find_codex_executable() == newest.resolve()
+
+
+def test_runtime_equal_mtime_uses_numeric_version_order(tmp_path):
+    paths = [tmp_path / version / CODEX_BINARY for version in ("0.9.0", "0.100.0")]
+    for executable in paths:
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        executable.chmod(0o755)
+        os.utime(executable, ns=(1_000_000_000,) * 2)
+    assert codex_discovery._newest_binary([tmp_path]) == paths[1].resolve()
 
 
 def test_injected_runner_uses_only_its_explicit_label(monkeypatch):

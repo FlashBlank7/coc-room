@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { entityIdSchema, extensionsSchema } from "./common.js";
+import { entityIdSchema } from "./common.js";
+import { moduleExtensionsSchema } from "./module-extensions.js";
 import {
   keeperGuideSchema,
   moduleChapterSchema,
@@ -378,7 +379,7 @@ const packageShape = z.object({
   keeperNotes: z.array(z.lazy(() => moduleKeeperNoteSchema)).max(5_000),
   diagnostics: diagnosticsQuarantineV2Schema,
   keeperGuide: z.lazy(() => keeperGuideSchema).optional(),
-  extensions: extensionsSchema,
+  extensions: moduleExtensionsSchema,
 }).strict();
 
 export type ModulePackageV2 = z.output<typeof packageShape>;

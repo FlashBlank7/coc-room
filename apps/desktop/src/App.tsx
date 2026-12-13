@@ -77,7 +77,7 @@ interface PendingConnectionAttempt {
 
 class SupersededConnectionAttemptError extends Error {
   constructor() {
-    super("房间连接已由更新的操作接替");
+    super("正在处理新的入房操作。");
     this.name = "AbortError";
   }
 }
@@ -349,16 +349,16 @@ export function App() {
     assertOwner();
     if (target.world.activeModule) return;
     if (!stored || stored.package.moduleId !== selection.moduleId || stored.package.revision !== selection.revision) {
-      throw new Error(`本机找不到《${selection.title}》第 ${selection.revision} 版，请先恢复该版本。`);
+      throw new Error(`本机缺少《${selection.title}》第 ${selection.revision} 版。请从原备份导入这一版模组。`);
     }
     await target.switchModule(selection);
     assertOwner();
     // 挂载已成功，选角失败只提示手动入座，不能重试挂载或放弃已创建的桌子。
     if (initialGameRole === "keeper") {
       try { await target.selectGameRole("keeper"); }
-      catch (cause) {
+      catch {
         assertOwner();
-        return `模组已挂载，未能自动选择 KP。请在座位卡上选择角色。${String(cause)}`;
+        return "模组已选好，请点自己的座位选择本团分工。";
       }
     }
   };
@@ -581,7 +581,7 @@ export function App() {
             repository.getModule(soloRuntime.metadata.moduleId, soloRuntime.metadata.moduleRevision),
           ]);
           assertAttemptOwner();
-          if (!storedModule) throw new Error("这局单人调查的模组版本已不在本机");
+          if (!storedModule) throw new Error("本机缺少这局调查使用的模组版本。请从原备份导入这一版模组。");
           nextSoloEngine = new SoloKeeperEngineRuntime({
             host: soloRuntime.host, repository: soloRuntime.hostRepository, module: storedModule.package,
             sourceText: storedModule.sourceText,
@@ -837,7 +837,7 @@ export function App() {
     },
     async assist(action, options) {
       const seat = sessionV2?.localSeat;
-      if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
+      if (sessionV2Ref.current !== sessionV2) throw new Error("已切换房间，请按当前房间的内容重新生成。");
       if (sessionV2 && !soloRuntimeRef.current) {
         const coordinator = aiCoordinatorRef.current;
         if (!coordinator) throw new Error("房间 AI 尚未连接");
@@ -847,7 +847,7 @@ export function App() {
         jobId: crypto.randomUUID(), task: "character-draft", prompt: "", playerName: seat?.displayName || "调查员",
         ownerSeatId: seat?.seatId || "local-investigator", ...action,
       }, options);
-      if (sessionV2Ref.current !== sessionV2) throw new Error("房间已经切换，请重新生成候选。");
+      if (sessionV2Ref.current !== sessionV2) throw new Error("已切换房间，请按当前房间的内容重新生成。");
       return result;
     },
   };
@@ -856,7 +856,7 @@ export function App() {
     : isViewingLocalRecord
     ? "本地记录（只读）"
     : connectionPhase === "live" && seatAuthFailedV2
-    ? "席位验证失败：邀请可能已被换新，请向 KP 索取新邀请串"
+    ? "邀请可能已失效，请向房主索取新邀请。"
     : connectionPhase === "live" && roomPaused
       ? "房主离线 · 房间暂停"
       : relayDegraded
@@ -916,8 +916,8 @@ export function App() {
             <button type="button" className="shrink-0 underline" onClick={returnToPreviousRoom}>回到刚才的房间</button>
           </div>
         )}
-        {lateAssist && <section aria-label="迟到的 AI 候选" className="px-4 py-2 text-sm">
-          <details><summary>此前申请的{lateAssist.action === "session-titles" ? "团名" : "角色"}候选已生成</summary>
+        {lateAssist && <section aria-label="此前申请的 AI 草稿" className="px-4 py-2 text-sm">
+          <details><summary>此前申请的{lateAssist.action === "session-titles" ? "团名" : "角色"}草稿已生成</summary>
             <p className="whitespace-pre-wrap">{("titles" in lateAssist.result ? lateAssist.result.titles : [lateAssist.result.candidate]).join("\n")}</p>
           </details>
           <button type="button" className="underline" onClick={() => useAppStore.getState().setLateApprovedCharacterAssist(undefined)}>收起候选</button>
@@ -954,11 +954,12 @@ export function App() {
                 <button className="ml-3 underline" onClick={tableAi.retry}>{tableAi.engine ? "重试本回合" : "重新连接 AI"}</button></p>}
               {mountFailure && mountFailure.session === sessionV2 && !worldV2.activeModule &&
                 <div role="alert" className="flex shrink-0 flex-wrap items-center gap-3 bg-amber-950/30 px-4 py-2 text-sm text-amber-200">
-                  模组挂载失败，房间已保留。{mountFailure.message}
+                  房间已创建，但模组没有载入。请从「本桌模组」重新选择。
+                  <details><summary className="cursor-pointer">查看原因</summary>{mountFailure.message}</details>
                   <button type="button" className="underline" disabled={mountFailure.retrying}
-                    onClick={() => void retryMount()}>重试挂载模组</button>
+                    onClick={() => void retryMount()}>重新载入模组</button>
                 </div>}
-              {tableAi.needsModule && !mountFailure && <p className="px-4 py-1 text-sm text-brass">在房间菜单的「本桌模组」中选择剧本，AI KP 就能主持。</p>}
+              {tableAi.needsModule && !mountFailure && <p className="px-4 py-1 text-sm text-brass">请先在房间菜单的「本桌模组」中选择剧本，再检查 AI 主持设置。</p>}
 
               <div className="min-h-0 flex-1"><RoomViewV2
                 aiControls={tableAi.engine && tableAi.turnStatus === "idle" ? <SoloKeeperControls shared engine={tableAi.engine} /> : undefined}

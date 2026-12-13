@@ -1,8 +1,10 @@
 import { SourceReferences, useSourceReader, type SourceReaderOptions } from "../../module/ModuleSourceReaderPane";
 import { sessionCanKeep, sessionCanUseHumanKeeperWorkbench } from "./table-authority-ui";
-import { indexModuleLocationReferences, MAX_LOCATION_CONNECTIONS, moduleLocationReferenceId, suggestConnectedCanvasLocationIds } from "./TableActivities.helpers";
+import { indexModuleLocationReferences, MAX_LOCATION_CONNECTIONS, moduleLocationReferenceId, resolvePublishedModuleLocationId, suggestConnectedCanvasLocationIds } from "./TableActivities.helpers";
+import { resolveModuleRowId } from "./module-source-continuity";
 import { associationsOf, buildAssociationIndex } from "../../module/module-associations";
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
+import { pinFirst } from "./human-keeper/sandbox-decks";
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { createActivityState, createPublicTextResolver, deriveRoomWorldStateFromViewsV2, evaluateActivityClueCondition, investigationRevealAudience, type ActivityAction, type ActivityState, type AudienceV2, type EntryActivity, type InvestigationActivity, type ModulePackageV1, type RoomEventV2, type RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
@@ -19,17 +21,17 @@ export interface TableActivityProps extends SourceReaderOptions {
 }
 const fieldClass = "rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-ink";
 type RevealAudience = NonNullable<Extract<ActivityAction, { kind: "activity.investigation.reveal" }>["audience"]>;
-const revealAudienceLabel = { present_only: "仅在场者", all: "全员" };
+const revealAudienceLabel = { present_only: "仅在场者", all: "全桌" };
 // 公开画布只清理已公开文字，不能用 KP 模组名称反解公开引用。
 const publicDisplayNames: ReadonlyMap<string, string> = new Map();
 const publicText = (text: string, fallback = "相关资料") => displayModuleTitle(text, publicDisplayNames, fallback);
 // 仅在真人 KP 展开私密依据后读取本桌修订。原文不进入活动事件、公开草稿或持久化状态。
-function useActivityReader({ session, world, modulePackage, sourceText, onJumpToSource }: TableActivityProps) {
+function useActivityReader({ session, world, modulePackage, sourceText, sourceTextBySourceId, originalPdf, onJumpToSource }: TableActivityProps) {
   const [expanded, setExpanded] = useState(false);
   const [stored, setStored] = useState<{ session: RoomSessionV2; roomId?: string; modulePackage: ModulePackageV1; text: string }>();
   const allowed = sessionCanUseHumanKeeperWorkbench(session, world);
   useEffect(() => {
-    if (!allowed || !modulePackage || sourceText !== undefined) {
+    if (!allowed || !modulePackage || sourceText !== undefined || sourceTextBySourceId) {
       setStored(undefined);
       return;
     }
@@ -41,9 +43,9 @@ function useActivityReader({ session, world, modulePackage, sourceText, onJumpTo
       }
     }).catch(() => { /* 无法取回原文时仍可查阅随包引文。 */ });
     return () => { active = false; };
-  }, [allowed, expanded, modulePackage, session, sourceText, world.roomId]);
+  }, [allowed, expanded, modulePackage, session, sourceText, sourceTextBySourceId, world.roomId]);
   const text = sourceText ?? (stored?.session === session && stored.roomId === world.roomId && stored.modulePackage === modulePackage ? stored.text : undefined);
-  const reader = useSourceReader(allowed ? modulePackage : undefined, { sourceText: text, onJumpToSource });
+  const reader = useSourceReader(allowed ? modulePackage : undefined, allowed ? { sourceText: text, sourceTextBySourceId, originalPdf, onJumpToSource } : {});
   const names = useMemo(() => moduleEntityDisplayNames(allowed ? modulePackage : undefined), [allowed, modulePackage]);
   const display = (text: string, fallback = "相关资料") => displayModuleTitle(text, names, fallback);
   // 公开草稿仅解析可公开称呼，不借 KP 资料补入人物真名。
@@ -84,7 +86,7 @@ export function TableActivityLauncher(props: TableActivityProps) {
   const actualSelected = selected.filter((seatId) => seats.some((seat) => seat.tableSeatId === seatId));
   if (!sessionCanKeep(session)) return null;
   return <section aria-label="发起桌上活动" className="space-y-3 rounded-lg border border-zinc-800 bg-panel p-3">
-    <div><h3 className="font-display text-lg text-brass">入场与调查</h3><p className="mt-1 text-xs text-zinc-400">从聊天中的活动卡准备、选点和确认；由 KP 正式开始。</p></div>
+    <div><h3 className="font-display text-lg text-brass">入场与调查</h3><p className="mt-1 text-xs text-zinc-400">发起后，调查员可以在聊天中准备并选择地点。由 KP 决定何时开始。</p></div>
     <div className="flex flex-wrap gap-3">{seats.map((seat) => <label key={seat.tableSeatId} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={selected.includes(seat.tableSeatId)} onChange={(event) => setSelected(event.target.checked ? [...selected, seat.tableSeatId] : selected.filter((id) => id !== seat.tableSeatId))} />{world.latestCharacters.get(seat.characterId!)?.name}</label>)}</div>
     {seats.length === 0 && <p className="text-xs text-zinc-400">请先在座位放置调查员角色卡。</p>}
     <div className="flex flex-wrap gap-2"><Button disabled={busy || !actualSelected.length} onClick={() => void submit({ kind: "activity.entry.open", activityId: crypto.randomUUID(), tableSeatIds: actualSelected })}>发起入场</Button>
@@ -94,7 +96,7 @@ export function TableActivityLauncher(props: TableActivityProps) {
         if (next) setSelected(seats.filter((seat) => state.characterLocations[seat.characterId!] === next).map((seat) => seat.tableSeatId));
       }}><option value="">选择已公开地点…</option>{Object.values(state.locations).map((location) => <option key={location.locationId} value={location.locationId}>{publicText(location.name, "已公开地点")}</option>)}</select>
       <Button variant="secondary" disabled={busy || !locationId || !actualSelected.length} onClick={() => void submit({ kind: "activity.investigation.open", activityId: crypto.randomUUID(), locationId, tableSeatIds: actualSelected })}>发起调查</Button></div>
-    <details className="text-xs text-zinc-400"><summary className="cursor-pointer">KP 时间条件（仅自己可见）</summary><div className="mt-2 flex items-center gap-2"><label htmlFor="keeper-activity-day">当前天数</label><Input id="keeper-activity-day" className="w-24" type="number" min="1" max="100000" disabled={busy} value={day} onChange={(event) => setDay(event.target.value)} /><Button variant="secondary" disabled={busy || !Number.isInteger(Number(day)) || Number(day) < 1} onClick={() => void submit({ kind: "activity.day.set", day: Number(day) })}>设置天数</Button><span>当前第 {state.day} 天</span></div></details>
+    <details className="text-xs text-zinc-400"><summary className="cursor-pointer">剧情日期（仅 KP）</summary><div className="mt-2 flex items-center gap-2"><label htmlFor="keeper-activity-day">当前天数</label><Input id="keeper-activity-day" className="w-24" type="number" min="1" max="100000" disabled={busy} value={day} onChange={(event) => setDay(event.target.value)} /><Button variant="secondary" disabled={busy || !Number.isInteger(Number(day)) || Number(day) < 1} onClick={() => void submit({ kind: "activity.day.set", day: Number(day) })}>设置天数</Button><span>当前第 {state.day} 天</span></div></details>
     {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
   </section>;
 }
@@ -160,7 +162,7 @@ function InvestigationCard(props: TableActivityProps & { investigation: Investig
     <ul className="space-y-2">{item.participants.map((participant) => <li key={participant.tableSeatId} className="flex items-center gap-2 text-sm">{participant.name}<span className="text-xs text-zinc-400">{item.ready[participant.tableSeatId] ? "已准备" : "尚未准备"}</span>{item.status === "preparing" && canControl(props, participant.tableSeatId) && <Button variant="secondary" disabled={busy} onClick={() => void submit({ kind: "activity.investigation.ready", activityId: item.activityId, tableSeatId: participant.tableSeatId, ready: !item.ready[participant.tableSeatId] })}>{item.ready[participant.tableSeatId] ? "取消准备" : "准备调查"}</Button>}</li>)}</ul>
     {sessionCanKeep(session) && item.status === "preparing" && (everyoneReady
       ? <Button disabled={busy} onClick={() => void submit({ kind: "activity.investigation.start", activityId: item.activityId, force: true })}>正式开始调查</Button>
-      : <Button variant="secondary" disabled={busy} onClick={() => void submit({ kind: "activity.investigation.start", activityId: item.activityId, force: true })}>直接开始调查</Button>)}
+      : <Button variant="secondary" disabled={busy} onClick={() => void submit({ kind: "activity.investigation.start", activityId: item.activityId, force: true })}>不等所有人准备，开始调查</Button>)}
     {sessionCanKeep(session) && item.status === "active" && <InvestigationRevealEditor {...props} busy={busy} onReveal={(text, clueIds, audience) => void submit({ kind: "activity.investigation.reveal", activityId: item.activityId, text, clueIds, audience })} />}
     {item.revelation?.audience === "present_only" && <div className="space-y-2 border-t border-brass/30 pt-2"><RevealAudienceBadge audience="present_only" /><p className="whitespace-pre-wrap text-sm">{publicText(item.revelation.text)}</p></div>}
     {sessionCanKeep(session) && (item.status === "preparing" || item.status === "active") && <Button variant="ghost" disabled={busy} onClick={() => void submit({ kind: "activity.investigation.cancel", activityId: item.activityId })}>取消调查</Button>}
@@ -189,7 +191,9 @@ function InvestigationRevealEditor(props: TableActivityProps & { investigation: 
   const holdings: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const [artifactId, characterIds] of world.tableStory?.holders ?? []) {
     const artifact = world.artifacts.get(artifactId); const source = artifact?.extensions.sourceRef;
-    const sourceId = source && typeof source === "object" && "id" in source && typeof source.id === "string" && "moduleId" in source && source.moduleId === modulePackage?.moduleId && "revision" in source && source.revision === modulePackage?.revision ? source.id : parsedSourceIds.get(artifactId) ?? artifactId;
+    const publicClue = modulePackage && world.activeModule?.moduleId === modulePackage.moduleId && world.activeModule.revision === modulePackage.revision
+      && artifact?.kind === "clue" && artifact.audience.kind === "room" && !artifact.archived ? artifact.sourceEntityId : undefined;
+    const sourceId = source && typeof source === "object" && "id" in source && typeof source.id === "string" && "moduleId" in source && source.moduleId === modulePackage?.moduleId && "revision" in source && source.revision === modulePackage?.revision ? source.id : publicClue ?? parsedSourceIds.get(artifactId) ?? artifactId;
     for (const characterId of characterIds) { (holdings[characterId] ??= []).push(artifactId, sourceId); }
   }
   const condition = evaluateActivityClueCondition({ clueIds: required, scope, characterIds: characters, ...(minDay ? { minDay: Number(minDay) } : {}) }, state, investigation.locationId, holdings);
@@ -197,33 +201,36 @@ function InvestigationRevealEditor(props: TableActivityProps & { investigation: 
   const moduleLocation = sourceLocation ? parsedLocationSources.get(sourceLocation) ?? sourceLocation : undefined;
   const publicSelectedClues = selectedClues.map(id => [...parsedSourceIds].find(([, source]) => source === id)?.[0]);
   const localClueIds = new Set(modulePackage?.scenes.filter((scene) => scene.locationIds.includes(moduleLocation ?? "")).flatMap((scene) => scene.clueIds) ?? []);
-  const clues = modulePackage?.clues.filter((clue) => localClueIds.has(clue.id)) ?? [];
+  const clues = pinFirst(modulePackage?.clues ?? [], localClueIds);
   const revealText = publicDraftText(text);
-  return <div className="space-y-3 rounded border border-zinc-700 p-3"><p className="text-xs text-brass">KP 私密编辑 · 只发布确认后的揭示文字</p>
+  return <div className="space-y-3 rounded border border-zinc-700 p-3"><p className="text-xs text-brass">KP 草稿 · 确认后发送</p>
     <details className="text-xs text-zinc-400"><summary className="cursor-pointer">结合持有线索与天数核对条件</summary><div className="mt-2 space-y-2"><select aria-label="线索持有范围" className={fieldClass} value={scope} disabled={busy} onChange={(event) => setScope(event.target.value as typeof scope)}><option value="local">当前地点的角色</option><option value="all">所有角色</option><option value="characters">指定角色</option></select>
       {scope === "characters" && <div className="flex flex-wrap gap-2">{[...world.tableSeats.values()].filter((seat) => (!world.sharedTable || seat.gameRole === "investigator") && seat.characterId).map((seat) => <label key={seat.tableSeatId}><input type="checkbox" disabled={busy} checked={characters.includes(seat.characterId!)} onChange={(event) => setCharacters(event.target.checked ? [...characters, seat.characterId!] : characters.filter((id) => id !== seat.characterId))} /> {world.latestCharacters.get(seat.characterId!)?.name}</label>)}</div>}
-      <p>要求持有以下全部线索（按同一线索 ID 合并核对）：</p><div className="flex flex-wrap gap-2">{modulePackage?.clues.map((clue) => <label key={clue.id}><input type="checkbox" disabled={busy} checked={required.includes(clue.id)} onChange={(event) => setRequired(event.target.checked ? [...required, clue.id] : required.filter((id) => id !== clue.id))} /> {display(clue.name, "线索")}</label>)}</div>
-      <label className="flex items-center gap-2">最早天数<Input aria-label="揭示最早天数" type="number" className="w-24" min="1" disabled={busy} value={minDay} onChange={(event) => setMinDay(event.target.value)} /></label><p className={condition ? "text-green-300" : "text-amber-300"}>第 {state.day} 天 · {condition ? "当前条件已满足，可供 KP 裁定" : "当前条件尚未满足，KP 可编辑后人工裁定"}</p></div></details>
-    {allowed && clues.length > 0 && <details onToggle={event => setExpanded(event.currentTarget.open)} className="text-xs text-zinc-400"><summary className="cursor-pointer">此地点关联的模组线索草稿</summary><div className="mt-2 space-y-2">{clues.map((clue) => {
+      <p>需要集齐以下线索：</p><div className="flex flex-wrap gap-2">{modulePackage?.clues.map((clue) => <label key={clue.id}><input type="checkbox" disabled={busy} checked={required.includes(clue.id)} onChange={(event) => setRequired(event.target.checked ? [...required, clue.id] : required.filter((id) => id !== clue.id))} /> {display(clue.name, "线索")}</label>)}</div>
+      <label className="flex items-center gap-2">最早天数<Input aria-label="揭示最早天数" type="number" className="w-24" min="1" disabled={busy} value={minDay} onChange={(event) => setMinDay(event.target.value)} /></label><p className={condition ? "text-green-300" : "text-amber-300"}>第 {state.day} 天 · {condition ? "当前条件已满足，可供 KP 裁定" : "目前还缺少条件，是否揭晓由 KP 决定。"}</p></div></details>
+    {allowed && clues.length > 0 && <details onToggle={event => setExpanded(event.currentTarget.open)} className="text-xs text-zinc-400"><summary className="cursor-pointer">模组线索草稿</summary><div className="mt-2 max-h-64 space-y-2 overflow-y-auto">{clues.map((clue) => {
       const body = publicDraftText(clue.revealText);
       return <div key={clue.id}>
-        <p>{display(clue.name, "线索")}</p><p className="mt-1 whitespace-pre-wrap">{body}</p>
+        <p>{display(clue.name, "线索")} {localClueIds.has(clue.id) && <span className="text-brass">📍 当前相关</span>}</p><p className="mt-1 whitespace-pre-wrap">{body}</p>
         <SourceReferences reader={reader} references={clue.sourceRefs} variant="inline" />
         <Button variant="secondary" className="mt-1" disabled={busy} onClick={() => {
           setText([text, body].filter(Boolean).join("\n\n"));
           setSelectedClues([...new Set([...selectedClues, clue.id])]);
-        }}>加入揭示草稿</Button>
+        }}>加入调查结果</Button>
       </div>;
     })}</div></details>}
     {allowed && reader.drawer}
-    <Textarea aria-label="调查公开揭示" disabled={busy} value={text} maxLength={16000} rows={5} placeholder="根据调查结果编辑玩家能够看到的文字…" onChange={(event) => setText(event.target.value)} />
+    <Textarea aria-label="调查员发现了什么？" disabled={busy} value={text} maxLength={16000} rows={5} placeholder="根据调查结果编辑玩家能够看到的文字…" onChange={(event) => {
+      setText(event.target.value);
+      if (!event.target.value.trim()) setSelectedClues([]);
+    }} />
     <fieldset className="flex flex-wrap gap-3 text-sm" disabled={busy}>
-      <legend className="mb-1 text-xs text-zinc-400">揭示受众</legend>
+      <legend className="mb-1 text-xs text-zinc-400">谁能看到？</legend>
       {(Object.entries(revealAudienceLabel) as [RevealAudience, string][]).map(([option, label]) => <label key={option} className="flex items-center gap-1.5">
         <input type="radio" name={audienceInputName} checked={audience === option} onChange={() => setChosenAudience(option)} />{label}
       </label>)}
     </fieldset>
-    <Button disabled={busy || !revealText || publicSelectedClues.some(id => !id)} onClick={() => props.onReveal(revealText, publicSelectedClues.filter((id): id is string => Boolean(id)), audience)}>确认并公开揭示</Button>
+    <Button disabled={busy || !revealText || publicSelectedClues.some(id => !id)} onClick={() => props.onReveal(revealText, publicSelectedClues.filter((id): id is string => Boolean(id)), audience)}>{audience === "present_only" ? "仅告诉在场者" : "向全桌公开"}</Button>
   </div>;
 }
 
@@ -267,11 +274,11 @@ function RoomActivityCanvas(props: TableActivityProps) {
   const draftRequest = useRef(0);
   useEffect(() => {
     if (!canKeep || !modulePackage) return;
-    const indexed = { modulePackage, ids: indexModuleLocationReferences(modulePackage) };
+    const indexed = { modulePackage, ids: indexModuleLocationReferences(modulePackage, Object.values(state.locations)) };
     sourceIndex.current = indexed;
     void indexed.ids.then((ids) => { if (sourceIndex.current === indexed) setSourceIds(ids); }, () => undefined);
     return () => { sourceIndex.current = undefined; draftRequest.current++; };
-  }, [modulePackage, session, canKeep]);
+  }, [modulePackage, session, canKeep, state.locations]);
   const [draft, setDraft] = useState<LocationDraft>();
   const [hiddenPins, setHiddenPins] = useState(() => hiddenPinsBySession.get(session) ?? []);
   const [collapsed, setCollapsed] = useState(false); const [drawing, setDrawing] = useState(false); const [color, setColor] = useState("#d6b77b"); const [preview, setPreview] = useState<{ x: number; y: number }[]>([]);
@@ -303,14 +310,16 @@ function RoomActivityCanvas(props: TableActivityProps) {
     try {
       const [opaqueSource, indexedIds] = await Promise.all([
         moduleLocationReferenceId(modulePackage, location.id),
-        sourceIndex.current?.modulePackage === modulePackage ? sourceIndex.current.ids : indexModuleLocationReferences(modulePackage),
+        sourceIndex.current?.modulePackage === modulePackage ? sourceIndex.current.ids : indexModuleLocationReferences(modulePackage, locations),
       ]);
       if (request !== draftRequest.current) return;
       const connectedLocationIds = suggestConnectedCanvasLocationIds(modulePackage, location.id, locations, indexedIds, position);
-      const text = publicDraftText(location.playerDescription ?? "");
+      // 优先复用本桌已确认的公开资料；描述不能回退到主持原文。
+      const profile = session.getPublicEntityProfile?.("location", location.id);
+      const text = publicDraftText(profile?.description ?? location.playerDescription ?? "");
       setDraft({
         source: { id: location.id, publicId: opaqueSource, moduleId: modulePackage.moduleId, revision: modulePackage.revision, privateName: location.name },
-        name: text ? publicDraftText(location.name) : "",
+        name: publicDraftText(profile?.name ?? location.name) || "未命名地点",
         text,
         connectedLocationIds,
         ...position,
@@ -344,17 +353,22 @@ function RoomActivityCanvas(props: TableActivityProps) {
     if (!canKeep || busy || drawing) return;
     const request = ++draftRequest.current;
     const { source } = pin;
-    if (!source || !modulePackage || source.moduleId !== modulePackage.moduleId || source.revision !== modulePackage.revision) {
+    const sourceId = source && modulePackage && source.moduleId === modulePackage.moduleId && source.revision <= modulePackage.revision
+      ? resolveModuleRowId(modulePackage.locations, source.id, source.privateName) : undefined;
+    if (!source || !modulePackage || !sourceId) {
       setDraft(pin);
       return;
     }
     try {
-      const indexedIds = await (sourceIndex.current?.modulePackage === modulePackage ? sourceIndex.current.ids : indexModuleLocationReferences(modulePackage));
+      const indexedIds = await (sourceIndex.current?.modulePackage === modulePackage ? sourceIndex.current.ids : indexModuleLocationReferences(modulePackage, locations));
       if (request !== draftRequest.current) return;
-      const suggestions = suggestConnectedCanvasLocationIds(modulePackage, source.id, locations, indexedIds, pin);
+      const suggestions = suggestConnectedCanvasLocationIds(modulePackage, sourceId, locations, indexedIds, pin);
       const newSuggestions = suggestions.filter((id) => !pin.knownLocationIds.includes(id));
       const connectedLocationIds = [...new Set([...pin.connectedLocationIds, ...newSuggestions])].slice(0, MAX_LOCATION_CONNECTIONS);
-      setDraft({ ...pin, connectedLocationIds });
+      const publicId = await moduleLocationReferenceId(modulePackage, sourceId);
+      if (request !== draftRequest.current) return;
+      setDraft({ ...pin, connectedLocationIds, source: { ...source, id: sourceId, publicId, revision: modulePackage.revision,
+        privateName: modulePackage.locations.find(location => location.id === sourceId)!.name } });
     } catch (cause) { if (request === draftRequest.current) setError(cause instanceof Error ? cause.message : "无法准备地点引用"); }
   };
   const gesture = useRef<{ kind: "stroke"; points: { x: number; y: number }[] } | { kind: "location" | "character"; id: string; origin: { x: number; y: number }; moved?: boolean }>();
@@ -404,11 +418,11 @@ function RoomActivityCanvas(props: TableActivityProps) {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "无法识别这个地点"); }
   };
   const selectedLocation = selectedLocationId ? state.locations[selectedLocationId] : undefined;
-  const parentId = selectedLocation?.sourceLocationId ? sourceIds.get(selectedLocation.sourceLocationId) ?? selectedLocation.sourceLocationId : undefined;
+  const parentId = selectedLocation && modulePackage ? resolvePublishedModuleLocationId(modulePackage, selectedLocation, sourceIds) : undefined;
   const associationIndex = useMemo(() => sessionCanKeep(session) && modulePackage ? buildAssociationIndex(modulePackage) : undefined, [sessionCanKeep(session), modulePackage]);
-  const inherited = useMemo(() => associationIndex && modulePackage && parentId && selectedLocation?.sourceModuleId === modulePackage.moduleId && selectedLocation.sourceRevision === modulePackage.revision
+  const inherited = useMemo(() => associationIndex && parentId
     ? associationsOf(associationIndex, parentId).filter(({ entry }) => entry.kind === "check" || entry.kind === "clue")
-    : [], [associationIndex, modulePackage, parentId, selectedLocation?.sourceModuleId, selectedLocation?.sourceRevision]);
+    : [], [associationIndex, parentId]);
   const [enterBusy, setEnterBusy] = useState(false); const entryLock = useRef(false);
   const enter = async () => {
     if (!sessionCanKeep(session) || disabled || busy || entryLock.current || !selectedLocation || world.activeSceneEntityId === selectedLocation.locationId) return;
@@ -436,7 +450,8 @@ function RoomActivityCanvas(props: TableActivityProps) {
   const locationLabel = (location: (typeof locations)[number]) => {
     const namesakeIds = locationNames.get(location.name);
     const name = publicText(location.name, "已公开地点");
-    return namesakeIds && namesakeIds.length > 1 ? `${name}（实例 ${namesakeIds.indexOf(location.locationId) + 1}）` : name;
+    const ordinal = (namesakeIds?.indexOf(location.locationId) ?? 0) + 1;
+    return namesakeIds && namesakeIds.length > 1 ? `${name}${ordinal <= 20 ? String.fromCodePoint(0x245f + ordinal) : `（${ordinal}）`}` : name;
   };
   const publishLocation = async (value: LocationDraft) => {
     const { source, name, text, x, y } = value;
@@ -562,7 +577,7 @@ function RoomActivityCanvas(props: TableActivityProps) {
         </g>;
       })}
     </svg>
-    {selectedLocation && <section aria-label="选中的地点实例" className="space-y-2 rounded border border-brass/40 p-3">
+    {selectedLocation && <section aria-label="当前选中的地点" className="space-y-2 rounded border border-brass/40 p-3">
       <h4 className="text-sm text-brass">{locationLabel(selectedLocation)}</h4>
       <p className="whitespace-pre-wrap break-words text-sm text-zinc-300">{selectedLocation.text ? publicText(selectedLocation.text) : "暂无公开描述。"}</p>
       <p className="text-xs text-zinc-400">同地角色：{[
@@ -575,7 +590,7 @@ function RoomActivityCanvas(props: TableActivityProps) {
           return locationId === selectedLocation.locationId && npc?.audience.kind === "room" ? [publicText(npc.name, "人物")] : [];
         }),
       ].join("、") || "暂无已入场角色"}</p>
-      {canKeep && <p className="text-xs text-zinc-500">独立地点实例 · 重复拖入同一模组地点会保留各自位置与当前场景。</p>}
+      {canKeep && <p className="text-xs text-zinc-500">同一地点可以在画布上放置多次，各自保留位置。</p>}
       {canKeep && locations.length > 1 && <fieldset className="space-y-2 rounded border border-zinc-800 p-2">
         <legend className="px-1 text-xs text-zinc-400">地点连线</legend>
         {linked.length > 0 && <ul className="flex flex-wrap gap-2">{linked.map(({ edgeId, location }) => <li key={edgeId} className="flex items-center gap-2 rounded bg-zinc-900 px-2 text-xs">
@@ -592,7 +607,7 @@ function RoomActivityCanvas(props: TableActivityProps) {
           }}>添加连线</Button>
         </div>}
       </fieldset>}
-      {canKeep && inherited.length > 0 && <details><summary className="cursor-pointer text-xs text-amber-200">继承的检定与线索（仅 KP）</summary><div className="mt-2 space-y-2">{inherited.map(({ entry, direct, scenes }) => <article key={entry.id} className="text-xs text-zinc-400"><b>{entry.kind === "check" ? "检定" : "线索"}：{display(entry.name)}</b><p>{direct.length ? `直接关联：${direct.map(text => display(text)).join("；")}` : `同场景参考：${scenes.map(id => display(modulePackage?.scenes.find(scene => scene.id === id)?.name ?? "相关场景", "相关场景")).join("、")}；不视为地点专属`}</p>{entry.fields.filter(([, text]) => text).map(([label, text]) => <p key={label}>{label}：{display(text)}</p>)}</article>)}</div></details>}
+      {canKeep && inherited.length > 0 && <details><summary className="cursor-pointer text-xs text-amber-200">相关检定与线索（仅 KP）</summary><div className="mt-2 space-y-2">{inherited.map(({ entry, direct, scenes }) => <article key={entry.id} className="text-xs text-zinc-400"><b>{entry.kind === "check" ? "检定" : "线索"}：{display(entry.name)}</b><p>{direct.length ? `直接关联：${direct.map(text => display(text)).join("；")}` : `同场景参考：${scenes.map(id => display(modulePackage?.scenes.find(scene => scene.id === id)?.name ?? "相关场景", "相关场景")).join("、")}；来自同一幕，是否适用由 KP 判断。`}</p>{entry.fields.filter(([, text]) => text).map(([label, text]) => <p key={label}>{label}：{display(text)}</p>)}</article>)}</div></details>}
       {world.activeSceneEntityId === selectedLocation.locationId ? <p role="status" className="text-xs text-emerald-300">这里是当前调查场景</p> : canKeep && (confirmLocationId === selectedLocation.locationId ? <div className="space-y-2"><p className="text-xs text-zinc-400">确认进入“{locationLabel(selectedLocation)}”？所有玩家的当前场景将切换，聊天中会显示“{locationLabel(selectedLocation)}调查”。</p><Button disabled={busy || enterBusy} onClick={() => void enter()}>确认进入：{locationLabel(selectedLocation)}</Button><Button variant="ghost" disabled={busy || enterBusy} onClick={() => setConfirmLocationId(undefined)}>取消进入</Button></div> : <Button variant="secondary" disabled={busy || enterBusy} onClick={() => setConfirmLocationId(selectedLocation.locationId)}>进入调查：{locationLabel(selectedLocation)}</Button>)}
     </section>}
     <div className="mt-2 flex flex-wrap gap-2 text-xs text-zinc-400">{seats.map((seat) => {
