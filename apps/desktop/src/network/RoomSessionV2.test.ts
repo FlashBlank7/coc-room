@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
-  ROOM_SLICE1_CAPABILITY, extractModuleV2Blueprint, buildSessionZeroExtension,
+  ROOM_STAGE_V231_CAPABILITY, stagePresentationV2, ROOM_SLICE1_CAPABILITY, extractModuleV2Blueprint, buildSessionZeroExtension,
   exportEventsV2ToHtml, exportEventsV2ToMarkdown,
 } from "@coc-room/protocol";
 import type { ActivityAction, Coc7Character, ParticipantV1, RelayIngress, RoomEventV2, RoomEventViewV2, SeatV2, ModulePackageV1 } from "@coc-room/protocol";
 import { CHARGEN_PREVIEW_CAPABILITY, CHARGEN_PREVIEW_TTL_MS, LEGACY_CHARGEN_VIEW_EXTENSION, asModulePackageV1View, modulePackageV2Schema, chargenPreviewMessageSchema, encodeLegacyChargenViewV2, normalizeLegacyChargenViewV2, peerMessageSchema, relayClientEnvelopeSchema, roomEventV2Schema, roomEventViewV2Schema, rollDice, seatV2Schema, writeChargenExtension, readChargenExtension, createRoomCommandV2, projectRoomViewsForSeatV2, assertSharedTableCanOpenV2, investigationRevealAudience } from "@coc-room/protocol";
 import { MemoryRepository, type RoomRecord } from "../data/repository";
 import { miniModule } from "../test/scenarios/mini-investigation";
+import { publishedCards } from "../components/room/v2/human-keeper/sandbox-decks";
 import { computeSeatProof, saveLocalSeatSecret, verifySeatProof } from "../lib/seat-credentials";
 import * as seatCredentials from "../lib/seat-credentials";
 import { RoomCommandRejectedError, RoomSessionV2, paginateRoomEventViewsV2 } from "./RoomSessionV2";
@@ -1144,6 +1145,131 @@ describe("RoomSessionV2", () => {
     } finally { replay?.stop(); fixture.stop(); }
   });
 
+  it("publishes one NPC event per transition, retries one command and replays quiet updates without refocusing", async () => {
+    const fixture = await chargenFixture();
+    const { host, hub, alice, bob, repository } = fixture;
+    let replay: RoomSessionV2 | undefined;
+    try {
+      await alice.selectGameRole("keeper");
+      const a = await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", name: "门厅" });
+      const b = await host.publishPublicEntityProfile({ kind: "location", sourceId: "lobby", name: "大堂" });
+      const empty = { keepNpcIds: [], keepLocationIds: [] };
+      await host.focusStage(a, empty);
+      await eventually(() => alice.world.activeSceneEntityId === a);
+      const before = host.lastContiguousSequence;
+      const input = { kind: "npc", sourceId: "coach", name: "车夫", publicDescription: "",
+        stagePresence: { inScene: true }, commandId: crypto.randomUUID() } as const;
+      const npc = await alice.publishPublicEntityProfile(input);
+      expect(await alice.publishPublicEntityProfile(input)).toBe(npc);
+      expect(host.lastContiguousSequence).toBe(before + 1);
+      expect(host.world.entities.get(npc)).toMatchObject({ description: "", revision: 1 });
+      await host.setNpcStagePresence(npc, false);
+      expect(host.isNpcOnStage(npc)).toBe(false);
+      await host.publishPublicEntityProfile({ ...input, commandId: crypto.randomUUID(), publicDescription: "戴着礼帽", presentation: "silent" });
+      await host.publishPublicEntityProfile({ kind: "npc", sourceId: "coach", presentation: "profile", publicDescription: "灰礼帽" });
+      const expectedStageRevision = host.world.stageRevision;
+      await host.updateStageDescription("quiet", "雨停了");
+      await host.updateStageDescription("state_change", "灯熄灭了");
+      expect(host.isNpcOnStage(npc)).toBe(true);
+      await expect(host.focusStage(b, empty, { expectedStageRevision })).rejects.toThrow(/已变更/);
+      const events = (await repository.listAuthorityEventsV2(host.room.id)).filter(event => event.sequence > before);
+      expect(events.map(event => event.type)).toEqual(Array(6).fill("entity.upserted"));
+      expect(events.slice(0, 4).map(stagePresentationV2)).toEqual(["banner", "silent", "silent", "profile"]);
+      expect(events.slice(4).map(event => event.type === "entity.upserted" && event.payload.updateMode)).toEqual(["description", "state_change"]);
+      replay = (await replaySeat(hub, bob, host)).session;
+      expect(replay.world.entities.get(a)?.description).toBe("灯熄灭了");
+      expect(replay.isNpcOnStage(npc)).toBe(true);
+      expect(replay.world.entities.get(npc)?.description).toBe("灰礼帽");
+      await host.focusStage(b, empty);
+      await host.focusStage(a, empty);
+      await eventually(() => replay!.lastContiguousSequence === host.lastContiguousSequence);
+      expect(replay.isNpcOnStage(npc)).toBe(false);
+    } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it("updates a shared location in place with the requested broadcast mode", async () => {
+    const fixture = await chargenFixture();
+    const { host, alice, repository } = fixture;
+    try {
+      const location = { locationId: "site", name: "车站", position: { x: 12, y: 34 }, sourceLocationId: "station" };
+      await host.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: {
+        action: { ...location, kind: "activity.location.publish", text: "站台" },
+      } });
+      await host.focusStage("site", { keepNpcIds: [], keepLocationIds: [] });
+      await host.updateStageDescription("state_change", "火车到站");
+      await eventually(() => alice.world.tableActivities.locations.site?.text === "火车到站");
+      expect(alice.world.entities.has("site")).toBe(false);
+      expect(alice.world.tableActivities.locations.site).toEqual({ ...location, text: "火车到站" });
+      expect((await repository.listAuthorityEventsV2(host.room.id)).at(-1)).toMatchObject({
+        type: "table.action", payload: { updateMode: "state_change" },
+      });
+      for (const mode of ["description", "state_change"] as const) {
+        for (const length of [8_001, 20_000]) {
+          const text = (mode === "description" ? "雨" : "雪").repeat(length);
+          await host.updateStageDescription(mode, text);
+          await eventually(() => alice.world.tableActivities.locations.site?.text === text);
+          expect((await repository.listAuthorityEventsV2(host.room.id)).at(-1)?.payload).toMatchObject({ updateMode: mode });
+        }
+        const before = host.world.stageRevision;
+        await expect(host.updateStageDescription(mode, "风".repeat(20_001))).rejects.toThrow();
+        expect(host.world.stageRevision).toBe(before);
+      }
+    } finally { fixture.stop(); }
+  });
+
+  it("requires the stage capability even for a Slice 1 client replaying an existing room", async () => {
+    const fixture = await chargenFixture();
+    const { host, hub, bob } = fixture;
+    let replay: RoomSessionV2 | undefined;
+    try {
+      const a = await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", name: "门厅" });
+      await host.focusStage(a, { keepNpcIds: [], keepLocationIds: [] });
+      await eventually(() => bob.world.activeSceneEntityId === a);
+      bob.stop();
+      hub.mapMessage = (from, _to, message) => {
+        if (from === bob.room.localPeerId && message.kind === "v2.sync.request" && message.seat) {
+          const extensions = { ...message.seat.extensions };
+          delete extensions[ROOM_STAGE_V231_CAPABILITY];
+          return { ...message, seat: { ...message.seat, extensions } };
+        }
+        return message;
+      };
+      replay = new RoomSessionV2({ room: bob.room, displayName: "Legacy", repository: new MemoryRepository(),
+        transport: hub.create(participant(bob.room, "Legacy"), host.room.hostPeerId) });
+      const errors: string[] = [];
+      replay.onError = message => errors.push(message);
+      const boundary = hub.messages.length;
+      await replay.start();
+      await eventually(() => errors.some(message => message.includes("新版舞台操作")));
+      expect(hub.messages.slice(boundary).some(row => row.to === bob.room.localPeerId && row.message.kind === "v2.sync.page")).toBe(false);
+      expect(replay.isAuthenticated).toBe(false);
+    } finally { replay?.stop(); fixture.stop(); }
+  });
+
+  it("blocks extended operations before writing to a mixed-version room, retaining legacy focus", async () => {
+    const hub = new MemoryTransportHub();
+    hub.mapMessage = (_from, _to, message) => {
+      if ((message.kind === "v2.auth.result" || message.kind === "v2.sync.request") && message.seat) {
+        const extensions = { ...message.seat.extensions };
+        delete extensions[ROOM_STAGE_V231_CAPABILITY];
+        return { ...message, seat: { ...message.seat, extensions } };
+      }
+      return message;
+    };
+    const fixture = await chargenFixture(hub);
+    const { host, alice } = fixture;
+    try {
+      const a = await host.publishPublicEntityProfile({ kind: "location", sourceId: "hall", name: "门厅" });
+      const before = host.lastContiguousSequence;
+      const empty = { keepNpcIds: [], keepLocationIds: [] };
+      await expect(host.focusStage(a, empty)).rejects.toThrow(/客户端版本/);
+      await expect(alice.focusStage(a, empty)).rejects.toThrow(/房主版本/);
+      expect(host.lastContiguousSequence).toBe(before);
+      await host.focusStage(a);
+      await eventually(() => alice.world.activeSceneEntityId === a);
+    } finally { fixture.stop(); }
+  });
+
   it("preserves live focus and public profiles on upgrade, but resets the stage when changing or unmounting modules", async () => {
     const fixture = await chargenFixture();
     const { host, alice, repository } = fixture;
@@ -1190,6 +1316,33 @@ describe("RoomSessionV2", () => {
       expect(alice.world.sessionPhase).toBe("pre_game");
       expect(alice.world.activeSceneEntityId).toBeUndefined();
       expect(alice.world.publicEntityProfiles.size).toBe(0);
+    } finally { fixture.stop(); }
+  });
+
+  it("matches legacy clue cards by creation in the current mount, never by a later edit or a stale hash", async () => {
+    const fixture = await chargenFixture();
+    const { host } = fixture;
+    const a = { ...miniModule, moduleId: "module-a", revision: 1, title: "甲" };
+    const b = { ...a, moduleId: "module-b", title: "乙" };
+    const audience = { kind: "room" } as const;
+    const legacy = (artifactId: string, revision = 1) => host.submitConfirmed({
+      type: "artifact.upserted", audience, payload: { artifact: {
+        schemaVersion: 2, artifactId, revision, kind: "clue", sourceEntityId: "clue-door",
+        title: "门", body: "旧版线索", description: "", attachments: [], audience, locked: true, archived: false, extensions: {},
+      } },
+    });
+    try {
+      await host.switchModule(a);
+      await legacy("old");
+      expect(publishedCards(host.world, a, new Map()).get("clue-door")?.artifactId).toBe("old");
+      await host.switchModule(b);
+      await legacy("old", 2);
+      expect(publishedCards(host.world, b, new Map([["clue-door", "old"]])).has("clue-door")).toBe(false);
+      await legacy("new");
+      expect(publishedCards(host.world, b, new Map()).get("clue-door")?.artifactId).toBe("new");
+      await host.switchModule(null);
+      await host.switchModule(b);
+      expect(publishedCards(host.world, b, new Map()).has("clue-door")).toBe(false);
     } finally { fixture.stop(); }
   });
 

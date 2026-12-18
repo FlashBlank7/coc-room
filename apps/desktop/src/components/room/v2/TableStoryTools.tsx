@@ -1,6 +1,8 @@
+import { publishedCards } from "./human-keeper/sandbox-decks";
+import { ModuleRichText } from "../../module/ModuleRichText";
 import { sessionCanKeep } from "./table-authority-ui";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { BookOpen, GripVertical, Share2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Share2 } from "lucide-react";
 import { createPublicTextResolver, isInventoryAction, tableActionLabel, type InventoryAction, type InventoryHolder, type ModulePackageV1, type RoomArtifactV2, type RoomEventV2, type RoomWorldStateV2, type StoryAction } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { Button } from "../../ui/Button";
@@ -9,10 +11,10 @@ import { SourceReferences, useSourceReader, type SourceReaderOptions } from "../
 import { moduleLocationReferenceId } from "./TableActivities.helpers";
 import { displayModuleTitle, moduleEntityDisplayNames } from "../../../lib/module-source-slicer";
 
-const clueDrag = "application/x-coc-module-clue";
 const field = "rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-sm text-ink";
 type Props = { session: RoomSessionV2; world: RoomWorldStateV2; modulePackage?: ModulePackageV1; disabled?: boolean };
 type StoryToolsProps = Props & SourceReaderOptions & {
+  hideClues?: boolean;
   events?: readonly RoomEventV2[];
   focusCause?: { eventId: string; request: number };
   presentation?: "disclosure" | "embedded";
@@ -22,7 +24,7 @@ type ClueDraft = { id: string; title: string; body: string; recipients: string[]
 
 import { moduleClueArtifactId } from "../../../lib/module-clue-id";
 
-export function TableStoryTools({ session, world, modulePackage, disabled, events = [], focusCause, presentation = "disclosure", onOpenSettlement, sourceText, sourceTextBySourceId, onJumpToSource, originalPdf }: StoryToolsProps) {
+export function TableStoryTools({ session, world, modulePackage, disabled, hideClues, events = [], focusCause, presentation = "disclosure", onOpenSettlement, sourceText, sourceTextBySourceId, onJumpToSource, originalPdf }: StoryToolsProps) {
   // 阅读依据只留在 KP 本机，发放线索和结局仍提交公开草稿。
   const reader = useSourceReader(sessionCanKeep(session) ? modulePackage : undefined, sessionCanKeep(session) ? { sourceText, sourceTextBySourceId, onJumpToSource, originalPdf } : {});
   const keeperModule = sessionCanKeep(session) ? modulePackage : undefined;
@@ -86,24 +88,12 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
   const chooseClue = async (id: string) => {
     const clue = modulePackage?.clues.find(item => item.id === id);
     if (!modulePackage || !clue) return;
-    const existing = [...world.artifacts.values()].find(item => {
-      if (item.kind !== "clue" || item.archived || item.audience.kind !== "room") return false;
-      const ref = item.extensions.sourceRef as {moduleId?: string; revision?: number; id?: string} | undefined;
-      if (ref) return ref.moduleId === modulePackage.moduleId && ref.revision === modulePackage.revision && ref.id === clue.id;
-      // 私发与公开是独立发行实例，只复用当前模组已经公开的卡片。
-      return world.activeModule?.moduleId === modulePackage.moduleId && world.activeModule.revision === modulePackage.revision && item.sourceEntityId === clue.id;
-    });
     const sourceId = await moduleClueArtifactId(modulePackage, clue.id);
+    const existing = publishedCards(world, modulePackage, new Map([[clue.id, sourceId]])).get(clue.id);
     const prior = world.artifacts.get(sourceId);
     const artifactId = existing?.artifactId ?? (prior && (prior.kind !== "clue" || prior.audience.kind !== "room" || prior.archived) ? crypto.randomUUID() : sourceId);
     const published = world.artifacts.get(artifactId);
     setDraft({ id: artifactId, title: publicDraftText(published?.title ?? clue.name), body: publicDraftText(published?.body ?? clue.revealText), recipients: [], sourceClueId: clue.id });
-  };
-  const dropClue = (event: DragEvent) => {
-    if (!event.dataTransfer.types.includes(clueDrag)) return;
-    event.preventDefault();
-    const id = event.dataTransfer.getData(clueDrag);
-    void run(() => chooseClue(id));
   };
   if (!sessionCanKeep(session)) return null;
   const source = modulePackage?.clues.find(clue => clue.id === draft?.sourceClueId);
@@ -121,10 +111,8 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
       {onOpenSettlement && <Button variant={endingPublished ? undefined : "secondary"} disabled={locked} onClick={onOpenSettlement}>
         {endingPublished ? "🏅 进入结团清算" : "🏅 结团清算"}
       </Button>}
-      <section className="grid gap-2" aria-label="发放线索">
+      {!hideClues && <section className="grid gap-2" aria-label="发放线索">
         <div className="flex flex-wrap items-center gap-2"><b>线索栏</b><Button variant="secondary" disabled={locked} onClick={() => setDraft({ id: crypto.randomUUID(), title: "", body: "", recipients: [] })}>新建线索</Button></div>
-        <div className="flex flex-wrap gap-2">{modulePackage?.clues.map(clue => <button key={clue.id} type="button" disabled={locked} draggable={!locked} onDragStart={event => event.dataTransfer.setData(clueDrag, clue.id)} onClick={() => void run(() => chooseClue(clue.id))} className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"><GripVertical size={13}/>{displayModuleTitle(clue.name, names, "线索")}</button>)}</div>
-        {modulePackage?.clues.length ? <div className="rounded border border-dashed border-zinc-700 px-3 py-2 text-xs text-zinc-400">把线索拖到这里，预览玩家会看到的卡片。</div> : null}
         {draft && <div className="grid gap-2 rounded border border-brass/50 bg-zinc-950 p-3">
           <label>线索名<input maxLength={240} className={field+" block w-full"} disabled={locked} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })}/></label>
           <label>玩家可见描述（可空）<textarea maxLength={50000} className={field+" block w-full"} disabled={locked} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })}/></label>
@@ -140,7 +128,10 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
             setDraft(undefined);
           })}>{existing?"标记所选角色已获得":"向全桌公开线索"}</Button><Button variant="ghost" onClick={()=>setDraft(undefined)}>取消</Button></div>
         </div>}
-      </section>
+        <div className="flex max-h-48 flex-wrap gap-2 overflow-y-auto">{modulePackage?.clues.map(clue =>
+          <button key={clue.id} type="button" disabled={locked} onClick={() => void run(() => chooseClue(clue.id))}
+            className="rounded-full border border-zinc-700 px-2 py-1 text-xs text-zinc-300">{displayModuleTitle(clue.name, names, "线索")}</button>)}</div>
+      </section>}
       <details><summary className="cursor-pointer">人物现在在哪里</summary><div className="mt-2 flex flex-wrap gap-2">
         <select aria-label="选择人物" value={npc} className={field} onChange={e=>{setNpc(e.target.value);setLocation(world.tableStory.npcLocations.get(e.target.value)??"");}}><option value="">选择已登场人物</option>{[...world.entities.values()].filter(e=>e.kind==="npc" && e.audience.kind==="room").map(e=><option key={e.entityId} value={e.entityId}>{displayModuleTitle(e.name, names, "人物")}</option>)}</select>
         <select aria-label="人物所在地" value={location} className={field} onChange={e=>setLocation(e.target.value)}><option value="">离开地点</option>{Object.values(world.tableActivities.locations).map(l=><option key={l.locationId} value={l.locationId}>{displayModuleTitle(l.name, names, "地点")}</option>)}</select>
@@ -156,7 +147,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
             {!selection.candidates.length && <p className="my-2 text-xs text-zinc-500">模组里没有找到对应安排，可按现场情况裁定。</p>}
             {selection.candidates.map(candidate=><article key={candidate.id} aria-label={`剧情参考：${candidate.title}`} className="my-2 space-y-2 rounded border border-zinc-700 p-3 text-xs leading-5">
               <h4 className="font-medium text-brass">{candidate.kind==="ending"?"可选结局":"模组依据"} · {candidate.title}</h4>
-              {candidate.condition && <p className="text-zinc-300">原条件：{candidate.condition}</p>}<p className="whitespace-pre-wrap text-zinc-300">{candidate.text}</p>
+              {candidate.condition && <p className="text-zinc-300">原条件：{candidate.condition}</p>}<ModuleRichText className="text-zinc-300" text={candidate.text} />
               <ul className="list-inside list-disc text-zinc-400">{candidate.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>
               {candidate.sources.length>0 && <details><summary className="cursor-pointer text-brass">原文引用 · 仅 KP 可见</summary><SourceReferences reader={reader} references={candidate.sources} variant="inline" /></details>}
               {candidate.unmetConditions.map(text=><p key={text} className="text-amber-300">尚未满足：{text}</p>)}
@@ -170,8 +161,7 @@ export function TableStoryTools({ session, world, modulePackage, disabled, event
       </div></details>
       {status && <p role="status" className="text-sm text-brass">{status}</p>}
     </div>;
-  const onDragOver = (event: DragEvent) => { if (event.dataTransfer.types.includes(clueDrag)) event.preventDefault(); };
-  return presentation === "embedded" ? <section aria-label="线索与剧情裁定" onDragOver={onDragOver} onDrop={dropClue}>{contents}</section> : <details ref={tools} className="rounded-xl border border-zinc-800 bg-panel px-3 py-2" onDragOver={onDragOver} onDrop={dropClue}><summary className="mb-3 cursor-pointer text-sm text-brass">线索与剧情裁定</summary>{contents}</details>;
+  return presentation === "embedded" ? <section aria-label="线索与剧情裁定">{contents}</section> : <details ref={tools} className="rounded-xl border border-zinc-800 bg-panel px-3 py-2"><summary className="mb-3 cursor-pointer text-sm text-brass">线索与剧情裁定</summary>{contents}</details>;
 }
 
 export function TableClueSharing({session,world,artifact,disabled}: Props & {artifact:RoomArtifactV2}) {

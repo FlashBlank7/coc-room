@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   createPublicTextResolver,
   isAudienceSubsetV2,
+  isEntityOnStageV2,
   type BoardItemV1,
   type BoardPointV1,
   type BoardV1,
@@ -474,21 +475,46 @@ export async function attachEntityPresentationV2(
   entity: RoomEntityV2,
   sceneEntityId: string,
 ): Promise<RoomEntityV2> {
-  const currentIds = Array.isArray(entity.data.presentedInSceneEntityIds)
-    ? entity.data.presentedInSceneEntityIds.filter((value): value is string => typeof value === "string")
+  const world = session.world;
+  if (world.activeSceneEntityId !== sceneEntityId) {
+    throw new Error("当前舞台已变更，请重新选择地点");
+  }
+  let current = world.entities.get(entity.entityId) ?? entity;
+  if (isEntityOnStageV2(world, current.entityId, sceneEntityId)) return current;
+  const currentIds = Array.isArray(current.data.presentedInSceneEntityIds)
+    ? current.data.presentedInSceneEntityIds.filter((value): value is string => typeof value === "string")
     : [];
-  if (currentIds.includes(sceneEntityId)) return entity;
+  // 旧式单次登场仍沿用普通名片更新，只有清场后的两次写入需要绑定舞台版本。
+  const refresh = current.kind === "location" && currentIds.includes(sceneEntityId);
+  const expectedStageRevision = world.stageRevision;
+  if (refresh) {
+    if (world.publicStageEntityId !== sceneEntityId) throw new Error("当前舞台已变更，请重新选择地点");
+    // 清场后的旧标记只是历史；先更新名片移除标记，再显式添加，才能恢复当前在场集合。
+    const cleared = { ...current, revision: current.revision + 1,
+      data: { ...current.data, presentedInSceneEntityIds: currentIds.filter(id => id !== sceneEntityId) } };
+    await session.submitConfirmed({ type: "entity.upserted", audience: cleared.audience,
+      payload: { entity: cleared, presentation: "profile", expectedStageRevision } });
+    const after = session.world;
+    const latest = after.entities.get(current.entityId);
+    // 等待确认期间换幕或名片被另一位 KP 修改时，停止续写，保留最新状态。
+    if (after.publicStageEntityId !== sceneEntityId || after.activeSceneEntityId !== sceneEntityId
+      || after.stageRevision !== expectedStageRevision || !latest || latest.revision !== cleared.revision) {
+      throw new Error("舞台或地点已变更，请重新选择地点");
+    }
+    current = latest;
+  }
   const next: RoomEntityV2 = {
-    ...entity,
-    revision: entity.revision + 1,
+    ...current,
+    revision: current.revision + 1,
     data: {
-      ...entity.data,
+      ...current.data,
       // This is a public presentation link, not ownership. An NPC/location
       // remains independent and may appear in several scenes or boards.
-      presentedInSceneEntityIds: [...currentIds, sceneEntityId],
+      presentedInSceneEntityIds: [...currentIds.filter(id => id !== sceneEntityId), sceneEntityId],
     },
   };
-  await session.submitConfirmed({ type: "entity.upserted", audience: next.audience, payload: { entity: next } });
+  await session.submitConfirmed({ type: "entity.upserted", audience: next.audience,
+    payload: { entity: next, ...(refresh && { presentation: "profile", expectedStageRevision }) } });
   return session.world.entities.get(next.entityId) ?? next;
 }
 

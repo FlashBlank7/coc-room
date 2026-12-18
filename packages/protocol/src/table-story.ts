@@ -6,11 +6,15 @@ import { entityIdSchema } from "./schemas/common.js";
 import type { HearingAuthorizationV2 } from "./table-hearing.js";
 import { npcRollAuthorizationSchemaV2, validateNpcRollGrantV2, type RegisteredNpcRollAuthorizationV2, type NpcRollReceiptV2, type NpcRollBasisV2 } from "./npc-opposition.js";
 
+const clueSourceRefSchema = z.object({
+  moduleId: entityIdSchema, revision: z.number().int().positive(), clueHash: z.string().regex(/^module-clue-[a-f0-9]{64}$/),
+}).strict();
+
 export const storyActionSchema = z.discriminatedUnion("kind", [
   npcRollAuthorizationSchemaV2.extend({ kind: z.literal("story.npcRoll.authorize") }),
   z.object({ kind: z.literal("story.viewpoint"), location: z.string().trim().min(1).max(500), tableSeatIds: z.array(entityIdSchema).max(8), basisEventIds: z.array(z.string().uuid()).max(8).optional() }).strict(),
-  z.object({ kind: z.literal("story.clue.publish"), artifactId: entityIdSchema, title: z.string().trim().min(1).max(240), body: z.string().max(50000), characterIds: z.array(entityIdSchema).max(32) }).strict(),
-  z.object({ kind: z.literal("story.clue.give"), artifactId: entityIdSchema, characterIds: z.array(entityIdSchema).min(1).max(32), fromCharacterId: entityIdSchema.optional() }).strict(),
+  z.object({ kind: z.literal("story.clue.publish"), artifactId: entityIdSchema, title: z.string().trim().min(1).max(240), body: z.string().max(50000), characterIds: z.array(entityIdSchema).max(32), sourceRef: clueSourceRefSchema.optional() }).strict(),
+  z.object({ kind: z.literal("story.clue.give"), artifactId: entityIdSchema, characterIds: z.array(entityIdSchema).min(1).max(32), fromCharacterId: entityIdSchema.optional(), sourceModuleId: entityIdSchema.optional() }).strict(),
   z.object({ kind: z.literal("story.incident"), text: z.string().trim().min(1).max(4000) }).strict(),
   z.object({ kind: z.literal("story.ending"), causeEventId: z.string().uuid(), title: z.string().trim().min(1).max(240), text: z.string().trim().min(1).max(8000) }).strict(),
   z.object({ kind: z.literal("story.npc.place"), npcId: entityIdSchema, locationId: entityIdSchema.nullable() }).strict(),
@@ -31,13 +35,15 @@ export interface StoryState {
   readonly witnessesByEvent: ReadonlyMap<string, readonly string[]>;
   readonly departureSpeakers: ReadonlyMap<string, readonly string[]>;
   readonly holders: ReadonlyMap<string, ReadonlySet<string>>;
+  /** 按事件序列维护本次挂载以来创建的公开卡，旧卡升版不改变归属。 */
+  readonly currentMountCardIds: ReadonlySet<string>;
   readonly facts: ReadonlyMap<string, string>;
   readonly endings: ReadonlyMap<string, string>;
   readonly npcLocations: ReadonlyMap<string, string>;
 }
 export function createStoryState(): StoryState {
   return { npcRollAuthorizations: new Map(), npcRollReceipts: new Map(), npcRollBasisEvents: new Map(), hearingAuthorizations: new Map(), holders: new Map(), facts: new Map(), endings: new Map(), npcLocations: new Map(),
-    viewpoint: { location: DEFAULT_TABLE_LOCATION, locationsBySeat: new Map() }, witnessesByEvent: new Map(), departureSpeakers: new Map() };
+    currentMountCardIds: new Set(), viewpoint: { location: DEFAULT_TABLE_LOCATION, locationsBySeat: new Map() }, witnessesByEvent: new Map(), departureSpeakers: new Map() };
 }
 
 export function applyStoryAction(state: StoryState, action: StoryAction, context: {
@@ -74,6 +80,8 @@ export function applyStoryAction(state: StoryState, action: StoryAction, context
       return { ...state, npcRollAuthorizations: new Map(state.npcRollAuthorizations).set(action.authorizationId, { ...grant, authorizedSequence: context.world.lastSequence + 1 }) };
     }
     case "story.clue.publish": {
+      if (action.sourceRef && (action.sourceRef.moduleId !== context.world.activeModule?.moduleId
+        || action.sourceRef.revision !== context.world.activeModule.revision)) throw new Error("线索来源与当前模组不符");
       if (context.world.artifacts.has(action.artifactId)) throw new Error("这张线索卡已经存在，请用原卡分享");
       if (action.characterIds.some(id => !context.world.latestCharacters.has(id))) throw new Error("获发线索的调查员不在本团");
       return { ...state, holders: new Map(state.holders).set(action.artifactId, new Set(action.characterIds)) };
@@ -81,6 +89,10 @@ export function applyStoryAction(state: StoryState, action: StoryAction, context
     case "story.clue.give": {
       const clue = context.world.artifacts.get(action.artifactId);
       if (!clue || clue.kind !== "clue" || clue.archived || clue.audience.kind !== "room") throw new Error("请先公开这条线索");
+      // 仅导演台按模组补记时绑定来源，旧日志和调查员之间按卡分享保持原语义。
+      if (action.sourceModuleId !== undefined && !isCurrentModuleCard(context.world, clue, action.sourceModuleId)) {
+        throw new Error("线索来源与当前模组不符");
+      }
       const holders = new Set(state.holders.get(action.artifactId));
       if (context.role !== "host" || action.fromCharacterId !== undefined) {
         const from = action.fromCharacterId && context.world.latestCharacters.get(action.fromCharacterId);
@@ -109,13 +121,33 @@ export function applyStoryAction(state: StoryState, action: StoryAction, context
   }
 }
 
+export function isCurrentModuleCard(world: RoomWorldStateV2, card: RoomArtifactV2, moduleId: string): boolean {
+  if (world.activeModule?.moduleId !== moduleId) return false;
+  const { sourceModuleId, sourceRef } = card.extensions;
+  if (sourceModuleId !== undefined && sourceModuleId !== moduleId) return false;
+  if (sourceRef !== undefined) {
+    return !!sourceRef && typeof sourceRef === "object" && "moduleId" in sourceRef && sourceRef.moduleId === moduleId
+      && "revision" in sourceRef && sourceRef.revision === world.activeModule.revision;
+  }
+  return sourceModuleId !== undefined || world.tableStory.currentMountCardIds.has(card.artifactId);
+}
+
 export function publishedTableClue(action: Extract<StoryAction, { kind: "story.clue.publish" }>): RoomArtifactV2 {
-  return { schemaVersion: 2, artifactId: action.artifactId, revision: 1, kind: "clue", title: action.title, description: "", body: action.body, attachments: [], audience: { kind: "room" }, locked: true, archived: false, extensions: {} };
+  const extensions = action.sourceRef ? { sourceModuleId: action.sourceRef.moduleId, sourceClueHash: action.sourceRef.clueHash } : {};
+  return { schemaVersion: 2, artifactId: action.artifactId, revision: 1, kind: "clue", title: action.title, description: "", body: action.body, attachments: [], audience: { kind: "room" }, locked: true, archived: false, extensions };
 }
 
 /** Only public play outcomes may anchor a published ending, so every seat can replay it. */
 export function recordStoryFact(state: StoryState, event: RoomEventV2, world: RoomWorldStateV2): StoryState {
+  // 换模组和卸载会重置 sessionId，同模组原位升级则继续沿用本团记录。
+  if ((event.type === "module.switched" || event.type === "module.unmounted") && world.sessionId === event.eventId) {
+    return { ...state, currentMountCardIds: new Set() };
+  }
   if (event.audience.kind !== "room") return state;
+  const artifact = event.type === "artifact.upserted" ? event.payload.artifact : undefined;
+  if (artifact?.revision === 1 && (artifact.kind === "clue" || artifact.kind === "handout")) {
+    state = { ...state, currentMountCardIds: new Set(state.currentMountCardIds).add(artifact.artifactId) };
+  }
   let description: string | undefined;
   if (event.type === "scene.focused") {
     const sceneId = event.payload.sceneEntityId;
@@ -131,7 +163,10 @@ export function recordStoryFact(state: StoryState, event: RoomEventV2, world: Ro
   if (event.type === "table.action") {
     const action = event.payload.action;
     if (action.kind === "story.incident" || action.kind === "activity.investigation.reveal") description = action.text;
-    if (action.kind === "story.clue.publish") description = action.title;
+    if (action.kind === "story.clue.publish") {
+      state = { ...state, currentMountCardIds: new Set(state.currentMountCardIds).add(action.artifactId) };
+      description = action.title;
+    }
     if (action.kind === "activity.location.publish") description = action.name;
   }
   return description ? { ...state, facts: new Map(state.facts).set(event.eventId, description) } : state;

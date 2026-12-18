@@ -12,7 +12,7 @@ import {
   KeeperModuleWorkbenchV2,
   PublicClueBoardV2,
 } from "../../components/room/v2/InvestigationWorkspaceV2";
-import { clickDirector, directorSession } from "./director-session";
+import { clickDirector, directorSession, switchDirectorStage, selectDirectorClue } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -39,33 +39,32 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
       <KeeperModuleWorkbenchV2
         modulePackage={miniModule}
         world={world}
-        session={mockSession(world, miniHostSeat, sceneSubmit)}
+        session={directorSession({ world }, sceneSubmit).session}
       />,
     );
     await waitFor(() => expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: miniInvestigation.publicOpening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
+    switchDirectorStage();
 
-    await waitFor(() => expect(sceneSubmit).toHaveBeenCalledTimes(2));
-    const sceneProposal = proposalAt(sceneSubmit, 0, "entity.upserted");
-    const focusProposal = proposalAt(sceneSubmit, 1, "scene.focused");
-    expect(sceneProposal).toMatchObject({
+    await waitFor(() => expect(sceneSubmit).toHaveBeenCalledTimes(1));
+    const focusProposal = proposalAt(sceneSubmit, 0, "scene.focused");
+    expect(focusProposal).toMatchObject({
       audience: { kind: "room" },
       payload: {
-        entity: {
+        sceneEntity: {
           kind: "scene",
           name: "后台唱片室",
           description: miniInvestigation.publicOpening,
         },
       },
     });
-    expect(focusProposal.payload.sceneEntityId).toBe(sceneProposal.payload.entity.entityId);
+    expect(focusProposal.payload.sceneEntityId).toBe(focusProposal.payload.sceneEntity?.entityId);
+    expect(focusProposal.payload.stageContents).toEqual({ keepNpcIds: [], keepLocationIds: [] });
     expect(serializedCalls(sceneSubmit)).not.toContain(miniInvestigation.secrets.sceneSynopsis);
     expect(serializedCalls(sceneSubmit)).not.toContain(miniInvestigation.secrets.keeperNotes);
 
-    world = commitMiniInvestigationProposal(world, miniHostSeat, sceneProposal);
     world = commitMiniInvestigationProposal(world, miniHostSeat, focusProposal);
     world = commitMiniInvestigationProposal(world, miniPlayerSeat, {
       type: "character.updated",
@@ -231,8 +230,9 @@ describe("segmented task journey: no-map investigation (not browser E2E)", () =>
       />,
     );
     clickDirector(/线索与纸条/);
+    selectDirectorClue("倒放的曲序");
     const clueCard = within(screen.getByRole("article", { name: "倒放的曲序" }));
-    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "公开给全桌" });
+    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "直接公开给全桌" });
     await waitFor(() => expect(publish.disabled).toBe(false));
     fireEvent.click(publish);
 

@@ -7,8 +7,10 @@ const point = z.object({ x: z.number().finite().min(0).max(1000), y: z.number().
 const activityId = { activityId: id };
 export const investigationCompletionSchema = z.object(activityId).strict();
 const targets = z.array(id).min(1).max(7);
+// 画布地点与普通舞台名片共用导演台的描述编辑器。
+export const STAGE_DESCRIPTION_MAX_LENGTH = 20_000;
 export const activityActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("activity.location.publish"), locationId: id, name: z.string().trim().min(1).max(240), text: z.string().max(8000), position: point, sourceLocationId: id.optional(), sourceModuleId: id.optional(), sourceRevision: z.number().int().positive().optional(), connectedLocationIds: z.array(id).max(16).optional() }).strict(),
+  z.object({ kind: z.literal("activity.location.publish"), locationId: id, name: z.string().trim().min(1).max(240), text: z.string().max(STAGE_DESCRIPTION_MAX_LENGTH), position: point, sourceLocationId: id.optional(), sourceModuleId: id.optional(), sourceRevision: z.number().int().positive().optional(), connectedLocationIds: z.array(id).max(16).optional() }).strict(),
   z.object({ kind: z.literal("activity.location.edge.add"), edgeId: id, fromLocationId: id, toLocationId: id, label: z.string().max(120).optional() }).strict(),
   z.object({ kind: z.literal("activity.location.edge.remove"), edgeId: id }).strict(),
   z.object({ kind: z.literal("activity.location.move"), locationId: id, position: point }).strict(),

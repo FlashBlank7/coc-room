@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import {
-  extractModuleV2Blueprint, type ModuleLocationV1, type ModuleNpcV1, type ModuleSceneV1, type RoomEntityV2, type ScenePublicEntityV1,
+  STAGE_DESCRIPTION_MAX_LENGTH,
+  extractModuleV2Blueprint, stageContentsV2, type StageContentsV2, type ModuleLocationV1, type ModuleNpcV1, type ModuleSceneV1, type RoomEntityV2, type ScenePublicEntityV1,
 } from "@coc-room/protocol";
 import { sceneOpeningDraftKey, scenePublicationGuideKey, scenePublicationKey, scenePublicationNameKey, storedScenePublications } from "../../../lib/scene-publications";
 import { tableCharacters } from "../../../lib/table-seating";
@@ -9,14 +10,14 @@ import { Input, Textarea } from "../../ui/Field";
 import { Panel } from "../../ui/Panel";
 import { BOARD_EXTERNAL_DROP_MIME } from "./board-constants";
 import type { DirectCheckPreset } from "./DirectCheckComposer";
-import { KeeperSceneReconstructionV2 } from "./KeeperSceneReconstructionV2";
+import { ModuleRichText } from "../../module/ModuleRichText";
 import { CheckFollowUp, DirectorClueDeck, useClueDeck } from "./human-keeper/DirectorClues";
 import { DirectorNotes } from "./human-keeper/DirectorNotes";
 import { isCurrentModule, SourceLink, useDirectorTools, type DirectorProps, type DirectorTools } from "./human-keeper/director-tools";
-import { pinFirst } from "./human-keeper/sandbox-decks";
+import { npcTiers } from "./human-keeper/sandbox-decks";
 import {
   detectSceneEntriesV2, ensureCharacterEntityV2, findCharacterEntity, findModuleEntityV2, moduleSceneSourceId,
-  pendingModuleSceneEntriesV2, placeEntityOnBoardV2, placeModuleSceneOnBoardV2, presentModuleSceneV2,
+  pendingModuleSceneEntriesV2, placeEntityOnBoardV2, placeModuleSceneOnBoardV2,
   type ModuleSceneDropPayloadV1,
 } from "./investigation-workspace-helpers";
 import { sessionCanUseHumanKeeperWorkbench } from "./table-authority-ui";
@@ -117,7 +118,7 @@ function Console(props: Props) {
     {[tools.error, drafts.error, ai.error].map(message => message && <p key={message} role="alert" className="text-xs text-amber-200">{message}</p>)}
     {check && tab !== 2 && <CheckFollowUp key={check.id} tools={tools} deck={deck} check={check} matches={matches} />}
     {tab === 0 && (selected ? <>
-      <StageDrawer tools={tools} drafts={drafts} selected={selected} select={select} context={context} />
+      <StageDrawer key={selected.id} tools={tools} drafts={drafts} selected={selected} select={select} context={context} />
       {!("synopsis" in selected) && !!pkg.scenes.length && <label className="grid gap-1 text-xs text-zinc-400">剧情书签 · 仅供查阅
         <select className="min-w-0 rounded border border-zinc-700 bg-zinc-950 p-2" value={bookmark} onChange={event => setBookmark(event.target.value)}>
           <option value="">不选剧情</option>
@@ -133,10 +134,7 @@ function Console(props: Props) {
     </> : <p className="text-sm">这份模组没有预设舞台。仍可查阅人物、发送线索和纸条。</p>)}
     {tab === 1 && <NpcDeck tools={tools} drafts={drafts} context={context} onSpeakAs={props.onSpeakAs} />}
     {tab === 2 && <DirectorClueDeck tools={tools} deck={deck} matches={matches} />}
-    {tab === 3 && <>
-      <DirectorNotes tools={tools} sceneId={sceneId} onPrepareCheck={props.onPrepareCheck} />
-      <KeeperSceneReconstructionV2 {...props} selectedSourceId={stage ?? sceneId} />
-    </>}
+    {tab === 3 && <DirectorNotes tools={tools} sceneId={stage ?? sceneId} onPrepareCheck={props.onPrepareCheck} />}
     {reader.drawer}
   </Panel>;
 }
@@ -173,34 +171,41 @@ function profileFields(tools: DirectorTools, drafts: Drafts, row: ModuleNpcV1 | 
   const name = publicText(rawName);
   const description = publicText(rawText);
   const changed = !id || name !== knownName || description !== knownText;
-  const publish = async () => {
-    const entityId = changed ? await session.publishPublicEntityProfile({ kind, sourceId: row.id, name, description }) : id;
+  const publishNpc = async (presentation: "banner" | "silent" | "profile") => {
+    if (kind !== "npc") throw new Error("只有人物可以登场");
+    if (presentation !== "profile" && id && !changed) {
+      await session.setNpcStagePresence(id, true, presentation, { expectedStageRevision: world.stageRevision });
+    } else {
+      const profile = { sourceId: row.id, name, description, expectedStageRevision: world.stageRevision };
+      await session.publishPublicEntityProfile(presentation === "profile"
+        ? { ...profile, kind, presentation }
+        : { ...profile, kind, presentation, stagePresence: { inScene: true } });
+    }
     drafts.update({ [nameKey]: undefined, [textKey]: undefined });
-    return entityId;
   };
-  return { id, previous, changed, name, description, publish, nameKey, textKey, rawName, rawText, variants, needsSceneCopy };
+  return { id, previous, changed, name, description, publishNpc, nameKey, textKey, rawName, rawText, variants, needsSceneCopy };
 }
 
-function Introduction({ tools, drafts, label, fields }: {
-  tools: DirectorTools; drafts: Drafts; label: string; fields: ReturnType<typeof profileFields>;
+function Introduction({ tools, drafts, label, fields, fixedName = false }: {
+  tools: DirectorTools; drafts: Drafts; label: string; fixedName?: boolean; fields: ReturnType<typeof profileFields>;
 }) {
   const { variants } = fields;
   const disabled = tools.disabled || !drafts.ready;
   return <>
-    <Input className="h-8 text-xs" aria-label={"公开名称：" + label} value={fields.rawName} disabled={disabled} maxLength={240}
+    <Input className="h-8 text-xs" aria-label={"公开名称：" + label} value={fields.rawName} disabled={disabled || fixedName} maxLength={240}
       onChange={event => drafts.setText(fields.nameKey, event.target.value)} />
-    <Textarea className="min-h-20 text-sm" aria-label={"玩家可见介绍：" + label} value={fields.rawText} disabled={disabled} maxLength={20000}
+    <Textarea className="min-h-20 text-sm" aria-label={"玩家可见介绍：" + label} value={fields.rawText} disabled={disabled} maxLength={STAGE_DESCRIPTION_MAX_LENGTH}
       placeholder="写下玩家能看到的介绍" onChange={event => drafts.setText(fields.textKey, event.target.value)} />
     {variants.length > 0 && <details>
       <summary className="cursor-pointer text-brass">其他介绍与登场时机</summary>
       {variants.map((entry, i) => <div key={i} className="mt-2 grid gap-1">
-        <p className="text-amber-200">{tools.display(entry.when.text)}</p>
+        <ModuleRichText className="text-amber-200" text={tools.display(entry.when.text)} />
         {entry.name && <b>{tools.publicText(entry.name)}</b>}
-        <p>{tools.publicText(entry.text)}</p>
+        <ModuleRichText text={tools.publicText(entry.text)} />
         <SourceLink tools={tools} refs={entry.when.sources} />
         {entry.text && <Button variant="secondary" disabled={disabled}
           aria-label={entry.name ? "采用这段介绍：" + tools.publicText(entry.name) : undefined} onClick={() => drafts.update({
-          [fields.nameKey]: tools.publicText(entry.name || fields.name), [fields.textKey]: tools.publicText(entry.text),
+          [fields.nameKey]: fixedName ? fields.name : tools.publicText(entry.name || fields.name), [fields.textKey]: tools.publicText(entry.text),
         })}>采用这段介绍</Button>}
       </div>)}
     </details>}
@@ -213,7 +218,15 @@ function StageDrawer({ tools, drafts, selected, select, context }: {
   const { world, session, pkg, publicText, display, board, run } = tools;
   const disabled = tools.disabled || !drafts.ready;
   const scene = "synopsis" in selected ? selected : undefined;
-  const current = scene && findModuleEntityV2(world, pkg, scene.id, "scene", { kind: "room" });
+  const active = tools.stage === selected.id && !!world.activeSceneEntityId;
+  const site = !scene ? tools.publishedLocations.get(selected.id) : undefined;
+  const current = active ? world.entities.get(world.activeSceneEntityId!)
+    : scene ? findModuleEntityV2(world, pkg, scene.id, "scene", { kind: "room" })
+    : [...world.entities.values()].find(row => row.audience.kind === "room" && moduleSceneSourceId(row, pkg) === selected.id);
+  const [confirm, setConfirm] = useState<{ revision: number; keep: StageContentsV2 }>();
+  const contents = stageContentsV2(world);
+  const occupied = contents.keepNpcIds.length + contents.keepLocationIds.length > 0;
+  const outdated = confirm && confirm.revision !== world.stageRevision;
   const prepared = pkg.keeperGuide?.preparation?.scenes.find(row => row.sceneId === scene?.id);
   const fields = "synopsis" in selected ? undefined : profileFields(tools, drafts, selected, context);
   const legacyKey = sceneOpeningDraftKey(selected.id);
@@ -228,9 +241,16 @@ function StageDrawer({ tools, drafts, selected, select, context }: {
     if (current?.name && current.name !== scene.name) return publicText(current.name);
     return publicStageTitle(pkg, scene.name, publicText);
   }, [pkg, scene, current?.name, publicText]);
-  const rawName = fields?.rawName ?? drafts.values[nameKey] ?? defaultTitle;
-  const rawText = fields?.rawText ?? drafts.values[textKey] ?? (unsafe ? undefined : legacy)
-    ?? publicText(current?.description?.trim() || scene?.playerDescription?.trim() || prepared?.openingDraft || "");
+  const existingLocation = !scene && !current ? site?.locationId ?? fields?.id : undefined;
+  const publishedName = current?.name ?? site?.name ?? fields?.previous?.name;
+  const publishedText = current?.description ?? site?.text ?? fields?.previous?.description;
+  const fixedName = active || !!existingLocation;
+  const rawName = (fixedName ? publishedName : undefined)
+    ?? (fields && current ? drafts.values[fields.nameKey] ?? current.name : undefined)
+    ?? fields?.rawName ?? drafts.values[nameKey] ?? defaultTitle;
+  const rawText = (fields && publishedText !== undefined ? drafts.values[fields.textKey] ?? publishedText : undefined)
+    ?? fields?.rawText ?? drafts.values[textKey] ?? (unsafe ? undefined : legacy)
+    ?? publicText(active ? current?.description ?? "" : current?.description?.trim() || scene?.playerDescription?.trim() || prepared?.openingDraft || "");
   const name = publicText(rawName);
   const description = publicText(rawText);
   const label = display(selected.name);
@@ -248,18 +268,28 @@ function StageDrawer({ tools, drafts, selected, select, context }: {
     event.dataTransfer.setData(BOARD_EXTERNAL_DROP_MIME, JSON.stringify(payload));
     event.dataTransfer.effectAllowed = "copy";
   };
-  const present = async () => {
-    const announcement = "🎬 " + name;
-    if (scene) {
-      await presentModuleSceneV2(session, pkg, { ...scene, name }, description, announcement);
-      drafts.update({ [textKey]: undefined, [legacyKey]: undefined, [nameKey]: undefined });
-    } else if (fields) {
-      const sceneEntityId = await fields.publish();
-      if (session.world.activeSceneEntityId !== sceneEntityId) {
-        await session.submitConfirmed({ type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId, announcement } });
-      }
-    }
-  };
+  const clearDraft = () => drafts.update(fields ? { [fields.nameKey]: undefined, [fields.textKey]: undefined }
+    : { [textKey]: undefined, [legacyKey]: undefined, [nameKey]: undefined });
+  const present = (keep: StageContentsV2, expectedStageRevision: number) => run(async () => {
+    // The protocol accepts only scene entities inline. A new location uses the
+    // same location-backed scene instance as a map marker. Reuse existing sites.
+    const entityId = existingLocation ?? current?.entityId ?? crypto.randomUUID();
+    const sceneEntity: RoomEntityV2 | undefined = existingLocation ? undefined : {
+      schemaVersion: 2, kind: "scene", audience: { kind: "room" }, entityId,
+      revision: (current?.revision ?? 0) + 1, name, description,
+      artifactIds: current?.artifactIds ?? [], extensions: current?.extensions ?? {},
+      data: { ...current?.data, ...(!scene && { roomRole: "scene-instance" }),
+        sourceRef: { moduleId: pkg.moduleId, revision: pkg.revision, kind: scene ? "scene" : "location", id: selected.id } },
+    };
+    await session.focusStage(entityId, keep, { sceneEntity, expectedStageRevision, announcement: "🎬 " + name });
+    if (!existingLocation) clearDraft();
+    setConfirm(undefined);
+  }, "切幕未确认，请核对当前舞台和在场名单后重试。");
+  const update = (mode: "description" | "state_change") => run(async () => {
+    await session.updateStageDescription(mode, description, { expectedStageRevision: world.stageRevision });
+    clearDraft();
+  }, "场景描述未确认，请核对当前舞台后重试。");
+  const invalid = disabled || !name || name.length > 240 || (!description && (!!scene || fields?.needsSceneCopy)) || description.length > STAGE_DESCRIPTION_MAX_LENGTH;
   return <>
     {pending.map(({ entry, sourceId }) => <button type="button" key={entry.sceneItem.itemId} className="text-left text-xs text-amber-200"
       onClick={() => select(sourceId)}>{entry.characters.map(row => row.entity.name).join("、")} 的棋子移到了「{display(entry.scene.name)}」，要切换场景吗？</button>)}
@@ -281,20 +311,50 @@ function StageDrawer({ tools, drafts, selected, select, context }: {
         <b className="text-ink">{label}</b><SourceLink tools={tools} refs={selected.sourceRefs} />
       </div>
       <p className="text-zinc-400">名称和描述将向全桌公开。</p>
-      {fields ? <Introduction tools={tools} drafts={drafts} label={label} fields={fields} /> : <>
+      {fields ? <Introduction tools={tools} drafts={drafts} label={label} fields={{ ...fields, rawName, rawText }} fixedName={fixedName} /> : <>
         <label className="grid gap-1 text-zinc-400">公开幕名
-          <Input aria-label="舞台公开名称" value={rawName} disabled={disabled} maxLength={240} onChange={event => drafts.setText(nameKey, event.target.value)} />
+          <Input aria-label="舞台公开名称" value={rawName} disabled={disabled || fixedName} maxLength={240} onChange={event => drafts.setText(nameKey, event.target.value)} />
         </label>
-        <Textarea aria-label="玩家可见的开场描述" placeholder="手写玩家开场" value={rawText} disabled={disabled} maxLength={20000} onChange={event => drafts.setText(textKey, event.target.value)} />
+        <Textarea aria-label="玩家可见的开场描述" placeholder="手写玩家开场" value={rawText} disabled={disabled} maxLength={STAGE_DESCRIPTION_MAX_LENGTH} onChange={event => drafts.setText(textKey, event.target.value)} />
       </>}
-      {(rawName.trim() !== name || rawText.trim() !== description) && <p className="whitespace-pre-wrap text-emerald-200">公开预览 · {name}{"\n"}{description}</p>}
+      {(rawName.trim() !== name || rawText.trim() !== description) && <div className="text-emerald-200">公开预览 · {name}<ModuleRichText text={description} /></div>}
       {fields?.needsSceneCopy && !description && <p className="text-amber-200">请选择下方剧情书签或手写本幕介绍，避免提前透露后续变化。</p>}
-      <Button title={fields ? "设为当前驻留地点" : "切换并呈现此幕"} disabled={disabled || !name || name.length > 240 || (!description && (!!scene || fields?.needsSceneCopy)) || description.length > 20000}
-        onClick={() => void run(present, "换场还没确认，名称和描述可能已公开。请先查看当前舞台。")}>切换并呈现舞台</Button>
+      {active ? <>
+        <b className="rounded-md bg-emerald-950/50 px-3 py-2 text-emerald-300">● 当前正处于此场景</b>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={invalid || description === publishedText} onClick={() => void update("description")}>更新场景描述</Button>
+          <Button disabled={invalid || description === publishedText} onClick={() => void update("state_change")}>广播场景状态变化</Button>
+        </div>
+      </> : <>
+        {existingLocation && description !== publishedText && <p className="text-amber-200">先切到原地点，再更新这份描述草稿。</p>}
+        {confirm && !outdated ? <fieldset className="grid gap-2 rounded border border-brass/40 bg-zinc-950 p-3">
+          <legend className="text-brass">切换时要带去新场景的人物 / 地点？</legend>
+          <p className="text-zinc-400">未勾选的将静默退场。</p>
+          <div className="grid max-h-40 gap-1 overflow-y-auto">
+            {(["keepNpcIds", "keepLocationIds"] as const).map(kind => contents[kind].map(id => {
+              const ids = confirm.keep[kind];
+              return <label key={id} className="flex items-center gap-2 py-1">
+                <input type="checkbox" disabled={disabled} checked={ids.includes(id)} onChange={event => setConfirm({
+                  ...confirm, keep: { ...confirm.keep, [kind]: event.target.checked ? [...ids, id] : ids.filter(value => value !== id) },
+                })} />{kind === "keepNpcIds" ? "人物" : "地点"} · {display(world.entities.get(id)!.name)}
+              </label>;
+            }))}
+          </div>
+          <Button disabled={invalid} onClick={() => void present(confirm.keep, confirm.revision)}>确认切换</Button>
+          <Button variant="ghost" disabled={disabled} onClick={() => setConfirm(undefined)}>取消</Button>
+        </fieldset> : <>
+          {outdated && <p role="alert">舞台已变更，请重新确认。</p>}
+          <Button disabled={invalid} onClick={() => {
+            const keep = { keepNpcIds: [], keepLocationIds: [] };
+            if (occupied) setConfirm({ revision: world.stageRevision, keep });
+            else void present(keep, world.stageRevision);
+          }}>切换并呈现新舞台</Button>
+        </>}
+      </>}
       {board && center && <Button variant="secondary" disabled={tools.disabled || !name || name.length > 240}
         onClick={() => void run(() => placeModuleSceneOnBoardV2(session, pkg, selected, board.boardId, center, name), "请检查地图上的场景标记。")}>放到地图中央</Button>}
       {selected.description && <details><summary className="cursor-pointer text-amber-200">仅 KP 参考</summary>
-        <p className="whitespace-pre-wrap leading-5">{keeperReference([display(selected.description)])}</p></details>}
+        <ModuleRichText text={keeperReference([display(selected.description)])} /></details>}
     </section>
     {board && <details className="text-xs">
       <summary className="cursor-pointer text-brass">调查员棋子</summary>
@@ -343,20 +403,20 @@ function NpcDeck({ tools, drafts, context, onSpeakAs }: {
   const key = query.trim().toLocaleLowerCase();
   const disabled = tools.disabled || !drafts.ready;
   const stage = world.activeSceneEntityId;
-  const here = stage ? world.currentStagePresence.get(stage) : undefined;
-  const cards = pinFirst(pkg.npcs, tools.local).filter(npc => !key || [
+  const matching = pkg.npcs.filter(npc => !key || [
     npc.name, npc.role, npc.description, npc.motivation, npc.playerDescription, ...npc.traits,
     session.getPublicEntityProfile?.("npc", npc.id)?.name,
   ].some(value => value?.toLocaleLowerCase().includes(key)));
+  const cards = npcTiers(matching.map(npc => ({ id: npc.id, npc, fields: profileFields(tools, drafts, npc, context) })),
+    tools.local, world, card => card.fields.id);
   return <>
     <Input type="search" aria-label="搜索全部人物" placeholder="搜索姓名、身份或特征" value={query} onChange={event => setQuery(event.target.value)} />
     {!stage && <p className="text-xs text-zinc-400">选好舞台后，就能让人物登场。</p>}
     <div aria-label="人物牌堆" className="grid max-h-[60vh] gap-3 overflow-y-auto">
-      {cards.map(npc => {
-        const fields = profileFields(tools, drafts, npc, context);
+      {cards.map(({ row: { npc, fields }, tier }) => {
         const { previous, name, description, id } = fields;
-        const present = !!id && here?.has(id);
-        const invalid = disabled || !name || name.length > 240 || description.length > 20000;
+        const present = tier === 0;
+        const invalid = disabled || !name || name.length > 240 || description.length > STAGE_DESCRIPTION_MAX_LENGTH;
         const label = display(npc.name);
         const lines = [...linesByNpc.get(npc.id) ?? []];
         const roleLines = display(npc.role).trim().split(/\r?\n/u);
@@ -366,25 +426,26 @@ function NpcDeck({ tools, drafts, context, onSpeakAs }: {
         return <article key={npc.id} aria-label={"人物：" + label} className="grid min-w-0 gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <b className="mr-auto text-sm text-ink">{label}</b>
-            {tools.local.has(npc.id) && <span className="text-[11px] text-brass">📍 当前地点关联</span>}
+            {tier === 2 && <span className="text-zinc-400">🕒 本团已登场过</span>}
+            {tier === 1 && <span className="text-[11px] text-brass">📍 当前地点关联</span>}
             {present && <span className="text-emerald-300">在场</span>}
             <SourceLink tools={tools} refs={npc.sourceRefs} />
           </div>
           <details><summary className="cursor-pointer text-amber-200">仅 KP 参考{role && " · " + role}</summary>
-            <p className="whitespace-pre-wrap leading-5">{notes.join("\n")}</p>
+            <ModuleRichText text={notes.join("\n")} />
           </details>
           <p className="text-zinc-400">公开名称和介绍 · 全桌可见</p>
           <Introduction tools={tools} drafts={drafts} label={label} fields={fields} />
-          {(fields.rawName.trim() !== name || fields.rawText.trim() !== description) && <p className="whitespace-pre-wrap text-emerald-200">公开预览 · {name}{"\n"}{description}</p>}
+          {(fields.rawName.trim() !== name || fields.rawText.trim() !== description) && <div className="text-emerald-200">公开预览 · {name}<ModuleRichText text={description} /></div>}
           <div className="flex flex-wrap gap-2">
             <Button className="h-8 px-2 text-xs" disabled={!stage || (present ? disabled : invalid)} onClick={() => void run(async () => {
-              // 退场无需重发草稿。发布名片期间若其他 KP 已换场，不把人物误放到新舞台。
-              const entityId = present && id ? id : await fields.publish();
-              if (stage !== session.world.activeSceneEntityId) throw new Error("stage changed");
-              await session.setNpcStagePresence(entityId, !present);
+              if (present && id) await session.setNpcStagePresence(id, false, "silent", { expectedStageRevision: world.stageRevision });
+              else await fields.publishNpc("banner");
             }, "登退场还没确认，请核对当前舞台和已公开的介绍。")}>{present ? "暂时退场" : "让 TA 登场"}</Button>
+            {!present && <Button variant="secondary" className="h-8 px-2 text-xs" disabled={!stage || invalid}
+              onClick={() => void run(() => fields.publishNpc("silent"), "静默入场未确认，请核对当前舞台。")}>静默入场</Button>}
             {id && fields.changed && <Button variant="secondary" className="h-8 px-2 text-xs" disabled={invalid}
-              onClick={() => void run(async () => { await fields.publish(); }, "请检查人物介绍是否已更新。")}>更新公开介绍</Button>}
+              onClick={() => void run(async () => { await fields.publishNpc("profile"); }, "请检查人物介绍是否已更新。")}>更新公开介绍</Button>}
             <Button variant="secondary" className="h-8 px-2 text-xs" disabled={disabled} onClick={() => {
               if (previous && onSpeakAs && !lines.length) { onSpeakAs(previous); return; }
               setSpeaker(npc.id);

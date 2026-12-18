@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  createPublicTextResolver, moduleEntityDisplayNames, resolveKeeperGuideText,
+  createPublicTextResolver, moduleEntityDisplayNames, sanitizeModuleDisplayText,
   type BoardV1, type ModulePackageV1, type RoomEventViewV2, type RoomWorldStateV2,
 } from "@coc-room/protocol";
 import { coalesceSourceReferences } from "../../../../lib/module-source-slicer";
@@ -28,7 +28,7 @@ export function useDirectorTools(props: DirectorProps) {
   const { modulePackage: pkg, world, session, readOnly, onError } = props;
   const reader = useSourceReader(pkg, props);
   const names = useMemo(() => moduleEntityDisplayNames(pkg), [pkg]);
-  const display = (text: string) => resolveKeeperGuideText(text, names, "");
+  const display = (text: string) => sanitizeModuleDisplayText(text, names, "");
   const publicText = useMemo(() => createPublicTextResolver(pkg), [pkg]);
   const index = useMemo(() => directorIndex(pkg), [pkg]);
   const [canvasIds, setCanvasIds] = useState<ReadonlyMap<string, string>>(new Map());
@@ -73,7 +73,10 @@ export function useDirectorTools(props: DirectorProps) {
         return;
       }
       await operation();
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("版本不支持新版舞台操作")) {
+        failure = "有成员的客户端不支持新版舞台操作，请更新后重试。";
+      }
       setError(failure);
       onError?.(failure);
     } finally {

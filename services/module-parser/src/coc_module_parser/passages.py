@@ -219,6 +219,36 @@ _SENTINELS: tuple[tuple[SentinelTag, re.Pattern[str]], ...] = (
     ("ending", re.compile(r"结局|結局|尾声|尾聲|终章|終章|エンディング|\b(?:ending|epilogue|conclusion)\b", re.I)),
     ("san_reward", re.compile(r"(?:理智|SAN|sanity).{0,30}(?:奖励|獎勵|恢复|恢復|回复|回復|增加|reward|recover|gain)|(?:奖励|獎勵|reward|recover|gain).{0,30}(?:理智|SAN|sanity)", re.I)),
 )
+
+# 标签仅作召回，不能单凭标题路径或断行中的关键词产生一条主持规则。
+_FRAGMENT_START = re.compile(r"^(?:[，。；：、！？…）】,;:!?]|地点[。.]|年了[，,]|的(?!确)\S|们\S|查员|么选|以(?:选择|离开)|[行定法]离开|离，)")
+_FRAGMENT_END = re.compile(r"(?:[，；：、,;:]|但是?|但他也|并且|如果|无论怎|这条|就会|也会|正在|以及|…+|\.{3,})$")
+
+
+def truncated_source_fragment(text: str) -> bool:
+    value = text.strip()
+    return not value or bool(_FRAGMENT_START.search(value) or _FRAGMENT_END.search(value))
+
+
+def sentinel_excerpt(text: str, category: SentinelTag) -> str:
+    """从同一原文段落选取命中标签的完整句子，锚点仍指向整个原段落。"""
+    pattern = dict(_SENTINELS)[category]
+    text = text.strip().lstrip("\uf0d8• \t")
+    if _FRAGMENT_START.search(text):
+        return ""
+    # 跨页奖励清单中的完整理智数值仍可独立速查，不拼入断裂的后续奖励。
+    if category == "san_reward" and text.endswith(("，", ",")):
+        for clause in re.split(r"[，,。；;]", text):
+            if len(clause.encode("utf-16-le")) <= 1000 and pattern.search(clause) and re.search(r"\d", clause) and not truncated_source_fragment(clause):
+                return clause.strip()
+    for sentence in re.split(r"(?<=[。！？])|(?<=[.!?])\s+", text):
+        sentence = sentence.strip()
+        if (pattern.search(sentence) and not truncated_source_fragment(sentence)
+                and len(sentence.encode("utf-16-le")) <= 1000):
+            return sentence
+    return ""
+
+
 # A complete passage remains comfortably below the smallest 12k prompt window.
 _MAX_PASSAGE_UTF16 = 6_000
 

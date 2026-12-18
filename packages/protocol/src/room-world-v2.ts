@@ -21,6 +21,8 @@ import {
   type NpcInteractionSessionV1,
   type RoomArtifactV2,
   type RoomEntityV2,
+  type StageContentsV2,
+  requiresStageV231,
   type RoomEventV2,
   type RoomEventViewV2,
   type TableSeatV2,
@@ -114,6 +116,10 @@ interface SessionProjectionV2 {
   fixedAudienceEventIds: ReadonlySet<string>;
   publicEntityProfiles: ReadonlyMap<string, PublicEntityProfileV2>;
   visitedLocationIds: ReadonlySet<string>;
+  // 私密预览只改变可见席位的焦点，不能改变公开切幕的来源。
+  publicStageEntityId?: string;
+  stageRevision: number;
+  currentStageLocations: ReadonlyMap<string, ReadonlySet<string>>;
   currentStagePresence: ReadonlyMap<string, ReadonlySet<string>>;
   stageAppearanceHistory: ReadonlyMap<string, ReadonlySet<string>>;
   publicActionAuthors: ReadonlyMap<string, string>;
@@ -129,6 +135,9 @@ function sessionProjection(state?: SessionProjectionV2): SessionProjectionV2 {
     fixedAudienceEventIds: state?.fixedAudienceEventIds ?? new Set(),
     publicEntityProfiles: state?.publicEntityProfiles ?? new Map(),
     visitedLocationIds: state?.visitedLocationIds ?? new Set(),
+    publicStageEntityId: state?.publicStageEntityId,
+    stageRevision: state?.stageRevision ?? 0,
+    currentStageLocations: state?.currentStageLocations ?? new Map(),
     currentStagePresence: state?.currentStagePresence ?? new Map(),
     stageAppearanceHistory: state?.stageAppearanceHistory ?? new Map(),
     publicActionAuthors: state?.publicActionAuthors ?? new Map(),
@@ -309,6 +318,15 @@ function reduceParsedRoomEventV2(
     eventAudienceTargets: new Map(candidateState.eventAudienceTargets),
   };
 
+  // 只有公开的舞台操作参与版本校验。聊天、骰子和私密事件不会使确认框失效。
+  if ((event.type === "scene.focused" || event.type === "entity.upserted" || event.type === "table.action")
+    && requiresStageV231(event)) {
+    requirePublicTableEvent(event);
+    if (!isKeeperV2(event.sender)) throw new Error("只有 KP 可以变更舞台");
+    if (event.payload.expectedStageRevision !== undefined && event.payload.expectedStageRevision !== state.stageRevision) {
+      throw new Error("舞台或在场名单已变更，请重新确认");
+    }
+  }
   switch (event.type) {
     case "table.opened": {
       requirePublicTableEvent(event);
@@ -372,6 +390,13 @@ function reduceParsedRoomEventV2(
     }
     case "table.action": {
       const { action } = event.payload;
+      if (action.kind === "activity.location.publish" || action.kind === "activity.location.move") {
+        if (event.payload.updateMode && (action.locationId !== state.publicStageEntityId
+          || state.entities.has(action.locationId) || !Object.hasOwn(state.tableActivities.locations, action.locationId))) {
+          throw new Error("只能更新当前画布地点");
+        }
+        if (action.locationId === state.publicStageEntityId) state.stageRevision = event.sequence;
+      }
       const privateAction = action.kind === "activity.day.set" || action.kind === "story.npc.place";
       if (action.kind === "activity.investigation.reveal" && action.audience === "present_only") {
         if (!isSameAudienceV2(event.audience, investigationRevealAudience(candidateState, action.activityId))) throw new Error("调查揭示必须使用实际在场席位的可见范围");
@@ -912,8 +937,10 @@ function reduceParsedRoomEventV2(
       } else if (state.sessionPhase === "pre_game" || event.payload.revision < state.activeModule.revision) {
         // 准备阶段的私下预览或回退旧修订都不等于继续当前调查。保留同模组的领卡限制。
         state.activeSceneEntityId = undefined;
+        state.publicStageEntityId = undefined;
         state.sessionPhase = "pre_game";
         state.currentStagePresence = new Map();
+        state.currentStageLocations = new Map();
       }
       if (state.characterBriefing
         && ((state.characterBriefing.moduleId !== undefined && state.characterBriefing.moduleId !== event.payload.moduleId)
@@ -967,13 +994,38 @@ function reduceParsedRoomEventV2(
       }
       applyArtifact(state, event.payload.artifact, event.audience);
       break;
-    case "entity.upserted":
+    case "entity.upserted": {
+      const { entity, updateMode, stagePresence } = event.payload;
+      if (requiresStageV231(event) && (entity.audience.kind !== "room" || !entity.name.trim())) {
+        throw new Error("舞台仅接受有名称的公开实体");
+      }
+      if (updateMode && (state.publicStageEntityId !== entity.entityId || !state.entities.has(entity.entityId))) {
+        throw new Error("只能更新当前舞台");
+      }
+      const stageId = state.publicStageEntityId;
+      const touchesStage = stagePresence || entity.entityId === stageId || isEntityOnStageV2(state, entity.entityId)
+        || (stageId && hasLegacyMarker(entity, stageId));
+      if (event.audience.kind === "room" && touchesStage) state.stageRevision = event.sequence;
+      if (entity.kind === "location" && entity.audience.kind === "room" && event.audience.kind === "room") {
+        syncLocationMarkers(state, entity);
+      }
       applyEntity(state, event.payload.entity, event.audience);
       // 名片更新和登退场是独立意图，只有显式指令才能改变在场集合。
-      recordEntityPresentation(state, event);
+      recordEntityPresentation(state, candidateState, event, !!options.replay);
       break;
+    }
     case "scene.focused": {
       if (!isKeeperV2(event.sender)) throw new Error("only the host may focus the current scene");
+      const { stageContents, sceneEntityId, sceneEntity } = event.payload;
+      if (stageContents) {
+        if (sceneEntityId === state.publicStageEntityId) throw new Error("当前舞台请使用描述更新");
+        replaceStageContents(state, sceneEntityId, stageContents);
+        if (sceneEntity) {
+          if (Object.hasOwn(state.tableActivities.locations, sceneEntityId)) throw new Error("画布地点不能替换为场景");
+          applyEntity(state, sceneEntity, event.audience);
+        }
+      }
+      if (event.audience.kind === "room") state.stageRevision = event.sequence;
       const scene = state.entities.get(event.payload.sceneEntityId);
       if (scene === undefined) {
         // Shared-table sites use independent instance IDs rather than room
@@ -1082,6 +1134,7 @@ function reduceParsedRoomEventV2(
       break;
   }
 
+  if (event.type === "module.switched" || event.type === "module.unmounted") state.stageRevision = event.sequence;
   if (event.type.startsWith("table.seat.") || event.type.startsWith("table.member.")
     || event.type === "module.switched" || event.type === "module.unmounted"
     || (event.type === "system.notice" && event.payload.pregenRelease)) {
@@ -1263,25 +1316,99 @@ function resetSession(state: MutableRoomWorldStateV2, sessionId: string): void {
 function focusStage(state: MutableRoomWorldStateV2, id: string, shared: boolean): void {
   state.activeSceneEntityId = id;
   if (!shared) return;
+  state.publicStageEntityId = id;
   state.sessionPhase = "playing";
   state.visitedLocationIds = new Set(state.visitedLocationIds).add(id);
+}
+
+function hasLegacyMarker(entity: RoomEntityV2 | undefined, sceneId: string): boolean {
+  const ids = entity?.data.presentedInSceneEntityIds;
+  return Array.isArray(ids) && ids.includes(sceneId);
+}
+
+// 旧版地点通过名片标记挂载。只采纳显式增删，名片普通升版不得复活已清场的地点。
+function syncLocationMarkers(state: MutableRoomWorldStateV2, entity: RoomEntityV2): void {
+  const previous = state.entities.get(entity.entityId);
+  for (const [sceneId, locations] of state.currentStageLocations) {
+    const present = hasLegacyMarker(entity, sceneId);
+    if (present === hasLegacyMarker(previous, sceneId)) continue;
+    const next = new Set(locations);
+    if (present) next.add(entity.entityId);
+    else next.delete(entity.entityId);
+    state.currentStageLocations = new Map(state.currentStageLocations).set(sceneId, next);
+  }
+}
+
+type StageWorld = Pick<RoomWorldStateV2, "entities" | "currentStagePresence" | "currentStageLocations" | "publicStageEntityId" | "activeModule">;
+
+/** 单张名片只查自身，不为人物牌堆中的每一个人遍历整桌实体。 */
+export function isEntityOnStageV2(world: StageWorld, entityId: string, sceneId = world.publicStageEntityId): boolean {
+  const entity = world.entities.get(entityId);
+  if (!sceneId || entity?.audience.kind !== "room" || (entity.kind !== "npc" && entity.kind !== "location")) return false;
+  const ref = entity.data.sourceRef;
+  if (ref && typeof ref === "object" && "moduleId" in ref && world.activeModule && ref.moduleId !== world.activeModule.moduleId) return false;
+  const ids = (entity.kind === "npc" ? world.currentStagePresence : world.currentStageLocations).get(sceneId);
+  return ids?.has(entityId) ?? hasLegacyMarker(entity, sceneId);
+}
+
+/** 供舞台栏和切幕确认共用。显式空集合优先于旧版展示标记。 */
+export function stageContentsV2(world: StageWorld, sceneId = world.publicStageEntityId): StageContentsV2 {
+  const result: StageContentsV2 = { keepNpcIds: [], keepLocationIds: [] };
+  if (!sceneId) return result;
+  for (const entity of world.entities.values()) {
+    if (isEntityOnStageV2(world, entity.entityId, sceneId)) {
+      (entity.kind === "npc" ? result.keepNpcIds : result.keepLocationIds).push(entity.entityId);
+    }
+  }
+  return result;
+}
+
+function replaceStageContents(state: MutableRoomWorldStateV2, target: string, keep: StageContentsV2): void {
+  const from = state.publicStageEntityId;
+  const current = stageContentsV2(state);
+  const npcs = new Set(current.keepNpcIds);
+  const locations = new Set(current.keepLocationIds);
+  if (keep.keepNpcIds.some(id => !npcs.has(id)) || keep.keepLocationIds.some(id => !locations.has(id))) {
+    throw new Error("只能携带当前舞台的公开人物和地点");
+  }
+  const next = new Map(state.currentStagePresence);
+  const sites = new Map(state.currentStageLocations);
+  const history = new Map(state.stageAppearanceHistory);
+  if (from) {
+    next.set(from, new Set());
+    sites.set(from, new Set());
+    history.set(from, new Set([...(history.get(from) ?? []), ...npcs]));
+  }
+  state.currentStagePresence = next.set(target, new Set(keep.keepNpcIds));
+  state.currentStageLocations = sites.set(target, new Set(keep.keepLocationIds));
+  state.stageAppearanceHistory = history.set(target, new Set([...(history.get(target) ?? []), ...keep.keepNpcIds]));
 }
 
 // 复用现有桌面发布的 sourceRef，仅提取合法身份；无来源的自建实体用房间编号。
 function recordEntityPresentation(
   state: MutableRoomWorldStateV2,
+  before: RoomWorldStateV2,
   event: Extract<RoomEventV2, { type: "entity.upserted" }>,
+  replay: boolean,
 ): void {
   const { entity, stagePresence } = event.payload;
   const isPublic = entity.audience.kind === "room" && event.audience.kind === "room";
   if (stagePresence) {
     // 登场和退场只能针对当前公开舞台，迟到的旧舞台指令不能覆盖新焦点。
-    const { sceneEntityId, present } = stagePresence;
+    const { sceneEntityId } = stagePresence;
+    const present = "inScene" in stagePresence ? stagePresence.inScene : stagePresence.present;
     if (!isKeeperV2(event.sender) || !isPublic || entity.kind !== "npc") throw new Error("只有 KP 能安排公开人物登退场");
-    if (state.activeSceneEntityId !== sceneEntityId || !state.visitedLocationIds.has(sceneEntityId)) {
+    const modern = requiresStageV231(event);
+    if ((modern ? state.publicStageEntityId : state.activeSceneEntityId) !== sceneEntityId || !state.visitedLocationIds.has(sceneEntityId)) {
       throw new Error("当前舞台已变更，请重新选择人物");
     }
-    const here = new Set(state.currentStagePresence.get(sceneEntityId));
+    const here = new Set(state.currentStagePresence.get(sceneEntityId)
+      ?? (modern ? stageContentsV2(before).keepNpcIds : []));
+    if (modern && here.has(entity.entityId) === present) throw new Error("人物在场状态已变更");
+    if (modern && !state.currentStagePresence.has(sceneEntityId)) {
+      state.stageAppearanceHistory = new Map(state.stageAppearanceHistory).set(sceneEntityId,
+        new Set([...(state.stageAppearanceHistory.get(sceneEntityId) ?? []), ...here]));
+    }
     if (present) {
       here.add(entity.entityId);
       const history = new Set(state.stageAppearanceHistory.get(sceneEntityId)).add(entity.entityId);
@@ -1300,12 +1427,15 @@ function recordEntityPresentation(
     // 旧模组的实体仍可回看，不能在新团中冒充同名的蓝图对象。
     const sourceId = entityIdSchema.safeParse(ref.id);
     if (ref.moduleId !== moduleId || ref.kind !== entity.kind || !sourceId.success) {
-      if (stagePresence) throw new Error("人物与本桌模组不符");
+      if (stagePresence || requiresStageV231(event)) throw new Error("人物或地点与本桌模组不符");
       return;
     }
     entityId = sourceId.data;
   }
   const key = publicEntityProfileKeyV2(moduleId, entity.kind, entityId);
+  // 两位 KP 同时首次发布时，只能有一个房间实体占用同一模组身份。旧日志仍照原顺序重放。
+  const owner = state.publicEntityProfiles.get(key);
+  if (!replay && owner && owner.roomEntityId !== entity.entityId) throw new Error("名片已发布，请重新读取最新名片");
   state.publicEntityProfiles = new Map(state.publicEntityProfiles).set(key, {
     moduleId, kind: entity.kind, entityId, roomEntityId: entity.entityId, name: entity.name,
     description: entity.description, artifactIds: [...entity.artifactIds],

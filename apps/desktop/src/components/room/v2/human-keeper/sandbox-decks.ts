@@ -1,6 +1,6 @@
 import {
-  extractModuleV2Blueprint, normalizeCoc7SkillName,
-  type ModulePackageV1, type RoomEventViewV2, type RoomWorldStateV2,
+  extractModuleV2Blueprint, isCurrentModuleCard, isEntityOnStageV2, normalizeCoc7SkillName,
+  type RoomArtifactV2, type ModulePackageV1, type RoomEventViewV2, type RoomWorldStateV2,
 } from "@coc-room/protocol";
 import { associationsOf, buildAssociationIndex } from "../../../module/module-associations";
 import { moduleSceneSourceId } from "../investigation-workspace-helpers";
@@ -155,4 +155,41 @@ function currentMountCheckIds(world: RoomWorldStateV2, views: readonly RoomEvent
     if (event.type === "table.action" && event.payload.action.kind === "checkTable.create") tables.add(event.payload.action.id);
   }
   return { requests, tables };
+}
+
+// Stable within each tier. History and presence use room IDs, associations use module IDs.
+export function npcTiers<T extends { id: string }>(rows: readonly T[], local: ReadonlySet<string>,
+  world: RoomWorldStateV2, roomId: (row: T) => string | undefined) {
+  const seen = new Set<string>();
+  for (const ids of world.stageAppearanceHistory.values()) for (const id of ids) seen.add(id);
+  return rows.map(row => {
+    const id = roomId(row);
+    const tier = id && isEntityOnStageV2(world, id) ? 0 : local.has(row.id) ? 1 : id && seen.has(id) ? 2 : 3;
+    return { row, tier };
+  }).sort((a, b) => a.tier - b.tier);
+}
+
+// Never use a private or archived copy as a seed, even when it occupies a legacy hash.
+export function publishedCards(world: RoomWorldStateV2, pkg: ModulePackageV1, hashes: ReadonlyMap<string, string>) {
+  const cards = new Map<string, RoomArtifactV2>();
+  const active = world.activeModule;
+  if (active && (active.moduleId !== pkg.moduleId || active.revision !== pkg.revision)) return cards;
+  const byHash = new Map(Array.from(hashes, ([source, hash]) => [hash, source]));
+  for (const item of world.artifacts.values()) {
+    if (item.archived || item.audience.kind !== "room" || (item.kind !== "clue" && item.kind !== "handout")) continue;
+    const { sourceRef: ref, sourceModuleId, sourceClueHash } = item.extensions;
+    // 未挂载时只认本段记录中的旧式模组哈希，绝不借用裸条目编号。
+    if (active ? !isCurrentModuleCard(world, item, pkg.moduleId)
+      : sourceModuleId !== undefined || ref !== undefined || !world.tableStory.currentMountCardIds.has(item.artifactId)) continue;
+    let id: string | undefined;
+    if (ref !== undefined) {
+      if (!ref || typeof ref !== "object" || !("id" in ref) || typeof ref.id !== "string") continue;
+      id = ref.id;
+    } else {
+      id = byHash.get(typeof sourceClueHash === "string" ? sourceClueHash : item.artifactId);
+      if (!id && active) id = item.sourceEntityId;
+    }
+    if (id) cards.set(id, item);
+  }
+  return cards;
 }

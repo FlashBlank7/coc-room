@@ -1,3 +1,4 @@
+import { ModuleRichText } from "../module/ModuleRichText";
 import { resolveKeeperGuideText, type ModulePackageV1 } from "@coc-room/protocol";
 import { clueDiscoveryForText, publicClueVariantKey } from "../../lib/clue-discovery";
 import { GuideNote } from "./KeeperPreparationReader";
@@ -16,8 +17,8 @@ export function ClueDiscoveryGuidance({ modulePackage, clueId, publicText, compa
     {needsReview && <p className="text-xs text-amber-200">当前公开正文与草稿不同，请对照下列版本核对发现条件。</p>}
     {drafts.length > 1 && <p className="text-xs text-zinc-400">以下是不同的发现途径，按玩家实际经过核对。</p>}
     {drafts.map((draft) => <div key={publicClueVariantKey(draft)} className="grid gap-1">
-      {compact ? <p className="text-xs leading-5 text-amber-200/80">{resolveKeeperGuideText(draft.when.title, names, "发现条件")}：{resolveKeeperGuideText(draft.when.text, names, "待核对条件")}</p> : <GuideNote note={draft.when} modulePackage={modulePackage} sourceText={sourceText} originalPdf={originalPdf} sourceTextBySourceId={sourceTextBySourceId} onJumpToSource={onJumpToSource} />}
-      {needsReview && <p className="whitespace-pre-wrap text-xs leading-5 text-zinc-400">对应公开草稿：{displayModuleTitle(draft.text, names)}</p>}
+      {compact ? <div className="text-xs leading-5 text-amber-200/80">{resolveKeeperGuideText(draft.when.title, names, "发现条件")}：<ModuleRichText text={resolveKeeperGuideText(draft.when.text, names, "详见原文")} /></div> : <GuideNote note={draft.when} modulePackage={modulePackage} sourceText={sourceText} originalPdf={originalPdf} sourceTextBySourceId={sourceTextBySourceId} onJumpToSource={onJumpToSource} />}
+      {needsReview && <div className="text-xs leading-5 text-zinc-400">对应公开草稿：<ModuleRichText text={displayModuleTitle(draft.text, names)} /></div>}
     </div>)}
   </div>;
 }

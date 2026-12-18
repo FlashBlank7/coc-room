@@ -37,7 +37,8 @@ import {
   npcBlueprintV2Schema,
   passageBlockV2Schema,
   pregenCharacterBlueprintV2Schema,
-  resolveKeeperGuideText,
+  formatConditionForDisplay, sanitizeKeeperNoteTitle, sanitizeModuleDisplayText, isTruncatedSourceFragment,
+  moduleEntityDisplayNames, resolveKeeperGuideText,
   sentinelRuleV2Schema,
   validateModulePackageV2TextSpans,
   validateUtf16SpanInText,
@@ -935,6 +936,53 @@ describe("version dispatch and loss-safe V1 views", () => {
     }
   });
 
+  it("keeps display labels readable without changing the condition or leaking a partial disjunction", () => {
+    const pkg = moduleV2Fixture();
+    pkg.sentinelRules[0]!.id = "rule-P1096";
+    pkg.endings[0]!.id = "ending-P1133";
+    pkg.keeperNotes[0]!.title = "开场带团备忘";
+    pkg.keeperNotes[0]!.content = "午夜前安排马车抵达，然后再出发。";
+    const view = asModulePackageV1View(pkg);
+    const names = moduleEntityDisplayNames(view);
+    expect(view.keeperNotes[0]!.title).toBe("午夜前安排马车抵达");
+    expect(pkg.keeperNotes[0]!.title).toBe("开场带团备忘");
+    expect(sanitizeKeeperNoteTitle("原有标题", "第二天中午车夫出发。")).toBe("原有标题");
+    expect(sanitizeModuleDisplayText("rule-P1096 和 ending-P1133", pkg)).toBe(
+      pkg.sentinelRules[0]!.title + " 和 " + pkg.endings[0]!.title);
+    expect(sanitizeModuleDisplayText("rule-P1000 ending-P1125 forest_sweep_complete entered_migo_house_under_lure", names, "")).toBe("");
+    expect(sanitizeModuleDisplayText("满足其一（请对照原文确认剧情条件、待核对条目）")).toBe("详见原文");
+    const condition = moduleConditionExprV2Schema.parse({ kind: "any", items: [
+      { kind: "has_clue", clueId: "clue-door" },
+      { kind: "not", item: { kind: "flag", key: "colour_released", equals: true } },
+    ] });
+    const original = structuredClone(condition);
+    expect(formatConditionForDisplay(condition, names)).toBe("详见原文");
+    expect(resolveKeeperGuideText(JSON.stringify(condition), names)).toBe("详见原文");
+    expect(formatConditionForDisplay(condition, new Map([...names, ["colour_released", "星之彩已释放"] as const])))
+      .toMatch(/已获得线索.*或.*不满足.*星之彩已释放/u);
+    expect(condition).toEqual(original);
+    expect(isTruncatedSourceFragment("地点。医学成功的话莫蒂会在第二天醒来。但他也")).toBe(true);
+    expect(isTruncatedSourceFragment("年了，经常为了研究离开学校。")).toBe(true);
+    expect(isTruncatedSourceFragment("第二天中午车夫从旅馆出发。")).toBe(false);
+  });
+
+  it.each([
+    "FTJ_SECRET_SCENE_7A11", "KEEPER_SECRET_LOCATION_TRUTH",
+    "SCENE_SECRET_7A11", "LOCATION_SECRET_TRUTH", "RULE_SECRET_7A11", "V2_SECRET_7A11",
+  ])("preserves the complete uppercase keeper marker %s in display prose", (token) => {
+    const text = `主持人秘密：${token}。`;
+    expect(sanitizeModuleDisplayText(text)).toBe(text);
+    expect(sanitizeModuleDisplayText(`${token}...`)).toBe(`${token}...`);
+  });
+
+  it.each([
+    "rule-P1096", "ending-P1133", "clue-P1234", "v2_deadbeef", "v2_...",
+    "forest_sweep_complete", "entered_migo_house_under_lure", "door_open",
+  ])("still removes the unresolved internal identifier %s from display prose", (id) => {
+    expect(sanitizeModuleDisplayText(`条件：${id}。`)).toBe("条件：详见原文。");
+    expect(sanitizeModuleDisplayText(id, undefined, "")).toBe("");
+  });
+
   it("renders serialized ending conditions and guide prose without exposing IDs or changing references", () => {
     const pkg = moduleV2Fixture();
     const clueId = "v2_abc12345";
@@ -956,7 +1004,7 @@ describe("version dispatch and loss-safe V1 views", () => {
     const original = modulePackageV2Schema.parse(pkg);
     const view = asModulePackageV1View(original);
     const guide = view.keeperGuide!;
-    expect(guide.truth).toBe("询问 教团首领，核对 待核对条目 和 待核对条目。");
+    expect(guide.truth).toBe("询问 教团首领，核对 详见原文 和 详见原文。");
     expect(guide.clueTrail[0]).toMatchObject({ sceneId: "scene-1", title: "进入旧宅", goal: "找到地下室的脚印",
       keyClues: [{ clueId, summary: "查找 墙后的门", pointsTo: "献祭钥匙" }] });
     expect(guide.endings[0]!.condition).toMatch(/已获得.*地下室的脚印.*且.*不.*祭祀入口/u);
@@ -981,9 +1029,9 @@ describe("version dispatch and loss-safe V1 views", () => {
     const purpose = view.suggestedChecks[0]!.purpose;
     expect(purpose).toContain("询问 看门人，查看 墙后的门。");
     expect(purpose).toContain("门厅(位置待核对)");
-    expect(purpose).toContain("待核对条件(见 关联条目)");
-    expect(view.keeperNotes[0]).toMatchObject({ content: "转到 进入旧宅，核对 关联条目。", relatedEntityIds: ["scene-1", "edge-door"] });
-    expect(view.keeperNotes.find(note => note.id === "edge-door")?.content).toBe("询问 教团首领，核对 关联条目");
+    expect(purpose).toContain("详见原文(见 关联条目)");
+    expect(view.keeperNotes[0]).toMatchObject({ content: "转到 进入旧宅，核对 详见原文。", relatedEntityIds: ["scene-1", "edge-door"] });
+    expect(view.keeperNotes.find(note => note.id === "edge-door")?.content).toBe("询问 教团首领，核对 详见原文");
     expect(extractModuleV2Blueprint(view)?.checks[0]?.precondition).toEqual(check.precondition);
   });
 
@@ -1006,9 +1054,9 @@ describe("version dispatch and loss-safe V1 views", () => {
     const original = modulePackageV2Schema.parse(pkg);
     const before = structuredClone(original);
     const view = modulePackageSchema.parse(asModulePackageV1View(original));
-    expect(view.overview).toBe("询问 教团首领，核对 待核对条目。");
+    expect(view.overview).toBe("询问 教团首领，核对 详见原文。");
     const guide = view.keeperGuide!;
-    for (const expected of ["追查", "教团首领", "祭祀入口", "墙后的门", "离场", "待核对条目", "保留证据"]) {
+    for (const expected of ["追查", "教团首领", "祭祀入口", "墙后的门", "离场", "详见原文", "保留证据"]) {
       expect(guide.truth).toContain(expected);
     }
     expect(guide.truth).not.toMatch(/targetId|entityId|clueId|eventId|rawRef|kind|v2_|src-/u);
@@ -1025,15 +1073,15 @@ describe("version dispatch and loss-safe V1 views", () => {
 
   it.each([
     ['[{"kind":"event","description":"追查","eventId":"evt-00112233","notes":"核对 src-01234567"}]',
-      "类型：事件；说明：追查；事件：离场；备注：核对 待核对条目"],
-    ['{"kind":"flag","key":"door_open","equals":false}', "「door_open」为否"],
+      "类型：事件；说明：追查；事件：离场；备注：核对 详见原文"],
+    ['{"kind":"flag","key":"door_open","equals":false}', "详见原文"],
     ['{"kind":"day_range","minDay":0,"maxDay":3}', "从第 0 天起，至第 3 天"],
-    ['{"kind":"has_clue","clueId":', "待核对条件"],
-    ['[第一幕] 条件：{"targetId":}。', "[第一幕] 条件：待核对条件。"],
+    ['{"kind":"has_clue","clueId":', "详见原文"],
+    ['[第一幕] 条件：{"targetId":}。', "[第一幕] 条件：详见原文。"],
     ['[雨声] 原文含 \\"引号\\"', '[雨声] 原文含 \\"引号\\"'],
     ['{"description":"他说：\\"离开\\"，再看 {门}"}', '说明：他说："离开"，再看 {门}'],
     ['{"constructor":"普通备注","__proto__":{"notes":"保留"}}', "补充信息：普通备注；补充信息：备注：保留"],
-    ["", "待核对条目"],
+    ["", "详见原文"],
   ])("formats JSON guide scalars without executing or leaking raw field names: %s", (raw, expected) => {
     expect(resolveKeeperGuideText(raw, new Map([["evt-00112233", "离场"]]))).toBe(expected);
   });

@@ -4,7 +4,7 @@ import {
   createPublicSessionZeroBriefV2, createRoomCommandV2, createStagePresenceV2, deriveRoomWorldStateFromViewsV2,
   deriveRoomWorldStateV2, encodeLegacyChargenViewV2, exportEventsV2ToMarkdown, normalizeLegacyChargenViewV2,
   peerMessageSchema, projectRoomEventFromWorldV2, projectRoomEventV2, projectRoomViewsForSeatV2,
-  publicEntityProfileKeyV2, roomEventV2Schema, slice1CompatibilityReasonV2,
+  publicEntityProfileKeyV2, roomEventV2Schema, slice1CompatibilityReasonV2, stageContentsV2, stagePresentationV2,
   type AssetDescriptorV1, type AudienceTargetV2, type RoomEntityV2, type RoomEventProposalV2,
   type RoomEventV2, type SeatV2,
 } from "../src";
@@ -295,6 +295,109 @@ describe("入场卷宗与权威认领", () => {
 });
 
 describe("跨舞台资料和定向发行", () => {
+  it("切幕一次提交只带勾选的在场人物和地点，拒绝迟到的切幕和退场", () => {
+    const { log, send, publish, focus, restored } = table();
+    publish("A", "location");
+    publish("B", "location");
+    focus("A");
+    for (const [id, kind] of [["owner", "npc"], ["desk", "location"]] as const) {
+      const entity = publish(id, kind);
+      send(kp, { type: "entity.upserted", audience: room, payload: { entity: {
+        ...entity, revision: 2, data: { ...entity.data, presentedInSceneEntityIds: ["A", "B"] },
+      } } });
+    }
+    const guest = publish("guest", "npc");
+    const entry = send(kp, { type: "entity.upserted", audience: room, payload: {
+      entity: { ...guest, revision: 2 }, stagePresence: { sceneEntityId: "A", inScene: true },
+      presentation: "silent", expectedStageRevision: log.world.stageRevision,
+    } });
+    expect(stagePresentationV2(entry)).toBe("silent");
+    expect(stageContentsV2(log.world)).toEqual({ keepNpcIds: ["owner", "guest"], keepLocationIds: ["desk"] });
+    const empty = { keepNpcIds: [], keepLocationIds: [] };
+    const transition = (sceneEntityId: string, keepNpcIds: string[], keepLocationIds: string[]): RoomEventProposalV2 => ({
+      type: "scene.focused", audience: room, payload: { sceneEntityId, stageContents: { keepNpcIds, keepLocationIds },
+        expectedStageRevision: log.world.stageRevision },
+    });
+    const late = transition("B", [], []);
+    const staleExit: RoomEventProposalV2 = { type: "entity.upserted", audience: room, payload: {
+      entity: { ...guest, revision: 3 }, stagePresence: { sceneEntityId: "A", inScene: false },
+      presentation: "silent", expectedStageRevision: log.world.stageRevision,
+    } };
+    const before = log.lastSequence;
+    for (const proposal of [transition("B", ["desk"], []), transition("B", [], ["guest"]),
+      transition("B", ["owner", "owner"], []), transition("B", ["missing"], []), transition("A", [], [])]) {
+      expect(() => send(kp, proposal)).toThrow();
+    }
+    const next = transition("B", ["owner"], ["desk"]);
+    const event = send(coKp, next, id(7000));
+    expect(send(coKp, next, id(7000))).toEqual(event);
+    expect(log.lastSequence).toBe(before + 1);
+    expect(stageContentsV2(log.world, "A")).toEqual(empty);
+    expect(stageContentsV2(log.world)).toEqual({ keepNpcIds: ["owner"], keepLocationIds: ["desk"] });
+    expect(() => send(kp, late)).toThrow(/已变更/);
+    send(kp, transition("A", [], []));
+    expect(() => send(kp, staleExit)).toThrow(/已变更/);
+    expect(() => send(kp, late)).toThrow(/已变更/);
+    focus("B");
+    focus("A");
+    for (const world of [log.world, restored().world, deriveRoomWorldStateFromViewsV2(log.viewsAfter(alice, 0))]) {
+      expect(stageContentsV2(world)).toEqual(empty);
+      expect(stageContentsV2(world, "B")).toEqual(empty);
+      expect(world.stageAppearanceHistory.get("A")).toEqual(new Set(["owner", "guest"]));
+      expect(world.stageAppearanceHistory.get("B")).toEqual(new Set(["owner"]));
+      expect(world.entities.get("desk")?.description).toBe("已揭示 desk");
+    }
+  });
+
+  it("私密预览不改变公开携带来源，也不让玩家回放与房主分歧", () => {
+    const { log, send, publish, focus, restored } = table();
+    const a = publish("A", "location");
+    publish("B", "location");
+    const npc = publish("actor", "npc");
+    focus("A");
+    send(kp, createStagePresenceV2(npc, "A", true));
+    const expectedStageRevision = log.world.stageRevision;
+    const audience = { kind: "host" } as const;
+    send(kp, { type: "entity.upserted", audience, payload: {
+      entity: { ...a, entityId: "private", kind: "scene", data: {}, audience },
+    } });
+    send(kp, { type: "scene.focused", audience, payload: { sceneEntityId: "private" } });
+    expect(log.world.activeSceneEntityId).toBe("private");
+    expect(log.world.publicStageEntityId).toBe("A");
+    const stageContents = { keepNpcIds: ["actor"], keepLocationIds: [] };
+    send(coKp, { type: "scene.focused", audience: room, payload: { sceneEntityId: "B", stageContents, expectedStageRevision } });
+    for (const state of [log.world, restored().world, deriveRoomWorldStateFromViewsV2(log.viewsAfter(alice, 0))]) {
+      expect(stageContentsV2(state)).toEqual(stageContents);
+      expect(stageContentsV2(state, "A").keepNpcIds).toEqual([]);
+    }
+  });
+
+  it("同模组首次发布冲突不留下孤立名片，舞台更新不允许错误模式或失效名单", () => {
+    const { log, send, publish, focus } = table();
+    publish("A", "location");
+    focus("A");
+    const npc = publish("actor", "npc");
+    const duplicate = { ...npc, entityId: "another" };
+    expect(() => send(coKp, { type: "entity.upserted", audience: room, payload: { entity: duplicate } })).toThrow(/名片/);
+    expect(log.world.entities.has("another")).toBe(false);
+    const expectedStageRevision = log.world.stageRevision;
+    const sceneEntity = { ...npc, kind: "scene" as const, entityId: "new-scene", data: {} };
+    const focusNew: RoomEventProposalV2 = { type: "scene.focused", audience: room, payload: {
+      sceneEntity, sceneEntityId: sceneEntity.entityId, expectedStageRevision, stageContents: { keepNpcIds: [], keepLocationIds: [] },
+    } };
+    const upsert = { type: "entity.upserted", audience: room, payload: {
+      entity: { ...npc, revision: 2 }, stagePresence: { sceneEntityId: "A", inScene: true }, expectedStageRevision,
+    } } as const;
+    expect(() => send(kp, { ...upsert, payload: { ...upsert.payload, presentation: "profile" } })).toThrow();
+    expect(() => send(kp, { ...upsert, payload: { ...upsert.payload, expectedStageRevision: undefined } })).toThrow();
+    expect(stagePresentationV2(send(kp, upsert))).toBe("banner");
+    expect(() => send(coKp, focusNew)).toThrow(/已变更/);
+    expect(log.world.entities.has("new-scene")).toBe(false);
+    send(coKp, { ...focusNew, payload: { ...focusNew.payload, expectedStageRevision: log.world.stageRevision } });
+    expect(log.world.entities.get("new-scene")).toEqual(sceneEntity);
+    expect(log.world.activeSceneEntityId).toBe("new-scene");
+  });
+
   it("切换 A → B → A 恢复已揭示的地点和名片，退场后历史出现过也不会重新登场", () => {
     const { log, send, focus, publish, restored } = table();
     send(kp, { type: "artifact.upserted", audience: room, payload: { artifact: {
@@ -337,6 +440,25 @@ describe("跨舞台资料和定向发行", () => {
     }
     send(creator, mount("other"));
     expect(log.world.publicEntityProfiles.size + log.world.currentStagePresence.size + log.world.visitedLocationIds.size).toBe(0);
+  });
+
+  it("模组线索重放后保留来源，切换模组后拒绝过期的发布和补记指令", () => {
+    const { send, log, restored } = table();
+    const sourceRef = { moduleId: "house", revision: 1, clueHash: "module-clue-" + "a".repeat(64) };
+    const publish = (artifactId: string) => send(kp, { type: "table.action", audience: room, payload: { action: {
+      kind: "story.clue.publish", artifactId, title: "旧门", body: "门上有一道划痕。", characterIds: [], sourceRef,
+    } } });
+    publish("old-door");
+    expect(restored().world.artifacts.get("old-door")?.extensions).toEqual({ sourceModuleId: "house", sourceClueHash: sourceRef.clueHash });
+    send(creator, mount("garden"));
+    expect(() => publish("late-door")).toThrow(/线索来源/);
+    for (const sourceModuleId of ["house", "garden"]) {
+      expect(() => send(kp, { type: "table.action", audience: room, payload: { action: {
+        kind: "story.clue.give", artifactId: "old-door", characterIds: ["investigator"], sourceModuleId,
+      } } })).toThrow(/线索来源/);
+    }
+    expect(log.world.artifacts.has("late-door")).toBe(false);
+    expect(restored().world.tableStory.currentMountCardIds.has("old-door")).toBe(false);
   });
 
   it.each(["clue", "handout"] as const)("私发 %s 后另行公开，私稿、图片和历史始终只给指定席位与 KP", kind => {

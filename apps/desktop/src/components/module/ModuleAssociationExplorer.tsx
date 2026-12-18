@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ModulePackageV1 } from "@coc-room/protocol";
+import { ModuleRichText } from "./ModuleRichText";
 import { SourceReferences, useSourceReader, type SourceReader, type SourceReaderOptions } from "./ModuleSourceReaderPane";
 import { associationsOf, buildAssociationIndex, kindLabels, limitAssociations, type Association, type Entry, type EntryKind } from "./module-associations";
 
@@ -79,7 +80,10 @@ export function ModuleAssociationExplorer({ modulePackage, initialId, reader, ..
     {entry && <article aria-label="所选条目详情" className="grid gap-2 rounded-lg border border-brass/35 bg-black/20 p-3">
       <h4 className="font-semibold text-ink">{entry.name}</h4>
       {entry.legacy && <p className="text-xs text-brass">旧包物品索引 · 由检定原句与资料标题交叉定位</p>}
-      {entry.fields.filter(([, value]) => value.trim()).map(([title, value]) => <div key={title}><div className="text-xs text-zinc-400">{title}</div><p className="whitespace-pre-wrap text-sm text-zinc-200">{value}</p></div>)}
+      {entry.fields.filter(([, value]) => value.trim()).map(([title, value]) => <div key={title} className="min-w-0">
+        <div className="text-xs text-zinc-400">{title}</div>
+        <ModuleRichText className="text-sm text-zinc-200" text={value} />
+      </div>)}
       <SourceReferences reader={reader ?? localReader} references={entry.sourceRefs} variant="association" />
     </article>}
     {selected.kind === "item" && modulePackage.items === undefined && <p className="text-xs text-zinc-400">旧包没有独立物品表。这里只收录能从检定和资料标题相互印证的物品，其他内容仍可从线索和手记查找。</p>}

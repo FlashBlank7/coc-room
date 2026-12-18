@@ -1,6 +1,6 @@
 {
   "name": "@coc-room/relay",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "private": true,
   "type": "module",
   "description": "Ephemeral WebRTC signaling and WebSocket relay for CoC Room",

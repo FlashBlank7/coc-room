@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,7 +21,7 @@ from . import __version__
 from .client import CodexCliExtractor, DeepSeekResponsesExtractor
 from .inputs import LoadedSource
 from .passages import (
-    CodePointUtf16Index, PassageBlockV2, format_passage, slice_source_to_passages,
+    CodePointUtf16Index, PassageBlockV2, format_passage, slice_source_to_passages, sentinel_excerpt, truncated_source_fragment,
 )
 from .text import infer_title
 from .v23_checks import prepare_checks
@@ -825,6 +826,41 @@ def _adjudicate(world: Row, batches, handles, passages, index, adjudicate) -> tu
     return revised, entries
 
 
+def _merge_endings(endings: list[Row]) -> list[Row]:
+    """同名不等于同分支。条件、奖励、公开结局与私密后记均不能相互覆盖。"""
+    groups: dict[tuple[str, str, str], list[Row]] = defaultdict(list)
+    result = []
+    for row in endings:
+        title = unicodedata.normalize("NFKC", row["title"]).casefold()
+        title = re.sub(r"[\s:·【】\[\]（）()—-]", "", title)
+        condition = json.dumps(row["condition"], ensure_ascii=False, sort_keys=True)
+        key = (title, condition, (row.get("sanRewardFormula") or "").strip())
+        fields = ("publicOutcomeDraft", "keeperEpilogueNotes")
+        for previous in groups[key]:
+            if any(previous[k].strip() and row[k].strip() and previous[k].strip() != row[k].strip()
+                   for k in fields):
+                continue
+            anchors = list(previous["anchors"])
+            for anchor in row["anchors"]:
+                if anchor not in anchors:
+                    anchors.append(anchor)
+            if len(anchors) > 32:  # 不能为去重而丢掉原文证据
+                continue
+            previous["anchors"] = anchors
+            for field in fields:
+                if not previous[field].strip():
+                    previous[field] = row[field]
+            break
+        else:
+            groups[key].append(row)
+            result.append(row)
+    return result
+
+
+_RULE_LABELS = {"timeline": "时间线", "leaving": "离场", "revival": "苏醒",
+                "ending": "结局", "san_reward": "理智奖励"}
+
+
 def _guide(package: Row) -> Row:
     scenes = package["scenes"]
     clues = {c["id"]: c for c in package["clues"]}
@@ -845,7 +881,8 @@ def _guide(package: Row) -> Row:
                      for rule in package["sentinelRules"] if rule["category"] == "timeline"][:50],
         "endings": [{"title": ending["title"],
                      "condition": _bounded(json.dumps(ending["condition"], ensure_ascii=False), 4000),
-                     "outcome": _bounded(ending["keeperEpilogueNotes"], 4000)}
+                     # outcome 会用于给玩家起草结局，不能回退到 KP 私密后记。
+                     "outcome": _bounded(ending["publicOutcomeDraft"], 4000)}
                     for ending in package["endings"][:20]],
         "pacing": "",
     }
@@ -973,6 +1010,12 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
     if progress:
         progress({"stage": "validate", "phase": "stage_start", "stage_total": 1})
     entities = _compile_entries(entries, world, passages, index, scopes, diagnostics)
+    entities["endings"] = _merge_endings(entities["endings"])
+    # 带有触发条件的结构化规则必须保留。无条件的残缺引文仍可从原文段落定位。
+    entities["sentinelRules"] = [
+        rule for rule in entities["sentinelRules"]
+        if rule.get("triggerCondition") or not truncated_source_fragment(rule["summary"])
+    ]
     check_card_coverage(entities["pregenCharacters"], routing, diagnostics["warnings"])
     contextualize(entities, passages)
     _index_scene_mechanics(entities, diagnostics["warnings"])
@@ -984,10 +1027,20 @@ def compile_module_v2(loaded_source: LoadedSource, provider: V2StageProvider | N
             continue
         for category in block["sentinelTags"]:
             if (category, pid) not in covered:
-                summary = _bounded(index.passage_text(block), 500)
+                summary = sentinel_excerpt(index.passage_text(block), category)
+                if not summary:
+                    continue
+                # 取时间或首短语作索引，不把整句去掉句号再抄到标题里。
+                topic = re.split(r"[，,。！？；;：:\n]", summary, 1)[0]
+                when = re.search(r"第[零一二三四五六七八九十百\d]+[天日](?:凌晨|上午|中午|下午|晚上|夜里)?", summary)
+                label = _RULE_LABELS[category]
+                if when and category == "timeline":
+                    label = when.group()
+                elif 2 <= len(topic) <= 18 and topic != summary.rstrip("。！？. "):
+                    label = topic
                 entities["sentinelRules"].append({
                     "id": _id("sentinel", category, pid), "category": category,
-                    "title": _bounded(summary, 240), "summary": summary,
+                    "title": label, "summary": summary,
                     "anchors": _anchors({"passageIds": [pid]}, passages, index),
                 })
 

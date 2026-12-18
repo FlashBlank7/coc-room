@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
-  asModulePackageV1View, modulePackageV2Schema,
+  asModulePackageV1View, modulePackageV2Schema, isEntityOnStageV2,
   createRoomWorldStateV2, HostEventSequencerV2, createRoomCommandV2, type RoomEventProposalV2, type SeatV2, type TableSeatV2,
   type AssetDescriptorV1,
   type BoardV1,
@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RoomSessionV2 } from "../../../network/RoomSessionV2";
 import { BOARD_EXTERNAL_DROP_MIME } from "./board-constants";
 import {
+  attachEntityPresentationV2,
   CheckNegotiationV2,
   KeeperModuleWorkbenchV2,
   PublicClueBoardV2,
@@ -857,7 +858,7 @@ describe("immersive V2 investigation workspace", () => {
 
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} session={session} />);
 
-    expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "切换并呈现新舞台" }).hasAttribute("disabled")).toBe(true);
     expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("");
   });
 
@@ -930,7 +931,7 @@ describe("immersive V2 investigation workspace", () => {
 
     expect(screen.getByRole("button", { name: "模组场景：地下档案室" }).getAttribute("aria-pressed")).toBe("true");
     expect((screen.getByLabelText("玩家可见的开场描述") as HTMLTextAreaElement).value).toBe("");
-    expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "切换并呈现新舞台" }).hasAttribute("disabled")).toBe(true);
     expect(submitConfirmed).not.toHaveBeenCalled();
   });
 
@@ -989,24 +990,22 @@ describe("immersive V2 investigation workspace", () => {
     const world = createRoomWorldStateV2("room-scene-opening");
     const submitConfirmed = vi.fn().mockResolvedValue("confirmed");
     const session = { isHost: true, localSeat: { seatId: "seat-host", role: "host", displayName: "KP" }, world, submitConfirmed, isAuthenticated: true } as unknown as RoomSessionV2;
+    session.focusStage = RoomSessionV2.prototype.focusStage;
     const publicOpening = "雨水敲打剧院后门，门缝里传来断续的唱针摩擦声。";
 
     render(<KeeperModuleWorkbenchV2 modulePackage={moduleFixture()} world={world} session={session} />);
     await waitFor(() => expect(screen.getByLabelText("玩家可见的开场描述").hasAttribute("disabled")).toBe(false));
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), { target: { value: publicOpening } });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
+    fireEvent.click(screen.getByRole("button", { name: "切换并呈现新舞台" }));
 
-    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(2));
-    const publishedEntity = submitConfirmed.mock.calls[0]?.[0];
-    expect(publishedEntity).toMatchObject({
-      type: "entity.upserted",
-      audience: { kind: "room" },
-      payload: { entity: { kind: "scene", name: "后台唱片室", description: publicOpening, audience: { kind: "room" } } },
-    });
-    expect(submitConfirmed.mock.calls[1]?.[0]).toMatchObject({
+    await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
+    const focused = submitConfirmed.mock.calls[0]![0];
+    expect(focused).toMatchObject({
       type: "scene.focused",
       audience: { kind: "room" },
-      payload: { sceneEntityId: publishedEntity.payload.entity.entityId },
+      payload: { sceneEntityId: focused.payload.sceneEntity.entityId, expectedStageRevision: world.stageRevision,
+        stageContents: { keepNpcIds: [], keepLocationIds: [] },
+        sceneEntity: { kind: "scene", name: "后台唱片室", description: publicOpening, audience: { kind: "room" } } },
     });
     const serialized = JSON.stringify(submitConfirmed.mock.calls);
     expect(serialized).not.toContain("KP 秘密");
@@ -1033,13 +1032,14 @@ describe("immersive V2 investigation workspace", () => {
     session.deliverClueV2 = submitConfirmed;
     const view = render(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} world={world} session={session} />);
     fireEvent.click(screen.getByRole("button", { name: /线索与纸条/ }));
+    click(clue.name);
     const conditions = screen.getAllByLabelText(`发现条件：${clue.name}`);
     expect(conditions).toHaveLength(1);
     for (const element of conditions) {
       expect(element.textContent).toContain(free.when.text);
       expect(element.textContent).not.toContain(gated.when.text);
     }
-    fireEvent.click(screen.getByRole("button", { name: "公开给全桌" }));
+    fireEvent.click(screen.getByRole("button", { name: "直接公开给全桌" }));
     await waitFor(() => expect(submitConfirmed).toHaveBeenCalledOnce());
     expect(submitConfirmed.mock.calls[0]![0].content).toBe(free.text);
     expect(JSON.stringify(submitConfirmed.mock.calls)).not.toContain(free.when.text);
@@ -1369,6 +1369,266 @@ const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLInputEle
 const ready = async (label: string) => waitFor(() => expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(false));
 
 describe("沙盒导演台", () => {
+  it("reattaches a cleared location after A → B → A without focusing the stage twice", async () => {
+    const f = directorTable();
+    const audience = { kind: "room" } as const;
+    const stageA = entity("stage-a", "scene", "剧院后门", {});
+    const stageB = entity("stage-b", "scene", "地下档案室", {});
+    const location = entity("side-door", "location", "侧门", { presentedInSceneEntityIds: [stageB.entityId] });
+    for (const row of [stageA, stageB, location]) {
+      f.commit({ type: "entity.upserted", audience, payload: { entity: row } });
+    }
+    const emptyStage = { keepNpcIds: [], keepLocationIds: [] };
+    await f.session.focusStage(stageA.entityId, emptyStage);
+    await attachEntityPresentationV2(f.session, location, stageA.entityId);
+    expect(isEntityOnStageV2(f.log.world, location.entityId)).toBe(true);
+
+    await f.session.focusStage(stageB.entityId, emptyStage);
+    await f.session.focusStage(stageA.entityId, emptyStage);
+    const cleared = f.log.world.entities.get(location.entityId)!;
+    expect(cleared.data.presentedInSceneEntityIds).toEqual([stageB.entityId, stageA.entityId]);
+    expect(isEntityOnStageV2(f.log.world, location.entityId)).toBe(false);
+    f.submitConfirmed.mockClear();
+
+    await attachEntityPresentationV2(f.session, cleared, stageA.entityId);
+    expect(isEntityOnStageV2(f.log.world, location.entityId)).toBe(true);
+    expect(isEntityOnStageV2(f.log.world, location.entityId, stageB.entityId)).toBe(false);
+    const restored = f.log.world.entities.get(location.entityId)!;
+    expect(restored.data.presentedInSceneEntityIds).toEqual([stageB.entityId, stageA.entityId]);
+    expect(f.submitConfirmed.mock.calls.every(([proposal]) => proposal.type === "entity.upserted")).toBe(true);
+    expect(f.log.eventsAfter(0).filter(event => event.type === "scene.focused")).toHaveLength(3);
+    const entryCount = f.submitConfirmed.mock.calls.length;
+    expect(entryCount).toBe(2);
+    expect(f.submitConfirmed.mock.calls[0]![0]).toMatchObject({ type: "entity.upserted", payload: { presentation: "profile" } });
+    // 重复点击继续读取当前在场集合，不额外登场或再创建一张地点名片。
+    await attachEntityPresentationV2(f.session, restored, stageA.entityId);
+    expect(f.submitConfirmed).toHaveBeenCalledTimes(entryCount);
+    expect([...f.log.world.entities.values()].filter(row => row.kind === "location")).toHaveLength(1);
+  });
+
+  it.each(["stage", "location"] as const)("stops location re-entry when the %s changes during marker refresh", async change => {
+    const f = directorTable();
+    const audience = { kind: "room" } as const;
+    const stageA = entity("stage-a", "scene", "剧院后门", {});
+    const stageB = entity("stage-b", "scene", "地下档案室", {});
+    const location = entity("side-door", "location", "侧门", { presentedInSceneEntityIds: [stageA.entityId] });
+    for (const row of [stageA, stageB, location]) {
+      f.commit({ type: "entity.upserted", audience, payload: { entity: row } });
+    }
+    const stageContents = { keepNpcIds: [], keepLocationIds: [] };
+    await f.session.focusStage(stageA.entityId, stageContents);
+    f.submitConfirmed.mockClear();
+    f.submitConfirmed.mockImplementationOnce(async proposal => {
+      const eventId = f.commit(proposal).eventId;
+      if (change === "stage") {
+        f.commit({ type: "scene.focused", audience, payload: {
+          sceneEntityId: stageB.entityId, stageContents, expectedStageRevision: f.log.world.stageRevision,
+        } });
+      } else {
+        const latest = f.log.world.entities.get(location.entityId)!;
+        f.commit({ type: "entity.upserted", audience, payload: { entity: {
+          ...latest, revision: latest.revision + 1, description: "另一位 KP 修改了地点。",
+          data: { ...latest.data, presentedInSceneEntityIds: [stageB.entityId] },
+        } } });
+      }
+      return eventId;
+    });
+    await expect(attachEntityPresentationV2(f.session, location, stageA.entityId)).rejects.toThrow("已变更");
+    expect(f.submitConfirmed).toHaveBeenCalledOnce();
+    expect(isEntityOnStageV2(f.log.world, location.entityId, stageA.entityId)).toBe(false);
+    if (change === "stage") expect(f.log.world.publicStageEntityId).toBe(stageB.entityId);
+    else expect(f.log.world.entities.get(location.entityId)?.description).toBe("另一位 KP 修改了地点。");
+  });
+
+  it("SandboxDirectorDrawers submits one silent entry and carries only selected room entities at the captured revision", async () => {
+    const f = directorTable();
+    const first = await f.session.publishPublicEntityProfile({ kind: "location", sourceId: "location-source", name: "后门" });
+    await f.session.focusStage(first);
+    const view = render(f.ui());
+    click(/人物牌堆/);
+    await ready("公开名称：沉默的演员");
+    fill("玩家可见介绍：沉默的演员", "");
+    const silent = within(screen.getByLabelText("人物：沉默的演员")).getByRole("button", { name: "静默入场" });
+    f.submitConfirmed.mockClear();
+    f.publish.mockClear();
+    fireEvent.click(silent);
+    fireEvent.click(silent);
+    await waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    expect(f.submitConfirmed).toHaveBeenCalledOnce();
+    const entry = f.submitConfirmed.mock.calls[0]![0];
+    if (entry.type !== "entity.upserted") throw new Error("missing NPC entry");
+    expect(entry.payload).toMatchObject({ presentation: "silent", entity: { description: "" }, stagePresence: { inScene: true } });
+    const npc = entry.payload.entity.entityId;
+    const location: RoomEntityV2 = { ...entry.payload.entity, kind: "location", entityId: "extra-site",
+      name: "路口", data: { presentedInSceneEntityIds: [first] } };
+    f.commit({ type: "entity.upserted", audience: { kind: "room" }, payload: { entity: location } });
+    view.rerender(f.ui());
+    click(/舞台与换场/);
+    click("模组场景：地下档案室");
+    fill("玩家可见的开场描述", "雨停了。");
+    click("切换并呈现新舞台");
+    expect(screen.getByLabelText<HTMLInputElement>("地点 · 路口").checked).toBe(false);
+    fireEvent.click(screen.getByLabelText("人物 · 沉默的演员"));
+    await f.session.updateStageDescription("description", "远处传来脚步声。");
+    view.rerender(f.ui());
+    expect(screen.queryByText("确认切换")).toBeNull();
+    expect(screen.getByText(/舞台已变更/)).toBeTruthy();
+    click("切换并呈现新舞台");
+    expect(screen.getByLabelText<HTMLInputElement>("人物 · 沉默的演员").checked).toBe(false);
+    fireEvent.click(screen.getByLabelText("人物 · 沉默的演员"));
+    const revision = f.log.world.stageRevision;
+    click("确认切换");
+    await waitFor(() => expect(f.log.world.activeSceneEntityId).not.toBe(first));
+    expect(f.submitConfirmed.mock.calls.at(-1)?.[0]).toMatchObject({ type: "scene.focused", payload: {
+      expectedStageRevision: revision, stageContents: { keepNpcIds: [npc], keepLocationIds: [] },
+    } });
+    view.rerender(f.ui());
+    expect(screen.getByText("● 当前正处于此场景")).toBeTruthy();
+    expect(screen.queryByText("切换并呈现新舞台")).toBeNull();
+    const id = f.log.world.activeSceneEntityId!;
+    for (const [button, mode] of [["更新场景描述", "description"], ["广播场景状态变化", "state_change"]] as const) {
+      fill("玩家可见的开场描述", button + "。");
+      click(button);
+      await waitFor(() => expect(f.log.world.entities.get(id)?.description).toBe(button + "。"));
+      expect(f.submitConfirmed.mock.calls.at(-1)?.[0]).toMatchObject({ type: "entity.upserted", payload: { updateMode: mode } });
+      expect(f.session.isNpcOnStage(npc)).toBe(true);
+      view.rerender(f.ui());
+    }
+  });
+
+  it("SandboxDirectorDrawers ranks on-stage, local, previously seen and remaining actors in that order", async () => {
+    const f = directorTable();
+    const actor = f.pkg.npcs[0]!;
+    f.pkg.npcs.unshift({ ...actor, name: "陌生的访客", id: "new-visitor" });
+    f.pkg.npcs.push({ ...actor, name: "领班", id: "foreman" });
+    const stage = await f.session.publishPublicEntityProfile({ kind: "location", sourceId: "location-source", name: "后门" });
+    await f.session.focusStage(stage);
+    const seen = await f.session.publishPublicEntityProfile({ kind: "npc", sourceId: "npc-archivist", name: "档案员", stagePresence: { inScene: true } });
+    await f.session.setNpcStagePresence(seen, false);
+    await f.session.publishPublicEntityProfile({ kind: "npc", sourceId: "foreman", name: "领班", stagePresence: { inScene: true } });
+    render(f.ui());
+    click(/人物牌堆/);
+    const cards = within(screen.getByLabelText("人物牌堆")).getAllByRole("article");
+    expect(cards.map(card => card.getAttribute("aria-label"))).toEqual(["人物：领班", "人物：沉默的演员", "人物：守夜档案员", "人物：陌生的访客"]);
+    expect(cards[2]?.textContent).toContain("本团已登场过");
+  });
+
+  it("DirectorClues derives publication from public copies only, with local cards listed once", async () => {
+    const f = directorTable();
+    const stage = await f.session.publishPublicEntityProfile({ kind: "location", sourceId: "location-source", name: "后门" });
+    await f.session.focusStage(stage);
+    await f.session.deliverClueV2({ clueId: "clue-source", title: "曲序", content: "一首夜曲" });
+    await f.session.deliverClueV2({ clueId: "clue-register", title: "登记簿", content: "仅私发", targetSeatIds: [f.alice.seatId] });
+    const view = render(f.ui());
+    click(/线索与纸条/);
+    const groups = screen.getByLabelText("线索与纸条牌堆").querySelectorAll("details");
+    expect(groups[0]?.textContent).toContain("倒放的曲序已公开");
+    expect(groups[1]?.textContent).toContain("本团已公开 · 0");
+    expect(groups[2]?.textContent).toContain("失踪者登记簿");
+    await f.session.deliverClueV2({ clueId: "clue-register", title: "登记簿", content: "全桌可见" });
+    view.rerender(f.ui());
+    expect(groups[1]?.textContent).toContain("本团已公开 · 1");
+    expect(groups[2]?.textContent).not.toContain("失踪者登记簿");
+    click(/失踪者登记簿/);
+    expect(valueOf("玩家可见草稿：失踪者登记簿")).toBe("全桌可见");
+  });
+
+  it("keeps same-ID clues and their holders separate when switching modules", async () => {
+    const audience = { kind: "room" } as const;
+    const clueId = "clue-door";
+    const first = moduleFixture();
+    first.clues.push({ ...first.clues[0]!, id: clueId, name: "旧门", revealText: "门后是剧院。" });
+    const f = directorTable(first);
+    const oldId = await f.session.deliverClueV2({ clueId, title: "旧门", content: "门后是剧院。" });
+    const view = render(f.ui());
+    click(/线索与纸条/);
+    expect(screen.getByLabelText("线索与纸条牌堆").textContent).toContain("旧门已公开");
+    const next = { ...first, moduleId: "another-module",
+      clues: first.clues.map(row => row.id === clueId ? { ...row, name: "新门", revealText: "门后是花园。" } : row) };
+    await f.session.switchModule({ moduleId: next.moduleId, revision: next.revision, title: "花园" });
+    const character = { ...investigator(), ownerPeerId: f.alice.seatId };
+    const other = { ...investigator(), ownerPeerId: f.bob.seatId, id: "other-investigator", name: "周明" };
+    for (const [seat, sheet] of [[f.alice, character], [f.bob, other]] as const) {
+      const tableSeatId = [...f.log.world.tableSeats.values()].find(row => row.occupantSeatId === seat.seatId)!.tableSeatId;
+      f.commit({ type: "table.seat.character.assigned", audience, payload: { tableSeatId, character: sheet } }, seat);
+    }
+    const ui = () => <KeeperModuleWorkbenchV2 session={f.session} modulePackage={next} world={f.log.world} />;
+    view.rerender(ui());
+    click(/线索与纸条/);
+    expect(screen.getByLabelText("线索与纸条牌堆").textContent).toContain("本团已公开 · 0");
+    click("新门");
+    expect(valueOf("玩家可见草稿：新门")).toBe("门后是花园。");
+    fireEvent.click(screen.getByRole("checkbox", { name: character.name }));
+    click("直接公开给全桌");
+    await screen.findByText("已公开给全桌");
+    view.rerender(ui());
+    expect(await screen.findByText("已公开 · 补记获得者")).toBeTruthy();
+    const { artifacts, tableStory } = f.log.world;
+    expect(artifacts.get(oldId)?.extensions.sourceModuleId).toBe(f.pkg.moduleId);
+    expect(tableStory.holders.has(oldId)).toBe(false);
+    const card = [...artifacts.values()].find(row => row.artifactId !== oldId)!;
+    expect(card.extensions).toMatchObject({ sourceModuleId: next.moduleId, sourceClueHash: card.artifactId });
+    expect(JSON.stringify(card)).not.toContain(clueId);
+    expect(tableStory.holders.get(card.artifactId)).toEqual(new Set([character.id]));
+    fireEvent.click(screen.getByRole("checkbox", { name: other.name }));
+    click("标记所选角色已获得");
+    await screen.findByText("已记录获得者");
+    expect(f.log.world.tableStory.holders.get(card.artifactId)).toEqual(new Set([character.id, other.id]));
+    expect(f.log.world.tableStory.holders.has(oldId)).toBe(false);
+  });
+
+  it("DirectorClues separates drafts after navigating a long deck and switching drawers", async () => {
+    const f = directorTable();
+    for (let i = 0; i < 35; i++) f.pkg.clues.push({ ...f.pkg.clues[0]!, id: "extra-" + i, name: "车票" + i });
+    render(f.ui());
+    click(/线索与纸条/);
+    click("车票34");
+    const label = "玩家可见草稿：车票34";
+    expect(screen.getByLabelText(label).compareDocumentPosition(screen.getByLabelText("线索与纸条牌堆")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fill(label, "公开票面");
+    click(/私塞纸条/);
+    fill(label, "背面秘密");
+    click("车票33");
+    click(/舞台与换场/);
+    click(/线索与纸条/);
+    fill("搜索全部模组线索", "车票34");
+    click("车票34");
+    expect(valueOf(label)).toBe("公开票面");
+    click("直接公开给全桌");
+    await screen.findByText("已公开给全桌");
+    expect(JSON.stringify(f.log.viewsAfter(f.bob, 0))).not.toContain("背面秘密");
+    expect(f.deliver).toHaveBeenCalledWith(expect.objectContaining({ content: "公开票面" }));
+    click(/私塞纸条/);
+    expect(valueOf(label)).toBe("背面秘密");
+  });
+
+  it("DirectorNotes consolidates legacy reminders, preserves distinct endings and renders local reference tables", () => {
+    const f = directorTable();
+    const event = "第二天中午车夫从旅馆出发。";
+    f.pkg.keeperGuide = { schemaVersion: 1, truth: "", hook: "", pacing: "", clueTrail: [],
+      timeline: [event, event, "年了，经常为了研究", "地点。医学成功的话莫蒂会在第二天中午醒来。但他也"].map(text => ({ when: text, event: text })),
+      endings: [
+        { title: "HE · 雪停", condition: "救出车夫", outcome: "大家平安回家" },
+        { title: "he：雪停", condition: "救出车夫", outcome: "大家平安回家。" },
+        { title: "HE · 雪停", condition: "找到书信", outcome: "得到回信" },
+        { title: "ending-P1133", condition: "entered_migo_house_under_lure", outcome: "森林消失" },
+      ] };
+    f.pkg.keeperNotes = ["早晨将报纸交给调查员。", "傍晚车夫驾着马车离开。", "rule-P1096 colour_released 待核对条目 请对照原文确认剧情条件",
+      "| 人物 | 情报 |\n|---|---|\n| 车夫 | 信件 |"].map((content, i) =>
+      ({ id: "memo" + i, title: i === 3 ? "情报速查" : "开场带团备忘", content, relatedEntityIds: [], sourceRefs: [] }));
+    render(f.ui());
+    click(/剧情与检定备忘/);
+    const headings = ["本幕关键检定与事件提醒", "模组时间线与带团备忘", "结局分支速查"];
+    expect(headings.map(title => screen.getByText(title).closest("details")?.open)).toEqual([true, false, false]);
+    const panel = screen.getByLabelText("沙盒导演台");
+    expect(panel.textContent).not.toMatch(/开场带团备忘|entered_migo|colour_released|待核对条目|请对照原文|rule-P|ending-P|但他也|年了，|现场回顾/);
+    expect(screen.getAllByText(event)).toHaveLength(1);
+    expect(panel.querySelectorAll("table")).toHaveLength(1);
+    expect(panel.textContent?.match(/大家平安回家/g)).toHaveLength(1);
+    expect(panel.textContent).toContain("得到回信");
+    expect(f.pkg.keeperNotes[0]?.title).toBe("开场带团备忘");
+  });
+
   it("SandboxDirectorDrawers uses only safe V2 aliases, introductions and unrestricted dialogue", async () => {
     const base = moduleFixture();
     const anchors = [{ sourceId: "book", passageId: "page", utf16Start: 0, utf16End: 20 }];
@@ -1397,14 +1657,17 @@ describe("沙盒导演台", () => {
     click("地点舞台：门厅");
     expect(valueOf("公开名称：门厅")).toBe("门厅");
     expect(valueOf("玩家可见介绍：门厅")).toBe("门边有一盏灯。");
-    click("切换并呈现舞台");
+    click("切换并呈现新舞台");
     await waitFor(() => expect(f.log.world.activeSceneEntityId).toBeTruthy());
     view.rerender(f.ui());
     click(/人物牌堆/);
     expect(valueOf("公开名称：陌生人")).toBe("陌生人");
     expect(valueOf("玩家可见介绍：陌生人")).toBe("");
     click("让 TA 登场");
-    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
+    await waitFor(() => expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({
+      stagePresence: { inScene: true }, presentation: "banner",
+    })));
+    expect(f.presence).not.toHaveBeenCalled();
     view.rerender(f.ui());
     click("以 TA 身份发言");
     expect(valueOf("台词：陌生人")).toBe("往前走。");
@@ -1430,8 +1693,11 @@ describe("沙盒导演台", () => {
     expect(valueOf("玩家可见介绍：" + npc.name)).toBe(npc.playerDescription);
     expect(card.getByText(/仅 KP 参考/).parentElement?.textContent?.match(/公寓管理人11岁的儿子/g)).toHaveLength(1);
     fireEvent.click(card.getByRole("button", { name: "让 TA 登场" }));
-    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
-    expect(f.publish).toHaveBeenLastCalledWith({ kind: "npc", sourceId: npc.id, name: npc.name, description: npc.playerDescription });
+    await waitFor(() => expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({
+      stagePresence: { inScene: true }, presentation: "banner",
+    })));
+    expect(f.presence).not.toHaveBeenCalled();
+    expect(f.publish).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "npc", sourceId: npc.id, name: npc.name, description: npc.playerDescription }));
     view.rerender(f.ui());
     fireEvent.click(card.getByRole("button", { name: "以 TA 身份发言" }));
     expect(valueOf("台词：" + npc.name)).toBe("你在找谁？");
@@ -1448,12 +1714,12 @@ describe("沙盒导演台", () => {
     expect(valueOf("舞台公开名称")).toBe("戰鬥");
     fill("舞台公开名称", "雨夜");
     fill("玩家可见的开场描述", "忽然传来脚步声。");
-    click("切换并呈现舞台");
+    click("切换并呈现新舞台");
     await waitFor(() => expect(f.log.world.activeSceneEntityId).toBeTruthy());
     expect(f.log.world.entities.get(f.log.world.activeSceneEntityId!)?.name).toBe("雨夜");
     expect(f.submitConfirmed).toHaveBeenLastCalledWith(expect.objectContaining({
       type: "scene.focused", payload: expect.objectContaining({ announcement: "🎬 雨夜" }),
-    }));
+    }), undefined);
     expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toContain("私密真名");
   });
 
@@ -1468,6 +1734,8 @@ describe("沙盒导演台", () => {
     const section = within(screen.getByLabelText("检定相关线索：林默"));
     expect(section.getAllByRole("button", { name: "改字公开" })).toHaveLength(2);
     click(/线索与纸条/);
+    click("倒放的曲序");
+    click(/私塞纸条/);
     fill("玩家可见草稿：倒放的曲序", "私发草稿");
     click(/舞台与换场/);
     click("直接公开");
@@ -1521,13 +1789,18 @@ describe("沙盒导演台", () => {
     expect(within(screen.getByLabelText("导演台抽屉")).getAllByRole("button")).toHaveLength(4);
     expect(document.body.textContent).not.toMatch(/当前现场重建|房间记录 #|事实定位|跨场景/);
     const changeStage = async (label: string, expected: string, edited?: string) => {
+      view.rerender(f.ui());
       click(/舞台与换场/);
       click("地点舞台：" + label);
       const input = "玩家可见介绍：" + label;
       await ready(input);
       expect(valueOf(input)).toBe(expected);
       if (edited) fill(input, edited);
-      click("切换并呈现舞台");
+      click("切换并呈现新舞台");
+      if (screen.queryByText("确认切换")) {
+        expect(screen.getAllByRole<HTMLInputElement>("checkbox").every(box => !box.checked)).toBe(true);
+        click("确认切换");
+      }
       await waitFor(() => expect(f.log.world.entities.get(f.log.world.activeSceneEntityId!)?.name).toBe(label));
       view.rerender(f.ui());
     };
@@ -1542,14 +1815,17 @@ describe("沙盒导演台", () => {
     expect(screen.queryByLabelText("人物：沉默的演员")).toBeNull();
     fill("玩家可见介绍：守夜档案员", "袖口沾了墨的老人。");
     click("让 TA 登场");
-    await waitFor(() => expect(f.presence).toHaveBeenCalledOnce());
+    await waitFor(() => expect(f.publish).toHaveBeenCalledWith(expect.objectContaining({
+      stagePresence: { inScene: true }, presentation: "banner",
+    })));
+    expect(f.presence).not.toHaveBeenCalled();
     const id = f.session.getPublicEntityProfile("npc", "npc-archivist")!.roomEntityId;
-    expect(f.presence).toHaveBeenCalledWith(id, true);
+    expect(f.log.world.stageAppearanceHistory.get(first)?.has(id)).toBe(true);
     expect(f.log.world.currentStagePresence.get(first)?.has(id)).toBe(true);
     view.rerender(f.ui());
     click("暂时退场");
     await waitFor(() => expect(f.log.world.currentStagePresence.get(first)?.has(id)).toBe(false));
-    expect(f.presence).toHaveBeenCalledWith(id, false);
+    expect(f.presence).toHaveBeenCalledWith(id, false, "silent", expect.anything());
     await changeStage("积灰铁架", f.pkg.locations[1]!.playerDescription!);
     click(/人物牌堆/);
     expect(valueOf("玩家可见介绍：守夜档案员")).toBe("袖口沾了墨的老人。");
@@ -1560,7 +1836,7 @@ describe("沙盒导演台", () => {
     expect(f.session.isNpcOnStage(id)).toBe(false);
     click(/人物牌堆/);
     expect(valueOf("玩家可见介绍：守夜档案员")).toBe("袖口沾了墨的老人。");
-    expect(f.publish.mock.calls.map(([row]) => row.sourceId)).toEqual(["location-source", "npc-archivist", "location-archive"]);
+    expect(f.publish.mock.calls.map(([row]) => row.sourceId)).toEqual(["npc-archivist"]);
     expect(JSON.stringify(f.log.viewsAfter(f.alice, 0))).not.toMatch(/暗门藏在第三排|保住工作|已被调包/);
     expect(f.log.eventsAfter(0).filter(event => event.type === "scene.focused").map(event => event.payload.announcement))
       .toEqual(["🎬 剧院后门", "🎬 积灰铁架", "🎬 剧院后门"]);
@@ -1579,18 +1855,18 @@ describe("沙盒导演台", () => {
     await f.session.focusStage(stage);
     render(f.ui());
     click(/线索与纸条/);
-    const rows = within(screen.getByLabelText("线索与纸条牌堆")).getAllByRole("article");
-    expect(rows.map(card => card.getAttribute("aria-label"))).toEqual(["倒放的曲序", "失踪者登记簿"]);
-    expect(rows[0]!.textContent).toContain("当前相关");
-    expect(rows[1]!.textContent).toContain("仅守秘人");
-    expect(rows[1]!.textContent).toContain("假名");
+    const rows = within(screen.getByLabelText("线索与纸条牌堆")).getAllByRole("button");
+    expect(rows.map(row => row.textContent)).toEqual(["倒放的曲序", "失踪者登记簿"]);
+    expect(rows.map(row => row.closest("details")?.open)).toEqual([true, false]);
+    fireEvent.click(rows[1]!);
+    const card = within(screen.getByRole("article", { name: "失踪者登记簿" }));
+    expect(card.getByText("仅守秘人")).toBeTruthy();
+    expect(card.getByText(/假名/)).toBeTruthy();
     const label = "玩家可见草稿：失踪者登记簿";
     expect(valueOf(label)).toBe("");
-    expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(card.getByRole("button", { name: /私塞纸条/ }));
     fill(label, "只有第一行留着指纹。");
     fill("发送标题：失踪者登记簿", "第一页");
-    const card = within(rows[1]!);
-    fireEvent.click(card.getByRole("button", { name: /私塞纸条/ }));
     expect(card.getByRole("button", { name: "仅发给所选调查员" }).hasAttribute("disabled")).toBe(true);
     expect(card.queryByRole("checkbox", { name: /主持/ })).toBeNull();
     fireEvent.click(card.getByRole("checkbox", { name: /小林/ }));
@@ -1600,9 +1876,9 @@ describe("沙盒导演台", () => {
     await screen.findByText(/已私发给/);
     expect(valueOf(label)).toBe("");
     expect(valueOf("发送标题：失踪者登记簿")).toBe("失踪者登记簿");
-    expect(card.getByRole("button", { name: "公开给全桌" }).hasAttribute("disabled")).toBe(true);
+    expect(card.getByRole("button", { name: "直接公开给全桌" }).hasAttribute("disabled")).toBe(true);
     fill(label, "纸上有两个签名。");
-    fireEvent.click(card.getByRole("button", { name: "公开给全桌" }));
+    fireEvent.click(card.getByRole("button", { name: "直接公开给全桌" }));
     await waitFor(() => expect(f.deliver).toHaveBeenLastCalledWith({ clueId: "clue-register", kind: "clue",
       title: "失踪者登记簿", content: "纸上有两个签名。", targetSeatIds: undefined }));
     await screen.findByText("已公开给全桌");
@@ -1624,9 +1900,9 @@ describe("沙盒导演台", () => {
     const view = render(f.ui());
     click(/线索与纸条/);
     click("+ 临时手写新纸条");
-    fill("玩家可见草稿：临时纸条", "信件夹层有字。");
     const card = within(screen.getByLabelText("临时纸条"));
     fireEvent.click(card.getByRole("button", { name: /私塞纸条/ }));
+    fill("玩家可见草稿：临时纸条", "信件夹层有字。");
     fireEvent.click(card.getByRole("checkbox", { name: /小林/ }));
     f.commit({ type: "table.member.updated", audience: { kind: "room" }, payload: {
       seatId: f.alice.seatId, gameRole: "keeper",
@@ -1649,13 +1925,14 @@ describe("沙盒导演台", () => {
     click(/线索与纸条/);
     fill("搜索全部模组线索", "周三");
     expect(screen.queryByLabelText("失踪者登记簿")).toBeNull();
+    click("泛黄的纸");
     expect(valueOf("玩家可见草稿：泛黄的纸")).toBe("周三放假");
-    click("公开给全桌");
+    click("直接公开给全桌");
     await screen.findByText("已公开给全桌");
     expect(f.deliver).toHaveBeenCalledWith(expect.objectContaining({ kind: "handout", clueId: "page", content: "周三放假" }));
     click("+ 临时手写新纸条");
-    fill("玩家可见草稿：临时纸条", "信已经寄出。");
     fireEvent.click(within(screen.getByLabelText("临时纸条")).getByRole("button", { name: /私塞纸条/ }));
+    fill("玩家可见草稿：临时纸条", "信已经寄出。");
     for (const name of [/小林/, /小周/]) fireEvent.click(screen.getByRole("checkbox", { name }));
     click("仅发给所选调查员");
     await waitFor(() => expect(f.deliver).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1722,11 +1999,12 @@ describe("沙盒导演台", () => {
     click("地点舞台：剧院后门");
     for (const tab of [/舞台与换场/, /人物牌堆/, /剧情与检定备忘/, /线索与纸条/]) {
       click(tab);
+      if (tab.test("线索与纸条")) click("倒放的曲序");
       click(/在原文中定位/);
       expect(jump).toHaveBeenLastCalledWith(expect.objectContaining({ ...ref, excerpt: "雨敲门" }));
     }
     expect(valueOf("玩家可见草稿：倒放的曲序")).toBe("寻找 剧院后门 和 相关对象");
-    click("公开给全桌");
+    click("直接公开给全桌");
     await screen.findByText("已公开给全桌");
     expect(JSON.stringify(f.deliver.mock.calls)).not.toMatch(/v2_|coc-room-pdf|私密身份|线索含义/);
   });

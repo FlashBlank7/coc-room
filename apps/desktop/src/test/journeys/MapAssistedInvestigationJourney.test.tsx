@@ -22,7 +22,7 @@ import {
   detectSceneEntriesV2,
   handleModuleSceneDropV2,
 } from "../../components/room/v2/investigation-workspace-helpers";
-import { clickDirector, directorSession, placeInvestigator } from "./director-session";
+import { clickDirector, directorSession, placeInvestigator, switchDirectorStage } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -117,6 +117,9 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
     // sequencer; this is a component/protocol journey, not a browser E2E.
     const boardSubmit = vi.fn().mockResolvedValue("submitted");
     renderRoom(authority.world, miniHostSeat, boardSubmit);
+    fireEvent.click(screen.getByRole("button", { name: /打开 KP 导演台/ }));
+    fireEvent.click(screen.getByText("更多主持工具"));
+    fireEvent.click(screen.getByText("地图与画布"));
     fireEvent.change(screen.getByLabelText("画面类型"), { target: { value: "map" } });
     fireEvent.click(screen.getByRole("button", { name: "创建可选画面" }));
 
@@ -307,7 +310,7 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
         modulePackage={mapModule}
         world={authority.world}
         board={requireBoard(authority.world, boardId)}
-        session={mockSession(authority.world, miniHostSeat, presentationSubmit)}
+        session={directorSession(authority, presentationSubmit).session}
       />,
     );
     clickDirector(miniInvestigator.name + " 的棋子移到了「后台唱片室」，要切换场景吗？");
@@ -316,8 +319,8 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: mapInvestigation.publicOpening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
-    await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(2));
+    switchDirectorStage();
+    await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(1));
     expect(serializedCalls(presentationSubmit)).not.toContain(miniInvestigation.secrets.sceneSynopsis);
     expect(serializedCalls(presentationSubmit)).not.toContain(miniInvestigation.secrets.keeperNotes);
     authority.commitCalls(miniHostSeat, presentationSubmit);
@@ -340,8 +343,8 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
     const locationIntroduction = screen.getByLabelText(`玩家可见介绍：${mapModule.locations[0]!.name}`) as HTMLTextAreaElement;
     await waitFor(() => expect(locationIntroduction.disabled).toBe(false));
     fireEvent.change(locationIntroduction, { target: { value: mapInvestigation.publicLocation } });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
-    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(2));
+    switchDirectorStage();
+    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(1));
     expect(serializedCalls(locationSubmit)).toContain(mapInvestigation.publicLocation);
     expect(serializedCalls(locationSubmit)).not.toContain(mapInvestigation.secrets.location);
     expect(authority.playerWorld.activeSceneEntityId).not.toBe(openingId);
@@ -362,7 +365,7 @@ describe("segmented task journey: map-assisted investigation (not browser E2E)",
     await waitFor(() => expect(npcIntroduction.disabled).toBe(false));
     fireEvent.change(npcIntroduction, { target: { value: mapInvestigation.publicNpc } });
     fireEvent.click(screen.getByRole("button", { name: "让 TA 登场" }));
-    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(1));
     expect(serializedCalls(npcSubmit)).toContain(mapInvestigation.publicNpc);
     expect(serializedCalls(npcSubmit)).not.toContain(mapInvestigation.secrets.npc);
     expect(serializedCalls(npcSubmit)).not.toContain("board.item.upserted");

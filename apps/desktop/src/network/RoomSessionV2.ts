@@ -31,7 +31,14 @@ import {
   createPregenSecretNoticeV2,
   isPregenSecretNoticeV2,
   createClueDeliveryV2,
-  createStagePresenceV2,
+  isEntityOnStageV2,
+  requiresStageV231,
+  ROOM_STAGE_V231_CAPABILITY,
+  roomStageV231CapabilitySchema,
+  type RoomEntityV2,
+  type StageContentsV2,
+  type StagePresentationV2,
+  type StageUpdateModeV2,
   publicEntityProfileKeyV2,
   chatMessageEventV2Schema,
   systemNoticeEventV2Schema,
@@ -216,6 +223,29 @@ interface RoomTransportV2Like {
   sendToPeer(peerId: string, message: RoomWireMessage): boolean;
 }
 
+/** 确认框打开时保存舞台版本。重试同一动作须沿用原 commandId。 */
+export interface StageCommandOptionsV2 {
+  expectedStageRevision?: number;
+  commandId?: ReturnType<Crypto["randomUUID"]>;
+}
+
+export type PublicEntityProfileInputV2 = StageCommandOptionsV2 & {
+  sourceId: string;
+  name?: string;
+  description?: string;
+  publicDescription?: string;
+  artifactIds?: readonly string[];
+} & (
+  | { kind: PublicEntityProfileV2["kind"]; stagePresence?: never; presentation?: "profile" }
+  | { kind: "npc"; stagePresence: { inScene: true }; presentation?: Exclude<StagePresentationV2, "profile"> }
+  | { kind: "npc"; stagePresence: { inScene: false }; presentation?: "silent" }
+);
+
+export interface FocusStageOptionsV2 extends StageCommandOptionsV2 {
+  announcement?: string;
+  sceneEntity?: RoomEntityV2;
+}
+
 export interface RoomSessionV2Options {
   room: RoomRecord;
   displayName: string;
@@ -343,9 +373,10 @@ export class RoomSessionV2 {
   private readonly sceneChangeDelivery = new SceneChangeDeliveryWindow();
   private hostChargenConnectionId?: string;
   private hostSlice1ConnectionId?: string;
+  private hostStageConnectionId?: string;
   private hostDicePreviewSupported = false;
   private hostChargenClockOffsetMs = 0;
-  private readonly chargenConnections = new Map<string, { connectionId: string; negotiated: boolean; dicePreview?: boolean; slice1?: boolean; ready?: boolean }>();
+  private readonly chargenConnections = new Map<string, { connectionId: string; negotiated: boolean; dicePreview?: boolean; slice1?: boolean; stageV231?: boolean; ready?: boolean }>();
   private readonly chargenCache = new Map<string, ChargenPreviewMessage>();
   private readonly chargenReceivedRevisions = new Map<string, number>();
   private readonly chargenSentRevisions = new Map<string, number>();
@@ -624,9 +655,7 @@ export class RoomSessionV2 {
   }
 
   /** 发布或修订公开名片，保留已有房间实体和未改动的展示资料，返回房间实体编号。 */
-  async publishPublicEntityProfile(input: {
-    kind: PublicEntityProfileV2["kind"]; sourceId: string; name?: string; description?: string; artifactIds?: readonly string[];
-  }): Promise<string> {
+  async publishPublicEntityProfile(input: PublicEntityProfileInputV2): Promise<string> {
     if (!this.canKeep) throw new Error("只有 KP 可以发布人物或地点");
     const world = this.world;
     const { kind, sourceId } = input;
@@ -636,37 +665,83 @@ export class RoomSessionV2 {
     if (previous && (previous.kind !== kind || previous.audience.kind !== "room")) throw new Error("实体已变更，请重新选择");
     const name = input.name ?? previous?.name;
     if (!name?.trim()) throw new Error("请填写公开名称");
-    const entityId = previous?.entityId ?? globalThis.crypto.randomUUID();
+    const entityId = previous?.entityId ?? input.commandId ?? globalThis.crypto.randomUUID();
+    const sceneEntityId = world.publicStageEntityId;
+    if (input.stagePresence && (!sceneEntityId || world.activeSceneEntityId !== sceneEntityId)) {
+      throw new Error("请先选择当前公开舞台");
+    }
+    if (input.stagePresence && !input.stagePresence.inScene && !previous) throw new Error("人物尚未登场");
     const sourceRef = { moduleId, kind, id: entityIdSchema.parse(sourceId), ...(world.activeModule && { revision: world.activeModule.revision }) };
     await this.submitConfirmed({
       type: "entity.upserted", audience: { kind: "room" },
-      payload: { entity: {
-        schemaVersion: 2, entityId, kind, revision: (previous?.revision ?? 0) + 1,
-        audience: { kind: "room" }, name, description: input.description ?? previous?.description ?? "",
-        artifactIds: [...(input.artifactIds ?? previous?.artifactIds ?? [])],
-        data: { ...previous?.data, sourceRef }, extensions: previous?.extensions ?? {},
-      } },
-    });
+      payload: {
+        ...(input.stagePresence && sceneEntityId ? {
+          stagePresence: { sceneEntityId, inScene: input.stagePresence.inScene },
+          presentation: input.presentation ?? (input.stagePresence.inScene ? "banner" : "silent"),
+          expectedStageRevision: input.expectedStageRevision ?? world.stageRevision,
+        } : input.presentation || input.expectedStageRevision !== undefined ? {
+          presentation: "profile", expectedStageRevision: input.expectedStageRevision ?? world.stageRevision,
+        } : {}),
+        entity: {
+          schemaVersion: 2, entityId, kind, revision: (previous?.revision ?? 0) + 1,
+          audience: { kind: "room" }, name, description: input.publicDescription ?? input.description ?? previous?.description ?? "",
+          artifactIds: [...(input.artifactIds ?? previous?.artifactIds ?? [])],
+          data: { ...previous?.data, sourceRef }, extensions: previous?.extensions ?? {},
+        },
+      },
+    }, input.commandId);
     return entityId;
   }
 
-  /** 聚焦已有舞台实例，回访时沿用该实例的地点记忆。 */
-  async focusStage(sceneEntityId: string): Promise<string> {
-    return this.submitConfirmed({ type: "scene.focused", audience: { kind: "room" }, payload: { sceneEntityId } });
+  /** 省略名单才沿用 V2.3 回访记忆。新版即使无人也应明确传两个空数组。 */
+  async focusStage(sceneEntityId: string, stageContents?: StageContentsV2, options: FocusStageOptionsV2 = {}): Promise<string> {
+    if (!stageContents && (options.sceneEntity || options.expectedStageRevision !== undefined)) {
+      throw new Error("新版切幕需要明确的携带名单");
+    }
+    return this.submitConfirmed({ type: "scene.focused", audience: { kind: "room" }, payload: {
+      sceneEntityId, ...(options.announcement !== undefined && { announcement: options.announcement }),
+      ...(stageContents && { stageContents, expectedStageRevision: options.expectedStageRevision ?? this.world.stageRevision,
+        ...(options.sceneEntity && { sceneEntity: options.sceneEntity }) }),
+    } }, options.commandId);
   }
 
-  /** 登退场绑定当前舞台与最新公开 NPC 修订，迟到的换场操作由权威端拒绝。 */
-  async setNpcStagePresence(npcEntityId: string, present: boolean): Promise<string> {
+  /** 更新同一实例，不重复聚焦，不重置骰子和在场名单。 */
+  async updateStageDescription(mode: StageUpdateModeV2 | "quiet", publicDescription: string, options: StageCommandOptionsV2 = {}): Promise<string> {
+    const world = this.world;
+    const id = world.publicStageEntityId;
+    if (!id || id !== world.activeSceneEntityId) throw new Error("请先选择当前公开舞台");
+    const updateMode = mode === "quiet" ? "description" : mode;
+    const expectedStageRevision = options.expectedStageRevision ?? world.stageRevision;
+    const entity = world.entities.get(id);
+    if (entity) {
+      return this.submitConfirmed({ type: "entity.upserted", audience: { kind: "room" }, payload: {
+        entity: { ...entity, revision: entity.revision + 1, description: publicDescription },
+        updateMode, expectedStageRevision,
+      } }, options.commandId);
+    }
+    const location = world.tableActivities.locations[id];
+    if (!location) throw new Error("当前画布地点不存在");
+    return this.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: {
+      action: { ...location, kind: "activity.location.publish", text: publicDescription }, updateMode, expectedStageRevision,
+    } }, options.commandId);
+  }
+
+  async setNpcStagePresence(npcEntityId: string, present: boolean, presentation: "banner" | "silent" = present ? "banner" : "silent",
+    options: StageCommandOptionsV2 = {}): Promise<string> {
     const world = this.world;
     const npc = world.entities.get(npcEntityId);
-    if (!npc || !world.activeSceneEntityId) throw new Error("请先选择当前舞台和已公开的人物");
-    return this.submitConfirmed(createStagePresenceV2(npc, world.activeSceneEntityId, present));
+    if (npc?.kind !== "npc" || npc.audience.kind !== "room" || !world.publicStageEntityId
+      || world.publicStageEntityId !== world.activeSceneEntityId) throw new Error("请先选择当前公开舞台和已公开的人物");
+    return this.submitConfirmed({ type: "entity.upserted", audience: { kind: "room" }, payload: {
+      entity: { ...npc, revision: npc.revision + 1 },
+      stagePresence: { sceneEntityId: world.publicStageEntityId, inScene: present },
+      presentation, expectedStageRevision: options.expectedStageRevision ?? world.stageRevision,
+    } }, options.commandId);
   }
 
-  /** 只查本舞台当前在场集合，过去登过场不代表仍在这里。 */
   isNpcOnStage(npcEntityId: string): boolean {
-    const { activeSceneEntityId, currentStagePresence } = this.world;
-    return !!activeSceneEntityId && !!currentStagePresence.get(activeSceneEntityId)?.has(npcEntityId);
+    const world = this.world;
+    return world.entities.get(npcEntityId)?.kind === "npc" && isEntityOnStageV2(world, npcEntityId);
   }
 
   /** 每次发行使用新编号，只发本次确认的正文和附件。私发目标是成员席位，省略才公开。 */
@@ -676,10 +751,18 @@ export class RoomSessionV2 {
   }): Promise<string> {
     if (!this.canKeep) throw new Error("只有 KP 可以发放线索或资料");
     const artifactId = globalThis.crypto.randomUUID();
-    await this.submitConfirmed(createClueDeliveryV2({
+    const delivery = createClueDeliveryV2({
       artifactId, sourceEntityId: input.clueId, kind: input.kind ?? "clue", title: input.title, body: input.content,
       targetSeatIds: input.targetSeatIds, attachments: input.attachments,
-    }));
+    });
+    const active = this.world.activeModule;
+    if (active && input.clueId && delivery.type === "artifact.upserted") {
+      // 只保存发行当时的来源身份，不能在读卡时借用当前挂载的模组。
+      const artifact = delivery.payload.artifact;
+      artifact.extensions.sourceModuleId = active.moduleId;
+      artifact.extensions.sourceRef = { moduleId: active.moduleId, revision: active.revision, kind: artifact.kind, id: input.clueId };
+    }
+    await this.submitConfirmed(delivery);
     return artifactId;
   }
 
@@ -1016,6 +1099,9 @@ export class RoomSessionV2 {
 
   /** Old hosts parse command payloads strictly; only negotiated hosts accept guards. */
   private proposalForHost(proposal: RoomEventProposalV2): RoomEventProposalV2 {
+    if (!this.isHost && !this.hostStageConnectionId && requiresStageV231(proposal)) {
+      throw new Error("房主版本不支持新版舞台操作，请更新房主后重试，命令未发送");
+    }
     const unsupported = slice1CompatibilityReasonV2(proposal);
     if (!this.isHost && !this.hostSlice1ConnectionId && unsupported) {
       throw new Error(`房主版本不支持${unsupported}；请更新房主后重试，命令未发送`);
@@ -1606,6 +1692,7 @@ export class RoomSessionV2 {
         seat: { ...seat, extensions: { ...seat.extensions,
           [CHARGEN_PREVIEW_CAPABILITY]: { version: 2, connectionId, serverTime: this.clock().toISOString() },
           [ROOM_SLICE1_CAPABILITY]: { version: 1, connectionId },
+          [ROOM_STAGE_V231_CAPABILITY]: { version: 1, connectionId },
         } } });
       this.emitPresence();
       this.onSeatAuthenticated?.(seat.seatId);
@@ -1678,6 +1765,8 @@ export class RoomSessionV2 {
       this.hostDicePreviewSupported = capability.success && capability.data.version === 2;
       const slice1 = roomSlice1CapabilitySchema.safeParse(message.seat!.extensions[ROOM_SLICE1_CAPABILITY]);
       this.hostSlice1ConnectionId = slice1.success ? slice1.data.connectionId : undefined;
+      const stage = roomStageV231CapabilitySchema.safeParse(message.seat!.extensions[ROOM_STAGE_V231_CAPABILITY]);
+      this.hostStageConnectionId = stage.success && stage.data.connectionId === this.hostSlice1ConnectionId ? stage.data.connectionId : undefined;
       this.hostChargenClockOffsetMs = capability.success && capability.data.serverTime
         ? Date.parse(capability.data.serverTime) - this.clock().getTime() : 0;
       this.setAuthenticationState("authenticated");
@@ -1922,6 +2011,12 @@ export class RoomSessionV2 {
       const actor = command.type === "event.submit" && command.proposal.type === "chat.message"
         && chatMessageEventV2Schema.shape.payload.parse(command.proposal.payload).pregenClaim
         ? authenticatedClaimSender(this.effectiveSeat(seat), command.sender) : this.effectiveSeat(seat);
+      // 旧端仍可参加普通操作。新版事件一旦落盘就无法降级回放，须在提交之前拦截。
+      if (command.type === "event.submit" && requiresStageV231(command.proposal as RoomEventProposalV2)
+        && [...this.chargenConnections.values()].some(connection => connection.ready && !connection.stageV231)
+        && !sequencer.preflightCommand(command, actor).duplicate) {
+        throw new RoomCommandRejectedError("有成员的客户端版本不支持新版舞台操作，请更新后重试", "CONFLICT");
+      }
       const { event, duplicate } = sequencer.commitCommand(command, actor);
       // 先用原修订和席位写保护预检整张卡。转换或校验失败时未持久化、未广播认领。
       const claim = event.type === "chat.message" && event.payload.pregenClaim ? event : undefined;
@@ -2122,7 +2217,7 @@ export class RoomSessionV2 {
     const boundedSequence = Math.min(lastSequence, sequencer.lastSequence);
     // 先按当前认证席位投影整份历史，再分页或补发游标之前的可见记录。
     const history = sequencer.viewsAfter(seat, 0);
-    if (!this.chargenConnections.get(peerId)?.slice1 && history.some(view => !this.ensurePeerCanReadView(peerId, view))) return;
+    if (history.some(view => !this.ensurePeerCanReadView(peerId, view))) return;
     const views: RoomEventViewV2[] = [];
     for (const view of history) {
       if (viewSequence(view) > boundedSequence) {
@@ -2270,6 +2365,7 @@ export class RoomSessionV2 {
       ...(this.hostDicePreviewSupported || this.hostSlice1ConnectionId ? { seat: { ...this.localSeat, extensions: {
         ...this.localSeat.extensions,
         ...(this.hostDicePreviewSupported ? { [CHARGEN_PREVIEW_CAPABILITY]: { version: 2 as const, connectionId: this.hostChargenConnectionId } } : {}),
+        ...(this.hostStageConnectionId ? { [ROOM_STAGE_V231_CAPABILITY]: { version: 1 as const, connectionId: this.hostStageConnectionId } } : {}),
         ...(this.hostSlice1ConnectionId ? { [ROOM_SLICE1_CAPABILITY]: { version: 1 as const, connectionId: this.hostSlice1ConnectionId } } : {}),
       } } } : {}),
     })) this.activeSyncRequest = undefined;
@@ -2281,8 +2377,10 @@ export class RoomSessionV2 {
   }
 
   private ensurePeerCanReadView(peerId: string, view: RoomEventViewV2): boolean {
-    if (this.chargenConnections.get(peerId)?.slice1 || view.view !== "full") return true;
-    const reason = slice1CompatibilityReasonV2(view.event);
+    if (view.view !== "full") return true;
+    const connection = this.chargenConnections.get(peerId);
+    const reason = !connection?.stageV231 && requiresStageV231(view.event) ? "新版舞台操作"
+      : connection?.slice1 ? undefined : slice1CompatibilityReasonV2(view.event);
     if (!reason) return true;
     const message = `客户端版本不支持本桌的${reason}；请更新客户端后重新加入`;
     this.protocolUpdateNotices.set(peerId, message);
@@ -2333,6 +2431,8 @@ export class RoomSessionV2 {
     }
     const slice1 = roomSlice1CapabilitySchema.safeParse(advertised.extensions[ROOM_SLICE1_CAPABILITY]);
     if (slice1.success && slice1.data.connectionId === connection.connectionId) connection.slice1 = true;
+    const stage = roomStageV231CapabilitySchema.safeParse(advertised.extensions[ROOM_STAGE_V231_CAPABILITY]);
+    if (connection.slice1 && stage.success && stage.data.connectionId === connection.connectionId) connection.stageV231 = true;
   }
 
   private witnessedPreview(preview: PublicChargenPreviewWireDto, seat: SeatV2, tableSeatId: string): PublicChargenPreviewWireDto {
@@ -2465,6 +2565,7 @@ export class RoomSessionV2 {
   private resetChargenPreviews(): void {
     this.hostChargenConnectionId = undefined;
     this.hostSlice1ConnectionId = undefined;
+    this.hostStageConnectionId = undefined;
     this.hostDicePreviewSupported = false;
     this.hostChargenClockOffsetMs = 0;
     this.chargenCache.clear();

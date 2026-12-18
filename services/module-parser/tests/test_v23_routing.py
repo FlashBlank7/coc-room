@@ -281,6 +281,79 @@ def test_large_offline_guide_keeps_the_last_scene_and_its_cast():
     parse_with_compiled_protocol(package, normalized_text=source.text)
 
 
+def test_setup_topics_and_ending_branches_keep_original_evidence():
+    class Provider:
+        def extract_ontology(self, window):
+            a, b, c = window.passage_ids[:3]
+            return {"setupCandidates": [
+                {"kind": "pacing", "content": "午夜前安排马车抵达，然后出发。", "passageIds": [a]},
+                {"kind": "keeper", "content": "次日中午再检查病情。", "passageIds": [b]},
+                {"kind": "keeper", "title": "车站接应", "content": "等待调查员。", "passageIds": [c]},
+            ]}
+
+        def extract_mechanics(self, window, catalog):
+            a, b, c = window.passage_ids[3:]
+            base = {"title": "HE：归家", "condition": {"kind": "flag", "key": "escaped", "equals": True},
+                    "publicOutcomeDraft": "调查员回到家中。", "keeperEpilogueNotes": "", "passageIds": [a]}
+            return {"endings": [
+                {**base, "id": "first"},
+                {**base, "id": "copy", "title": "he : 归家", "passageIds": [b], "keeperEpilogueNotes": "保留日记。"},
+                {**base, "id": "other", "condition": {"kind": "day_range", "minDay": 2}},
+                {**base, "id": "reward", "sanRewardFormula": "1d6"},
+                {**base, "id": "branch", "publicOutcomeDraft": "调查员永远留在镇上。"},
+                {**base, "id": "bad", "title": "BE：归家", "passageIds": [c]},
+            ]}
+
+    source = _pdf({3: "车站。", 5: "在走廊", 8: "在花园", 9: "回家。", 10: "日记。", 11: "留在镇上。"})
+    pkg = compile_module_v2(source, Provider(), keeper_guide=True)
+    assert [n["title"] for n in pkg["keeperNotes"]] == ["午夜前安排马车抵达", "次日中午再检查病情", "车站接应"]
+    assert len(pkg["endings"]) == len(pkg["keeperGuide"]["endings"]) == 5
+    assert len(pkg["endings"][0]["anchors"]) == 2
+    assert pkg["endings"][0]["keeperEpilogueNotes"] == "保留日记。"
+    parse_with_compiled_protocol(pkg, normalized_text=source.text)
+
+
+@pytest.mark.parametrize("public_outcome", ["调查员终于回到家中。", ""], ids=["public-text", "no-public-text"])
+def test_ending_guide_outcome_never_uses_private_epilogue(public_outcome):
+    private_epilogue = "幕后主使仍在暗中监视调查员，勿向玩家透露。"
+
+    class Provider:
+        def extract_ontology(self, window):
+            return {}
+
+        def extract_mechanics(self, window, catalog):
+            return {"endings": [{
+                "id": "home", "title": "归家",
+                "condition": {"kind": "flag", "key": "escaped", "equals": True},
+                "publicOutcomeDraft": public_outcome, "keeperEpilogueNotes": private_epilogue,
+                "passageIds": [window.passage_ids[0]],
+            }]}
+
+    source = load_source_text("调查员终于回到家中。幕后主使仍在暗中监视调查员，勿向玩家透露。")
+    package = compile_module_v2(source, Provider(), keeper_guide=True)
+    [ending] = package["endings"]
+    assert ending["publicOutcomeDraft"] == public_outcome
+    assert ending["keeperEpilogueNotes"] == private_epilogue
+    [guide_ending] = package["keeperGuide"]["endings"]
+    assert guide_ending["outcome"] == public_outcome
+    assert private_epilogue not in guide_ending["outcome"]
+    parse_with_compiled_protocol(package, normalized_text=source.text)
+
+
+def test_incomplete_quotes_are_not_rules_but_short_reminders_survive():
+    source = load_source_text("🚪前厅。\n\n地点。医学成功的话莫蒂会在第二天中午醒来。但他也\n\n"
+                              "年了，经常为了研究长时间离开学校外出探险。\n\n，第三天离开。\n\n第二天中午车夫从旅馆出发。")
+    pkg = compile_module_v2(source, keeper_guide=True)
+    [rule] = pkg["sentinelRules"]
+    assert rule["summary"] == "第二天中午车夫从旅馆出发。"
+    assert rule["title"] != rule["summary"]
+    assert len(pkg["keeperGuide"]["timeline"]) == 1
+    assert len(pkg["passages"]) == 5
+    anchor = rule["anchors"][0]
+    assert source.text.encode("utf-16-le")[anchor["utf16Start"]*2:anchor["utf16End"]*2].decode("utf-16-le") == rule["summary"]
+    parse_with_compiled_protocol(pkg, normalized_text=source.text)
+
+
 def test_typed_setup_and_ambiguity_context_do_not_change_original_names():
     class Provider:
         def extract_ontology(self, window):

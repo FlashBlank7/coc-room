@@ -312,12 +312,50 @@ describe("RoomViewV2 room recovery entry points", () => {
     expect(screen.queryByText(/场景切换/)).toBeNull();
     view.rerender(<RoomViewV2 {...props} world={{ ...world, activeSceneEntityId: yard.entityId }} />);
     expect(screen.getByText("📍 场景切换 · 后院")).toBeTruthy();
-    expect(stage.getByText("老管家")).toBeTruthy();
+    const chip = stage.getByRole("button", { name: "老管家" });
+    expect(chip.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(chip);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+    expect(stage.getAllByText(profile.description)).toHaveLength(2);
+    fireEvent.click(chip);
     expect(stage.getByText(profile.description)).toBeTruthy();
     expect(stage.queryByText(npc.description)).toBeNull();
     view.rerender(<RoomViewV2 {...props} world={world} />);
     expect(screen.getByText("📍 场景切换 · 前厅")).toBeTruthy();
     expect(stage.queryByLabelText("当前情境中的人物")).toBeNull();
+  });
+
+  it("RoomViewV2 filters silent stage events and renders ceremonies separately from chat", () => {
+    const props = hostProps();
+    const scene = roomEntity("hall", "scene", "前厅", "雨停了。", {});
+    const world = { ...props.world, activeSceneEntityId: scene.entityId, publicStageEntityId: scene.entityId,
+      entities: new Map([[scene.entityId, scene]]) };
+    const entry = (sequence: number, payload: object) => fullView({
+      roomId: props.room.id, eventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), sequence,
+      sender: props.session.localSeat, type: "entity.upserted", payload,
+    });
+    const npc = roomEntity("actor", "npc", "车夫", "衣领上别着徽章。", {});
+    const views = [entry(1, { entity: npc, presentation: "banner", stagePresence: { sceneEntityId: "hall", inScene: true } }),
+      entry(2, { entity: npc, presentation: "silent", stagePresence: { sceneEntityId: "hall", inScene: false } }),
+      entry(3, { entity: npc, presentation: "silent", stagePresence: { sceneEntityId: "hall", inScene: true } }),
+      entry(4, { entity: scene, updateMode: "description" })];
+    const ui = render(<RoomViewV2 {...props} world={world} views={views} />);
+    expect(document.querySelectorAll("[id^=table-event-]")).toHaveLength(2);
+    const banner = screen.getByText("✦ 车夫 出现在现场");
+    expect(banner.closest("article")).toBeNull();
+    fireEvent.click(banner);
+    expect(banner.closest("details")?.open).toBe(true);
+    expect(screen.getByText("场景描述已更新")).toBeTruthy();
+    expect(screen.queryByText(/场景状态变化/)).toBeNull();
+    const changed = [...views, entry(5, { entity: scene, updateMode: "state_change" })];
+    ui.rerender(<RoomViewV2 {...props} world={world} views={changed} />);
+    expect(screen.getAllByText(/场景状态变化/)).toHaveLength(2);
+    expect(screen.queryByText(/场景切换/)).toBeNull();
+    ui.unmount();
+    render(<RoomViewV2 {...props} world={world} views={changed} />);
+    expect(screen.getAllByText(/场景状态变化/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /打开 KP 导演台/ }));
+    expect(screen.getByText("更多主持工具").closest("details")?.open).toBe(false);
   });
 
   it.each([true, false])("links public chat to one adjudication and hides handled actions (roll %s)", async roll => {
@@ -730,6 +768,7 @@ describe("RoomViewV2 board creation", () => {
     fireEvent.click(screen.getByRole("button", { name: "裁定后果" }));
     const drawer = screen.getByRole("dialog", { name: "导演台" });
     const cause = within(drawer).getByLabelText("根据哪件事推进剧情？") as HTMLSelectElement;
+    expect(within(drawer).getByText("更多主持工具").closest("details")?.open).toBe(true);
     expect(cause.value).toBe(eventId);
     await waitFor(() => expect(document.activeElement).toBe(cause));
     expect(screen.getAllByLabelText("根据哪件事推进剧情？")).toHaveLength(1);
@@ -1310,6 +1349,9 @@ describe("RoomViewV2 board creation", () => {
 
     render(<RoomViewV2 room={room} session={session} views={[]} world={createRoomWorldStateV2(room.id)} seats={[]} paths={{}} authenticationState="authenticated" setConnectionError={vi.fn()} onLeave={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole("button", { name: /打开 KP 导演台/ }));
+    fireEvent.click(screen.getByText("更多主持工具"));
+    fireEvent.click(screen.getByText("地图与画布"));
     fireEvent.change(screen.getByLabelText("画面类型"), { target: { value: "map" } });
     fireEvent.click(screen.getByRole("button", { name: "创建可选画面" }));
 

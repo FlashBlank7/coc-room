@@ -1,6 +1,7 @@
+import { ModuleRichText } from "./ModuleRichText";
 import { characteristicBandSuffix } from "../../lib/characteristic-bands";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { moduleStatEntries, resolveModuleSourceLabel, type ModulePackageV1 } from "@coc-room/protocol";
+import { sanitizeKeeperNoteTitle, sanitizeModuleDisplayText, moduleStatEntries, resolveModuleSourceLabel, type ModulePackageV1 } from "@coc-room/protocol";
 import {
   BookOpen,
   Clapperboard,
@@ -683,7 +684,7 @@ function KeeperNoteCard({
   entityNames: ReadonlyMap<string, string>;
 }) {
   return (
-    <EntityCard id={note.id} title={displayModuleTitle(note.title, entityNames, "主持人笔记")} keeper>
+    <EntityCard id={note.id} title={sanitizeKeeperNoteTitle(note.title, note.content, entityNames)} keeper>
       <SecretBlock label="主持人笔记">
         <RichText>{note.content}</RichText>
       </SecretBlock>
@@ -902,7 +903,7 @@ function SectionLabel({ children }: { children: ReactNode }) {
 
 function RichText({ children, className }: { children: string; className?: string }) {
   const names = useContext(EntityNames);
-  return <p className={cn("whitespace-pre-wrap text-sm leading-6 text-zinc-300", className)}>{displayModuleTitle(children, names, "关联条目")}</p>;
+  return <ModuleRichText className={cn("text-sm leading-6 text-zinc-300", className)} text={sanitizeModuleDisplayText(children, names)} />;
 }
 
 function EmptyResult({ query }: { query: string }) {

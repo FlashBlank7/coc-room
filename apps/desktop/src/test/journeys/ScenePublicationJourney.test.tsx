@@ -5,7 +5,7 @@ import { createRoomCommandV2, HostEventSequencerV2, type KeeperGuideV1, type Mod
 import { KeeperModuleWorkbenchV2 } from "../../components/room/v2/InvestigationWorkspaceV2";
 import { generateKeeperGuide } from "../../ai/keeper-guide";
 import { getRepository } from "../../data/repository";
-import { clickDirector, directorSession } from "./director-session";
+import { clickDirector, directorSession, switchDirectorStage } from "./director-session";
 import { miniModule, miniHostSeat } from "../scenarios/mini-investigation";
 
 vi.mock("../../ai/keeper-guide", () => ({ generateKeeperGuide: vi.fn() }));
@@ -41,7 +41,7 @@ function bookmark(sceneId: string) {
 
 const locationText = () => screen.getByLabelText<HTMLTextAreaElement>("玩家可见介绍：扬屋");
 const opening = () => screen.getByLabelText<HTMLTextAreaElement>("玩家可见的开场描述");
-const present = () => clickDirector("切换并呈现舞台");
+const present = switchDirectorStage;
 
 it("keeps unpublished opening drafts per scene across browsing and navigation, including an intentionally empty draft", async () => {
   const modulePackage = fixture();
@@ -63,7 +63,7 @@ it("keeps unpublished opening drafts per scene across browsing and navigation, i
   await waitFor(() => expect(opening().value).toBe("KP 临场改写：侍女领你们进了会客室。"));
   fireEvent.click(screen.getByRole("button", { name: "模组场景：失踪后调查" }));
   expect(opening().value).toBe("");
-  expect(screen.getByRole("button", { name: "切换并呈现舞台" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "切换并呈现新舞台" }).hasAttribute("disabled")).toBe(true);
   const otherRoom = room("room-opening-drafts-other");
   restored.rerender(<KeeperModuleWorkbenchV2 modulePackage={modulePackage} session={otherRoom.session} world={otherRoom.authority.world} />);
   await waitFor(() => expect(opening().disabled).toBe(false));
@@ -84,18 +84,33 @@ it("keeps the same location's later state out of the opening and isolates handwr
   await waitFor(() => expect(authority.world.activeSceneEntityId).toBeTruthy());
   refresh();
   const before = submitConfirmed.mock.calls.length;
-  present();
-  await waitFor(() => expect(opening().disabled).toBe(false));
+  const activeSceneId = authority.world.activeSceneEntityId;
+  const stageRevision = authority.world.stageRevision;
+  expect(screen.getByText("● 当前正处于此场景")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "切换并呈现新舞台" })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "更新场景描述" }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "广播场景状态变化" }).disabled).toBe(true);
   expect(submitConfirmed).toHaveBeenCalledTimes(before);
   fireEvent.change(opening(), { target: { value: "侍女送来了茶水。" } });
-  present();
+  clickDirector("更新场景描述");
   await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(before + 1));
-  expect(submitConfirmed.mock.calls.at(-1)![0].type).toBe("entity.upserted");
+  expect(submitConfirmed.mock.calls.at(-1)![0]).toMatchObject({ type: "entity.upserted", payload: {
+    entity: { entityId: activeSceneId, description: "侍女送来了茶水。" }, updateMode: "description", expectedStageRevision: stageRevision,
+  } });
+  refresh();
+  fireEvent.change(opening(), { target: { value: "远处的钟声响起，茶水仍冒着热气。" } });
+  const updatedRevision = authority.world.stageRevision;
+  clickDirector("广播场景状态变化");
+  await waitFor(() => expect(submitConfirmed).toHaveBeenCalledTimes(before + 2));
+  expect(submitConfirmed.mock.calls.at(-1)![0]).toMatchObject({ type: "entity.upserted", payload: {
+    entity: { entityId: activeSceneId, description: "远处的钟声响起，茶水仍冒着热气。" }, updateMode: "state_change", expectedStageRevision: updatedRevision,
+  } });
+  expect(authority.world.activeSceneEntityId).toBe(activeSceneId);
   refresh();
 
   clickDirector("地点舞台：扬屋");
   expect(locationText().value).toBe("");
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "切换并呈现舞台" }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "切换并呈现新舞台" }).disabled).toBe(true);
   bookmark("scene-meeting");
   expect(locationText().value).toBe(introductions(false)[0]!.text);
   expect(locationText().value).not.toContain("失踪");
@@ -105,7 +120,7 @@ it("keeps the same location's later state out of the opening and isolates handwr
   fireEvent.change(locationText(), { target: { value: "后来调查时，现场的首饰已经被收走。" } });
   bookmark("scene-meeting");
   expect(locationText().value).toBe("你们在扬屋的会客室落座。");
-  expect(submitConfirmed).toHaveBeenCalledTimes(before + 1);
+  expect(submitConfirmed).toHaveBeenCalledTimes(before + 2);
   const repository = await getRepository();
   const key = "room-publication:" + JSON.stringify([authority.world.roomId, modulePackage.moduleId, modulePackage.revision]);
   await waitFor(async () => expect(await repository.getSetting(key)).toContain("首饰已经被收走"));
@@ -119,7 +134,12 @@ it("keeps the same location's later state out of the opening and isolates handwr
   bookmark("scene-meeting");
   present();
   await waitFor(() => expect(authority.world.entities.get(authority.world.activeSceneEntityId!)?.description).toBe("你们在扬屋的会客室落座。"));
-  expect(submitConfirmed.mock.calls.filter(([proposal]) => proposal.type === "entity.upserted" && proposal.payload.entity.kind === "location")).toHaveLength(1);
+  const focused = submitConfirmed.mock.calls.filter(([proposal]) => proposal.type === "scene.focused");
+  expect(focused).toHaveLength(2);
+  expect(focused.at(-1)![0]).toMatchObject({ type: "scene.focused", payload: {
+    sceneEntity: { kind: "scene", data: { sourceRef: { kind: "location", id: "location-yangya" } } },
+    stageContents: { keepNpcIds: [], keepLocationIds: [] },
+  } });
   expect(JSON.stringify(submitConfirmed.mock.calls)).not.toMatch(/GLOBAL_FUTURE|KEEPER_ONLY_CONDITION|KP_SECRET|失踪|首饰/);
 });
 

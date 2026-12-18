@@ -1,3 +1,5 @@
+import { moduleClueArtifactId } from "../../../../lib/module-clue-id";
+import { ModuleRichText } from "../../../module/ModuleRichText";
 import { useEffect, useMemo, useState } from "react";
 import { extractModuleV2Blueprint, type ModulePackageV1, type RoomWorldStateV2 } from "@coc-room/protocol";
 import type { RoomSessionV2 } from "../../../../network/RoomSessionV2";
@@ -6,7 +8,7 @@ import { Input, Textarea } from "../../../ui/Field";
 import { ClueDiscoveryGuidance } from "../../../modules/ClueDiscoveryGuidance";
 import { sessionCanUseHumanKeeperWorkbench } from "../table-authority-ui";
 import { SourceLink, useDirectorTools, type DirectorProps, type DirectorTools } from "./director-tools";
-import { pinFirst, whisperRecipients, type DirectorCheck } from "./sandbox-decks";
+import { publishedCards, pinFirst, whisperRecipients, type DirectorCheck } from "./sandbox-decks";
 
 interface Card {
   id?: string;
@@ -18,6 +20,7 @@ interface Card {
   refs: ModulePackageV1["clues"][number]["sourceRefs"];
 }
 
+const newClue: Card = { name: "新建线索", kind: "clue", truth: "", text: "", refs: [] };
 const paper: Card = { name: "临时纸条", kind: "handout", truth: "", text: "", refs: [] };
 
 export function useClueDeck(tools: DirectorTools) {
@@ -53,14 +56,24 @@ export function useClueDeck(tools: DirectorTools) {
         truth: truth(row), text: publicText(row.content), refs: row.sourceRefs })),
     ];
   }, [pkg, publicText]);
-  const [drafts, setDrafts] = useState(new Map<string | undefined, { title: string; text: string }>());
-  const edit = (card: Card, draft?: { title: string; text: string }) => setDrafts(prev => {
+  const [hashes, setHashes] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    let live = true;
+    void Promise.all(pkg.clues.map(async clue => [clue.id, await moduleClueArtifactId(pkg, clue.id)] as const))
+      .then(ids => { if (live) setHashes(new Map(ids)); }, () => undefined);
+    return () => { live = false; };
+  }, [pkg]);
+  const published = useMemo(() => publishedCards(tools.world, pkg, hashes), [tools.world, pkg, hashes]);
+  const [drafts, setDrafts] = useState(new Map<string, { title: string; text: string }>());
+  const key = (card: Card, whisper: boolean) => JSON.stringify([card.kind, card.id, whisper]);
+  const get = (card: Card, whisper = false) => drafts.get(key(card, whisper));
+  const edit = (card: Card, whisper: boolean, draft?: { title: string; text: string }) => setDrafts(prev => {
     const next = new Map(prev);
-    if (draft) next.set(card.id, draft);
-    else next.delete(card.id);
+    if (draft) next.set(key(card, whisper), draft);
+    else next.delete(key(card, whisper));
     return next;
   });
-  return { cards, drafts, edit };
+  return { cards, published, hashes, get, edit };
 }
 type Deck = ReturnType<typeof useClueDeck>;
 type Recipient = ReturnType<typeof whisperRecipients>[number];
@@ -73,18 +86,25 @@ function ClueCard({ tools, deck, card, recipient, pinned }: {
   tools: DirectorTools; deck: Deck; card: Card; recipient?: Recipient; pinned?: boolean;
 }) {
   const { disabled, run, world, session, publicText, pkg } = tools;
-  const draft = deck.drafts.get(card.id) ?? { title: card.publicTitle ?? card.name, text: card.text };
+  const published = card.id ? deck.published.get(card.id) : undefined;
+  const [holders, setHolders] = useState<string[]>([]);
   const [open, setOpen] = useState(!!recipient);
   const [targets, setTargets] = useState<Recipient[]>(recipient ? [recipient] : []);
   const [notice, setNotice] = useState("");
   const seats = whisperRecipients(world);
+  const draft = deck.get(card, open) ?? {
+    title: publicText(published?.title ?? card.publicTitle ?? (card === newClue ? "" : card.name)),
+    text: publicText(published?.body ?? card.text),
+  };
   const title = publicText(draft.title).trim();
   const content = publicText(draft.text).trim();
-  const invalid = disabled || !title || !content || title.length > 240 || content.length > 50_000;
+  const existing = !open && published?.kind === "clue" && title === publicText(published.title) && content === publicText(published.body);
+  const giving = existing && world.latestCharacters.size > 0;
+  const invalid = disabled || !title || (!content && !giving && (open || card !== newClue)) || title.length > 240 || content.length > 50_000;
   const stale = targets.some(target => !seats.some(row => sameRecipient(target, row)));
   const validTargets = targets.length > 0 && !stale;
   const send = (privateNote: boolean) => {
-    if (invalid || (privateNote && !validTargets)) return;
+    if (open !== privateNote || invalid || (privateNote && !validTargets) || (giving && !holders.length)) return;
     setNotice("");
     void run(async () => {
       // 私发只认仍在座的成员席位。缺席时中止，绝不把空目标当成公开。两种发送均由会话新建资料。
@@ -94,43 +114,63 @@ function ClueCard({ tools, deck, card, recipient, pinned }: {
         setTargets([]);
         return;
       }
-      await session.deliverClueV2({ clueId: card.id, kind: card.kind, title, content,
-        targetSeatIds: privateNote ? targets.map(row => row.seatId) : undefined });
-      setNotice(privateNote ? "已私发给 " + targets.map(row => row.name).join("、") : "已公开给全桌");
+      if (giving && published) {
+        await session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: {
+          kind: "story.clue.give", artifactId: published.artifactId, characterIds: holders,
+          ...(world.activeModule && { sourceModuleId: pkg.moduleId }),
+        } } });
+      } else if (!privateNote && card.kind === "clue" && (holders.length || card === newClue)) {
+        const hash = card.id && (deck.hashes.get(card.id) ?? await moduleClueArtifactId(pkg, card.id));
+        const artifactId = hash && !session.world.artifacts.has(hash) ? hash : crypto.randomUUID();
+        // 即使旧卡已占用哈希，另发的新卡也能按同一不透明编号关联，避免在公开事件暴露原始条目名。
+        const sourceRef = hash && world.activeModule ? { moduleId: pkg.moduleId, revision: pkg.revision, clueHash: hash } : undefined;
+        await session.submitConfirmed({ type: "table.action", audience: { kind: "room" }, payload: { action: {
+          kind: "story.clue.publish", artifactId, title, body: content, characterIds: holders, ...(sourceRef && { sourceRef }),
+        } } });
+      } else {
+        await session.deliverClueV2({ clueId: card.id, kind: card.kind, title, content,
+          targetSeatIds: privateNote ? targets.map(row => row.seatId) : undefined });
+      }
+      setNotice(privateNote ? "已私发给 " + targets.map(row => row.name).join("、") : giving ? "已记录获得者" : "已公开给全桌");
       setOpen(false);
       setTargets([]);
-      // 私发后恢复玩家版底稿，避免把刚发出的秘密留在下一次全桌公开的输入框里。
-      if (privateNote || !card.id) deck.edit(card);
+      setHolders([]);
+      deck.edit(card, privateNote);
     }, "还没确认是否送达，请查看本桌资料再决定是否重发。");
   };
-  const change = (patch: Partial<typeof draft>) => { setNotice(""); deck.edit(card, { ...draft, ...patch }); };
-  return <article className="grid min-w-0 gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs" aria-label={card.name}>
+  const change = (patch: Partial<typeof draft>) => { setNotice(""); deck.edit(card, open, { ...draft, ...patch }); };
+  return <article className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-xs" aria-label={card.name}>
     <div className="flex flex-wrap items-center justify-between gap-1">
       <b className="break-words text-sm text-ink">{card.name}</b>
       {pinned && <span className="text-[11px] text-brass">📍 当前相关</span>}
       <SourceLink tools={tools} refs={card.refs} />
     </div>
     {card.id && <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-amber-100/80">
-      <span className="mr-2 rounded bg-amber-950 px-1.5 py-0.5 text-amber-300">仅守秘人</span>{card.truth || "无额外备注"}
+      <span className="mr-2 rounded bg-amber-950 px-1.5 py-0.5 text-amber-300">仅守秘人</span><ModuleRichText text={card.truth || "无额外备注"} />
     </div>}
     {card.kind === "clue" && card.id && pkg.keeperGuide?.preparation?.publicClues?.length ?
       <ClueDiscoveryGuidance compact modulePackage={pkg} clueId={card.id} publicText={content}
         sourceTextBySourceId={tools.reader.texts} onJumpToSource={tools.reader.jump} /> : null}
-    <Input aria-label={"发送标题：" + card.name} className="h-8 text-xs" maxLength={240} disabled={disabled}
+    <Input aria-label={"发送标题：" + card.name} className="h-8 text-xs" placeholder="填写发送标题" maxLength={240} disabled={disabled}
       value={draft.title} onChange={event => change({ title: event.target.value })} />
-    <label className="grid gap-1 text-zinc-400">玩家可见草稿
+    <label className="grid gap-1 text-zinc-400">{open ? "私发草稿 · 仅所选调查员和 KP 可见" : "玩家可见草稿"}
       <Textarea aria-label={"玩家可见草稿：" + card.name} className="min-h-20 text-sm" rows={3} maxLength={50000}
         disabled={disabled} value={draft.text} placeholder="写下这次要告诉调查员的内容"
         onChange={event => change({ text: event.target.value })} />
     </label>
     {content.length > 50000 && <p role="alert">每张纸条最多 5 万字，请分开发送。</p>}
-    {(title !== draft.title.trim() || content !== draft.text.trim()) && <p className="whitespace-pre-wrap break-words text-emerald-200">发送预览 · {title}{"\n"}{content}</p>}
-    <div className="flex flex-wrap gap-2">
-      <Button className="h-8 grow bg-rose-950 px-2 text-xs text-rose-100 hover:bg-rose-900"
-        disabled={invalid || open} onClick={() => send(false)}>公开给全桌</Button>
-      <Button className="h-8 grow bg-sky-950 px-2 text-xs text-sky-100 hover:bg-sky-900"
-        disabled={disabled} aria-expanded={open} onClick={() => { setTargets([]); setOpen(!open); }}>私塞纸条 ▾</Button>
-    </div>
+    {content && <div className="max-h-32 overflow-auto rounded bg-black/30 p-2 leading-5 text-zinc-300">
+      <b className={open ? "text-sky-300" : "text-emerald-200"}>{open ? "私发预览" : "公开预览"} · {title}</b>
+      <ModuleRichText text={content} />
+    </div>}
+    {!open && card.kind === "clue" && world.latestCharacters.size > 0 && <fieldset className="flex flex-wrap gap-2">
+      <legend className="text-zinc-400">{existing ? "已公开 · 补记获得者" : "实际获得线索的调查员（可选）"}</legend>
+      {[...world.latestCharacters.values()].map(row => {
+        const received = !!existing && !!published && !!world.tableStory.holders.get(published.artifactId)?.has(row.id);
+        return <label key={row.id}><input type="checkbox" disabled={disabled || received} checked={received || holders.includes(row.id)}
+          onChange={event => setHolders(event.target.checked ? [...holders, row.id] : holders.filter(id => id !== row.id))} /> {row.name}</label>;
+      })}
+    </fieldset>}
     {open && <fieldset className="grid gap-2 rounded border border-sky-900 bg-sky-950/20 p-2 text-sky-100">
       <legend>仅所选调查员和 KP 可见</legend>
       {seats.length === 0 && <p>还没有入座的调查员。</p>}
@@ -141,30 +181,54 @@ function ClueCard({ tools, deck, card, recipient, pinned }: {
       </label>)}
       <Button variant="secondary" className="h-8 text-xs" disabled={invalid || !validTargets} onClick={() => send(true)}>仅发给所选调查员</Button>
     </fieldset>}
+    <div className="sticky bottom-0 flex flex-wrap gap-2 bg-zinc-950 py-1">
+      <Button className="h-8 grow bg-rose-950 px-2 text-xs text-rose-100 hover:bg-rose-900"
+        disabled={invalid || open || (giving && !holders.length)} onClick={() => send(false)}>{giving ? "标记所选角色已获得" : "直接公开给全桌"}</Button>
+      <Button className="h-8 grow bg-sky-950 px-2 text-xs text-sky-100 hover:bg-sky-900"
+        disabled={disabled} aria-expanded={open} onClick={() => { setTargets([]); setNotice(""); setOpen(!open); }}>{open ? "返回公开稿" : "私塞纸条 ▾"}</Button>
+    </div>
     {notice && <p role="status" className="text-emerald-200">{notice}</p>}
   </article>;
 }
 
 export function DirectorClueDeck({ tools, deck, matches }: { tools: DirectorTools; deck: Deck; matches: ReadonlySet<string> }) {
   const [query, setQuery] = useState("");
-  const [writing, setWriting] = useState(deck.drafts.has(undefined));
+  const [choice, select] = useState<Card>();
+  const selected = choice?.id ? deck.cards.find(row => row.id === choice.id) : choice;
   const key = query.trim().toLocaleLowerCase();
-  const filtered = !key ? deck.cards : deck.cards.filter(card => {
-    const draft = deck.drafts.get(card.id);
-    return [card.name, card.truth, card.text, draft?.title, draft?.text].some(value => value?.toLocaleLowerCase().includes(key));
+  const filtered = deck.cards.filter(card => {
+    const draft = deck.get(card);
+    return !key || [card.name, card.truth, card.text, draft?.title, draft?.text].some(value => value?.toLocaleLowerCase().includes(key));
   });
-  return <>
-    <div className="grid gap-2">
+  const names = ["当前场景关联", "本团已公开", "其余模组线索"];
+  const groups = names.map((): Deck["cards"] => []);
+  for (const card of pinFirst(filtered, tools.local, matches)) {
+    groups[tools.local.has(card.id) ? 0 : deck.published.has(card.id) ? 1 : 2]!.push(card);
+  }
+  return <div className="grid min-w-0 gap-2">
+    <div className="sticky top-0 z-10 grid min-w-0 gap-2 bg-zinc-950 pb-2">
       <Input type="search" aria-label="搜索全部模组线索" placeholder="搜索线索、手记和纸条" value={query} onChange={event => setQuery(event.target.value)} />
-      <Button variant="secondary" aria-expanded={writing} onClick={() => setWriting(!writing)}>{writing ? "收起临时纸条" : "+ 临时手写新纸条"}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" className="h-8 px-2 text-xs" onClick={() => select(newClue)}>新建线索</Button>
+        <Button variant="secondary" className="h-8 px-2 text-xs" onClick={() => select(paper)}>+ 临时手写新纸条</Button>
+        {selected && <Button variant="ghost" className="h-8 px-1 text-xs" onClick={() => select(undefined)}>收起</Button>}
+      </div>
+      {selected && <div key={JSON.stringify([selected.kind, selected.id])} className="max-h-[50vh] min-w-0 overflow-y-auto">
+        <ClueCard tools={tools} deck={deck} card={selected}
+          pinned={!!selected.id && (tools.local.has(selected.id) || matches.has(selected.id))} />
+      </div>}
     </div>
-    {writing && <ClueCard tools={tools} deck={deck} card={paper} />}
-    <div className="grid max-h-[55vh] gap-3 overflow-y-auto" aria-label="线索与纸条牌堆">
-      {pinFirst(filtered, tools.local, matches).map(card => <ClueCard tools={tools} deck={deck} card={card} key={card.id}
-        pinned={matches.has(card.id) || tools.local.has(card.id)} />)}
-      {!filtered.length && <p role="status" className="text-xs text-zinc-400">{key ? "没有找到相符的线索或手记。" : "可以手写一张纸条。"}</p>}
+    <div className="grid max-h-[38vh] gap-2 overflow-y-auto" aria-label="线索与纸条牌堆">
+      {groups.map((cards, i) => <details key={names[i] + (key ? "-search" : "")} open={key ? !!cards.length : i === 0}>
+        <summary className="cursor-pointer py-1 text-xs text-brass">{names[i]} · {cards.length}</summary>
+        <div className="flex flex-wrap gap-1.5 py-1">{cards.map(card =>
+          <button key={card.id} type="button" aria-pressed={selected?.id === card.id} onClick={() => select(card)}
+            className="max-w-full rounded-full border border-zinc-700 px-2 py-1 text-left text-xs [overflow-wrap:anywhere] hover:border-brass aria-pressed:bg-brass/15">
+            {card.name}{deck.published.has(card.id) && <span className="ml-1 text-emerald-300">已公开</span>}</button>)}</div>
+      </details>)}
+      {!filtered.length && <p className="text-xs text-zinc-400">没有找到相符的线索。</p>}
     </div>
-  </>;
+  </div>;
 }
 
 export function CheckFollowUp({ tools, deck, check, matches }: {
@@ -192,7 +256,7 @@ export function CheckFollowUp({ tools, deck, check, matches }: {
       <b className="mr-auto text-zinc-200">{card.name}</b>
       {recipient && <button type="button" className="text-sky-300 hover:underline" onClick={() => setEditing({ id: card.id, recipient })}>编辑并塞给 TA</button>}
       <button type="button" className="text-brass hover:underline" onClick={() => setEditing({ id: card.id })}>改字公开</button>
-      {published.has(card.id) ? <span role="status" className="text-emerald-300">已公开给全桌</span>
+      {published.has(card.id) || deck.published.has(card.id) ? <span role="status" className="text-emerald-300">已公开给全桌</span>
         : card.text.trim() && card.text.trim().length <= 50_000 && (card.publicTitle ?? card.name).length <= 240 &&
           <button type="button" className="rounded bg-rose-950 px-2 py-1 text-rose-100 hover:bg-rose-900"
             disabled={tools.disabled} title={"直接公开给全桌 · " + card.text} onClick={() => publish(card)}>直接公开</button>}

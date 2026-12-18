@@ -281,8 +281,11 @@ describe("V2 module archive and room workbench", () => {
     const drawers = within(screen.getByRole("group", { name: "导演台抽屉" }));
     expect(drawers.getAllByRole("button")).toHaveLength(4);
     fireEvent.click(drawers.getByRole("button", { name: "🗂️ 线索与纸条" }));
+    expect(screen.queryByRole("article", { name: "一张便条" })).toBeNull();
+    fireEvent.click(screen.getByText(/其余模组线索/u));
+    fireEvent.click(screen.getByRole("button", { name: "一张便条" }));
     const clue = within(screen.getByRole("article", { name: "一张便条" }));
-    const publish = clue.getByRole("button", { name: "公开给全桌" });
+    const publish = clue.getByRole("button", { name: "直接公开给全桌" });
     const publicDraft = clue.getByRole("textbox", { name: "玩家可见草稿：一张便条" });
     expect(publicDraft).toHaveProperty("value", "");
     expect(publish).toHaveProperty("disabled", true);

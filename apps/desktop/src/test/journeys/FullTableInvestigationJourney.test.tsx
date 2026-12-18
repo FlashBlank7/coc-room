@@ -28,7 +28,7 @@ import {
   detectSceneEntriesV2,
   handleModuleSceneDropV2,
 } from "../../components/room/v2/investigation-workspace-helpers";
-import { clickDirector, directorSession, placeInvestigator } from "./director-session";
+import { clickDirector, directorSession, placeInvestigator, switchDirectorStage, selectDirectorClue } from "./director-session";
 import type { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { RoomViewV2 } from "../../views/RoomViewV2";
 import {
@@ -375,6 +375,7 @@ describe("table investigation core (components + V2 protocol; not file import, l
       expect(director.textContent).toContain(token);
     }
     clickDirector(/线索与纸条/);
+    selectDirectorClue("倒放的曲序");
     expect(director.textContent).toContain(secrets.clue);
     clickDirector(/舞台与换场/);
     clickDirector("地点舞台：后台唱片室");
@@ -463,7 +464,7 @@ describe("table investigation core (components + V2 protocol; not file import, l
         modulePackage={structuredModule}
         world={authority.world}
         board={requireBoard(authority.world, mapBoard.boardId)}
-        session={mockSession(authority.world, miniHostSeat, presentationSubmit)}
+        session={directorSession(authority, presentationSubmit).session}
       />,
     );
     clickDirector(miniInvestigator.name + " 的棋子移到了「后台唱片室」，要切换场景吗？");
@@ -472,8 +473,8 @@ describe("table investigation core (components + V2 protocol; not file import, l
     fireEvent.change(screen.getByLabelText("玩家可见的开场描述"), {
       target: { value: tableStory.opening },
     });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
-    await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(2));
+    switchDirectorStage();
+    await waitFor(() => expect(presentationSubmit).toHaveBeenCalledTimes(1));
     assertNoPrivateCanaries(presentationSubmit.mock.calls);
     authority.commitCalls(miniHostSeat, presentationSubmit);
     cleanup();
@@ -494,8 +495,8 @@ describe("table investigation core (components + V2 protocol; not file import, l
     clickDirector("地点舞台：后台唱片室");
     await waitFor(() => expect((screen.getByLabelText(`玩家可见介绍：${structuredModule.locations[0]!.name}`) as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(`玩家可见介绍：${structuredModule.locations[0]!.name}`), { target: { value: structuredModule.locations[0]!.playerDescription } });
-    fireEvent.click(screen.getByRole("button", { name: "切换并呈现舞台" }));
-    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(2));
+    switchDirectorStage();
+    await waitFor(() => expect(locationSubmit).toHaveBeenCalledTimes(1));
     expect(serializedCalls(locationSubmit)).toContain(tableStory.location);
     assertNoPrivateCanaries(locationSubmit.mock.calls);
     expect(authority.aliceWorld.activeSceneEntityId).not.toBe(openingId);
@@ -517,7 +518,7 @@ describe("table investigation core (components + V2 protocol; not file import, l
     await waitFor(() => expect((screen.getByLabelText(`玩家可见介绍：${structuredModule.npcs[0]!.name}`) as HTMLTextAreaElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(`玩家可见介绍：${structuredModule.npcs[0]!.name}`), { target: { value: structuredModule.npcs[0]!.playerDescription } });
     fireEvent.click(screen.getByRole("button", { name: "让 TA 登场" }));
-    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(npcSubmit).toHaveBeenCalledTimes(1));
     expect(serializedCalls(npcSubmit)).toContain(tableStory.npc);
     expect(serializedCalls(npcSubmit)).not.toContain("board.item.upserted");
     assertNoPrivateCanaries(npcSubmit.mock.calls);
@@ -690,8 +691,9 @@ describe("table investigation core (components + V2 protocol; not file import, l
       />,
     );
     clickDirector(/线索与纸条/);
+    selectDirectorClue("倒放的曲序");
     const clueCard = within(screen.getByRole("article", { name: "倒放的曲序" }));
-    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "公开给全桌" });
+    const publish = clueCard.getByRole<HTMLButtonElement>("button", { name: "直接公开给全桌" });
     fireEvent.click(publish);
     await waitFor(() => expect(clueSubmit).toHaveBeenCalledTimes(1));
     const clueProposal = proposalAt(clueSubmit, 0, "artifact.upserted");

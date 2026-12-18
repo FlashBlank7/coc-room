@@ -83,6 +83,27 @@ def _heading(text: str) -> str:
     return _BULLET.sub("", text).strip(" #【】")
 
 
+def keeper_note_title(title: str, content: str) -> str:
+    """只提炼展示标题，不改正文或原文坐标。"""
+    heading = title.strip()
+    opaque = re.compile(r"(?<![a-z0-9_-])(?:[a-z][a-z0-9]*_[a-z0-9_]+|(?:rule|ending|check|clue|location)-[a-z0-9_-]+)", re.I)
+    heading = opaque.sub("", heading).strip()
+    if heading and heading not in {"开场带团备忘", "待核对条目", "请对照原文确认剧情条件"}:
+        return _clip(heading, 240)
+    text = opaque.sub("", content)
+    parts = [s.strip() for s in re.split(r"[，,。！？；;：:\n]+", _heading(text)) if s.strip()]
+    topic = ""
+    for part in parts:
+        if len(topic) >= 8:
+            break
+        joined = f"{topic}，{part}" if topic else part
+        if topic and len(joined) > 18:
+            topic = part if len(part) >= 8 else joined
+            break
+        topic = joined
+    return topic[:18].rstrip("，、 ") or "详见原文"
+
+
 def _parts(value: str) -> list[str]:
     return [s.strip() for s in re.split(r"[，,、;；\n]", value) if s.strip()]
 
@@ -271,7 +292,7 @@ class SourceRouting:
             refs = [{"sourceId": self.passages[p]["sourceId"], "start": self.passages[p]["utf16Start"],
                      "end": self.passages[p]["utf16End"]} for p in ids]
             notes.append(validate_row("keeperNotes", {
-                "id": f"setup-{ids[0]}-{len(notes)}", "title": title or "开场带团备忘",
+                "id": f"setup-{ids[0]}-{len(notes)}", "title": keeper_note_title(title, content),
                 "content": _clip(content, 200000), "relatedEntityIds": [], "sourceRefs": refs,
             }))
             if kind in ("pacing", "schedule", "keeper"):

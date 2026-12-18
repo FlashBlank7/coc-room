@@ -531,8 +531,11 @@ export function resolveModuleDisplayText(text: string, names: ReadonlyMap<string
       return name ? cleanSourceMarkersForDisplay(name) : id;
     });
   // 同时覆盖下划线、短横线及被截断成 npc_... 的内部编号，保留原始关联键。
-  return resolved.replace(/\b(?:(?:v2|scene|location|loc|npc|item|clue|handout|check|chapter|note|relation|source|src|passage|entity|module)[_:-](?:[a-z0-9_-]+(?:[.:][a-z0-9_-]+)*\b(?:\.{3}|…)?|\.{3}|…)|(?:p|win|evt)-[a-z0-9_-]{4,}\b)/giu, fallback)
-    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, fallback).trim();
+  return resolved.replace(/\b(?:(?:v2|scene|location|loc|npc|item|clue|handout|check|rule|sentinel|ending|end|edge|chapter|note|relation|source|src|passage|entity|module)[_:-](?:[a-z0-9_-]+(?:[.:][a-z0-9_-]+)*\b(?:\.{3}|…)?|\.{3}|…)|(?:p|win|evt)-[a-z0-9_-]{4,}\b)/giu, id =>
+    // 大写下划线词可能是正文秘密标记；即使前缀像内部 ID，也必须完整保留。
+    /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?:\.{3}|…)?$/u.test(id) ? id : fallback)
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu, fallback)
+    .replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|待核对条目|请对照原文确认剧情条件/gu, fallback).trim();
 }
 
 /** 旧来源名可能把文件标识和字符范围拼进标题，保留其中可读的部分。 */
@@ -600,7 +603,7 @@ function collectDisplayNames(pkg: Pick<ModulePackageV1,
 function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined, names: ReadonlyMap<string, string>): string[] {
   switch (condition?.kind) {
     case "quarantined_ref": {
-      const target = resolveModuleDisplayText(condition.rawRef, names, "待核对条件") || "待核对条件";
+      const target = resolveModuleDisplayText(condition.rawRef, names, "详见原文") || "详见原文";
       const reason = resolveModuleDisplayText(condition.reason, names);
       return [reason ? target + "(" + reason + ")" : target];
     }
@@ -611,44 +614,105 @@ function quarantinedConditionRefs(condition: ModuleConditionExprV2 | undefined, 
   }
 }
 
+/** 大列表可提前生成一次名称索引，避免逐条重建兼容视图。 */
+export type ModuleDisplayContext = AnyModulePackage | ReadonlyMap<string, string>;
+
+function displayNamesFor(context?: ModuleDisplayContext): ReadonlyMap<string, string> {
+  if (!context) return new Map();
+  return "schemaVersion" in context ? moduleEntityDisplayNames(asModulePackageV1View(context)) : context;
+}
+
+/** 仅用于主持阅读副本。公开草稿仍须使用 createPublicTextResolver。 */
+export function sanitizeModuleDisplayText(text: string, context?: ModuleDisplayContext, fallback = "详见原文"): string {
+  return resolveKeeperGuideText(text, displayNamesFor(context), fallback);
+}
+
+export function sanitizeKeeperNoteTitle(title: string | undefined, content: string, context?: ModuleDisplayContext): string {
+  const names = displayNamesFor(context);
+  const heading = sanitizeModuleDisplayText(title ?? "", names, "");
+  if (heading && !/^(?:开场带团备忘|详见原文|主持人笔记|关联条目)$/u.test(heading)) return v1Text(heading, 240);
+  const parts = sanitizeModuleDisplayText(content, names, "").replace(/^[#*\s•-]+/u, "").split(/[，,。！？；;：:\n]+/u);
+  let topic = "";
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (topic.length >= 8) break;
+    const joined = topic ? topic + "，" + part : part;
+    topic = joined.length > 18 && part.length >= 8 ? part : joined;
+  }
+  return v1Text(topic, 18).replace(/[，、\s]+$/u, "") || "详见原文";
+}
+
+/** 仅用于未结构化摘录。完整短句即使和标题相同也应保留。 */
+export function isTruncatedSourceFragment(text: string): boolean {
+  const value = cleanSourceMarkersForDisplay(text);
+  return !value || /^(?:[，。；：、！？…）】,;:!?]|地点[。.]|年了[，,]|的(?!确)\S|们\S|查员|么选|以(?:选择|离开)|[行定法]离开|离，)/u.test(value)
+    || /(?:[，；：、,;:]|但是?|但他也|并且|如果|无论怎|这条|就会|也会|正在|以及|…+|\.{3,})$/u.test(value);
+}
+
+/** 任何一个子条件未知时，整组降级，避免改变“全部”“其一”或否定的含义。 */
+export function formatConditionForDisplay(condition: ModuleConditionExprV2 | undefined, context?: ModuleDisplayContext): string {
+  return condition ? describeGuideCondition(condition, displayNamesFor(context)) || "详见原文" : "";
+}
+
 // 解析器把结局条件写入旧版字符串字段。只解释展示所需的字段，不执行条件，也不改原始蓝图。
-function describeGuideCondition(value: unknown, depth = 0): string {
-  if (depth > 32) return "待核对条件";
-  if (typeof value === "string") return value;
+function describeGuideCondition(value: unknown, names: ReadonlyMap<string, string>, depth = 0): string {
+  if (depth > 32) return "详见原文";
+  if (typeof value === "string") return resolveModuleDisplayText(value, names, "详见原文");
   if (typeof value === "number") return String(value);
   if (typeof value === "boolean") return value ? "是" : "否";
   if (!value || typeof value !== "object") return "";
-  const describe = (part: unknown) => describeGuideCondition(part, depth + 1);
+  const describe = (part: unknown) => describeGuideCondition(part, names, depth + 1);
   if (Array.isArray(value)) return value.map(describe).filter(Boolean).join("；");
   const row = value as Record<string, unknown>;
-  const target = describe(row.clueId ?? row.itemId ?? row.locationId ?? row.targetId ?? row.entityId
-    ?? row.eventId ?? row.npcId ?? row.sceneId ?? row.rawRef);
+  const label = (id: unknown) => {
+    if (typeof id !== "string" || (!names.has(id) && !/\p{Script=Han}/u.test(id))) return "";
+    const text = resolveModuleDisplayText(id, names, "");
+    return text === id && !/\p{Script=Han}/u.test(text) ? "" : text;
+  };
+  const hint = "详见原文";
+  const explanation = typeof row.description === "string" && /\p{Script=Han}/u.test(row.description)
+    ? resolveModuleDisplayText(row.description, names, "") : "";
   let condition: string | undefined;
   switch (row.kind) {
     case "all":
     case "any": {
-      const parts = Array.isArray(row.items) ? row.items.map(describe).filter(Boolean) : [];
-      condition = parts.length ? "（" + parts.join(row.kind === "all" ? " 且 " : " 或 ") + "）" : "待核对条件";
+      const parts = Array.isArray(row.items) ? row.items.map(describe) : [];
+      if (!parts.length || parts.some(part => !part || part.includes(hint))) return explanation || hint;
+      condition = "（" + parts.join(row.kind === "all" ? " 且 " : " 或 ") + "）";
       break;
     }
-    case "not": condition = "不满足（" + (describe(row.item) || "待核对条件") + "）"; break;
-    case "has_clue": condition = "已获得线索「" + (target || "待核对条目") + "」"; break;
-    case "holds_item": condition = "持有「" + (target || "待核对条目") + "」"; break;
-    case "at_location": condition = "位于「" + (target || "待核对条目") + "」"; break;
-    case "quarantined_ref": condition = "待核对引用「" + (target || "未知") + "」"; break;
+    case "not": {
+      const part = describe(row.item);
+      if (!part || part.includes(hint)) return explanation || hint;
+      condition = "不满足（" + part + "）";
+      break;
+    }
+    case "has_clue":
+    case "holds_item":
+    case "at_location": {
+      const [verb, target] = row.kind === "has_clue" ? ["已获得线索", label(row.clueId)]
+        : row.kind === "holds_item" ? ["持有", label(row.itemId)] : ["位于", label(row.locationId)];
+      if (!target) return explanation || hint;
+      condition = verb + "「" + target + "」";
+      break;
+    }
+    case "quarantined_ref": return explanation || hint;
     case "day_range":
       condition = [typeof row.minDay === "number" && "从第 " + row.minDay + " 天起",
         typeof row.maxDay === "number" && "至第 " + row.maxDay + " 天"].filter(Boolean).join("，");
+      if (!condition) return explanation || hint;
       break;
     case "flag": {
-      const expected = typeof row.equals === "boolean" ? (row.equals ? "是" : "否")
-        : typeof row.equals === "number" ? String(row.equals) : describe(row.equals);
-      condition = "「" + (describe(row.key) || "待核对状态") + "」为" + (expected || "待核对值");
+      const key = label(row.key);
+      const expected = describe(row.equals);
+      if (!/\p{Script=Han}/u.test(key) || !expected || expected.includes(hint)) return explanation || hint;
+      condition = "「" + key + "」为" + expected;
       break;
     }
   }
   if (condition !== undefined) {
-    return [describe(row.description), condition, describe(row.reason), describe(row.notes)].filter(Boolean).join("，");
+    return [explanation, condition, describe(row.reason), describe(row.notes)].filter(Boolean).join("，");
   }
   // 非条件对象也可能由解析器序列化。逐项保留内容，不能只取第一个关联键而丢掉其他目标。
   const labels: Readonly<Record<string, string>> = {
@@ -668,7 +732,7 @@ function describeGuideCondition(value: unknown, depth = 0): string {
 }
 
 /** JSON 仅作为数据解析；支持正文中夹入的对象，普通舞台提示及原始蓝图保持不变。 */
-export function resolveKeeperGuideText(raw: string, names: ReadonlyMap<string, string>, fallback = "待核对条目"): string {
+export function resolveKeeperGuideText(raw: string, names: ReadonlyMap<string, string>, fallback = "详见原文"): string {
   const clean = cleanSourceMarkersForDisplay(raw);
   // 只扫描可能的 JSON 片段。跳过整段解析失败的输入，防止连续左括号引起反复扫描。
   const candidate = /\{(?=\s*["}])|\[(?=\s*(?:["{[\]\d-]|true|false|null))/gu;
@@ -693,25 +757,26 @@ export function resolveKeeperGuideText(raw: string, names: ReadonlyMap<string, s
     }
     const fragment = clean.slice(start, end + 1);
     try {
-      value += describeGuideCondition(JSON.parse(fragment)) || "待核对条件";
+      value += describeGuideCondition(JSON.parse(fragment), names) || "详见原文";
     } catch {
       // 导入时可能截断长条件。保留普通的方括号标题。
-      value += /^(?:\{|\[\s*\{)/u.test(fragment) ? "待核对条件" : fragment;
+      value += /^(?:\{|\[\s*\{)/u.test(fragment) ? "详见原文" : fragment;
     }
     cursor = candidate.lastIndex = end + 1;
   }
   value += clean.slice(cursor);
-  return resolveModuleDisplayText(value, names, "待核对条目") || fallback;
+  return resolveModuleDisplayText(value, names, fallback)
+    .replace(/(?:满足其一|全部满足|满足全部)[（(]\s*详见原文(?:\s*[、,，]\s*详见原文)*\s*[）)]/gu, "详见原文") || fallback;
 }
 
 /** 仅投影可读正文。关联键、逐字引文和工作流校验数据必须保持原值。 */
 export function keeperGuideForDisplay(guide: KeeperGuideV1, names: ReadonlyMap<string, string>, keeperNames = names): KeeperGuideV1 {
   const text = (raw: string, limit: number, required = false) =>
-    v1Text(resolveKeeperGuideText(raw, keeperNames, required ? "待核对条目" : ""), limit);
+    v1Text(resolveKeeperGuideText(raw, keeperNames, required || raw.trim() ? "详见原文" : ""), limit);
   const publicText = (raw: string, limit: number, required = false) =>
-    v1Text(resolveKeeperGuideText(raw, names, required ? "待核对条目" : ""), limit);
+    v1Text(resolveKeeperGuideText(raw, names, required || raw.trim() ? "详见原文" : ""), limit);
   const note = (entry: KeeperGuideNoteV1): KeeperGuideNoteV1 => ({
-    ...entry, title: text(entry.title, 240, true), text: text(entry.text, 8_000, true),
+    ...entry, title: sanitizeKeeperNoteTitle(entry.title, entry.text, keeperNames), text: text(entry.text, 8_000, true),
   });
   const publicNote = (entry: KeeperGuideNoteV1): KeeperGuideNoteV1 => ({
     ...entry, title: publicText(entry.title, 240, true), text: publicText(entry.text, 8_000, true),
@@ -921,8 +986,8 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
     for (const entity of entities) allIds.add(entity.id);
   }
   for (const note of keeperNotes) {
-    note.title = keeperText(note.title, 240) || "主持人笔记";
-    note.content = keeperText(note.content, 200_000);
+    note.title = sanitizeKeeperNoteTitle(note.title, note.content, keeperNames);
+    note.content = v1Text(resolveKeeperGuideText(note.content, keeperNames, note.content.trim() ? "详见原文" : ""), 200_000);
     note.relatedEntityIds = note.relatedEntityIds.filter(id => allIds.has(id));
   }
 
@@ -989,7 +1054,7 @@ export function asModulePackageV1View(pkg: AnyModulePackage): ModulePackageV1 {
       summary: publicText(pkg.metadata.summary, 50_000),
       ...(pkg.metadata.source && { source: v1Text(sourceTitle(pkg.metadata.source), 500) }),
     },
-    overview: v1Text(resolveKeeperGuideText(pkg.overview, keeperNames, ""), 200_000),
+    overview: v1Text(resolveKeeperGuideText(pkg.overview, keeperNames, pkg.overview.trim() ? "详见原文" : ""), 200_000),
     sourceDocuments, chapters, scenes, locations, items, npcs, clues, handouts,
     suggestedChecks, keeperNotes, relations,
     ...(pkg.keeperGuide === undefined ? {} : { keeperGuide: keeperGuideForDisplay(pkg.keeperGuide, publicNames, keeperNames) }),

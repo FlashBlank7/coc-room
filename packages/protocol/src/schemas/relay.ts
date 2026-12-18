@@ -54,6 +54,9 @@ export const ROOM_SLICE1_CAPABILITY = "coc-room.room.slice1";
 export const roomSlice1CapabilitySchema = z.object({
   version: z.literal(1), connectionId: z.string().uuid(),
 }).strict();
+// 舞台扩展改变严格事件结构，必须逐连接独立协商。
+export const ROOM_STAGE_V231_CAPABILITY = "coc-room.room.stage-v231";
+export const roomStageV231CapabilitySchema = roomSlice1CapabilitySchema;
 export const CHARGEN_PREVIEW_TTL_MS = 30_000;
 export const chargenPreviewCapabilitySchema = z.object({
   // Version 1 carried the retired wizard spectator shape; version 2 is dice only.

@@ -806,15 +806,43 @@ export const roomSettingsUpdatedEventV2Schema = roomEventV2BaseSchema
   .strict();
 
 // 在场变动属于本次发布指令，不能从旧资料上的历史登场列表恢复在场状态。
-export const stagePresenceV2Schema = z.object({
-  sceneEntityId: entityIdSchema,
-  present: z.boolean(),
-}).strict();
+// 旧记录只含 present。新指令使用 inScene，避免两个布尔值互相矛盾。
+export const stagePresenceV2Schema = z.union([
+  z.object({ sceneEntityId: entityIdSchema, present: z.boolean() }).strict(),
+  z.object({ sceneEntityId: entityIdSchema, inScene: z.boolean() }).strict(),
+]);
+export const stagePresentationV2Schema = z.enum(["banner", "silent", "profile"]);
+export const stageUpdateModeV2Schema = z.enum(["description", "state_change"]);
+export const stageContentsV2Schema = z.object({
+  keepNpcIds: z.array(entityIdSchema).max(500),
+  keepLocationIds: z.array(entityIdSchema).max(500),
+}).strict().refine(({ keepNpcIds, keepLocationIds }) =>
+  new Set([...keepNpcIds, ...keepLocationIds]).size === keepNpcIds.length + keepLocationIds.length,
+  "舞台名单不能重复");
+export type StageContentsV2 = z.infer<typeof stageContentsV2Schema>;
+export type StagePresentationV2 = z.infer<typeof stagePresentationV2Schema>;
+export type StageUpdateModeV2 = z.infer<typeof stageUpdateModeV2Schema>;
+const expectedStageRevision = z.number().int().nonnegative().safe().optional();
 
 export const entityUpsertedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("entity.upserted"),
-    payload: z.object({ entity: roomEntityV2Schema, stagePresence: stagePresenceV2Schema.optional() }).strict(),
+    payload: z.object({
+      entity: roomEntityV2Schema, stagePresence: stagePresenceV2Schema.optional(),
+      presentation: stagePresentationV2Schema.optional(), updateMode: stageUpdateModeV2Schema.optional(),
+      expectedStageRevision,
+    }).strict().refine(({ entity, stagePresence, presentation, updateMode, expectedStageRevision: revision }) => {
+      if (updateMode) return !presentation && !stagePresence && revision !== undefined
+        && (entity.kind === "scene" || entity.kind === "location");
+      if (stagePresence) {
+        const modern = "inScene" in stagePresence;
+        return entity.kind === "npc" && presentation !== "profile"
+          && (presentation !== "banner" || (modern ? stagePresence.inScene : stagePresence.present))
+          && (!(modern || presentation) || revision !== undefined);
+      }
+      return presentation === undefined ? revision === undefined
+        : presentation === "profile" && (entity.kind === "npc" || entity.kind === "location");
+    }, "登退场、名片和场景更新须分别提交并校验舞台版本"),
   })
   .strict();
 
@@ -825,7 +853,15 @@ export const entityUpsertedEventV2Schema = roomEventV2BaseSchema
 export const sceneFocusedEventV2Schema = roomEventV2BaseSchema
   .extend({
     type: z.literal("scene.focused"),
-    payload: z.object({ sceneEntityId: entityIdSchema, announcement: z.string().min(1).max(500).optional() }).strict(),
+    payload: z.object({
+      sceneEntityId: entityIdSchema, announcement: z.string().min(1).max(500).optional(),
+      stageContents: stageContentsV2Schema.optional(), expectedStageRevision,
+      // 首次呈现可随切幕创建目标，校验失败不留下半发布的舞台。
+      sceneEntity: roomEntityV2Schema.optional(),
+    }).strict().refine(({ sceneEntityId, sceneEntity, stageContents, expectedStageRevision: revision }) =>
+      (stageContents !== undefined) === (revision !== undefined) && (!sceneEntity ||
+        (stageContents && sceneEntity.entityId === sceneEntityId && sceneEntity.kind === "scene" && sceneEntity.audience.kind === "room")),
+    "切幕须绑定舞台版本及同一公开场景"),
   })
   .strict();
 
@@ -999,7 +1035,12 @@ export const audioStoppedEventV2Schema = roomEventV2BaseSchema
 
 export const tableActionEventV2Schema = roomEventV2BaseSchema.extend({
   type: z.literal("table.action"),
-  payload: z.object({ action: z.union([activityActionSchema, checkTableActionSchema, inventoryActionSchema, storyActionSchema]) }).strict(),
+  payload: z.object({
+    action: z.union([activityActionSchema, checkTableActionSchema, inventoryActionSchema, storyActionSchema]),
+    updateMode: stageUpdateModeV2Schema.optional(), expectedStageRevision,
+  }).strict().refine(({ action, updateMode, expectedStageRevision: revision }) =>
+    updateMode ? action.kind === "activity.location.publish" && revision !== undefined : revision === undefined,
+  "只有当前画布地点支持舞台描述更新"),
 }).strict();
 
 export const roomEventV2Schema = z.discriminatedUnion("type", [
@@ -1389,6 +1430,22 @@ export function projectRoomEventV2(
 }
 
 export const toRoomEventViewV2 = projectRoomEventV2;
+
+/** 只从本次事件推导聊天展示，不让后续名片修订继承上次的登场意图。 */
+export function stagePresentationV2(event: RoomEventV2 | RoomEventProposalV2): StagePresentationV2 | undefined {
+  if (event.type !== "entity.upserted") return undefined;
+  const { presentation, stagePresence } = event.payload;
+  return presentation ?? (stagePresence && "inScene" in stagePresence ? (stagePresence.inScene ? "banner" : "silent") : undefined);
+}
+
+export function requiresStageV231(event: RoomEventV2 | RoomEventProposalV2): boolean {
+  switch (event.type) {
+    case "scene.focused": return event.payload.stageContents !== undefined;
+    case "entity.upserted": return !!(event.payload.presentation || event.payload.updateMode || event.payload.expectedStageRevision !== undefined);
+    case "table.action": return !!event.payload.updateMode;
+    default: return false;
+  }
+}
 
 /** These changes cannot be projected without changing the older peer's world. */
 export function slice1CompatibilityReasonV2(event: RoomEventV2 | RoomEventProposalV2): string | undefined {

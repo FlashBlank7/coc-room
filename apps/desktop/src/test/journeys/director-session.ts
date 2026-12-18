@@ -1,5 +1,5 @@
 import type { RoomEventProposalV2, RoomWorldStateV2 } from "@coc-room/protocol";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, vi } from "vitest";
 import { RoomSessionV2 } from "../../network/RoomSessionV2";
 import { miniHostSeat } from "../scenarios/mini-investigation";
@@ -20,6 +20,24 @@ export function directorSession(source: { readonly world: RoomWorldStateV2 }, co
 
 export function clickDirector(name: string | RegExp) {
   fireEvent.click(screen.getByRole("button", { name }));
+}
+
+// 切换和更新是不同意图；携带名单由测试显式确认，不替用户保留在场人物。
+export function switchDirectorStage() {
+  clickDirector("切换并呈现新舞台");
+  const confirm = screen.queryByRole("button", { name: "确认切换" });
+  if (confirm) {
+    const choices = screen.getByRole("group", { name: "切换时要带去新场景的人物 / 地点？" });
+    expect(within(choices).getAllByRole<HTMLInputElement>("checkbox").every(box => !box.checked)).toBe(true);
+    fireEvent.click(confirm);
+  }
+}
+
+export function selectDirectorClue(name: string) {
+  // 搜索会展开命中的分组，确保点击的是主持人在实际页面中能看到的线索。
+  fireEvent.change(screen.getByRole("searchbox", { name: "搜索全部模组线索" }), { target: { value: name } });
+  clickDirector(name);
+  expect(screen.getByRole("article", { name })).toBeTruthy();
 }
 
 export async function placeInvestigator(name: string) {

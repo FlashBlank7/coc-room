@@ -10,12 +10,15 @@ afterEach(cleanup);
 
 it.each([true, false])("humanizes JSON conditions and introduction branches with compact=%s without changing chosen drafts", compact => {
   const scene = miniModule.scenes[0]!;
-  const rawCondition = JSON.stringify({ kind: "all", items: [{ kind: "at_location", locationId: "location-hidden" }], description: `<!-- coc-room-pdf-page:2 -->等 ${scene.id}` });
+  // 条件必须引用真实地点，避免未知引用降级为说明文字而漏测格式化。
+  const location = { id: "location-hidden", name: "剧院侧门", description: "", aliases: [], sourceRefs: [] };
+  const modulePackage: ModulePackageV1 = { ...miniModule, locations: [...miniModule.locations, location] };
+  const rawCondition = JSON.stringify({ kind: "all", items: [{ kind: "at_location", locationId: location.id }], description: `<!-- coc-room-pdf-page:2 -->等 ${scene.id}` });
   const entry = { kind: "npc" as const, entityId: "npc-actor", name: "[VISIBLE_TEXT]演员[/VISIBLE_TEXT]", text: `<!-- coc-room-pdf-vision:2 -->在 ${scene.id} 登场`, when: { title: scene.id, text: rawCondition, kind: "advice" as const, sources: [] } };
   const choose = vi.fn();
-  const view = render(<SceneEntityGuidance modulePackage={miniModule} compact={compact} name={scene.id} text="" legacyText={`[VISIBLE_TEXT]旧介绍 ${scene.id}[/VISIBLE_TEXT]`} entries={[entry]} onChoose={choose} />);
+  const view = render(<SceneEntityGuidance modulePackage={modulePackage} compact={compact} name={scene.id} text="" legacyText={`[VISIBLE_TEXT]旧介绍 ${scene.id}[/VISIBLE_TEXT]`} entries={[entry]} onChoose={choose} />);
   expect(view.container.textContent).toContain(scene.name);
-  expect(view.container.textContent).toContain("位于");
+  expect(view.container.textContent).toContain(`位于「${location.name}」`);
   expect(view.container.textContent).not.toMatch(/"kind"|location-hidden|coc-room-pdf|VISIBLE_TEXT/u);
   expect(view.container.textContent).not.toContain(scene.id);
   fireEvent.click(screen.getByRole("button", { name: `采用本幕介绍：${scene.name}` }));
