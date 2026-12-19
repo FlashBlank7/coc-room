@@ -1,0 +1,199 @@
+{
+  "model": "gpt-6.1-sol",
+  "mechanism": "codex exec --ephemeral --sandbox read-only --skip-git-repo-check --json",
+  "generated_at": "2026-12-19T22:10:29+0900",
+  "rows": [
+    {
+      "tier": "light",
+      "turn": 1,
+      "action": "I inspect the scratches on the copper door.",
+      "ok": true,
+      "text": "Narration\n\n你俯身检查铜门上的 scratches。雨水沿门面流过，露出几道新旧不一的细痕：多数浅而杂乱，集中在门把附近；门缝边缘还有几道较深的划痕。湿冷空气从门内的走廊涌来，夜更人站在一旁注视着你。\n\nRuling\n\n无需掷骰。你能确认划痕确实存在，但仅凭目视无法判断其来源或确切时间。\n\nSensory handoff\n\n请注意门缝传来的冷湿气息、雨声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 23464,
+        "cached_input_tokens": 7936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 207,
+        "reasoning_output_tokens": 48
+      },
+      "latency_ms": 10011,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "light",
+      "turn": 2,
+      "action": "I make an observation check.",
+      "ok": true,
+      "text": "Narration\n\n你仔细观察门缝与走廊。冷湿空气持续涌出，雨声盖过了部分细响；走廊深处的黄铜钟仍停在03:17。夜更人看着你，没有补充新的动作。\n\nRuling\n\n观察检定：d100＝42。你确认门缝附近有较深划痕，但仍无法判断它们的来源或时间。\n\nSensory handoff\n\n注意门内传来的水声、脚下地板的湿冷感，以及停在03:17的钟。",
+      "usage": {
+        "input_tokens": 23614,
+        "cached_input_tokens": 7936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 210,
+        "reasoning_output_tokens": 79
+      },
+      "latency_ms": 12787,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "light",
+      "turn": 3,
+      "action": "I examine the glass shard and question the watchman.",
+      "ok": true,
+      "text": "Narration\n\n你捏起门框内的蓝色玻璃碎片观察。它表面湿润，在雨夜微光下呈半透明蓝色；仅凭目视无法判断它来自何物。你转向夜更人提问，他看向碎片，神情紧张，但没有提供可确认的新信息。\n\nRuling\n\n无需掷骰。你确认碎片确实嵌在门框内，无法仅凭观察判断来源或进入时间。\n\nSensory handoff\n\n注意指尖传来的冰凉湿意、门内持续的水声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 23748,
+        "cached_input_tokens": 12160,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 342,
+        "reasoning_output_tokens": 194
+      },
+      "latency_ms": 19161,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "light",
+      "turn": 4,
+      "action": "I say I suddenly hear water beneath us and wait for the table's response.",
+      "ok": true,
+      "text": "Narration\n\n你突然听见脚下传来低沉的水声，像有水在地板下缓慢流动。夜更人也停住呼吸，望向湿冷的走廊。你没有继续行动，等待桌上其他人的反应。\n\nRuling\n\n无需掷骰。你能确认水声来自脚下或更低处，但无法仅凭听觉判断具体位置或来源。\n\nSensory handoff\n\n注意脚下传来的闷响水声、雨水敲击铜门的声音，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 23898,
+        "cached_input_tokens": 7936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 183,
+        "reasoning_output_tokens": 44
+      },
+      "latency_ms": 10702,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "standard",
+      "turn": 1,
+      "action": "I inspect the scratches on the copper door.",
+      "ok": true,
+      "text": "Narration\n\n你检查铜门上的划痕。门把附近有多道浅而杂乱的痕迹，门缝边缘则有几道较深的划痕。雨水沿门面流下，冷湿空气从门内涌出。夜更人站在旁边看着你。\n\nRuling\n\n无需掷骰。你确认划痕确实存在，但仅凭目视无法判断来源或时间。\n\nSensory handoff\n\n注意门缝传来的冷湿气息、持续的雨声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24066,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 259,
+        "reasoning_output_tokens": 118
+      },
+      "latency_ms": 11250,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "standard",
+      "turn": 2,
+      "action": "I make an observation check.",
+      "ok": true,
+      "text": "Narration\n\n你环顾铜门与湿冷走廊。雨水、门缝里的冷气和脚下低沉的水声交织在一起；走廊深处的黄铜钟停在03:17，蓝色玻璃碎片仍嵌在门框内。夜更人站在一旁，等待你的判断。\n\nRuling\n\n观察检定：d100＝58。你确认这些公开可见的细节，但没有发现仅凭观察即可确定的新信息。\n\nSensory handoff\n\n注意脚下持续的闷响水声、门缝涌出的冷湿空气，以及停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24201,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 242,
+        "reasoning_output_tokens": 89
+      },
+      "latency_ms": 11188,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "standard",
+      "turn": 3,
+      "action": "I examine the glass shard and question the watchman.",
+      "ok": true,
+      "text": "Narration\n\n你仔细端详门框里的蓝色玻璃碎片。它湿润、半透明，在雨夜微光中泛着冷蓝色，但看不出来源。夜更人看着碎片，短促地说：“蓝色碎片，在门框里。水声，在地板下面。”他停顿片刻，问：“你们想怎么做？”\n\nRuling\n\n无需掷骰。你确认碎片嵌在门框内，但无法仅凭观察判断其来源或进入时间。\n\nSensory handoff\n\n注意指尖的冰凉湿意、脚下持续的闷响水声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24356,
+        "cached_input_tokens": 7936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 365,
+        "reasoning_output_tokens": 205
+      },
+      "latency_ms": 14648,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "standard",
+      "turn": 4,
+      "action": "I say I suddenly hear water beneath us and wait for the table's response.",
+      "ok": true,
+      "text": "Narration\n\n你停下动作，低沉的水声从脚下传来，像有水在地板下缓慢流动。雨声敲着铜门，夜更人也望向湿冷的走廊，短促地说：“水声，在下面。”他看向你们，问：“你们想怎么做？”\n\nRuling\n\n无需掷骰。你能确认水声来自脚下或更低处，但无法仅凭听觉判断具体位置或来源。\n\nSensory handoff\n\n注意脚下持续的闷响水声、门缝涌出的冷湿空气，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24518,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 214,
+        "reasoning_output_tokens": 59
+      },
+      "latency_ms": 10036,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "theater",
+      "turn": 1,
+      "action": "I inspect the scratches on the copper door.",
+      "ok": true,
+      "text": "Narration\n\n你检查铜门上的划痕：门把附近多为浅而杂乱的痕迹，门缝边缘有几道较深的划痕。雨水沿门面流下，冷湿空气从门内涌出。夜更人站在旁边看着你，等待你的判断。\n\nRuling\n\n无需掷骰。你确认划痕存在，但仅凭目视无法判断来源或时间。\n\nSensory handoff\n\n注意门缝传来的冷湿气息、持续的雨声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24677,
+        "cached_input_tokens": 6272,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 232,
+        "reasoning_output_tokens": 91
+      },
+      "latency_ms": 11119,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "theater",
+      "turn": 2,
+      "action": "I make an observation check.",
+      "ok": true,
+      "text": "Narration\n\n你进行观察。雨水沿铜门流下，门把附近的浅痕与门缝边缘较深的划痕清晰可见；蓝色玻璃碎片仍嵌在门框内，走廊深处的黄铜钟停在03:17。夜更人站在一旁等待。\n\nRuling\n\n观察检定：d100＝37。你确认这些公开可见的细节，但无法仅凭观察判断划痕或碎片的来源与时间。\n\nSensory handoff\n\n注意脚下持续的闷响水声、门缝涌出的冷湿空气，以及雨声中停在03:17的钟。",
+      "usage": {
+        "input_tokens": 24812,
+        "cached_input_tokens": 0,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 238,
+        "reasoning_output_tokens": 79
+      },
+      "latency_ms": 11591,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "theater",
+      "turn": 3,
+      "action": "I examine the glass shard and question the watchman.",
+      "ok": true,
+      "text": "Narration\n\n你捏起门框里的蓝色玻璃碎片。它湿润、半透明，在雨夜微光下泛着冷蓝色，看不出来源。夜更人先看向碎片，短促地说：“蓝色碎片，在门框里。水声，在地板下面。”他抬眼问：“你们想怎么做？”\n\nRuling\n\n无需掷骰。你确认碎片嵌在门框内，但无法仅凭观察判断其来源或进入时间。\n\nSensory handoff\n\n注意指尖的冰凉湿意、脚下持续的闷响水声，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 24973,
+        "cached_input_tokens": 7936,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 245,
+        "reasoning_output_tokens": 88
+      },
+      "latency_ms": 12649,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    },
+    {
+      "tier": "theater",
+      "turn": 4,
+      "action": "I say I suddenly hear water beneath us and wait for the table's response.",
+      "ok": true,
+      "text": "Narration\n\n你突然听见脚下传来低沉的水声，像有水在地板下缓慢流动。夜更人望向湿冷走廊，短促地说：“水声，在下面。”他看向你们，问：“你们想怎么做？”\n\nRuling\n\n无需掷骰。你能确认水声来自脚下或更低处，但无法仅凭听觉判断具体位置或来源。\n\nSensory handoff\n\n注意脚下持续的闷响水声、门缝涌出的冷湿空气，以及走廊深处停在03:17的黄铜钟。",
+      "usage": {
+        "input_tokens": 25132,
+        "cached_input_tokens": 6272,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 249,
+        "reasoning_output_tokens": 106
+      },
+      "latency_ms": 11103,
+      "stderr": "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To change the thread's saved reviewer, pass `--config 'approvals_reviewer=\"auto_review\"'` to `codex exec resume`.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n"
+    }
+  ]
+}

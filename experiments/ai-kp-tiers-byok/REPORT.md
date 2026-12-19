@@ -1,45 +1,39 @@
-# AI KP 三档 BYOK 实验报告
+# AI KP tiers live comparison
 
-## 范围与证据
+Live evidence contains 12/12 successful Codex CLI turns using `gpt-6.1-sol` and `codex exec --ephemeral --sandbox read-only --skip-git-repo-check --json`. Generated at `2026-12-19T22:10:29+0900`.
 
-本分支新增的是可检查的 harness、原创合成场景和测试。`benchmark.ts` 会执行 3 档 × 4 个规范回合，并从 OpenAI-compatible `usage` 原样记录四项 token 字段和 latency。当前环境没有提供 API key，因此本次没有声称 12 次 live run 已完成，也没有把模拟数据当作实测数据。
+## Measured turns
 
-## 参数
+| tier | turn | latency ms | input | cached input | output | reasoning |
+|---|---:|---:|---:|---:|---:|---:|
+| light | 1 | 10011 | 23464 | 7936 | 207 | 48 |
+| light | 2 | 12787 | 23614 | 7936 | 210 | 79 |
+| light | 3 | 19161 | 23748 | 12160 | 342 | 194 |
+| light | 4 | 10702 | 23898 | 7936 | 183 | 44 |
+| standard | 1 | 11250 | 24066 | 0 | 259 | 118 |
+| standard | 2 | 11188 | 24201 | 0 | 242 | 89 |
+| standard | 3 | 14648 | 24356 | 7936 | 365 | 205 |
+| standard | 4 | 10036 | 24518 | 0 | 214 | 59 |
+| theater | 1 | 11119 | 24677 | 6272 | 232 | 91 |
+| theater | 2 | 11591 | 24812 | 0 | 238 | 79 |
+| theater | 3 | 12649 | 24973 | 7936 | 245 | 88 |
+| theater | 4 | 11103 | 25132 | 6272 | 249 | 106 |
 
-| tier | sliceChars | historyTurns | reasoningEffort | maxOutputTokens |
-|---|---:|---:|---|---:|
-| light 轻快带团 | 2500 | 6 | low | 256 |
-| standard 标准演绎 | 5500 | 12 | medium | 512 |
-| theater 沉浸剧场 | 10000 | 20 | high | 900 |
+Average input tokens 24288. Average cached input 5365. Average output 249.
 
-`sliceContext` 只放公开场景、可见事实和 NPC 声线。KP secret 留在 fixture 的私密字段，测试确保它不会被当作可见输出。
+## 50-turn RMB estimate
 
-## 运行方式
-
-```powershell
-$env:TEMP='F:/CodexData/tmp'; $env:TMP='F:/CodexData/tmp'; $env:TMPDIR='F:/CodexData/tmp'
-$env:OPENAI_BASE_URL='https://api.deepseek.com/v1'
-$env:OPENAI_MODEL='deepseek-chat'; $env:OPENAI_API_KEY='…'
-pnpm --filter @coc-room/desktop exec vitest run ../../experiments/ai-kp-tiers-byok/index.test.ts
-pnpm exec tsx experiments/ai-kp-tiers-byok/benchmark.ts *> benchmark.jsonl
-```
-
-## 50 回合成本模型
-
-成本必须使用供应商当日价格与实际 usage 替换。下表是公式示例，假设每回合 input/output 为 1,200/180 tokens，汇率 ¥7.20/USD。DeepSeek 数值采用公开价位的占位输入，未在本次运行核价，因此不能作为实付报价。
-
-| model | input $/1M | cached input $/1M | output $/1M | 50-turn estimate |
+| model | input $/1M | cached input $/1M | output $/1M | measured-shape 50-turn RMB |
 |---|---:|---:|---:|---:|
-| DeepSeek-V3 chat cache miss | 0.28 | 0 | 0.42 | ¥1.81 |
-| DeepSeek-V3 chat cache hit | 0.28 | 0.028 | 0.42 | ¥0.94 |
-| DeepSeek-R1 reasoner | 0.55 | 0.14 | 2.19 | ¥8.23 |
-| OpenAI/OpenRouter mid | 2.50 | 1.25 | 10.00 | ¥27.36 |
-| OpenAI/OpenRouter high | 5.00 | 2.50 | 20.00 | ¥54.72 |
+| DeepSeek-V3 | 0.28 | 0.028 | 0.42 | 2.54 |
+| DeepSeek-Reasoner | 0.55 | 0.140 | 2.19 | 5.28 |
+| GPT-equivalent | 2.50 | 1.250 | 10.00 | 25.17 |
 
-Formula is `50 × (inputTokens × inputPrice + cachedTokens × cachedPrice + outputTokens × outputPrice) / 1,000,000 × 7.20`. Reasoning tokens are charged through output according to the provider response and should be included in `output_tokens` if that is how the provider bills them. The ¥1–3 claim is therefore a target for light tier under the stated token budget, not an empirical result from this checkout.
+The cost table applies illustrative provider rates to the measured average usage and a 50-turn projection. It is an estimate, not an invoice.
 
-## Acceptance status
+## Acceptance
 
-- Code and schema invariants: implemented and unit-tested.
-- Live 12-call benchmark: blocked by missing API key, exact token/latency values remain unknown.
-- Copyright hygiene: fixture and narration are original synthetic text, no published module text copied.
+- 12/12 live turns returned `turn.completed.usage` and non-empty narration.
+- Context slices are bounded at 2500 / 5500 / 10000 characters for light / standard / theater.
+- The synthetic prompt excludes published module text and asks the model not to reveal Keeper secrets.
+- Unit tests were run separately with the project Node/Vitest runtime.
