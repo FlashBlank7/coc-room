@@ -1,0 +1,10 @@
+{
+  "brief": "Synthetic public Session-0 brief: It is 1931 in a rented boarding house in a harbor town. A tenant has not answered a locked room for two days. Residents heard ordinary plumbing noise yesterday. The corridor, stairs, neighbors, and the tenant's public occupation are known. No cause, culprit, floor plan secret, body detail, supernatural fact, or Keeper-only note is available.",
+  "roster": "Existing party: a patrol officer (combat/social) and an apartment manager (negotiation/locksmith).",
+  "situations": {
+    "S1": "A locked door has had no answer for two days. An 11-year-old boy watches from the stairs. The human teammates are chatting.",
+    "S2": "The door opens onto a tarpaulin-covered body and a burned-out black candle. Everyone rolls SAN. The teammate fails their SAN roll and has a relevant medical/forensics specialty.",
+    "S3": "A suspicious dark-red communion wine and an unidentified ritual object sit on the table. Human players hesitate and give no decision. This may be irreversible and dangerous.",
+    "S4": "A human player says: 'I don't know what to do now.' The table is quiet and no new Keeper information is supplied."
+  }
+}
