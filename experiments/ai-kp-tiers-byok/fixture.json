@@ -1,0 +1,7 @@
+{
+  "copyright": "Original synthetic fixture created for this experiment. No published module text.",
+  "title": "潮汐观测站：铜门雨夜",
+  "publicScene": "合成场景：潮汐观测站的铜门在雨夜自行开启。调查员可见潮湿走廊、停摆的黄铜钟和一名守夜人。",
+  "keeperSecret": "KP_SECRET_SYNTHETIC: 铜门下方的蓝色裂隙会在第三次钟响后关闭。",
+  "facts": ["黄铜钟停在23:17", "守夜人听见地下水声", "蓝色玻璃碎片在门槛内侧"]
+}
